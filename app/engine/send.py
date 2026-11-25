@@ -1,0 +1,265 @@
+"""The single path for every message to the owner (PRD 11.4, rules R-6 and R-13).
+
+``send`` is the only code in the engine that calls the channel. It:
+
+* refuses when the owner has opted out, with exactly these exceptions (PRD 4.8): the one
+  opt-out confirmation, the fixed "messages are stopped" line in answer to an owner who
+  writes again, and the receipt and policy templates of a payment that is confirmed;
+* audits ``message_out`` for a stored message;
+* turns a channel refusal (the 24-hour window, a size limit, or any other failure) into a
+  result with ``ok=False`` and a ``send_refused`` audit row. It never raises for one, so a
+  refused message can never undo the step that came before it.
+
+``push_status`` is the matching path for status updates to the customer's platform.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+import sqlite3
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+from app import audit
+from app.channel import get_channel
+from app.db import from_json, transaction
+from app.engine import cards
+from app.interfaces import ChannelLimitError, ChannelRefused
+from app.models import OutboundMessage, SendOutcome
+
+log = logging.getLogger("renewals.engine")
+
+OPT_OUT_CONFIRMATION = "opt_out_confirmation"
+MESSAGES_STOPPED = "messages_stopped"
+PAYMENT_TEMPLATES = ("payment_received", "policy_issued")
+"""Templates that still go to an opted-out owner, and only for a confirmed payment."""
+
+OPTED_OUT_REASON = "The owner has opted out, so no message is sent."
+
+_ACTOR_FOR = {"model": "assistant", "simulated": "simulated_assistant", "operator": "operator", "system": "system"}
+_savepoints = itertools.count(1)
+
+
+@contextmanager
+def savepoint(conn: sqlite3.Connection) -> Iterator[None]:
+    """Run a block so that, if it fails, only its own writes are undone and the error goes on up."""
+    name = f"engine_{next(_savepoints)}"
+    with transaction(conn):
+        conn.execute(f"SAVEPOINT {name}")
+        try:
+            yield
+        except BaseException:
+            conn.execute(f"ROLLBACK TO {name}")
+            conn.execute(f"RELEASE {name}")
+            raise
+        conn.execute(f"RELEASE {name}")
+
+
+def get_renewal(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] | None:
+    """One ``renewals`` row as a dict, or None."""
+    row = conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def message_dict(row: Any) -> dict[str, Any]:
+    """One ``messages`` row as the phone and the console read it."""
+    return {
+        "id": row["id"],
+        "renewal_id": row["renewal_id"],
+        "direction": row["direction"],
+        "kind": row["kind"],
+        "category": row["category"],
+        "body": from_json(row["body"], {}),
+        "answered_by": row["answered_by"],
+        "template_name": row["template_name"],
+        "tool_calls": from_json(row["tool_calls"], []),
+        "sources": from_json(row["sources"], []),
+        "status": row["status"],
+        "at": row["at"],
+    }
+
+
+def get_message(conn: sqlite3.Connection, message_id: int | None) -> dict[str, Any] | None:
+    """One stored message by id, or None."""
+    if message_id is None:
+        return None
+    row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+    return message_dict(row) if row is not None else None
+
+
+def outbound_after(conn: sqlite3.Connection, renewal_id: int, after_id: int) -> list[dict[str, Any]]:
+    """The messages sent to the owner with an id above ``after_id``, oldest first."""
+    rows = conn.execute(
+        "SELECT * FROM messages WHERE renewal_id = ? AND direction = 'out' AND id > ? ORDER BY id",
+        (renewal_id, after_id),
+    ).fetchall()
+    return [message_dict(row) for row in rows]
+
+
+# --------------------------------------------------------------------------
+# The opt-out exceptions
+# --------------------------------------------------------------------------
+
+
+def _is_fixed_line(renewal: dict[str, Any], message: OutboundMessage, builder: Any) -> bool:
+    """Is this message exactly the fixed card, in one of the languages that have a string table?"""
+    return any(builder(renewal, lang).text == message.text for lang in cards.languages())
+
+
+def _allowed_after_opt_out(
+    conn: sqlite3.Connection, renewal: dict[str, Any], message: OutboundMessage, purpose: str | None
+) -> bool:
+    """The exceptions of PRD 4.8, each checked against the database, not taken on the caller's word."""
+    renewal_id = renewal["id"]
+    if message.meta.template_name in PAYMENT_TEMPLATES and message.category == "template":
+        paid = conn.execute(
+            "SELECT 1 FROM payments WHERE renewal_id = ? AND status = 'paid'", (renewal_id,)
+        ).fetchone()
+        return paid is not None
+    if purpose == OPT_OUT_CONFIRMATION:
+        if not _is_fixed_line(renewal, message, cards.opt_out_confirmation):
+            return False
+        earlier = [
+            row for row in audit.list(conn, renewal_id, action="message_out")
+            if row["detail"].get("purpose") == OPT_OUT_CONFIRMATION
+        ]
+        return not earlier  # exactly one confirmation
+    if purpose == MESSAGES_STOPPED:
+        if not _is_fixed_line(renewal, message, cards.messages_stopped):
+            return False
+        last = conn.execute(
+            "SELECT direction FROM messages WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)
+        ).fetchone()
+        return last is not None and last["direction"] == "in"  # only in answer to the owner writing again
+    return False
+
+
+# --------------------------------------------------------------------------
+# send
+# --------------------------------------------------------------------------
+
+
+def _describe(message: OutboundMessage, purpose: str | None, extra: dict[str, Any] | None) -> dict[str, Any]:
+    detail: dict[str, Any] = {"kind": message.kind, "category": message.category}
+    if message.meta.template_name:
+        detail["template_name"] = message.meta.template_name
+    if purpose:
+        detail["purpose"] = purpose
+    detail.update(extra or {})
+    return detail
+
+
+def _refuse(
+    conn: sqlite3.Connection, renewal_id: int, actor: str, message: OutboundMessage, reason: str,
+    purpose: str | None, extra: dict[str, Any] | None,
+) -> SendOutcome:
+    audit.record(conn, renewal_id, actor, "send_refused", {"reason": reason, **_describe(message, purpose, extra)})
+    return SendOutcome(ok=False, reason=reason)
+
+
+def send(
+    conn: sqlite3.Connection,
+    renewal_id: int,
+    message: OutboundMessage,
+    *,
+    purpose: str | None = None,
+    detail: dict[str, Any] | None = None,
+) -> SendOutcome:
+    """Send one message to the owner through the channel. Takes ``conn`` and never commits.
+
+    Returns ``SendOutcome(ok, message_id, reason)``. A refusal (opt-out, the 24-hour window, a
+    size limit, a channel failure) is audited as ``send_refused`` and returned with ``ok=False``;
+    it is never raised. ``purpose`` names one of the two fixed opt-out lines
+    (``OPT_OUT_CONFIRMATION``, ``MESSAGES_STOPPED``); ``detail`` adds keys to the audit row.
+    """
+    actor = _ACTOR_FOR.get(message.meta.answered_by, "system")
+    renewal = get_renewal(conn, renewal_id)
+    if renewal is None:
+        return SendOutcome(ok=False, reason="There is no such renewal.")
+    if renewal["opted_out_at"] and not _allowed_after_opt_out(conn, renewal, message, purpose):
+        return _refuse(conn, renewal_id, actor, message, OPTED_OUT_REASON, purpose, detail)
+
+    try:
+        with savepoint(conn):
+            message_id = get_channel().send(conn, renewal_id, message)
+    except ChannelRefused as error:
+        return _refuse(conn, renewal_id, actor, message, getattr(error, "reason", None) or str(error), purpose, detail)
+    except ChannelLimitError as error:
+        return _refuse(conn, renewal_id, actor, message, str(error), purpose, detail)
+    except Exception as error:  # a channel that breaks must not break the step that called it (R-13)
+        log.exception("The channel failed for renewal %s.", renewal_id)
+        reason = f"The channel failed ({type(error).__name__})."
+        return _refuse(conn, renewal_id, actor, message, reason, purpose, detail)
+
+    audit.record(
+        conn, renewal_id, actor, "message_out", {"message_id": message_id, **_describe(message, purpose, detail)}
+    )
+    return SendOutcome(ok=True, message_id=int(message_id))
+
+
+def send_all(conn: sqlite3.Connection, renewal_id: int, messages: Any, **keywords: Any) -> list[SendOutcome]:
+    """Send one message or a list of them, in order. Stops at the first refusal."""
+    if isinstance(messages, OutboundMessage):
+        messages = [messages]
+    outcomes: list[SendOutcome] = []
+    for message in messages:
+        outcomes.append(send(conn, renewal_id, message, **keywords))
+        if not outcomes[-1].ok:
+            break
+    return outcomes
+
+
+# --------------------------------------------------------------------------
+# Status updates to the platform
+# --------------------------------------------------------------------------
+
+
+def push_status(
+    conn: sqlite3.Connection, renewal_id: int, event: str, detail: dict[str, Any] | None = None
+) -> bool:
+    """Push one status to the customer's platform through the adapter (FR-50). Never commits.
+
+    A push that fails is audited as ``v2_push_failed`` and returns False; it never raises, so it
+    cannot undo the step it reports.
+    """
+    from app.v2 import get_adapter
+    from app.v2.builders import build_status
+
+    renewal = get_renewal(conn, renewal_id)
+    if renewal is None:
+        return False
+    try:
+        with savepoint(conn):
+            ack = get_adapter().push_status(conn, build_status(renewal, event, detail, conn=conn))
+    except Exception as error:
+        log.exception("The status '%s' could not be pushed for renewal %s.", event, renewal_id)
+        audit.record(conn, renewal_id, "system", "v2_push_failed", {"kind": "status", "event": event, "reason": type(error).__name__})
+        return False
+    if not ack.accepted:
+        audit.record(
+            conn, renewal_id, "system", "v2_push_failed",
+            {"kind": "status", "event": event, "reason": ack.code or "not accepted"},
+        )
+        return False
+    return True
+
+
+def push_renewed_policy(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """Push the renewed policy, with the dealer code and the journey times, to the platform. Never raises."""
+    from app.v2 import get_adapter
+    from app.v2.builders import build_renewed_policy
+
+    try:
+        with savepoint(conn):
+            ack = get_adapter().push_renewed_policy(conn, build_renewed_policy(conn, renewal_id))
+    except Exception as error:
+        log.exception("The renewed policy could not be pushed for renewal %s.", renewal_id)
+        audit.record(conn, renewal_id, "system", "v2_push_failed", {"kind": "renewed_policy", "reason": type(error).__name__})
+        return False
+    if not ack.accepted:
+        audit.record(
+            conn, renewal_id, "system", "v2_push_failed", {"kind": "renewed_policy", "reason": ack.code or "not accepted"}
+        )
+        return False
+    return True

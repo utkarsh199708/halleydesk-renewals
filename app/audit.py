@@ -61,6 +61,10 @@ OTHER_ACTIONS = (
     "snoozed",
     "baseline_set",
     "demo_reset",
+    # Named by the engine where PRD 11.5 says a thing is audited but gives no action name.
+    "transition_rejected",
+    "choice_cleared",
+    "v2_push_failed",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS

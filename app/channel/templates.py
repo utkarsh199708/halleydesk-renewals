@@ -205,7 +205,12 @@ def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
         "so the car is not insured now.",
         "Third-party cover is required by law to drive.",
     ]
-    if ncb > 0:
+    days_left = params.get("days_left_for_bonus")
+    if ncb > 0 and days_left is not None:
+        # The days still left, worked out in code by the caller (FR-6).
+        when = f"in the next {_plural(int(days_left), 'day')}" if int(days_left) > 0 else "today"
+        lines.append(f"If you renew {when}, your {ncb}% No Claim Bonus is kept.")
+    elif ncb > 0:
         lines.append(f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept.")
     lines.append("I can help you with the next step.")
     lines.append(STOP_LINE)

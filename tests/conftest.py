@@ -5,7 +5,8 @@ Always on (autouse):
 * the settings are reset to their defaults and ``RENEWALS_DB_PATH`` points at a
   file under pytest's ``tmp_path`` (the saved signing secret lands beside it);
 * the clock is fixed at ``FIXED_NOW`` (25 Nov 2026, 10:00 India time). Move it
-  with ``app.clock.set_fixed`` or ``app.clock.advance``; it is reset after each test.
+  with ``app.clock.set_fixed`` or ``app.clock.advance``; it is reset after each test;
+* the assistant outcome counts of ``app.ai.assistant_status()`` start empty.
 
 On request:
 
@@ -51,6 +52,16 @@ def fixed_now() -> Iterator[datetime]:
     clock.set_fixed(FIXED_NOW)
     yield FIXED_NOW
     clock.reset()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_assistant_status() -> Iterator[None]:
+    """Start each test with no recorded assistant outcomes (the counts are process-wide)."""
+    from app import ai
+
+    ai.reset_status()
+    yield
+    ai.reset_status()
 
 
 @pytest.fixture

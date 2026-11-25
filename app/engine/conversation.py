@@ -1,0 +1,653 @@
+"""The conversation engine: what happens when the owner writes, taps or pays (PRD 4, 10 and 11.4).
+
+Entry points open their own connection and own their transactions:
+
+* ``handle_inbound``        one message or tap from the owner (async);
+* ``handle_payment_event``  one verified event from the payment provider (async);
+* ``takeover``, ``release``, ``operator_reply``  the console's actions on a conversation.
+
+Building blocks take ``conn`` and never commit: ``raise_handoff``, ``close_renewal``, ``opt_out``.
+
+The order of the checks in ``handle_inbound`` is the product's safety net (rules R-1, R-2,
+R-6 and R-8): opt-out words and a request for a person are matched in code before anything
+else; a tap is answered by a fixed card with no model call; typed text can bring up
+information, the standard price card or a person, and there is no code path from typed text
+to choosing, confirming or paying. No transaction is open while the assistant is awaited.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sqlite3
+import weakref
+from datetime import timedelta
+from typing import Any
+
+from app import audit, clock, db
+from app.channel import templates
+from app.engine import cards, consent, registry, state
+from app.engine import send as outbound
+from app.models import AssistantReply, InboundMessage, MessageMeta, OutboundMessage, PaymentEvent, TurnContext
+from app.quotes import catalog
+
+log = logging.getLogger("renewals.engine")
+
+WINDOW_HOURS = 24
+STOP_TAP_ID = "stop_reminders"
+"""The 'Stop reminders' row. It opts out through the same code as the typed word STOP."""
+
+REASON_ASKED = "asked for a person"
+REASON_TAKEOVER = "an operator took over"
+REASON_PAID_NOT_ISSUED = "payment confirmed but the policy could not be issued"
+REASON_PAID_NOT_EXPECTED = "payment confirmed on a renewal that was not waiting for one"
+
+_STATE_WORDS = {
+    "due": "reminder not sent yet",
+    "reminded": "reminded, no reply yet",
+    "engaged": "replied, prices not shown yet",
+    "quotes_shown": "prices shown",
+    "insurer_chosen": "insurer chosen, not confirmed yet",
+    "payment_pending": "payment link sent, not paid yet",
+    "paid": "paid",
+    "issued": "policy issued",
+    "closed": "closed",
+}
+
+# One lock per renewal keeps the turns of a conversation in order. Locks belong to an event
+# loop, and the seeder and the tests each run their own, so they are kept per loop.
+_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[int, asyncio.Lock]]" = weakref.WeakKeyDictionary()
+
+
+def _lock_for(renewal_id: int) -> asyncio.Lock:
+    per_loop = _locks.setdefault(asyncio.get_running_loop(), {})
+    return per_loop.setdefault(int(renewal_id), asyncio.Lock())
+
+
+def _require(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any]:
+    renewal = outbound.get_renewal(conn, renewal_id)
+    if renewal is None:
+        raise LookupError(f"There is no renewal {renewal_id}.")
+    return renewal
+
+
+def _assistant_actor(answered_by: str) -> str:
+    return "assistant" if answered_by == "model" else "simulated_assistant"
+
+
+# --------------------------------------------------------------------------
+# Building blocks
+# --------------------------------------------------------------------------
+
+
+def _last_owner_text(conn: sqlite3.Connection, renewal_id: int) -> str:
+    row = conn.execute(
+        "SELECT kind, body FROM messages WHERE renewal_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1",
+        (renewal_id,),
+    ).fetchone()
+    if row is None:
+        return "(none)"
+    body = db.from_json(row["body"], {})
+    text = " ".join(str(body.get("text") or "").split())
+    if row["kind"] != "text":
+        text = f"(tapped) {text or body.get('id') or ''}".strip()
+    return text[:200] or "(none)"
+
+
+def handoff_summary(conn: sqlite3.Connection, renewal: dict[str, Any], reason: str) -> str:
+    """Three lines for the person who picks the conversation up, built in code."""
+    return "\n".join(
+        [
+            f"Where the owner is: {_STATE_WORDS.get(renewal['state'], renewal['state'])}.",
+            f"Last message from the owner: {_last_owner_text(conn, renewal['id'])}",
+            f"Why a person is needed: {reason}.",
+        ]
+    )
+
+
+def raise_handoff(
+    conn: sqlite3.Connection,
+    renewal_id: int,
+    reason: str,
+    *,
+    actor: str = "system",
+    message: OutboundMessage | None = None,
+) -> bool:
+    """Hand the conversation to a person. Takes ``conn`` and never commits.
+
+    Sets ``handled_by`` to ``operator`` (which silences the assistant, rule R-8), stores the
+    reason and a three-line summary, audits ``handoff_raised``, pushes the status
+    ``needs_person`` and sends the handoff message (``message`` replaces the standard one).
+    Returns False, and does nothing, when a person already holds the conversation.
+    """
+    renewal = _require(conn, renewal_id)
+    if renewal["handled_by"] == "operator":
+        return False
+    reason = " ".join(str(reason or "").split())[:200] or "a person is needed"
+    conn.execute(
+        "UPDATE renewals SET handled_by = 'operator', handoff_reason = ?, handoff_at = ?, handoff_summary = ? WHERE id = ?",
+        (reason, clock.iso(), handoff_summary(conn, renewal, reason), renewal_id),
+    )
+    audit.record(conn, renewal_id, actor, "handoff_raised", {"reason": reason})
+    outbound.push_status(conn, renewal_id, "needs_person", {"reason": reason})
+    outbound.send(conn, renewal_id, message or cards.handoff_message(renewal, cards.language_of(renewal)))
+    return True
+
+
+def close_renewal(conn: sqlite3.Connection, renewal_id: int, reason: str, actor: str = "owner") -> bool:
+    """Close a renewal with a reason (not_my_car, sold, renewed_elsewhere). Takes ``conn`` and never commits.
+
+    Audits ``closed``, pushes the status ``closed`` and, for the owner's own taps, sends the
+    one-line reply. Returns False when the renewal cannot be closed (already paid, issued or closed).
+    """
+    renewal = _require(conn, renewal_id)
+    if state.try_transition(conn, renewal_id, "close", actor, {"reason": reason}) is None:
+        return False
+    outbound.push_status(conn, renewal_id, "closed", {"reason": reason})
+    reply = cards.closure_message(reason, cards.language_of(renewal)) if actor == "owner" else None
+    if reply is not None:
+        outbound.send(conn, renewal_id, reply)
+    return True
+
+
+def opt_out(conn: sqlite3.Connection, renewal_id: int, text: str = "") -> bool:
+    """Record the owner's opt-out and send the one confirmation. Takes ``conn`` and never commits.
+
+    After this every send is refused by ``app.engine.send`` (rule R-6). The opt-out is audited
+    and pushed to the platform. Returns False when the owner had opted out already.
+    """
+    renewal = _require(conn, renewal_id)
+    if renewal["opted_out_at"]:
+        return False
+    conn.execute(
+        "UPDATE renewals SET opted_out_at = ?, opt_out_text = ? WHERE id = ?",
+        (clock.iso(), " ".join(str(text or "").split())[:200], renewal_id),
+    )
+    audit.record(conn, renewal_id, "owner", "opted_out", {})
+    outbound.send(
+        conn, renewal_id, cards.opt_out_confirmation(renewal, cards.language_of(renewal)),
+        purpose=outbound.OPT_OUT_CONFIRMATION,
+    )
+    outbound.push_status(conn, renewal_id, "opted_out", {})
+    return True
+
+
+# --------------------------------------------------------------------------
+# An inbound message
+# --------------------------------------------------------------------------
+
+
+def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage) -> int:
+    cursor = conn.execute(
+        "INSERT INTO messages (renewal_id, direction, kind, category, body, answered_by, status, at)"
+        " VALUES (?, 'in', ?, NULL, ?, 'owner', 'received', ?)",
+        (renewal_id, inbound.kind, db.to_json(inbound.body()), clock.iso()),
+    )
+    message_id = int(cursor.lastrowid)
+    detail: dict[str, Any] = {"message_id": message_id, "kind": inbound.kind}
+    if inbound.is_tap:
+        detail["tap_id"] = inbound.id
+    audit.record(conn, renewal_id, "owner", "message_in", detail)
+    return message_id
+
+
+def _operator_note(conn: sqlite3.Connection, renewal_id: int) -> str | None:
+    """What a person told the owner since the assistant last spoke, or None."""
+    last = conn.execute(
+        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE renewal_id = ? AND direction = 'out'"
+        " AND answered_by IN ('model', 'simulated')",
+        (renewal_id,),
+    ).fetchone()[0]
+    rows = conn.execute(
+        "SELECT kind, body, template_name FROM messages WHERE renewal_id = ? AND direction = 'out'"
+        " AND answered_by = 'operator' AND id > ? ORDER BY id",
+        (renewal_id, last),
+    ).fetchall()
+    said = [str(db.from_json(row["body"], {}).get("text") or "").strip() for row in rows]
+    said = [text for text in said if text]
+    return "\n".join(said)[:2000] if said else None
+
+
+def _before_the_assistant(
+    conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage
+) -> tuple[int, dict[str, Any] | None]:
+    """Everything that is decided in code. Returns the inbound message id and, when the
+    assistant should answer, the facts for its turn (otherwise None)."""
+    renewal = _require(conn, renewal_id)
+    inbound_id = _store_inbound(conn, renewal_id, inbound)
+    text = inbound.text if inbound.kind == "text" else ""
+
+    window = clock.now() + timedelta(hours=WINDOW_HOURS)
+    conn.execute("UPDATE renewals SET window_expires_at = ? WHERE id = ?", (clock.iso(window), renewal_id))
+    language = renewal["language"]
+    if inbound.kind == "text":
+        from app.ai.language import detect
+
+        language = detect(text)
+        conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (language, renewal_id))
+
+    # The first message from the owner: the T1 mark, and the renewal becomes engaged.
+    if state.can(renewal["state"], "inbound"):
+        state.transition(conn, renewal_id, "inbound", "owner", {"kind": inbound.kind})
+        outbound.push_status(conn, renewal_id, "replied", {"kind": inbound.kind})
+
+    renewal = _require(conn, renewal_id)
+    lang = cards.language_of(renewal)
+
+    # Opt-out comes first and never reaches the assistant (rule R-6).
+    if renewal["opted_out_at"]:
+        outbound.send(conn, renewal_id, cards.messages_stopped(renewal, lang), purpose=outbound.MESSAGES_STOPPED)
+        return inbound_id, None
+    if (inbound.kind == "text" and consent.is_opt_out(text)) or (inbound.is_tap and inbound.id == STOP_TAP_ID):
+        opt_out(conn, renewal_id, text or inbound.id or "")
+        return inbound_id, None
+
+    # While a person holds the conversation the message is stored and nothing answers (rule R-8).
+    if renewal["handled_by"] == "operator":
+        return inbound_id, None
+
+    if inbound.kind == "text" and consent.wants_person(text):
+        raise_handoff(conn, renewal_id, REASON_ASKED, actor="owner")
+        return inbound_id, None
+
+    # A tap is answered by a fixed card. No model is called.
+    if inbound.is_tap:
+        handler = registry.dispatch(inbound.id)
+        if handler is None:
+            audit.record(conn, renewal_id, "owner", "unknown_tap", {"tap_id": inbound.id})
+            offer = renewal["state"] not in state.FINISHED_STATES
+            outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=offer))
+        else:
+            handler(conn, renewal_id, str(inbound.id))
+        return inbound_id, None
+
+    # "I have paid" is a status check and nothing else. Only the payment provider confirms a payment.
+    if renewal["state"] == "payment_pending" and consent.says_paid(text):
+        outbound.send_all(conn, renewal_id, cards.payment_not_seen(lang))
+        audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
+        return inbound_id, None
+
+    return inbound_id, {
+        "text": text,
+        "language": language if language in ("en", "hinglish") else "en",
+        "state": renewal["state"],
+        "operator_note": _operator_note(conn, renewal_id),
+    }
+
+
+def _record_outcome(assistant: Any, reply: AssistantReply | None) -> None:
+    """Record how the turn went for /healthz (PRD 11.6, truthful status). Never raises.
+
+    The Claude assistant records its own outcome (ok, fallback or blocked), so the engine
+    records only what nobody else does: an ``ok`` for a turn the simulated assistant answered
+    directly, and a ``fallback`` when there was no reply at all.
+    """
+    try:
+        from app import ai
+        from app.ai.simulated import SimulatedAssistant
+
+        if reply is None:
+            ai.record_outcome("fallback", "no assistant reply")
+        elif isinstance(assistant, SimulatedAssistant):
+            ai.record_outcome("ok")
+    except Exception:
+        log.exception("The assistant outcome could not be recorded.")
+
+
+async def _ask_assistant(assistant: Any, ctx: TurnContext) -> AssistantReply | None:
+    """One reply from the assistant, or None when there is none to be had. Never raises."""
+    reply: AssistantReply | None = None
+    try:
+        if assistant is None:
+            from app.ai import get_assistant  # late import: the engine works before the assistant exists
+
+            assistant = get_assistant()
+        if assistant is not None:
+            answer = await assistant.reply(ctx)
+            reply = answer if isinstance(answer, AssistantReply) else AssistantReply.model_validate(answer)
+    except Exception:
+        log.exception("The assistant gave no reply for renewal %s.", ctx.renewal_id)
+        reply = None
+    _record_outcome(assistant, reply)
+    return reply
+
+
+def _after_the_assistant(conn: sqlite3.Connection, renewal_id: int, text: str, reply: AssistantReply | None) -> None:
+    """Send the assistant's reply and act on its two requests, through the same code as the taps."""
+    renewal = _require(conn, renewal_id)
+    lang = cards.language_of(renewal)
+    if reply is None:
+        audit.record(conn, renewal_id, "system", "assistant_fallback", {"reason": "no assistant reply"})
+        offer = renewal["state"] not in state.FINISHED_STATES
+        outbound.send(conn, renewal_id, cards.no_assistant(lang, offer_options=offer))
+        return
+    actor = _assistant_actor(reply.answered_by)
+    if renewal["handled_by"] == "operator":
+        # A person took the conversation over while the assistant was thinking: stay quiet.
+        audit.record(conn, renewal_id, actor, "reply_blocked", {"reason": "a person holds the conversation"})
+        return
+
+    for index, piece in enumerate(cards.split_text(reply.text)):
+        meta = MessageMeta(
+            answered_by=reply.answered_by,
+            tool_calls=reply.tool_calls if index == 0 else [],
+            sources=reply.sources if index == 0 else [],
+        )
+        outbound.send(conn, renewal_id, OutboundMessage(kind="text", category="session", text=piece, meta=meta))
+
+    # The only two things the assistant can ask for (rule R-1).
+    if reply.handoff_reason:
+        raise_handoff(conn, renewal_id, reply.handoff_reason, actor=actor)
+    elif reply.show_options:
+        from app.engine import handlers
+
+        handlers.show_options(conn, renewal_id, via="assistant", actor=actor, also=catalog.insurer_by_alias(text))
+
+
+async def handle_inbound(
+    renewal_id: int, inbound: InboundMessage, *, assistant: Any = None
+) -> list[dict[str, Any]]:
+    """Handle one message or tap from the owner and return the messages sent in answer.
+
+    ``assistant`` replaces ``app.ai.get_assistant()`` (tests and the seeder pass their own).
+    Raises LookupError when there is no such renewal.
+    """
+    async with _lock_for(renewal_id):
+        conn = db.connect()
+        try:
+            with db.transaction(conn):
+                inbound_id, turn = _before_the_assistant(conn, renewal_id, inbound)
+            if turn is not None:
+                # No transaction is open across this await (PRD 11.4).
+                ctx = TurnContext(
+                    renewal_id=renewal_id, text=turn["text"], language=turn["language"], state=turn["state"],
+                    now=clock.now(), operator_note=turn["operator_note"], conn=conn,
+                )
+                reply = await _ask_assistant(assistant, ctx)
+                if conn.in_transaction:  # an assistant must not leave one open; never keep its writes half done
+                    conn.execute("ROLLBACK")
+                with db.transaction(conn):
+                    _after_the_assistant(conn, renewal_id, turn["text"], reply)
+            return outbound.outbound_after(conn, renewal_id, inbound_id)
+        finally:
+            conn.close()
+
+
+# --------------------------------------------------------------------------
+# A payment event
+# --------------------------------------------------------------------------
+
+
+def _guarded(conn: sqlite3.Connection, renewal_id: int, what: str, action: Any) -> None:
+    """Run one step that follows a committed payment. Whatever goes wrong is audited and goes no further (R-13)."""
+    try:
+        with db.transaction(conn):
+            action()
+    except Exception as error:
+        log.exception("After a confirmed payment, '%s' failed for renewal %s. The payment stands.", what, renewal_id)
+        try:
+            with db.transaction(conn):
+                audit.record(
+                    conn, renewal_id, "system", "send_refused",
+                    {"reason": f"{what} failed ({type(error).__name__})", "template_name": what},
+                )
+        except Exception:
+            log.exception("The failure of '%s' could not be audited for renewal %s.", what, renewal_id)
+
+
+def _document_link(policy_id: int) -> str | None:
+    """A signed link to the policy PDF, or None when the document route is not available."""
+    try:
+        from app.api.policy import pdf_link
+
+        return str(pdf_link(policy_id))
+    except Exception:
+        log.exception("No document link could be made for policy %s.", policy_id)
+        return None
+
+
+def _announce_issue(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any], policy: dict[str, Any]) -> None:
+    """After the payment and the policy are committed: the two templates, the statuses, the renewed policy."""
+
+    def receipt() -> None:
+        renewal = _require(conn, renewal_id)
+        message = templates.render(
+            "payment_received", renewal, amount=payment["amount"], provider_ref=payment["provider_ref"]
+        )
+        outbound.send(conn, renewal_id, message, detail={"provider_ref": payment["provider_ref"]})
+
+    def policy_message() -> None:
+        renewal = _require(conn, renewal_id)
+        message = templates.render(
+            "policy_issued", renewal, insurer=policy["insurer_code"], policy_number=policy["policy_number"],
+            period_start=policy["start_date"], period_end=policy["end_date"],
+            document_url=_document_link(policy["id"]), document_name=f"{policy['policy_number']}.pdf",
+        )
+        outbound.send(conn, renewal_id, message, detail={"policy_number": policy["policy_number"]})
+
+    paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
+    issued_detail = {"policy_number": policy["policy_number"], "insurer_code": policy["insurer_code"]}
+    _guarded(conn, renewal_id, "payment_received", receipt)
+    _guarded(conn, renewal_id, "policy_issued", policy_message)
+    _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
+    _guarded(conn, renewal_id, "status issued", lambda: outbound.push_status(conn, renewal_id, "issued", issued_detail))
+    _guarded(conn, renewal_id, "renewed policy", lambda: outbound.push_renewed_policy(conn, renewal_id))
+
+
+def _already_told_of_failure(conn: sqlite3.Connection, renewal_id: int, provider_ref: str) -> bool:
+    for action in ("message_out", "send_refused"):
+        for row in audit.list(conn, renewal_id, action=action):
+            detail = row["detail"]
+            if detail.get("template_name") == "payment_failed" and detail.get("provider_ref") == provider_ref:
+                return True
+    return False
+
+
+def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any]) -> str:
+    """Move a renewal with a confirmed payment to ``issued``. Returns what was done."""
+    from app.policy.issue import issue_policy
+
+    policy: dict[str, Any] | None = None
+    current = state.get_state(conn, renewal_id)
+    if current in ("paid", "issued"):
+        return "already issued"  # a second event for the same payment changes nothing
+    if not state.can(current, "paid"):
+        # The payment stands, but the renewal was not waiting for one (it was closed, say).
+        # The refused move is audited and a person sorts it out.
+        with db.transaction(conn):
+            state.try_transition(conn, renewal_id, "paid", "payment_provider")
+            _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED)
+        return "needs a person"
+    try:
+        with db.transaction(conn):
+            # One transaction: paid, the policy, issued. Committed before any message goes out (R-13).
+            state.transition(conn, renewal_id, "paid", "payment_provider")
+            policy = issue_policy(conn, payment["id"])
+            state.transition(conn, renewal_id, "issued", "system")
+    except Exception:
+        log.exception("The policy could not be issued for renewal %s. The payment stands.", renewal_id)
+        with db.transaction(conn):
+            _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_ISSUED)
+        return "needs a person"
+    _announce_issue(conn, renewal_id, payment, policy)
+    return "issued"
+
+
+def _needs_person_after_payment(conn: sqlite3.Connection, renewal_id: int, reason: str) -> None:
+    """Bring in a person for a confirmed payment the engine could not finish; always leaves an audit row."""
+    if not raise_handoff(conn, renewal_id, reason):
+        audit.record(conn, renewal_id, "system", "handoff_raised", {"reason": reason, "already_with_a_person": True})
+
+
+def _on_failed(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any]) -> str:
+    """Tell the owner that the payment did not go through. The same link stays usable (FR-13)."""
+    from app.payments import get_provider
+
+    provider_ref = payment["provider_ref"]
+
+    def tell() -> None:
+        renewal = _require(conn, renewal_id)
+        if renewal["state"] != "payment_pending" or _already_told_of_failure(conn, renewal_id, provider_ref):
+            return
+        state.transition(conn, renewal_id, "failed", "payment_provider")  # stays payment_pending
+        message = templates.render("payment_failed", renewal, pay_url=get_provider().create_link(payment["id"]))
+        outbound.send(conn, renewal_id, message, detail={"provider_ref": provider_ref})
+
+    _guarded(conn, renewal_id, "payment_failed", tell)
+    return "failure announced"
+
+
+async def handle_payment_event(event: PaymentEvent) -> dict[str, Any]:
+    """Act on a verified event from the payment provider. Only this can end in an issued policy.
+
+    The event is applied with ``app.payments.service.apply_event`` (which changes nothing when
+    the payment route has applied it already, and rejects a wrong amount or an unknown payment).
+    On ``paid``: one transaction moves the renewal to ``paid``, issues the policy and moves it to
+    ``issued``; only after the commit are the receipt and the policy sent and the statuses and
+    the renewed policy pushed. A send or push that fails is audited and changes nothing. A second
+    event for a payment already handled does nothing. On ``failed`` the payment_failed template
+    is sent. Returns ``{"outcome", "renewal_id"}``.
+    """
+    from app.payments.service import apply_event, get_payment
+
+    conn = db.connect()
+    try:
+        known = get_payment(conn, event.payment_id)
+        if known is None:
+            with db.transaction(conn):
+                apply_event(conn, event)  # audits the rejection
+            return {"outcome": "rejected", "renewal_id": None}
+        renewal_id = int(known["renewal_id"])
+        async with _lock_for(renewal_id):
+            with db.transaction(conn):
+                result = apply_event(conn, event)
+            payment = result.get("payment")
+            if result["outcome"] == "rejected" or payment is None:
+                return {"outcome": "rejected", "renewal_id": renewal_id}
+            if payment["provider_ref"] != event.provider_ref:  # an old event, replayed after a newer one
+                return {"outcome": "nothing to do", "renewal_id": renewal_id}
+            if event.status == "paid" and payment["status"] == "paid":
+                return {"outcome": _on_paid(conn, renewal_id, payment), "renewal_id": renewal_id}
+            if event.status == "failed" and payment["status"] == "failed":
+                return {"outcome": _on_failed(conn, renewal_id, payment), "renewal_id": renewal_id}
+            return {"outcome": "nothing to do", "renewal_id": renewal_id}
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------
+# The console's actions
+# --------------------------------------------------------------------------
+
+
+def takeover(renewal_id: int, operator: str = "operator") -> dict[str, Any]:
+    """A person takes the conversation: the assistant goes silent until ``release`` (FR-34)."""
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            renewal = outbound.get_renewal(conn, renewal_id)
+            if renewal is None:
+                return {"ok": False, "reason": "There is no such conversation."}
+            already = renewal["handled_by"] == "operator"
+            if not already:
+                conn.execute(
+                    "UPDATE renewals SET handled_by = 'operator', handoff_reason = ?, handoff_at = ?, handoff_summary = ?"
+                    " WHERE id = ?",
+                    (REASON_TAKEOVER, clock.iso(), handoff_summary(conn, renewal, REASON_TAKEOVER), renewal_id),
+                )
+                outbound.push_status(conn, renewal_id, "needs_person", {"reason": REASON_TAKEOVER})
+            audit.record(conn, renewal_id, "operator", "operator_takeover", {"operator": str(operator or "operator")[:80]})
+            return {"ok": True, "renewal_id": renewal_id, "handled_by": "operator", "was_already_with_a_person": already}
+    finally:
+        conn.close()
+
+
+def release(renewal_id: int) -> dict[str, Any]:
+    """The person hands the conversation back: the assistant answers again."""
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            renewal = outbound.get_renewal(conn, renewal_id)
+            if renewal is None:
+                return {"ok": False, "reason": "There is no such conversation."}
+            conn.execute(
+                "UPDATE renewals SET handled_by = 'assistant', handoff_reason = NULL, handoff_at = NULL,"
+                " handoff_summary = NULL WHERE id = ?",
+                (renewal_id,),
+            )
+            audit.record(conn, renewal_id, "operator", "operator_release", {"reason": renewal["handoff_reason"]})
+            return {"ok": True, "renewal_id": renewal_id, "handled_by": "assistant"}
+    finally:
+        conn.close()
+
+
+def _window_open(renewal: dict[str, Any]) -> bool:
+    expires = clock.parse(renewal["window_expires_at"])
+    return expires is not None and expires > clock.now()
+
+
+def operator_reply(renewal_id: int, text: str) -> dict[str, Any]:
+    """A person's message to the owner, from the console. Returns what happened, in plain words.
+
+    * The owner opted out: refused, nothing is sent (``sent`` false).
+    * The 24-hour window is closed: the ``person_followup`` template goes out and the person's
+      own text is not sent (``sent`` true, ``text_sent`` false).
+    * Otherwise the text is sent, marked as from a person (``answered_by`` operator).
+
+    A reply also takes the conversation over, so the assistant does not answer alongside the person.
+    """
+    text = (text or "").strip()
+    result: dict[str, Any] = {
+        "sent": False, "text_sent": False, "reason": None, "template_name": None, "message_id": None, "message": None,
+    }
+    if not text:
+        return {**result, "reason": "Please type a message first."}
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            renewal = outbound.get_renewal(conn, renewal_id)
+            if renewal is None:
+                return {**result, "reason": "There is no such conversation."}
+            if renewal["opted_out_at"]:
+                reason = "The owner has opted out of messages, so nothing was sent."
+                audit.record(conn, renewal_id, "operator", "send_refused", {"reason": reason, "kind": "text"})
+                return {**result, "reason": reason}
+
+            if renewal["handled_by"] != "operator":
+                conn.execute(
+                    "UPDATE renewals SET handled_by = 'operator', handoff_reason = ?, handoff_at = ?, handoff_summary = ?"
+                    " WHERE id = ?",
+                    (REASON_TAKEOVER, clock.iso(), handoff_summary(conn, renewal, REASON_TAKEOVER), renewal_id),
+                )
+                audit.record(conn, renewal_id, "operator", "operator_takeover", {"operator": "operator", "by": "reply"})
+                outbound.push_status(conn, renewal_id, "needs_person", {"reason": REASON_TAKEOVER})
+
+            if _window_open(renewal):
+                message = OutboundMessage(
+                    kind="text", category="session", text=text, meta=MessageMeta(answered_by="operator")
+                )
+                text_sent, template_name = True, None
+            else:
+                message = templates.render("person_followup", renewal)
+                message.meta.answered_by = "operator"
+                text_sent, template_name = False, "person_followup"
+
+            outcome = outbound.send(conn, renewal_id, message)
+            if not outcome.ok:
+                return {**result, "reason": outcome.reason, "template_name": template_name}
+            audit.record(
+                conn, renewal_id, "operator", "operator_reply",
+                {"message_id": outcome.message_id, "text_sent": text_sent, "template_name": template_name},
+            )
+            reason = None
+            if not text_sent:
+                reason = (
+                    "The 24-hour window is closed, so your text was not sent. "
+                    "The follow-up template was sent in its place; you can write once the owner replies."
+                )
+            return {
+                "sent": True, "text_sent": text_sent, "reason": reason, "template_name": template_name,
+                "message_id": outcome.message_id, "message": outbound.get_message(conn, outcome.message_id),
+            }
+    finally:
+        conn.close()

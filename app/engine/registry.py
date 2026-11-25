@@ -1,0 +1,65 @@
+"""Where tap handlers are registered (PRD 11.4).
+
+A tap carries the id of the button or list row the owner tapped. A handler is
+registered for one exact id, or for every id that starts with a prefix ending
+in a colon::
+
+    @on_tap("see_options")
+    def see_options(conn, renewal_id, tap_id): ...
+
+    @on_tap("choose:")
+    def choose(conn, renewal_id, tap_id): ...   # tap_id is "choose:q-12-SBI_GENERAL"
+
+A handler takes ``(conn, renewal_id, tap_id)``, runs inside the engine's open
+transaction, sends its replies through ``app.engine.send.send`` and returns nothing.
+``dispatch`` finds the handler: an exact match first, then the longest prefix.
+Registering an id again replaces the earlier handler.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from typing import Callable
+
+TapHandler = Callable[[sqlite3.Connection, int, str], None]
+
+_exact: dict[str, TapHandler] = {}
+_prefix: dict[str, TapHandler] = {}
+
+
+def on_tap(tap_id: str) -> Callable[[TapHandler], TapHandler]:
+    """Register the decorated function for ``tap_id`` (an exact id, or a prefix that ends with ':')."""
+    if not tap_id or not isinstance(tap_id, str):
+        raise ValueError("A tap handler needs an id.")
+
+    def register(handler: TapHandler) -> TapHandler:
+        if tap_id.endswith(":"):
+            _prefix[tap_id] = handler
+        else:
+            _exact[tap_id] = handler
+        return handler
+
+    return register
+
+
+def dispatch(tap_id: str | None) -> TapHandler | None:
+    """The handler for a tapped id, or None when nothing is registered for it."""
+    if not tap_id:
+        return None
+    handler = _exact.get(tap_id)
+    if handler is not None:
+        return handler
+    matches = [prefix for prefix in _prefix if tap_id.startswith(prefix)]
+    if not matches:
+        return None
+    return _prefix[max(matches, key=len)]
+
+
+def is_registered(tap_id: str) -> bool:
+    """True when a tap with this id would find a handler."""
+    return dispatch(tap_id) is not None
+
+
+def registered_ids() -> list[str]:
+    """Every registered id and prefix, sorted (for tests and for the hand-off note)."""
+    return sorted([*_exact, *_prefix])
