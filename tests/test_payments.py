@@ -259,10 +259,10 @@ def test_pay_page_shows_the_label_and_database_facts(client, paying):
     html = response.text
     assert "No money moves" in html and "DEMO. Simulated payment. No money moves." in html
     assert "SBI General" in html and "Tata Nexon" in html and "DL3C••1234" in html
-    assert "Pay Rs 14,210" in html and "Simulate a failed payment" in html
+    assert "Pay ₹14,210" in html and "Simulate a failed payment" in html
     assert "DL3CAB1234" not in html
     assert "<svg" not in html and "<img" not in html
-    assert "HDFC" not in html and "Rs 1<" not in html  # nothing from the query string
+    assert "HDFC" not in html and "₹1<" not in html  # nothing from the query string
 
 
 def test_tampered_token_is_400_and_expired_is_410_with_no_details(client, paying):
@@ -310,7 +310,7 @@ def test_simulated_failure_keeps_the_link_usable(client, paying):
     row = payment_row(payment["id"])
     assert row["status"] == "failed" and row["attempts"] == 1
     page = client.get(f"/pay/{token}")
-    assert page.status_code == 200 and "Pay Rs 14,210" in page.text
+    assert page.status_code == 200 and "Pay ₹14,210" in page.text
     assert "Payment received" in client.post(f"/pay/{token}/submit", content="outcome=paid", headers=form["headers"]).text
     assert payment_row(payment["id"])["attempts"] == 2
 

@@ -507,6 +507,11 @@
   vertical-align: middle;
 }
 
+.book-mobile {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+}
+
 .row-note {
   max-width: 200px;
   margin-top: 3px;
@@ -982,4 +987,29 @@
   .facts {
     grid-template-columns: 1fr;
   }
+}
+
+/* The figure table sits in the narrow detail panel: long field names wrap instead of running off its edge. */
+.sources-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.sources-table th:first-child,
+.sources-table td:first-child {
+  width: 34px;
+}
+
+.sources-table th:nth-child(2),
+.sources-table td:nth-child(2) {
+  width: 96px;
+}
+
+.sources-table th:nth-child(3),
+.sources-table td:nth-child(3) {
+  width: 150px;
+}
+
+.sources-table td {
+  overflow-wrap: anywhere;
 }

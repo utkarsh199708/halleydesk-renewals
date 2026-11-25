@@ -10,7 +10,9 @@ Two checks, both in code:
   of a date a tool returned ("2027").
 * **Wording.** The draft must not contain "best", "recommended", "top pick", "should buy",
   "guaranteed", "last chance", "hurry" or "only today", nor the same ideas in Roman-script
-  Hindi. The match is on whole words, so "bestow" passes and "best" does not.
+  Hindi. The match is on whole words, so "bestow" passes and "best" does not. The name of a
+  tool or data field written out as it is in the code (lower case with underscores, such as
+  ``difference_vs_current``) fails the same check: the live run of 26 Nov 2026 produced one.
 
 ``build_ledger(tool_calls, today=...)`` makes the ledger; ``verify(text, ledger)`` gives a
 ``Verdict``. A failed verdict can describe itself for the one retry (``feedback()``).
@@ -75,6 +77,8 @@ def _phrase_pattern(phrases: Iterable[str]) -> re.Pattern[str]:
 
 
 _BANNED = _phrase_pattern(BANNED_ENGLISH + BANNED_HINGLISH)
+_INTERNAL_NAME = re.compile(r"(?<![A-Za-z0-9_\-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![A-Za-z0-9_])")
+"""A tool or field name as the code writes it: lower case, joined by underscores. Policy numbers are upper case."""
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,8 @@ class Verdict:
         if self.banned:
             listed = ", ".join(f'"{item}"' for item in self.banned[:MAX_LISTED])
             lines.append(f"These words must not be used, even to say you will not: {listed}. Say it another way.")
+            if any("_" in item for item in self.banned):
+                lines.append("Never show the name of a tool or a data field: state the fact in plain words.")
         if self.language_problem:
             lines.append(LANGUAGE_PROBLEMS[self.language_problem])
         lines.append("Write the reply again as one chat message, in the language the turn context names.")
@@ -128,6 +134,15 @@ def find_banned_wording(text: str | None) -> list[str]:
         key = " ".join(re.split(r"[\s\-]+", match.group().lower()))
         if key not in seen:
             seen.add(key)
+            found.append(match.group())
+    return found
+
+
+def find_internal_names(text: str | None) -> list[str]:
+    """Tool and field names written as in the code (``difference_vs_current``), each listed once."""
+    found: list[str] = []
+    for match in _INTERNAL_NAME.finditer(text or ""):
+        if match.group() not in found:
             found.append(match.group())
     return found
 
@@ -209,7 +224,7 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None) -> 
             unsupported.append(item)
         elif source not in sources:
             sources.append(source)
-    banned = find_banned_wording(text)
+    banned = find_banned_wording(text) + find_internal_names(text)
     wrong_language = language_problem(text, language)
     return Verdict(
         ok=not unsupported and not banned and wrong_language is None,

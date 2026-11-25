@@ -114,7 +114,7 @@ class MockAdapter:
                 message="This idempotency key was already received. Nothing was stored again.",
             )
 
-        now = clock.now()
+        now = clock.now().replace(microsecond=0)  # whole seconds, like every other time in the payloads
         body = checked.model_dump(mode="json")
         cursor = conn.execute(
             "INSERT INTO v2_outbox (kind, renewal_id, payload, idempotency_key, ack, at) VALUES (?, ?, ?, ?, NULL, ?)",

@@ -8,15 +8,21 @@
   assistants: ``ok``, ``fallback`` (with a short reason such as ``timeout``) or ``blocked``.
 * ``assistant_status()`` is what ``/healthz`` and the console header show:
   ``{mode, last, reason, replies, fallbacks}``.
+* ``enable_warm_up()`` and ``request_warm_up()`` get the Claude assistant ready before an owner
+  is waiting: the SDK is loaded and the prompt cache is written in the background. Only the
+  server process turns this on; tests and scripts never do, so they make no network call.
 
 The key itself is never read here: only whether the variable is set (``Settings.has_api_key``).
 """
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import importlib.util
+import logging
 import threading
+import time
 from typing import Any
 
 from app.config import get_settings
@@ -27,6 +33,15 @@ MAX_REASON = 80
 _lock = threading.Lock()
 _status: dict[str, Any] = {"last": None, "reason": None, "replies": 0, "fallbacks": 0}
 _simulated: Any = None
+
+log = logging.getLogger("renewals.assistant")
+
+WARM_UP_EVERY_S = 60.0
+"""A warm-up is skipped when the last one started less than this long ago."""
+
+_warm_loop: asyncio.AbstractEventLoop | None = None
+_warm_started_at: float | None = None
+_warm_running = False
 
 
 def _agent_available() -> bool:
@@ -103,3 +118,54 @@ def reset_status() -> None:
     """Forget the recorded outcomes (tests and a demo reset)."""
     with _lock:
         _status.update({"last": None, "reason": None, "replies": 0, "fallbacks": 0})
+
+
+def enable_warm_up() -> None:
+    """Allow warm-ups on the running event loop. Called once by the server at start-up."""
+    global _warm_loop
+    _warm_loop = asyncio.get_running_loop()
+
+
+def disable_warm_up() -> None:
+    """Stop warm-ups (server shut-down and tests)."""
+    global _warm_loop, _warm_started_at, _warm_running
+    _warm_loop = None
+    _warm_started_at = None
+    _warm_running = False
+
+
+async def _warm_up() -> None:
+    """Load the Claude assistant (the SDK import takes seconds) and write the prompt cache. Never raises."""
+    global _warm_running
+    try:
+        module = await asyncio.to_thread(importlib.import_module, "app.ai.agent")
+        await module.warm_up()
+    except Exception as error:  # a warm-up is a convenience: the first turn simply does the work itself
+        log.warning("assistant warm-up could not run: reason=%s", type(error).__name__)
+    finally:
+        _warm_running = False
+
+
+def request_warm_up() -> bool:
+    """Ask for a warm-up of the Claude assistant in the background. Safe to call from any thread.
+
+    Does nothing (and returns False) unless the server enabled warm-ups, the Claude assistant is
+    the one in use, no warm-up is running and the last one started over a minute ago. The first
+    free-text question after a start or a quiet spell is several seconds faster with it.
+    """
+    global _warm_started_at, _warm_running
+    loop = _warm_loop
+    if loop is None or loop.is_closed() or _mode_reason() is not None:
+        return False
+    with _lock:
+        now = time.monotonic()
+        if _warm_running or (_warm_started_at is not None and now - _warm_started_at < WARM_UP_EVERY_S):
+            return False
+        _warm_running = True
+        _warm_started_at = now
+    try:
+        asyncio.run_coroutine_threadsafe(_warm_up(), loop)
+    except RuntimeError:  # the loop stopped between the check and the call
+        _warm_running = False
+        return False
+    return True

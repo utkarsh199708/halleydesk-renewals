@@ -70,6 +70,7 @@ _AMOUNT_FIELD = re.compile(
     r"(premium|total|difference|amount|price|price_before_gst|own_damage|ncb_discount|addons|third_party|gst|net|idv|"
     r"insured_value\w*|change|previous|new|zero_dep|roadside_assistance|engine_protect|consumables)$"
 )
+_PERCENT_FIELD = re.compile(r"(percent|claims_paid|share|rate)")
 _ID_FIELDS = {"quote_id", "registration_number", "policy_number", "document_link", "insurer_code", "code", "provider_ref",
               "previous_policy_number", "current_insurer_code", "key", "addon"}
 
@@ -294,7 +295,7 @@ class Ledger:
         else:
             value = round(float(figure.value), 2)
             if value in self.numbers:
-                hit = self.numbers[value][0]
+                hit = self._pick(value, figure.kind)
             elif figure.kind == "amount" or (figure.kind == "number" and value >= 100):
                 pair = self._sum_or_difference(value)
                 if pair is not None:
@@ -302,6 +303,23 @@ class Ledger:
         if hit is None:
             return None
         return {"figure": figure.text, "tool": hit[0], "field": hit[1]}
+
+    def _pick(self, value: float, kind: str) -> tuple[str, str]:
+        """Among the fields that hold this value, the one that reads like this kind of figure.
+
+        A rupee amount is matched to a money field before a count (an add-on of 3,000 rupees and a
+        network of 3,000 garages are the same number), and a percentage to a share before either.
+        Which figures are supported does not change: only which source the console shows.
+        """
+        sources = self.numbers[value]
+        money = self.amounts.get(value) or []
+        if kind == "amount":
+            return (money or sources)[0]
+        plain = [source for source in sources if source not in money]
+        if kind == "percent":
+            shares = [source for source in sources if _PERCENT_FIELD.search(source[1])]
+            return (shares or plain or sources)[0]
+        return (plain or sources)[0]
 
     def _sum_or_difference(self, value: float) -> tuple[str, str] | None:
         """(tools, fields) when ``value`` is a + b or a - b for two ledger amounts."""

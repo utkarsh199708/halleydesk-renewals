@@ -16,7 +16,7 @@ from html import escape
 from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, db
@@ -115,10 +115,12 @@ def _include_routers(web_app: FastAPI, problems: list[str]) -> list[str]:
     return included
 
 
-def create_app(*, seed_on_start: bool = True) -> FastAPI:
+def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> FastAPI:
     """Build the app. Refuses (ConfigError) when open to other machines with no access code.
 
     ``seed_on_start=False`` leaves an empty database empty; tests use it.
+    ``warm_assistant=True`` (the real server only) gets the Claude assistant ready in the
+    background at start-up, so the first question of a demo is not the slow one.
     """
     check_startable()
     problems: list[str] = []
@@ -133,7 +135,18 @@ def create_app(*, seed_on_start: bool = True) -> FastAPI:
         if seed_on_start:
             # In a worker thread: the seeder drives the (async) engine with its own event loop.
             await asyncio.to_thread(_start_data, problems)
-        yield
+        if warm_assistant:
+            from app import ai
+
+            ai.enable_warm_up()
+            ai.request_warm_up()
+        try:
+            yield
+        finally:
+            if warm_assistant:
+                from app import ai
+
+                ai.disable_warm_up()
 
     app = FastAPI(
         title="Ria Renewals (demo)",
@@ -164,6 +177,11 @@ def create_app(*, seed_on_start: bool = True) -> FastAPI:
     @app.api_route("/console", methods=["GET", "HEAD"], include_in_schema=False)
     def console_page() -> HTMLResponse:
         return _page("console.html", "Operations console")
+
+    @app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
+    def no_icon() -> Response:
+        """The demo has no icon (no brand artwork). An empty answer keeps the browser console clean."""
+        return Response(status_code=204, headers={"Cache-Control": "public, max-age=86400"})
 
     if WEB_DIR.is_dir():
         app.mount("/", StaticFiles(directory=WEB_DIR), name="web")

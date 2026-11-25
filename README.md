@@ -8,6 +8,8 @@ A demo from Halley Desk. A vehicle owner gets a motor-insurance renewal message 
 
 Contents: [What is real and what is simulated](#what-is-real-and-what-is-simulated) · [Start it](#start-it) · [The three pages](#the-three-pages) · [With Claude and without](#running-with-claude-and-without-a-key) · [Settings](#settings) · [Reset](#reset-the-demo) · [Tests](#run-the-tests) · [Checks before a call](#checks-before-a-call) · [Docker and Cloud Run](#docker-and-cloud-run) · [Map of the code](#map-of-the-code) · [Real WhatsApp and the real platform](#how-the-real-whatsapp-channel-and-the-real-platform-plug-in) · [Not in this build](#what-is-not-in-the-first-build) · [Known limits](#known-limits)
 
+Open issues, each with its effect on the demo and a workaround, are in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
+
 Presenting it? Read [docs/demo-script.md](docs/demo-script.md). The full specification is [docs/PRD.md](docs/PRD.md).
 
 ## What is real and what is simulated
@@ -97,6 +99,8 @@ read -s ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
 python3 run.py
 ```
 
+With a key, the server gets the assistant ready in the background when it starts, after every **Reset demo** and when a reminder is sent (the log shows a line `assistant warm-up: ...`). Without this the first question of a demo took about fourteen seconds on Windows, most of it spent loading the client library; with it the first answer takes about as long as any other. A warm-up that fails is ignored: the first question then does the work itself.
+
 **Without a key.** Start it the same way with no key. The assistant is then a simulated one that answers from fixed rules and the same price data, so every figure still comes from the pricing code. Every reply it writes carries the label "Simulated assistant", and the console header reads "Simulated (no key)".
 
 **How the header tells you which assistant answered.** It reports what happened on the last reply, not what was configured:
@@ -109,7 +113,7 @@ python3 run.py
 | Simulated (no key) | No key is set |
 | Simulated (RENEWALS_LLM=simulated) | You asked for the simulated assistant |
 
-The model never produces a number. Prices, the No Claim Bonus and the insured value come from code and data, and an answer that states a figure that did not come from a tool is thrown away and replaced. Taps and the payment do not depend on the model at all.
+The model never produces a number. Prices, the No Claim Bonus and the insured value come from code and data, and an answer that states a figure that did not come from a tool is thrown away and replaced. The same check sends back an answer that uses a banned word, is in the wrong language, or shows the name of a tool or data field. When an answer tells the owner the price card is "just below", the card is sent after it, whether or not the model asked for it. Taps and the payment do not depend on the model at all.
 
 ## Settings
 
@@ -152,7 +156,7 @@ Linux or macOS:
 curl -X POST http://127.0.0.1:4300/api/demo/reset
 ```
 
-It empties the database and builds the sixty renewals again, with the twelve named owners' chats made by the real engine. It takes a couple of seconds and answers `{"ok":true,"renewals":60,...}`. Press it before every call: a finished renewal stays finished until you reset.
+It empties the database and builds the sixty renewals again, with the twelve named owners' chats made by the real engine. It takes a couple of seconds and answers `{"ok":true,"renewals":60,...}`. Every reset gives the same book, the same numbers and the same chats, word for word; only the times move, because they are counted back from the moment of the reset. Press it before every call: a finished renewal stays finished until you reset.
 
 ## Run the tests
 
@@ -247,5 +251,6 @@ Each of these is another path that can break live, so it is built only after thr
 - Seeded history is sample data. The turnaround time of a live run is a stopwatch on a simulated payment and issue, so it is **not** evidence of the pilot's turnaround time. Say so on every call.
 - The assistant gives information, not advice. It can ask for the standard price card or for a person, and nothing else: it cannot choose, confirm, pay, issue, opt out or change a price.
 - Customer data goes to the model provider when Claude is on (conversation text and tool results, processed outside India; mobile numbers are not sent).
-- The Docker commands above were written from the Dockerfile and were not run when this page was written, because the Docker engine was not running on the author's machine. Run the two lines once before relying on them.
-- The start commands were run on Windows. The Linux and macOS lines are the same program and were not run on those systems.
+- The Docker commands above were written from the Dockerfile and have not been run: Docker Desktop did not start on the build machine, at the time this page was written or in the final rehearsal of 26 November 2026. Run the two lines once before relying on them (see [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)).
+- The start commands and the whole test suite were run on Windows. The Linux and macOS lines are the same program and were not run on those systems, for the same reason.
+- More, each with its effect on the demo and a workaround: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).

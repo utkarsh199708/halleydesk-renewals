@@ -280,6 +280,16 @@ def live_renewal(conn: sqlite3.Connection) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------
 
 
+def _taken_over(conn: sqlite3.Connection, renewal_id: int, handoff_at: str | None) -> bool:
+    """Has a person acted on this handoff yet (taken over or replied since it was raised)?"""
+    found = conn.execute(
+        "SELECT 1 FROM audit_log WHERE renewal_id = ? AND action IN ('operator_takeover', 'operator_reply')"
+        " AND at >= ? LIMIT 1",
+        (renewal_id, handoff_at or ""),
+    ).fetchone()
+    return found is not None
+
+
 def needs_person(conn: sqlite3.Connection, dealer: str | None = None) -> list[dict[str, Any]]:
     """Open handoffs, oldest first, with the reason and how long each has waited (FR-42)."""
     sql = "SELECT * FROM renewals WHERE handoff_at IS NOT NULL"
@@ -302,6 +312,7 @@ def needs_person(conn: sqlite3.Connection, dealer: str | None = None) -> list[di
             "reason": row["handoff_reason"] or "A person is needed",
             "summary": row["handoff_summary"],
             "handled_by": row["handled_by"],
+            "taken_over": _taken_over(conn, row["id"], row["handoff_at"]),
             "since": clock.iso(since),
             "wait_seconds": max(0, int((now - since).total_seconds())),
         }

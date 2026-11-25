@@ -415,16 +415,20 @@ function drawNeeds(rows) {
           reason.append(make("div", "needs-summary muted", row.summary));
         }
         const actions = make("td", "nowrap");
-        const take = button("Take over", "btn btn-primary btn-small");
-        take.addEventListener("click", () => takeOver(row.renewal_id));
         const open = button("Open");
         open.addEventListener("click", () => openDetail(row.renewal_id));
-        actions.append(take, document.createTextNode(" "), open);
+        if (!row.taken_over) {
+          // Nobody from the team has acted yet: offer the takeover here.
+          const take = button("Take over", "btn btn-primary btn-small");
+          take.addEventListener("click", () => takeOver(row.renewal_id));
+          actions.append(take, document.createTextNode(" "));
+        }
+        actions.append(open);
         tr.append(
           who,
           reason,
           make("td", "needs-wait nowrap", formatDuration(row.wait_seconds)),
-          cell(row.handled_by === "operator" ? "A person" : "Waiting for a person"),
+          cell(row.taken_over ? "A team member" : "Waiting for a person"),
           actions,
         );
         tbody.append(tr);
@@ -466,7 +470,7 @@ function drawBook(book) {
   el.bookCount.textContent = `${rows.length} ${rows.length === 1 ? "renewal" : "renewals"}`;
   const body = document.createDocumentFragment();
   if (!rows.length) {
-    body.append(emptyRow(9, "No renewal matches these filters."));
+    body.append(emptyRow(8, "No renewal matches these filters."));
   }
   for (const row of rows) {
     const tr = make("tr", "book-row" + (detailId() === row.id ? " is-open" : ""));
@@ -488,6 +492,8 @@ function drawBook(book) {
     if (row.is_sample_history) {
       owner.append(document.createTextNode(" "), make("span", "sim-label", SAMPLE_HISTORY));
     }
+    // The masked mobile sits under the name, so the table fits the split view at 1280 px.
+    owner.append(make("div", "muted mono nowrap book-mobile", row.mobile));
     const vehicle = make("td");
     vehicle.append(make("div", "", row.vehicle), make("div", "muted mono", row.registration));
     const dealer = make("td");
@@ -520,7 +526,7 @@ function drawBook(book) {
     if (note) {
       actions.append(make("div", `row-note is-${note.kind}`, note.text));
     }
-    tr.append(owner, cell(row.mobile, "mono nowrap"), vehicle, dealer, expiry, stateCell, consent, contact, actions);
+    tr.append(owner, vehicle, dealer, expiry, stateCell, consent, contact, actions);
     body.append(tr);
   }
   el.bookRows.replaceChildren(body);
@@ -533,7 +539,8 @@ async function sendReminder(renewalId, control) {
     if (result && result.sent) {
       state.rowNotes.set(renewalId, { text: `Sent (reminder ${result.step})`, kind: "ok" });
     } else {
-      state.rowNotes.set(renewalId, { text: (result && result.reason) || "Refused", kind: "danger" });
+      const reason = result && result.reason;
+      state.rowNotes.set(renewalId, { text: reason ? `Refused: ${reason}` : "Refused", kind: "danger" });
     }
   } catch (error) {
     state.rowNotes.set(renewalId, { text: errorText(error), kind: "danger" });

@@ -20,7 +20,7 @@ def main() -> int:
         settings = check_startable()
         from app.main import create_app
 
-        app = create_app()
+        app = create_app(warm_assistant=True)
     except ConfigError as error:
         print(str(error), file=sys.stderr)
         return 2

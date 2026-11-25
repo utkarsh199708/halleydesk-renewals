@@ -100,7 +100,7 @@ def handoff_summary(conn: sqlite3.Connection, renewal: dict[str, Any], reason: s
         [
             f"Where the owner is: {_STATE_WORDS.get(renewal['state'], renewal['state'])}.",
             f"Last message from the owner: {_last_owner_text(conn, renewal['id'])}",
-            f"Why a person is needed: {reason}.",
+            f"Why a person is needed: {reason.rstrip(' .')}.",
         ]
     )
 

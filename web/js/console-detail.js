@@ -448,7 +448,7 @@ function draw() {
     els.badges.append(make("span", "sim-label", "sample history"));
   }
   if (renewal.handled_by === "operator") {
-    els.badges.append(make("span", "badge badge-warn", "A person has this conversation"));
+    els.badges.append(make("span", "badge badge-warn", "Handed to a person: the assistant is silent"));
   }
   if (renewal.handoff_reason) {
     els.badges.append(make("span", "badge badge-info", `Reason: ${renewal.handoff_reason}`));

@@ -30,4 +30,7 @@ def reset_demo() -> JSONResponse:
         return JSONResponse(
             {"detail": "The demo could not be reset. See the server log."}, status_code=500, headers=NO_STORE
         )
+    from app import ai
+
+    ai.request_warm_up()  # the founder resets right before a call: have the assistant ready
     return JSONResponse({"ok": True, **summary}, headers=NO_STORE)

@@ -96,7 +96,8 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "name": "explain_term",
         "description": (
             "A short knowledge note on an insurance term (for example IDV, NCB, zero dep, roadside assistance, third "
-            "party, cashless garage) in the reply language, with its source label and this owner's own figure for it."
+            "party, cashless garage, claims paid, or what happens when a policy lapses) in the reply language, with "
+            "its source label and this owner's own figure for it."
         ),
         "input_schema": {
             "type": "object",
@@ -455,6 +456,14 @@ class ToolBox:
             result["your_figure"] = {
                 "ncb_percent_now": rec.policy.ncb_percent, "ncb_percent_at_renewal": rules.renewal_ncb(rec, clock.today()),
                 "claims_in_term": rec.policy.claims_in_term,
+            }
+        elif key == "lapse":
+            today = clock.today()
+            result["your_figure"] = {
+                "policy_end_date": rec.policy.expiry_date.isoformat(),
+                "days_left": (rec.policy.expiry_date - today).days,
+                "lapsed": rules.is_lapsed(rec, today),
+                "bonus_kept_if_renewed_within_days_of_the_end_date": get_settings().ncb_grace_days,
             }
         return result
 

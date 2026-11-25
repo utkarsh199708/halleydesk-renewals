@@ -54,11 +54,17 @@ class SimulatedProvider:
         token = sign_token({"payment_id": int(payment_id)}, ttl)
         return f"{settings.base_url}/pay/{token}"
 
-    def build_event(self, payment_row: Mapping[str, Any], outcome: str) -> tuple[dict[str, str], bytes]:
-        """A signed event for this payment: ``outcome`` is 'paid' or 'failed'. Returns (headers, raw body)."""
+    def build_event(
+        self, payment_row: Mapping[str, Any], outcome: str, *, provider_ref: str | None = None
+    ) -> tuple[dict[str, str], bytes]:
+        """A signed event for this payment: ``outcome`` is 'paid' or 'failed'. Returns (headers, raw body).
+
+        ``provider_ref`` fixes the reference; the seeder uses it so that every reset builds the
+        same receipts. Left out, a new random reference is made, as a real provider would.
+        """
         if outcome not in ("paid", "failed"):
             raise ValueError("The outcome must be 'paid' or 'failed'.")
-        ref = new_provider_ref()
+        ref = provider_ref or new_provider_ref()
         body = {
             "event_id": ref,
             "payment_id": int(payment_row["id"]),

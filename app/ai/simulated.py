@@ -62,9 +62,12 @@ PRICE_CHANGE = _rx(r"\bwhy\b[^?]*\b(costlier|expensive|more|higher|increase\w*|s
                    r"\bpichhle\s+saal\b", r"\bmehenga\b")
 WHICH = _rx(r"\bwhich\s+(one|insurer|policy|option|company)?\s*(should|shall|do|would|to)\b",
             r"\bwhat\s+(would|do)\s+you\s+(suggest|recommend|advise)\b", r"\bshould\s+i\s+(take|go|choose|pick|buy|select)\b",
-            r"\b(recommend|suggest|advise)\b", r"\bbest\b", r"\bwhich\s+is\s+better\b", r"\bkaun\s*sa\s+(lu|loon|lena|le|lein)\b",
+            r"\bwhich\s+is\s+better\b", r"\bkaun\s*sa\s+(lu|loon|lena|le|lein)\b",
             r"\bkya\s+lena\s+chahiye\b", r"\bkaunsa\s+(lu|loon|lena|le|lein|accha|acha|sahi)\b", r"\bkonsa\s+(lu|lena|le)\b",
             r"\bhelp\s+me\s+(choose|decide|pick)\b")
+WHICH_LOOSE = _rx(r"\b(recommend|suggest|advise)\b", r"\bbest\b")
+RENEWAL_WORD = _rx(r"\b(insurer|insurers|insurance|policy|option|options|plan|cover|company|premium|price|renew\w*|quote|"
+                   r"quotes|one|ones)\b")
 DEALER_LESS = _rx(r"\b(dealer|website|site|online|agent|friend|someone)\b[^.?!]*\b(quoted|quote|offered|showing|shows|"
                   r"gave|giving|cheaper|less|lower)\b[^.?!]*\b(less|lower|cheaper|kam)\b",
                   r"\bgot\s+a\s+(cheaper|lower|better)\s+(quote|price|offer)\b")
@@ -79,15 +82,23 @@ KEEP_CURRENT = _rx(r"\b(keep|stay|continue|renew)\b[^.?!]*\b(current|existing|sa
                    r"\bcurrent\s+insurer\b")
 THIRD_PARTY = _rx(r"\bthird[\s-]*party\b", r"\btp\s+only\b", r"\bonly\s+tp\b")
 DISCOUNT = _rx(r"\bdiscount\b", r"\bnegotiat\w*", r"\b(reduce|lower|bring\s+down)\s+(the\s+)?(price|premium|cost)\b",
+               r"\b(better|lower|cheaper|best|special)\s+(price|rate|deal|offer|premium)\b", r"\bconcession\b",
+               r"\bkuch\s+kam\b", r"\bprice\s+kam\b",
                r"\bkam\s+(karo|kar\s+do|kijiye|kar\s+sakte)\b", r"\bcoupon\b", r"\bcashback\b", r"\bany\s+offer\b",
                r"\bcan\s+you\s+do\s+(it\s+)?(cheaper|less)\b")
 OPTIONS = _rx(r"\b(show|see|send|give|share|list)\b[^.?!]*\b(price|prices|options|quotes?|insurers|premium|all)\b",
               r"\b(price|prices|quotes?|options)\s+(please|pls|batao|dikhao|bhejo)\b", r"\bhow\s+much\b",
               r"\bkitna\b", r"\b(options|prices)\s+dikha", r"\ball\s+insurers\b", r"\brenew\s+(my\s+)?(policy|insurance)\b",
               r"\bwhat\s+(is|are)\s+(the\s+)?(price|prices|premium|quotes?)\b", r"\bpremium\s+kya\b")
-STATUS = _rx(r"\b(i\s+have|i've|i)\s+paid\b", r"\bpaid\s+(already|now)\b", r"\bpayment\s+(done|status|ho\s+gaya|kar\s+diy?)",
+STATUS = _rx(r"\b(i\s+have|i've|i)\s+(already\s+|just\s+)?paid\b", r"\bpaid\s+(already|now|yesterday|today|it|online)\b",
+             r"\balready\s+paid\b", r"\bpaise\s+(bhej|kat)\w*", r"\bpayment\s+(done|status|ho\s+gaya|kar\s+diy?)",
              r"\bpolicy\s+(status|issued|kab)\b", r"\bwhere\s+is\s+my\s+policy\b", r"\bstatus\b", r"\bpay\s+kar\s+(diy|chuk)")
-TERM_CUE = _rx(r"\bwhat\s+(is|are|'s|does)\b", r"\bwhat's\b", r"\bmeaning\b", r"\bmean(s)?\b", r"\bexplain\b",
+LAPSE = _rx(r"\b(expire|expires|expired|expiry|lapse|lapses|lapsed)\b", r"\b(do\s+not|don'?t|not|never)\s+renew\b",
+            r"\brenew\s+(late|later|after)\b", r"\b(expire|lapse|khatam)\s+ho\b", r"\brenew\s+na\s+kar")
+ZERO_DEP = _rx(r"\bzero[\s-]*dep\w*", r"\bnil[\s-]*dep\w*", r"\bbumper\s+to\s+bumper\b")
+WITHOUT = _rx(r"\b(without|remove|drop|skip|minus|exclude|bina|hata\w*|nikal\w*|chhod\w*)\b", r"\bdon'?t\s+(want|need)\b",
+              r"\bnahi\s+chahiye\b")
+TERM_CUE = _rx(r"\bwhy\b", r"\b(kyun|kyon|kyu)\b", r"\bwhat\s+(is|are|'s|does)\b", r"\bwhat's\b", r"\bmeaning\b", r"\bmean(s)?\b", r"\bexplain\b",
                r"\bkya\s+(hai|hota|hoti|hote|matlab)\b", r"\bmatlab\b", r"\bsamjha\w*\b", r"\btell\s+me\s+about\b",
                r"\bdefine\b")
 GREETING = _rx(r"^\s*(hi+|hello+|hey+|hii+|namaste|namaskar|good\s+(morning|afternoon|evening)|hola|yo)\b[\s!.,]*"
@@ -96,7 +107,9 @@ THANKS = _rx(r"\b(thanks|thank\s+you|thx|ty|shukriya|dhanyavad|dhanyawad)\b", r"
 OUT_OF_SCOPE = _rx(r"\bweather\b", r"\bcricket\b", r"\bhealth\s+insurance\b", r"\blife\s+insurance\b",
                    r"\btravel\s+insurance\b", r"\bjoke\b", r"\brecipe\b", r"\bstock", r"\bmovie\b", r"\bnews\b",
                    r"\bpolitic", r"\bflight\b", r"\bhome\s+loan\b", r"\bpersonal\s+loan\b", r"\bcredit\s+card\b",
-                   r"\bbike\b", r"\bscooter\b", r"\bnew\s+car\b", r"\bservice\s+(booking|appointment)\b")
+                   r"\bbike\b", r"\bscooter\b", r"\bnew\s+car\b", r"\bservice\s+(booking|appointment)\b",
+                   r"\brestaurant\b", r"\bfood\b", r"\bhotel\b", r"\btrain\b", r"\bticket\b", r"\bsong\b",
+                   r"\bmusic\b", r"\bfootball\b", r"\bshopping\b", r"\bpetrol\s+price\b")
 
 
 def _last_assistant_text(conn: Any, renewal_id: int) -> str | None:
@@ -192,6 +205,9 @@ class SimulatedAssistant:
         if SCAM.search(text):
             return understood(render.who_are_you(renewal, partner, language))
 
+        if OUT_OF_SCOPE.search(text) and not named and kb.resolve(text) is None:
+            return understood(render.out_of_scope(renewal, partner, language))
+
         reply = self._price_answer(text, named, renewal, tools, partner, language)
         if reply is not None:
             if term_key and not reply.startswith(kb.explain(term_key, language).get("text") or "\0"):
@@ -204,6 +220,8 @@ class SimulatedAssistant:
             return understood(render.term(note, language))
         if STATUS.search(text):
             return understood(render.status(tools.call("get_status"), language))
+        if LAPSE.search(text):
+            return understood(render.term(tools.call("explain_term", {"term": "lapse"}), language))
         if OUT_OF_SCOPE.search(text):
             return understood(render.out_of_scope(renewal, partner, language))
         if THANKS.search(text):
@@ -237,7 +255,11 @@ class SimulatedAssistant:
             facts_all = call("compare_quotes")
             call("show_options")
             return render.keep_current({**facts_all, "options": facts["options"] or facts_all["options"]}, language)
-        if WHICH.search(text):
+        if ZERO_DEP.search(text) and WITHOUT.search(text):
+            return self._without_zero_dep(call, language)
+        if DISCOUNT.search(text):
+            return self._discount(call, language)
+        if WHICH.search(text) or (WHICH_LOOSE.search(text) and (RENEWAL_WORD.search(text) or len(text.split()) <= 4)):
             return render.help_choose(call("compare_quotes"), partner, language)
         if named and (COMPARE.search(text) or len(named) >= 2):
             wanted = named if len(named) >= 2 else named + ([current_code] if named[0] != current_code else [])
@@ -250,12 +272,6 @@ class SimulatedAssistant:
             return render.dealer_quoted_less(call("compare_quotes"), partner, language)
         if THIRD_PARTY.search(text) and not TERM_CUE.search(text):
             return render.third_party(call("get_quotes", {"cover_type": "third_party"}), current_code, partner, language)
-        if DISCOUNT.search(text):
-            with_quotes = call("get_quotes")
-            without = None
-            if "zero_dep" in with_quotes.get("addons", []):
-                without = call("get_quotes", {"addons": [a for a in with_quotes["addons"] if a != "zero_dep"]})
-            return render.discount(with_quotes, without, call("compare_quotes"), language)
         if CHEAPEST.search(text):
             return render.cheapest(call("compare_quotes"), language)
         if named:
@@ -273,3 +289,20 @@ class SimulatedAssistant:
             call("show_options")
             return render.compare_options(facts, language)
         return None
+
+    @staticmethod
+    def _with_and_without_zero_dep(call: Callable[..., dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Today's quotes, and the same quotes without zero depreciation (None when the cover has none)."""
+        with_quotes = call("get_quotes")
+        without = None
+        if "zero_dep" in with_quotes.get("addons", []):
+            without = call("get_quotes", {"addons": [a for a in with_quotes["addons"] if a != "zero_dep"]})
+        return with_quotes, without
+
+    def _discount(self, call: Callable[..., dict[str, Any]], language: str) -> str:
+        with_quotes, without = self._with_and_without_zero_dep(call)
+        return render.discount(with_quotes, without, call("compare_quotes"), language)
+
+    def _without_zero_dep(self, call: Callable[..., dict[str, Any]], language: str) -> str:
+        with_quotes, without = self._with_and_without_zero_dep(call)
+        return render.without_zero_dep(with_quotes, without, call("compare_quotes"), language)

@@ -312,6 +312,10 @@ def remind(renewal_id: int) -> dict[str, Any]:
     finally:
         conn.close()
     result = reminders.send_reminder(renewal_id, "operator")
+    if result.sent:
+        from app import ai
+
+        ai.request_warm_up()  # the owner's first question may follow within a minute
     return _scrub(result.model_dump(mode="json"))
 
 

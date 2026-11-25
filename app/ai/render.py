@@ -437,6 +437,36 @@ def discount(with_quotes: dict[str, Any], without_quotes: dict[str, Any] | None,
     return text
 
 
+def without_zero_dep(with_quotes: dict[str, Any], without_quotes: dict[str, Any] | None, facts: dict[str, Any],
+                     language: str) -> str:
+    """The price with and without zero depreciation for the current insurer, and where the tap for it is."""
+    if without_quotes is None:
+        return _pick(language,
+                     "Your current cover does not include zero depreciation, so there is nothing to take out.",
+                     "Aapke current cover mein zero dep shaamil nahi hai, isliye hataane ko kuch nahi hai.")
+    current_code = facts.get("current_insurer_code")
+    now = next((row for row in with_quotes.get("quotes", []) if row["insurer_code"] == current_code), None)
+    then = next((row for row in without_quotes.get("quotes", []) if row["insurer_code"] == current_code), None)
+    low = without_quotes.get("lowest_premium")
+    parts = []
+    if now and then:
+        gap = now["premium"] - then["premium"]
+        parts.append(_pick(language,
+                           f"Without zero depreciation, {now['insurer_name']} would be {inr(then['premium'])} in place of "
+                           f"{inr(now['premium'])}: {inr(gap)} less.",
+                           f"Zero dep ke bina {now['insurer_name']} ka premium {inr(now['premium'])} ki jagah "
+                           f"{inr(then['premium'])} hoga, yaani {inr(gap)} kam."))
+    if low:
+        parts.append(_pick(language, f"The lowest premium without it is {inr(low)}.",
+                           f"Zero dep ke bina sabse kam premium {inr(low)} hai."))
+    parts.append(_pick(language,
+                       "Without it, the cost of worn parts is cut from a claim. To see every price that way, open the "
+                       "list on the price card and tap Change cover. (Demo: sample prices.)",
+                       "Iske bina claim ke time parts ki ghisai ka paisa kata jaata hai. Saare prices is tarah dekhne ke "
+                       "liye price card ki list mein Change cover tap kijiye. (Demo: sample prices.)"))
+    return " ".join(parts)
+
+
 def help_choose(facts: dict[str, Any], partner: str, language: str) -> str:
     """The short version of PRD 4.6. It never names a pick."""
     low = _lowest(facts)
@@ -580,6 +610,18 @@ def term(note: dict[str, Any], language: str) -> str:
         now, then = pct(figure["ncb_percent_now"]), pct(figure["ncb_percent_at_renewal"])
         text += _pick(language, f" Your bonus is {now} now and {then} at this renewal.",
                       f" Aapka bonus abhi {now} hai, is renewal par {then} hoga.")
+    elif "policy_end_date" in figure:
+        end, window = day(figure["policy_end_date"]), figure["bonus_kept_if_renewed_within_days_of_the_end_date"]
+        if figure.get("lapsed"):
+            text += _pick(language,
+                          f" Your policy ended on {end}. The bonus is kept if you renew within {window} days of that date.",
+                          f" Aapki policy {end} ko khatam ho chuki hai. Us date ke {window} din ke andar renew karein toh "
+                          f"bonus bana rehta hai.")
+        else:
+            text += _pick(language,
+                          f" Your policy ends on {end}. The bonus is kept if you renew within {window} days of that date.",
+                          f" Aapki policy {end} ko khatam hoti hai. Us date ke {window} din ke andar renew karein toh "
+                          f"bonus bana rehta hai.")
     return text
 
 
@@ -651,5 +693,8 @@ def status(st: dict[str, Any], language: str) -> str:
                      f"Confirm and pay on the summary when you're ready.",
                      f"Aapne {chosen['insurer_name']} chuna hai, {inr(chosen['premium'])}. Abhi tak koi payment nahi hua; "
                      f"jab chahein summary par Confirm and pay tap kijiye.")
-    return _pick(language, "Nothing has been chosen or paid yet. Tap See renewal options to see today's prices.",
-                 "Abhi tak kuch chuna ya pay nahi hua hai. Aaj ke prices ke liye See renewal options tap kijiye.")
+    return _pick(language,
+                 "I don't see a payment for this renewal: nothing has been chosen or paid in this chat yet. Tap See "
+                 "renewal options to see today's prices.",
+                 "Is renewal par mujhe koi payment nahi dikh raha: is chat mein abhi tak kuch chuna ya pay nahi hua hai. "
+                 "Aaj ke prices ke liye See renewal options tap kijiye.")

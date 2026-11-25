@@ -20,6 +20,11 @@ One turn, in order:
    for the same message, labelled as such. Nothing is ever sent to the owner before the turn
    ends, so a fallback is always clean.
 
+A reply that tells the owner the price card is "just below" counts as the request for it, whether
+or not the model also called ``show_options``: the engine then sends the card, so the sentence the
+owner reads is true. (The live rehearsal of 26 Nov 2026 produced such a reply with no tool call.)
+This is the same request rule R-1 already allows, and it is skipped when a person was asked for.
+
 The history is append-only: what is stored only ever grows, and the assistant's content blocks
 are stored exactly as returned, thinking blocks included. Two things are never stored because
 they could not be sent back: a final response that holds no text (only thinking), and the
@@ -34,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import weakref
 from dataclasses import dataclass, field
@@ -65,6 +71,12 @@ SYSTEM_BLOCKS: list[dict[str, Any]] = [
 
 REQUEST_TOOLS = ("show_options", "request_person")
 """The two tools that only pass a request to the engine; their results carry nothing the model needs."""
+
+CARD_BELOW = re.compile(
+    r"\b(card|list)\b[^.?!\n]{0,60}\b(below|neeche|niche)\b|\b(below|neeche|niche)\b[^.?!\n]{0,60}\b(card|list)\b",
+    re.I,
+)
+"""A sentence that tells the owner the price card or list is below this reply, in English or Hinglish."""
 
 RETRY_NOTE = "(Automatic check: the draft above was not sent to the owner.)"
 REASON_BLOCKED = "the assistant's answer failed the figure check twice"
@@ -355,9 +367,10 @@ class ClaudeAssistant:
                 with db.transaction(conn):
                     _save_history(conn, renewal_id, messages, key)
                 ai.record_outcome("ok")
+                promised = tools.person_reason is None and bool(CARD_BELOW.search(text))
                 reply = AssistantReply(
                     text=text, language=language, answered_by="model", tool_calls=tools.calls,
-                    sources=verdict.sources, show_options=tools.options_requested,
+                    sources=verdict.sources, show_options=tools.options_requested or promised,
                     handoff_reason=tools.person_reason,
                 )
                 return done("ok", None, reply, ledger_calls)

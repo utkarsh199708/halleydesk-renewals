@@ -43,7 +43,7 @@ def build_status(
     return StatusUpdate(
         renewal_id=v2_id,
         event=event,
-        occurred_at=clock.to_ist(occurred_at) if occurred_at else clock.now(),
+        occurred_at=(clock.to_ist(occurred_at) if occurred_at else clock.now()).replace(microsecond=0),
         channel="whatsapp",
         detail=dict(detail or {}),
         idempotency_key=f"{v2_id}-{event}-{n}",
@@ -72,7 +72,7 @@ def _document_link(policy_id: int) -> tuple[str, datetime | None]:
     link = pdf_link(policy_id, DOCUMENT_LINK_SECONDS)
     if isinstance(link, (tuple, list)):
         link = link[0]
-    return str(link or ""), clock.now() + timedelta(seconds=DOCUMENT_LINK_SECONDS)
+    return str(link or ""), clock.now().replace(microsecond=0) + timedelta(seconds=DOCUMENT_LINK_SECONDS)
 
 
 def _premium_from_quote(conn: sqlite3.Connection, payment: Mapping[str, Any]) -> dict[str, Any]:

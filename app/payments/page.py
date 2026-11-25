@@ -89,9 +89,9 @@ def payment_page(view: dict[str, Any], token: str, partner_name: str = DEFAULT_P
         f'<div class="row"><span>Insurer</span><span>{escape(view["insurer"])}</span></div>'
         f'<div class="row"><span>Vehicle</span><span>{escape(view["vehicle"])}</span></div>'
         f'<div class="row"><span>Registration</span><span>{escape(view["registration"])}</span></div>'
-        f'<div class="amt">Rs {escape(amount)}</div>{note}'
+        f'<div class="amt">₹{escape(amount)}</div>{note}'
         f'<form method="post" action="{action}">'
-        f'<button type="submit" name="outcome" value="paid">Pay Rs {escape(amount)}</button>'
+        f'<button type="submit" name="outcome" value="paid">Pay ₹{escape(amount)}</button>'
         '<button type="submit" name="outcome" value="failed" class="quiet">Simulate a failed payment</button>'
         "</form>"
         "<p>This page stands in for the payment page of the customer's own platform. "
@@ -104,7 +104,7 @@ def success_page(view: dict[str, Any]) -> str:
     """Shown after a payment is confirmed."""
     body = (
         '<h1>Payment received</h1><p class="ok">'
-        f"Rs {escape(inr(view['amount']))} to {escape(view['insurer'])}. Reference {escape(view['reference'])}."
+        f"₹{escape(inr(view['amount']))} to {escape(view['insurer'])}. Reference {escape(view['reference'])}."
         "</p><p>You can close this page. Your policy will arrive in the chat.</p>"
     )
     return _shell("Payment received", body)
@@ -114,7 +114,7 @@ def already_paid_page(view: dict[str, Any]) -> str:
     """Shown when the link is opened again after the payment went through."""
     body = (
         '<h1>Already paid</h1><p class="ok">'
-        f"This payment of Rs {escape(inr(view['amount']))} to {escape(view['insurer'])} is already done."
+        f"This payment of ₹{escape(inr(view['amount']))} to {escape(view['insurer'])} is already done."
         f"</p><p>Reference {escape(view['reference'])}. Nothing more to do here. Your policy is in the chat.</p>"
     )
     return _shell("Already paid", body)

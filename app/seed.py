@@ -45,6 +45,7 @@ CLOSED_WINDOW_HOURS = 2
 SAMPLE_QUOTE_SET_ID = 0
 """Background rows have no stored quote set. Their quote ids read ``q-0-<INSURER_CODE>``."""
 SAMPLE_PAY_BASE = 0xB00000
+CAST_PAY_BASE = 0xC00000  # the seeded receipts of the cast: fixed, so every reset reads the same
 SAMPLE_SERIAL_BASE = 900000  # real policies count up from 101, so these never meet them
 
 HANDOFF_TEXT = "I want a higher insured value"
@@ -295,7 +296,9 @@ class _Cast:
             payment = dict(
                 conn.execute("SELECT * FROM payments WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)).fetchone()
             )
-            headers, raw_body = provider.build_event(payment, "paid")
+            # A fixed reference, so the seeded receipts read the same after every reset (FR-47).
+            reference = f"DEMO-PAY-{CAST_PAY_BASE + renewal_id * 257:06X}"
+            headers, raw_body = provider.build_event(payment, "paid", provider_ref=reference)
             event = provider.verify_callback(headers, raw_body)
             with db.transaction(conn):
                 apply_event(conn, event)
