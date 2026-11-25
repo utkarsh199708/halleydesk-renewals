@@ -40,8 +40,24 @@ DEFAULT_PAGES: dict[str, list[str]] = {
 }
 
 VIRTUAL_TIME_MS = 8000
-BROWSER_TIMEOUT_S = 90
+# A headless browser with a fresh profile can take minutes to start on a busy
+# Windows machine (a one-line static page has been seen to take 45 to 170 s),
+# so the wait is generous. UI_SMOKE_TIMEOUT (seconds) changes it.
+BROWSER_TIMEOUT_S = int(os.environ.get("UI_SMOKE_TIMEOUT", "240") or 240)
 FETCH_TIMEOUT_S = 15
+
+# Switches that stop the browser's own background work (updates, sync, safety
+# lookups) from slowing the start-up. None of them change how the page runs.
+_QUIET_SWITCHES = [
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--no-default-browser-check",
+    "--disable-default-apps",
+    "--disable-domain-reliability",
+    "--disable-client-side-phishing-detection",
+    "--no-pings",
+]
 
 _IMPORT_RE = re.compile(r"""(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]""")
 
@@ -163,16 +179,32 @@ def dump_dom(browser: str, url: str) -> str:
         "--no-sandbox",
         "--no-first-run",
         "--disable-extensions",
+        *_QUIET_SWITCHES,
         f"--user-data-dir={profile}",
         f"--virtual-time-budget={VIRTUAL_TIME_MS}",
         "--dump-dom",
         url,
     ]
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
     try:
-        result = subprocess.run(command, capture_output=True, timeout=BROWSER_TIMEOUT_S, stdin=subprocess.DEVNULL)
-        return result.stdout.decode("utf-8", errors="replace")
+        stdout, _ = process.communicate(timeout=BROWSER_TIMEOUT_S)
+        return stdout.decode("utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        _stop_browser(process)
+        raise
     finally:
         shutil.rmtree(profile, ignore_errors=True)
+
+
+def _stop_browser(process: subprocess.Popen) -> None:
+    """Stop a browser that ran too long, with its child processes (they outlive it on Windows)."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, stdin=subprocess.DEVNULL)
+    process.kill()
+    try:
+        process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def browser_check(browser: str, base_url: str, path: str, ids: list[str]) -> list[str]:
