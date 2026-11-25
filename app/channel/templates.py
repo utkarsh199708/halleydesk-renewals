@@ -1,0 +1,297 @@
+"""The eight message templates (PRD 4.3, 4.4 and 4.9).
+
+``render(name, renewal_row, **params)`` gives an ``OutboundMessage`` with category
+``template`` and ``meta.template_name`` set. Four are reminders; four are sent
+when something has happened and may go out after the 24-hour window has closed
+(receipt, policy, payment failure, a person's follow-up). The wording is plain
+and every figure is a parameter or a fact of the renewal record.
+
+The transactional templates take real values from the engine. When a value is
+left out, a clearly marked sample value is used so the template can still be
+previewed.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from functools import lru_cache
+from typing import Any, Callable, Mapping
+
+from app import clock
+from app.config import ROOT, get_settings
+from app.models import Button, MessageMeta, OutboundMessage
+
+TEMPLATE_NAMES = (
+    "renewal_first",
+    "renewal_followup",
+    "renewal_last_week",
+    "renewal_lapsed",
+    "payment_received",
+    "policy_issued",
+    "payment_failed",
+    "person_followup",
+)
+
+REMINDER_BUTTONS = (
+    ("see_options", "See renewal options"),
+    ("remind_later", "Remind me later"),
+    ("not_my_car", "Not my car"),
+)
+
+STOP_LINE = "Reply STOP at any time to stop these messages."
+SAMPLE_PROVIDER_REF = "DEMO-PAY-000000"
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+class UnknownTemplate(KeyError):
+    """No template has this name."""
+
+
+# --------------------------------------------------------------------------
+# Small helpers
+# --------------------------------------------------------------------------
+
+
+def mask_registration(registration: str) -> str:
+    """Hide the middle of a registration number: DL3CAB1234 becomes DL3C••1234."""
+    plain = "".join(registration.split())
+    if len(plain) < 8:
+        return plain
+    return f"{plain[:4]}••{plain[-4:]}"
+
+
+def format_date(value: date | str) -> str:
+    """A date as people say it: 25 Dec 2026."""
+    day = value if isinstance(value, date) else date.fromisoformat(str(value))
+    return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
+
+
+def rupees(amount: int | float) -> str:
+    """Whole rupees with Indian grouping: 750000 becomes ₹7,50,000."""
+    digits = str(int(round(amount)))
+    sign = "-" if digits.startswith("-") else ""
+    digits = digits.lstrip("-")
+    if len(digits) > 3:
+        head, tail = digits[:-3], digits[-3:]
+        groups: list[str] = []
+        while len(head) > 2:
+            groups.insert(0, head[-2:])
+            head = head[:-2]
+        if head:
+            groups.insert(0, head)
+        digits = ",".join(groups + [tail])
+    return f"{sign}₹{digits}"
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+@lru_cache(maxsize=1)
+def _panel() -> dict[str, str]:
+    """Insurer code to display name, from the panel file."""
+    path = ROOT / "app" / "data" / "insurer_panel.json"
+    return {item["code"]: item["name"] for item in json.loads(path.read_text(encoding="utf-8"))["insurers"]}
+
+
+def _record(renewal_row: Mapping[str, Any]) -> dict[str, Any]:
+    """The renewal record (the IN item) from a ``renewals`` row."""
+    record = renewal_row["record"]
+    return json.loads(record) if isinstance(record, (str, bytes)) else dict(record)
+
+
+class _Facts:
+    """The few facts about a renewal that the templates use."""
+
+    def __init__(self, renewal_row: Mapping[str, Any]) -> None:
+        record = _record(renewal_row)
+        policy, vehicle, dealer = record["policy"], record["vehicle"], record["dealer"]
+        self.partner = get_settings().partner_name
+        self.first_name = renewal_row["owner_first_name"]
+        self.vehicle = f"{vehicle['make']} {vehicle['model']}"
+        self.vehicle_masked = f"{self.vehicle} ({mask_registration(vehicle['registration_number'])})"
+        self.dealer_name = dealer["dealer_name"]
+        self.expiry = date.fromisoformat(str(policy["expiry_date"]))
+        self.days_left = (self.expiry - clock.today()).days
+        self.insurer_code = policy["insurer_code"]
+        self.ncb_percent = int(policy.get("ncb_percent") or 0)
+        self.premium_total = policy.get("premium_total") or (policy.get("premium_breakdown") or {}).get("total")
+
+
+def _intro(facts: _Facts, lead: str) -> str:
+    return f"Hi {facts.first_name}, {lead}, the automated renewal assistant of {facts.partner}."
+
+
+def _message(name: str, text: str, **fields: Any) -> OutboundMessage:
+    return OutboundMessage(
+        kind="template",
+        category="template",
+        text=text,
+        meta=MessageMeta(answered_by="system", template_name=name),
+        **fields,
+    )
+
+
+def _reminder(name: str, text: str) -> OutboundMessage:
+    buttons = [Button(id=button_id, title=title) for button_id, title in REMINDER_BUTTONS]
+    return _message(name, text, buttons=buttons)
+
+
+def _ends_phrase(facts: _Facts, days_left: int) -> str:
+    """'ends on 25 Dec 2026, in 30 days', or 'ends tomorrow at midnight, on ...'."""
+    when = format_date(facts.expiry)
+    if days_left == 1:
+        return f"ends tomorrow at midnight, on {when}"
+    if days_left == 0:
+        return f"ends today at midnight, on {when}"
+    return f"ends on {when}, in {_plural(days_left, 'day')}"
+
+
+# --------------------------------------------------------------------------
+# The four reminders
+# --------------------------------------------------------------------------
+
+
+def _renewal_first(facts: _Facts, **params: Any) -> OutboundMessage:
+    days_left = int(params.get("days_left", facts.days_left))
+    text = "\n".join(
+        [
+            _intro(facts, "this is Ria"),
+            f"The insurance on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+            f"I can show you renewal prices from {len(_panel())} insurers and help you compare. "
+            "It takes about 5 minutes.",
+            f"You bought this policy through {facts.dealer_name}.",
+            STOP_LINE,
+        ]
+    )
+    return _reminder("renewal_first", text)
+
+
+def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
+    days_left = int(params.get("days_left", facts.days_left))
+    text = "\n".join(
+        [
+            _intro(facts, "this is Ria again"),
+            f"The insurance on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+            "I can show you renewal prices and help you compare whenever you are ready.",
+            STOP_LINE,
+        ]
+    )
+    return _reminder("renewal_followup", text)
+
+
+def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
+    days_left = int(params.get("days_left", facts.days_left))
+    grace = get_settings().ncb_grace_days
+    text = "\n".join(
+        [
+            _intro(facts, "this is Ria"),
+            f"The insurance on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+            "If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid, "
+            f"and the No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')}.",
+            STOP_LINE,
+        ]
+    )
+    return _reminder("renewal_last_week", text)
+
+
+def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
+    grace = int(params.get("grace_days", get_settings().ncb_grace_days))
+    ncb = int(params.get("ncb_percent", facts.ncb_percent))
+    lines = [
+        _intro(facts, "this is Ria"),
+        f"The insurance on your {facts.vehicle_masked} ended on {format_date(facts.expiry)}, "
+        "so the car is not insured now.",
+        "Third-party cover is required by law to drive.",
+    ]
+    if ncb > 0:
+        lines.append(f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept.")
+    lines.append("I can help you with the next step.")
+    lines.append(STOP_LINE)
+    return _reminder("renewal_lapsed", "\n".join(lines))
+
+
+# --------------------------------------------------------------------------
+# The four transactional templates
+# --------------------------------------------------------------------------
+
+
+def _payment_received(facts: _Facts, **params: Any) -> OutboundMessage:
+    amount = params.get("amount", facts.premium_total or 0)
+    reference = params.get("provider_ref", SAMPLE_PROVIDER_REF)
+    text = f"Payment of {rupees(amount)} received. Reference {reference}. (Demo: simulated payment.)"
+    return _message("payment_received", text)
+
+
+def _policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
+    insurer = params.get("insurer") or params.get("insurer_name") or facts.insurer_code
+    insurer = _panel().get(insurer, insurer)
+    start = params.get("period_start") or facts.expiry + timedelta(days=1)
+    end = params.get("period_end") or facts.expiry + timedelta(days=365)
+    number = params.get("policy_number") or f"DEMO-{facts.insurer_code}-{facts.expiry.year}-000000"
+    document_url = params.get("document_url")
+
+    first = f"Your policy is issued. {insurer}, policy number {number}, valid {format_date(start)} to {format_date(end)}."
+    if document_url:
+        first += " The policy document is attached."
+    text = "\n".join(
+        [
+            first,
+            "(Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)",
+            f"Renewed through {facts.dealer_name}. Reply here any time if you need help.",
+        ]
+    )
+    fields: dict[str, Any] = {"buttons": [Button(id="report_claim", title="Report a claim")]}
+    if document_url:
+        fields["document_url"] = document_url
+        fields["document_name"] = params.get("document_name") or f"{number}.pdf"
+    return _message("policy_issued", text, **fields)
+
+
+def _payment_failed(facts: _Facts, **params: Any) -> OutboundMessage:
+    text = "The payment did not go through. No money was taken.\nYou can try again with the same payment link."
+    return _message(
+        "payment_failed",
+        text,
+        link_title=params.get("link_title") or "Try payment again",
+        link_url=params.get("pay_url") or params.get("link_url"),
+    )
+
+
+def _person_followup(facts: _Facts, **params: Any) -> OutboundMessage:
+    text = (
+        f"Hi {facts.first_name}, a member of the {facts.partner} team has an update on the renewal "
+        f"of your {facts.vehicle}. Reply here to continue."
+    )
+    return _message("person_followup", text)
+
+
+_REGISTRY: dict[str, Callable[..., OutboundMessage]] = {
+    "renewal_first": _renewal_first,
+    "renewal_followup": _renewal_followup,
+    "renewal_last_week": _renewal_last_week,
+    "renewal_lapsed": _renewal_lapsed,
+    "payment_received": _payment_received,
+    "policy_issued": _policy_issued,
+    "payment_failed": _payment_failed,
+    "person_followup": _person_followup,
+}
+
+
+def render(name: str, renewal_row: Mapping[str, Any], **params: Any) -> OutboundMessage:
+    """Fill the template ``name`` for this renewal.
+
+    ``renewal_row`` is a ``renewals`` row (it needs ``owner_first_name`` and
+    ``record``). Reminders work out the days left from the clock; pass
+    ``days_left`` to override. Transactional templates take their figures as
+    parameters: ``amount`` and ``provider_ref`` (payment_received);
+    ``insurer``, ``policy_number``, ``period_start``, ``period_end``,
+    ``document_url``, ``document_name`` (policy_issued); ``pay_url``
+    (payment_failed).
+    """
+    try:
+        builder = _REGISTRY[name]
+    except KeyError:
+        raise UnknownTemplate(f"There is no template called '{name}'.") from None
+    return builder(_Facts(renewal_row), **params)

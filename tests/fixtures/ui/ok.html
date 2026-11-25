@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fixture: page that works</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="alpha">Alpha</main>
+<section id="beta">Beta</section>
+<script>
+window.addEventListener("error", function (e) {
+  document.documentElement.setAttribute("data-js-error", e.message || "error");
+});
+document.documentElement.setAttribute("data-ready", "1");
+</script>
+</body>
+</html>

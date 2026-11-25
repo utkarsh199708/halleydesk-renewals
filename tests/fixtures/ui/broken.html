@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fixture: page with a script error and a missing section</title>
+</head>
+<body>
+<section id="beta">Beta</section>
+<script>
+window.addEventListener("error", function (e) {
+  document.documentElement.setAttribute("data-js-error", e.message || "error");
+});
+document.documentElement.setAttribute("data-ready", "1");
+throw new Error("fixture failure on purpose");
+</script>
+</body>
+</html>

@@ -1,0 +1,218 @@
+"""The pay page and the payment callback (FR-10 to FR-13, PRD 10 R-3 and R-13).
+
+* ``GET /pay/{token}``           the hosted page (400 tampered, 410 expired, "already paid" page).
+* ``POST /pay/{token}/submit``   the owner's button; the simulator signs an event and hands it to
+                                 ``process_callback`` in this process (D-17).
+* ``POST /api/payments/callback`` the same ``process_callback`` for a signed event sent over HTTP.
+
+``process_callback`` checks the signature, applies the event in its own transaction and commits,
+and only then tells the conversation engine. A failure in the engine never undoes the payment.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import logging
+from typing import Any, Mapping
+from urllib.parse import parse_qs
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+from app import audit, clock, db, security
+from app.config import get_settings
+from app.db import from_json
+from app.models import PaymentEvent
+from app.payments import get_provider, page
+from app.payments.provider import CallbackRejected
+from app.payments.service import apply_event, get_payment, renewal_scenario
+
+log = logging.getLogger("renewals.payments")
+
+router = APIRouter()
+
+NO_STORE = {"Cache-Control": "no-store"}
+FAIL_FIRST = "fail_first_payment"
+
+
+# --------------------------------------------------------------------------
+# The one path an event takes
+# --------------------------------------------------------------------------
+
+
+def _audit_rejection(conn: Any, raw_body: bytes, error: CallbackRejected) -> None:
+    """Write a payment_event_rejected row for an event that did not verify.
+
+    The body is not trusted, so it is only used to find which renewal the row belongs to.
+    """
+    renewal_id = None
+    detail: dict[str, Any] = {"reason": error.code}
+    try:
+        payment_id = int(json.loads(raw_body)["payment_id"])
+        row = get_payment(conn, payment_id)
+        if row is not None:
+            renewal_id = row["renewal_id"]
+            detail["payment_id"] = payment_id
+    except (ValueError, KeyError, TypeError):
+        pass
+    with db.transaction(conn):
+        audit.record(conn, renewal_id, "payment_provider", "payment_event_rejected", detail)
+
+
+async def _notify_engine(event: PaymentEvent) -> None:
+    """Tell the conversation engine about an applied event. Skipped while the engine does not exist.
+
+    The payment is already committed. Any failure here is logged and goes no further.
+    """
+    try:
+        conversation = importlib.import_module("app.engine.conversation")
+    except ModuleNotFoundError as error:
+        if error.name and "app.engine.conversation".startswith(error.name):
+            return  # the engine is not built yet
+        log.exception("The conversation engine could not be loaded; payment %s stays as it is.", event.payment_id)
+        return
+    except Exception:
+        log.exception("The conversation engine could not be loaded; payment %s stays as it is.", event.payment_id)
+        return
+    try:
+        await conversation.handle_payment_event(event)
+    except Exception:
+        log.exception("The conversation engine failed after payment %s was committed. The payment stands.", event.payment_id)
+
+
+async def process_callback(headers: Mapping[str, str], raw_body: bytes) -> dict[str, Any]:
+    """Verify, apply and announce one payment event.
+
+    Returns ``{"outcome": "applied" | "duplicate" | "rejected", "reason", "payment"}``. An event
+    that fails verification is audited and comes back as ``rejected`` with the reason code.
+    """
+    provider = get_provider()
+    conn = db.connect()
+    try:
+        try:
+            event = provider.verify_callback(headers, raw_body)
+        except CallbackRejected as error:
+            _audit_rejection(conn, raw_body, error)
+            return {"outcome": "rejected", "reason": error.code, "payment": None}
+        with db.transaction(conn):
+            result = apply_event(conn, event)
+    finally:
+        conn.close()
+    if result["outcome"] == "applied":
+        await _notify_engine(event)
+    return result
+
+
+# --------------------------------------------------------------------------
+# Reading the payment behind a link
+# --------------------------------------------------------------------------
+
+
+def _html(markup: str, status: int = 200) -> HTMLResponse:
+    return HTMLResponse(markup, status_code=status, headers=NO_STORE)
+
+
+def _bad_link(error: Exception) -> HTMLResponse:
+    if isinstance(error, security.TokenExpired):
+        return _html(page.problem_page("This link has expired", "Ask for a new payment link in the chat."), 410)
+    return _html(page.problem_page("This link is not valid", "Please use the link from the chat."), 400)
+
+
+def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
+    """The payment and the page view for a token, or the error page to return."""
+    try:
+        payload = security.verify_token(token)
+        payment_id = int(payload["payment_id"])
+    except (security.TokenInvalid, security.TokenExpired) as error:
+        return _bad_link(error)
+    except (KeyError, TypeError, ValueError):
+        return _bad_link(security.TokenInvalid("This link is not valid."))
+    conn = db.connect()
+    try:
+        payment = get_payment(conn, payment_id)
+        renewal = None
+        if payment is not None:
+            renewal = conn.execute("SELECT record FROM renewals WHERE id = ?", (payment["renewal_id"],)).fetchone()
+    finally:
+        conn.close()
+    if payment is None or renewal is None:
+        return _html(page.problem_page("Payment not found", "We could not find this payment."), 404)
+    expires = clock.parse(payment["link_expires_at"])
+    if expires is not None and clock.now() > expires:
+        return _bad_link(security.TokenExpired("This link has expired."))
+    vehicle = (from_json(renewal["record"], {}) or {}).get("vehicle", {})
+    view = {
+        "insurer": page.insurer_name(payment["insurer_code"]),
+        "vehicle": " ".join(part for part in (vehicle.get("make"), vehicle.get("model")) if part) or "Your vehicle",
+        "registration": page.mask_registration(vehicle.get("registration_number", "")),
+        "amount": payment["amount"],
+        "reference": payment["provider_ref"] or "",
+        "failed_before": payment["status"] == "failed",
+    }
+    return payment, view
+
+
+# --------------------------------------------------------------------------
+# Routes
+# --------------------------------------------------------------------------
+
+
+@router.get("/pay/{token}")
+def pay_page(token: str) -> HTMLResponse:
+    """The payment page: amount, insurer and vehicle come from the database."""
+    loaded = _load(token)
+    if isinstance(loaded, HTMLResponse):
+        return loaded
+    payment, view = loaded
+    if payment["status"] == "paid":
+        return _html(page.already_paid_page(view))
+    return _html(page.payment_page(view, token, get_settings().partner_name))
+
+
+@router.post("/pay/{token}/submit")
+async def pay_submit(token: str, request: Request) -> HTMLResponse:
+    """The owner pressed a button. The simulator signs the event and the same code as the callback handles it."""
+    loaded = _load(token)
+    if isinstance(loaded, HTMLResponse):
+        return loaded
+    payment, view = loaded
+    if payment["status"] == "paid":
+        return _html(page.already_paid_page(view))
+
+    form = parse_qs((await request.body()).decode("utf-8", "replace"))
+    outcome = (form.get("outcome") or ["paid"])[0]
+    if outcome not in ("paid", "failed"):
+        return _html(page.problem_page("Something is wrong", "Please go back and use one of the two buttons."), 400)
+
+    conn = db.connect()
+    try:
+        scenario = renewal_scenario(conn, payment["renewal_id"])
+    finally:
+        conn.close()
+    if scenario == FAIL_FIRST and payment["attempts"] == 0:
+        outcome = "failed"  # this owner's first attempt always fails (FR-13)
+
+    headers, raw_body = get_provider().build_event(payment, outcome)
+    result = await process_callback(headers, raw_body)
+
+    conn = db.connect()
+    try:
+        latest = get_payment(conn, payment["id"])
+    finally:
+        conn.close()
+    if latest is None or result["outcome"] == "rejected":
+        return _html(page.problem_page("Something went wrong", "Your payment was not recorded. Please try again."), 500)
+    view = {**view, "reference": latest["provider_ref"] or ""}
+    if latest["status"] == "paid":
+        return _html(page.success_page(view))
+    return _html(page.failed_page(view, token))
+
+
+@router.post("/api/payments/callback")
+async def payments_callback(request: Request) -> Response:
+    """A signed payment event sent over HTTP. 400 when it does not verify or is refused."""
+    result = await process_callback(request.headers, await request.body())
+    if result["outcome"] == "rejected":
+        return JSONResponse({"accepted": False, "reason": result["reason"]}, status_code=400, headers=NO_STORE)
+    return JSONResponse({"accepted": True, "outcome": result["outcome"]}, headers=NO_STORE)
