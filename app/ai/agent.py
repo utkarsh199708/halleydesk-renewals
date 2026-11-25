@@ -1,0 +1,540 @@
+"""The Claude assistant: our own tool loop on the Anthropic Messages API (PRD 11.6, D-14, FR-18, FR-25, FR-60).
+
+One turn, in order:
+
+1. Load the stored history of this renewal. If it was made under another prompt, tool list or
+   model (its key differs from ``prompt.history_key()``), drop it and start fresh.
+2. Send the history, the owner's message and a system message with the turn context. The system
+   prompt and the tool list are the same objects on every request, so the cached prefix and the
+   model's stored reasoning stay valid.
+3. While the model asks for tools, run every requested tool through the ``ToolBox`` (bound to
+   this renewal) and return all results in one user message. At most six tool rounds. When the
+   model has written its reply and, in the same step, asked only for the price card or a person
+   (those two tools return nothing it needs), the turn ends there: the results are stored with
+   the history and no further model call is made.
+4. Check the draft with ``grounding.verify`` (figures, wording, and the language of the turn).
+   A failed draft gets one retry that names the offending text. A second failure is replaced by
+   the simulated assistant's reply; when the figures or the wording failed, a person is asked to
+   help as well (PRD 4.8).
+5. A refusal, a cut-off reply, any SDK error or a timeout gives the simulated assistant's reply
+   for the same message, labelled as such. Nothing is ever sent to the owner before the turn
+   ends, so a fallback is always clean.
+
+The history is append-only: what is stored only ever grows, and the assistant's content blocks
+are stored exactly as returned, thinking blocks included. Two things are never stored because
+they could not be sent back: a final response that holds no text (only thinking), and the
+in-flight messages of a turn that fell back (that turn is noted instead as the owner's message
+and the reply the owner was given). Every turn ends with
+``app.ai.record_outcome``. Logs carry renewal ids, token counts and latency: never message text,
+phone numbers or the key. The key is read by the SDK from ``ANTHROPIC_API_KEY`` and nowhere else.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import weakref
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import anthropic
+
+from app import ai, audit, db
+from app.ai import grounding, prompt
+from app.ai.tools import TOOL_SCHEMAS, ToolBox
+from app.config import get_settings
+from app.models import AssistantReply, TurnContext
+
+log = logging.getLogger("renewals.assistant")
+
+MAX_TOKENS = 8000          # thinking counts toward this
+MAX_TOOL_ROUNDS = 6
+REQUEST_TIMEOUT_S = 20.0
+SDK_RETRIES = 1
+TURN_TIMEOUT_S = 40.0
+MAX_TURNS = 60             # no old turns are cut, so a very long chat goes to a person
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+AUDIT_ACTOR = "assistant"
+
+SYSTEM_BLOCKS: list[dict[str, Any]] = [
+    {"type": "text", "text": prompt.SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}},
+]
+"""The system prompt as sent: one text block with a cache marker. The same object on every request."""
+
+REQUEST_TOOLS = ("show_options", "request_person")
+"""The two tools that only pass a request to the engine; their results carry nothing the model needs."""
+
+RETRY_NOTE = "(Automatic check: the draft above was not sent to the owner.)"
+REASON_BLOCKED = "the assistant's answer failed the figure check twice"
+REASON_TOO_LONG = f"the conversation reached {MAX_TURNS} assistant turns"
+PERSON_OFFER = {
+    "en": "If you'd like, I can ask a person from the team to help.",
+    "hinglish": "Chahein toh main team ke ek person ko madad ke liye bula sakti hoon.",
+}
+
+# One SDK client per event loop: the web app has one loop, tests and scripts bring their own.
+_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Any]" = weakref.WeakKeyDictionary()
+_fallback_assistant: Any = None
+
+
+def default_client_factory() -> Any:
+    """The SDK client for the running event loop. The SDK reads ``ANTHROPIC_API_KEY`` itself."""
+    loop = asyncio.get_running_loop()
+    client = _clients.get(loop)
+    if client is None:
+        client = anthropic.AsyncAnthropic(timeout=REQUEST_TIMEOUT_S, max_retries=SDK_RETRIES)
+        _clients[loop] = client
+    return client
+
+
+def _effort() -> str:
+    """The effort level to send: the setting when it is a real level, else ``low``."""
+    effort = get_settings().llm_effort
+    return effort if effort in EFFORTS else "low"
+
+
+async def warm_up(client_factory: Callable[[], Any] | None = None) -> bool:
+    """Open the connection to the model and write the prompt cache before an owner is waiting.
+
+    Sends the frozen system prompt and tool list with ``max_tokens=0``: the service stores the
+    cached prefix and returns at once, with no reply and no output tokens. The first real turn
+    after a quiet spell is several seconds slower without this. Returns False, and never raises,
+    when the call fails. Nothing here is required for a turn to work.
+    """
+    started = time.monotonic()
+    try:
+        client = (client_factory or default_client_factory)()
+        response = await asyncio.wait_for(
+            client.messages.create(
+                model=get_settings().llm_model,
+                max_tokens=0,
+                output_config={"effort": _effort()},
+                system=SYSTEM_BLOCKS,
+                tools=TOOL_SCHEMAS,
+                messages=[{"role": "user", "content": "Hello"}],
+            ),
+            timeout=REQUEST_TIMEOUT_S,
+        )
+    except Exception as error:
+        log.warning("assistant warm-up failed: reason=%s", _error_reason(error))
+        return False
+    usage = getattr(response, "usage", None)
+    log.info(
+        "assistant warm-up: cache_read_tokens=%s cache_write_tokens=%s latency_ms=%s",
+        int(getattr(usage, "cache_read_input_tokens", 0) or 0), int(getattr(usage, "cache_creation_input_tokens", 0) or 0),
+        int((time.monotonic() - started) * 1000),
+    )
+    return True
+
+
+def _simulated() -> Any:
+    """The rule-based assistant that answers when the model cannot."""
+    global _fallback_assistant
+    if _fallback_assistant is None:
+        from app.ai.simulated import SimulatedAssistant
+
+        _fallback_assistant = SimulatedAssistant()
+    return _fallback_assistant
+
+
+@dataclass
+class _Stats:
+    """What one turn cost. Numbers only: this is what gets logged."""
+
+    requests: int = 0
+    tool_rounds: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    draft_retried: bool = False
+    history_reset: bool = False
+    model: str | None = None
+    drafts: list[str] = field(default_factory=list)
+    trace: list[str] = field(default_factory=list)  # per request: the stop reason and the block types
+
+    def add(self, response: Any) -> None:
+        self.requests += 1
+        kinds = ",".join(str(getattr(block, "type", "?")) for block in (getattr(response, "content", None) or []))
+        self.trace.append(f"{getattr(response, 'stop_reason', None)}[{kinds}]")
+        self.model = getattr(response, "model", None) or self.model
+        usage = getattr(response, "usage", None)
+        self.input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
+        self.output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
+        self.cache_read_tokens += int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+        self.cache_write_tokens += int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+
+
+def _block_dict(block: Any) -> dict[str, Any]:
+    """A content block as plain data, exactly as the API returned it (the SDK's own request form)."""
+    if isinstance(block, dict):
+        return dict(block)
+    dump = getattr(block, "model_dump", None)
+    if callable(dump):
+        return dump(mode="json", exclude_unset=True, by_alias=True)
+    return dict(vars(block))
+
+
+def _reply_text(blocks: list[dict[str, Any]]) -> str:
+    """The text of a reply, from its text blocks (found by type, wherever they sit)."""
+    parts = [str(block.get("text") or "").strip() for block in blocks if block.get("type") == "text"]
+    return "\n".join(part for part in parts if part)
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _turn_count(history: list[dict[str, Any]]) -> int:
+    """How many turns a stored history holds: each began with one turn-context message."""
+    return sum(
+        1 for message in history
+        if message.get("role") == "system" and str(message.get("content", "")).startswith(prompt.TURN_CONTEXT_HEADING)
+    )
+
+
+def _error_reason(error: BaseException) -> str:
+    """A short reason for the audit trail and the console header. Never the error's own text."""
+    if isinstance(error, (asyncio.TimeoutError, anthropic.APITimeoutError)):
+        return "timeout"
+    if isinstance(error, anthropic.RateLimitError):
+        return "rate limited (429)"
+    if isinstance(error, anthropic.AuthenticationError):
+        return "the API key was refused (401)"
+    if isinstance(error, anthropic.APIStatusError):
+        return f"API error {error.status_code}"
+    if isinstance(error, anthropic.APIConnectionError):
+        return "connection error"
+    return f"assistant error ({type(error).__name__})"
+
+
+def _keeps_turn(error: BaseException) -> bool:
+    """Should a turn that failed this way be noted in the history? Not when the request itself was refused."""
+    if isinstance(error, anthropic.RateLimitError):
+        return True
+    if isinstance(error, anthropic.APIStatusError):
+        return error.status_code >= 500
+    return isinstance(error, (asyncio.TimeoutError, anthropic.APIConnectionError))
+
+
+def _load_history(conn: Any, renewal_id: int) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """(history, the key it was stored under, whether the stored text could be read)."""
+    row = conn.execute("SELECT llm_history, llm_history_key FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
+    if row is None:
+        raise LookupError("this conversation has no renewal record")
+    raw = row["llm_history"]
+    if not raw:
+        return [], row["llm_history_key"], True
+    try:
+        history = json.loads(raw)
+    except ValueError:
+        return [], row["llm_history_key"], False
+    if not isinstance(history, list) or not all(isinstance(item, dict) for item in history):
+        return [], row["llm_history_key"], False
+    return history, row["llm_history_key"], True
+
+
+def _save_history(conn: Any, renewal_id: int, history: list[dict[str, Any]], key: str) -> None:
+    conn.execute(
+        "UPDATE renewals SET llm_history = ?, llm_history_key = ? WHERE id = ?", (_json(history), key, renewal_id)
+    )
+
+
+def _stored_tool_calls(conn: Any, renewal_id: int) -> list[dict[str, Any]]:
+    """Every tool call stored with the earlier assistant replies of this conversation."""
+    rows = conn.execute(
+        "SELECT tool_calls FROM messages WHERE renewal_id = ? AND direction = 'out' AND tool_calls IS NOT NULL ORDER BY id",
+        (renewal_id,),
+    ).fetchall()
+    calls: list[dict[str, Any]] = []
+    for row in rows:
+        stored = db.from_json(row["tool_calls"], []) or []
+        calls.extend(item for item in stored if isinstance(item, dict) and "result" in item)
+    return calls
+
+
+class ClaudeAssistant:
+    """Implements ``app.interfaces.Assistant`` with the Anthropic Messages API.
+
+    ``client_factory`` returns the SDK client (tests pass a scripted fake). ``fallback`` is the
+    assistant that answers when the model cannot; the simulated one unless given. After each
+    turn ``last_turn`` holds its outcome and cost, for the smoke script.
+    """
+
+    answered_by = "model"
+
+    def __init__(
+        self,
+        client_factory: Callable[[], Any] | None = None,
+        *,
+        fallback: Any = None,
+        turn_timeout: float = TURN_TIMEOUT_S,
+    ) -> None:
+        self._client_factory = client_factory or default_client_factory
+        self._fallback = fallback
+        self._turn_timeout = float(turn_timeout)
+        self.last_turn: dict[str, Any] = {}
+        self.last_error: BaseException | None = None  # kept in memory for the smoke script; never logged
+
+    async def reply(self, ctx: TurnContext) -> AssistantReply:
+        """One reply to one owner message. Called with no transaction open, and leaves none open."""
+        if ctx.conn is not None:
+            return await self._turn(ctx.conn, ctx)
+        conn = db.connect()
+        try:
+            return await self._turn(conn, ctx.model_copy(update={"conn": conn}))
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------------ the request
+
+    async def _request(self, client: Any, messages: list[dict[str, Any]], deadline: float) -> Any:
+        """One Messages API call, cut off when the turn's time is up."""
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise asyncio.TimeoutError()
+        # No temperature, top_p, top_k, thinking, prefill or fallbacks: this model refuses or ignores them.
+        call = client.messages.create(
+            model=get_settings().llm_model,
+            max_tokens=MAX_TOKENS,
+            output_config={"effort": _effort()},
+            system=SYSTEM_BLOCKS,
+            tools=TOOL_SCHEMAS,
+            messages=list(messages),
+        )
+        return await asyncio.wait_for(call, timeout=remaining)
+
+    # ------------------------------------------------------------------ the turn
+
+    async def _turn(self, conn: Any, ctx: TurnContext) -> AssistantReply:
+        started = time.monotonic()
+        stats = _Stats()
+        self.last_error = None
+        renewal_id = int(ctx.renewal_id)
+        language = "hinglish" if ctx.language == "hinglish" else "en"
+        key = prompt.history_key()
+
+        history, stored_key, readable = _load_history(conn, renewal_id)
+        if not readable or (history and stored_key != key):
+            why = "the prompt, the tools or the model changed" if readable else "the stored history could not be read"
+            history = self._reset_history(conn, renewal_id, key, why, stats)
+
+        def done(outcome: str, reason: str | None, reply: AssistantReply, calls: list[dict[str, Any]]) -> AssistantReply:
+            return self._finish(ctx, stats, started, outcome, reason, reply, calls)
+
+        if _turn_count(history) >= MAX_TURNS:
+            reply = await self._fall_back(conn, ctx, f"{MAX_TURNS} turns", history, key, keep_turn=False,
+                                          handoff=REASON_TOO_LONG)
+            return done("fallback", f"{MAX_TURNS} turns", reply, [])
+
+        tools = ToolBox(conn, renewal_id, language=language, actor=AUDIT_ACTOR)
+        opening = [
+            {"role": "user", "content": ctx.text},
+            {"role": "system", "content": prompt.turn_context(ctx)},
+        ]
+        messages = history + opening
+        prior_calls = _stored_tool_calls(conn, renewal_id)
+        deadline = started + self._turn_timeout
+        retried = False
+        earlier_text = ""  # what the model wrote next to its tool calls in this turn
+
+        async def fall_back(reason: str, keep_turn: bool) -> AssistantReply:
+            reply = await self._fall_back(conn, ctx, reason, history, key, keep_turn=keep_turn,
+                                          handoff=tools.person_reason, opening=opening)
+            return done("fallback", reason, reply, prior_calls + tools.calls)
+
+        async def settle(text: str, after_assistant: bool) -> AssistantReply | None:
+            """Check a draft. A reply when the turn is over (sent or replaced); None when the model gets its one retry."""
+            nonlocal retried, earlier_text
+            stats.drafts.append(text)
+            ledger_calls = prior_calls + tools.calls
+            verdict = grounding.verify(text, grounding.build_ledger(ledger_calls, today=ctx.now), language=language)
+            if verdict.ok:
+                with db.transaction(conn):
+                    _save_history(conn, renewal_id, messages, key)
+                ai.record_outcome("ok")
+                reply = AssistantReply(
+                    text=text, language=language, answered_by="model", tool_calls=tools.calls,
+                    sources=verdict.sources, show_options=tools.options_requested,
+                    handoff_reason=tools.person_reason,
+                )
+                return done("ok", None, reply, ledger_calls)
+            if retried:
+                reply = await self._block(conn, ctx, verdict, history, key, opening, tools.person_reason)
+                return done("blocked", verdict.reason, reply, ledger_calls)
+            retried = stats.draft_retried = True
+            earlier_text = ""
+            if after_assistant:  # a system message must follow a user message
+                messages.append({"role": "user", "content": RETRY_NOTE})
+            messages.append({"role": "system", "content": verdict.feedback()})
+            return None
+
+        try:
+            client = self._client_factory()
+        except Exception as error:  # no credentials, or the SDK could not start
+            return await fall_back(_error_reason(error), False)
+
+        while True:
+            try:
+                response = await self._request(client, messages, deadline)
+            except anthropic.BadRequestError as error:
+                if history and not stats.history_reset:
+                    # The stored history may no longer be valid for this account or model: start fresh, once.
+                    history = self._reset_history(conn, renewal_id, key, "the service refused the stored history", stats)
+                    messages = list(opening)
+                    stats.tool_rounds = 0
+                    retried = False
+                    earlier_text = ""
+                    continue
+                self.last_error = error
+                return await fall_back(_error_reason(error), False)
+            except Exception as error:  # SDK errors, timeouts, anything unexpected from the client
+                self.last_error = error
+                return await fall_back(_error_reason(error), _keeps_turn(error))
+
+            stats.add(response)
+            stop = getattr(response, "stop_reason", None)
+            blocks = [_block_dict(block) for block in (getattr(response, "content", None) or [])]
+            text = _reply_text(blocks)
+
+            if stop == "tool_use":
+                uses = [block for block in blocks if block.get("type") == "tool_use"]
+                if not uses:
+                    return await fall_back("a tool request with no tool in it", True)
+                if stats.tool_rounds >= MAX_TOOL_ROUNDS:
+                    return await fall_back("too many tool rounds", True)
+                stats.tool_rounds += 1
+                results = [self._run_tool(tools, use) for use in uses]
+                messages.append({"role": "assistant", "content": blocks})
+                messages.append({"role": "user", "content": results})
+                earlier_text = text or earlier_text
+                only_requests = all(use.get("name") in REQUEST_TOOLS for use in uses)
+                if text and only_requests and not any(item.get("is_error") for item in results):
+                    # The reply is written and the tools only passed a request on: no further model call is needed.
+                    reply = await settle(text, after_assistant=False)
+                    if reply is not None:
+                        return reply
+                continue
+
+            if stop == "end_turn":
+                if text:
+                    messages.append({"role": "assistant", "content": blocks})
+                    reply = await settle(text, after_assistant=True)
+                elif earlier_text:
+                    # The model wrote its reply before its last tool step and added nothing after it. The empty
+                    # response is not stored: a message that holds only thinking cannot be sent back.
+                    reply = await settle(earlier_text, after_assistant=False)
+                else:
+                    return await fall_back("empty reply", True)
+                if reply is not None:
+                    return reply
+                continue
+
+            if stop in ("refusal", "max_tokens"):
+                # A refused message is not kept: replaying it would be refused again on every later turn.
+                return await fall_back(str(stop), stop == "max_tokens")
+            return await fall_back(f"unexpected stop ({stop})", False)
+
+    def _run_tool(self, tools: ToolBox, use: dict[str, Any]) -> dict[str, Any]:
+        """Run one requested tool and build its tool_result block (``is_error`` when it failed)."""
+        try:
+            result = tools.call(str(use.get("name")), use.get("input"))
+        except Exception as error:  # a tool must never end the turn
+            log.warning("tool failed: renewal=%s tool=%s error=%s", tools.renewal_id, use.get("name"), type(error).__name__)
+            result = {"error": "The tool could not answer."}
+        block: dict[str, Any] = {"type": "tool_result", "tool_use_id": use.get("id"), "content": _json(result)}
+        if isinstance(result, dict) and "error" in result:
+            block["is_error"] = True
+        return block
+
+    # ------------------------------------------------------------------ history
+
+    def _reset_history(self, conn: Any, renewal_id: int, key: str, why: str, stats: _Stats) -> list[dict[str, Any]]:
+        """Drop the stored history, start a fresh one under the current key and audit it."""
+        with db.transaction(conn):
+            _save_history(conn, renewal_id, [], key)
+            audit.record(conn, renewal_id, AUDIT_ACTOR, "assistant_history_reset", {"reason": why})
+        stats.history_reset = True
+        return []
+
+    def _note_turn(self, conn: Any, renewal_id: int, history: list[dict[str, Any]], key: str,
+                   opening: list[dict[str, Any]] | None, text: str) -> None:
+        """Append a turn the model did not answer, with what the owner was told, so later turns know of it."""
+        if opening is None:
+            return
+        told = {"role": "assistant", "content": [{"type": "text", "text": text}]}
+        _save_history(conn, renewal_id, history + opening + [told], key)
+
+    # ------------------------------------------------------------------ when the model's reply is not used
+
+    async def _simulated_reply(self, ctx: TurnContext) -> AssistantReply:
+        fallback = self._fallback or _simulated()
+        answer = await fallback.reply(ctx)
+        return answer if isinstance(answer, AssistantReply) else AssistantReply.model_validate(answer)
+
+    async def _fall_back(self, conn: Any, ctx: TurnContext, reason: str, history: list[dict[str, Any]], key: str, *,
+                         keep_turn: bool, handoff: str | None = None,
+                         opening: list[dict[str, Any]] | None = None) -> AssistantReply:
+        """The simulated assistant's reply for the same message, audited with the reason (FR-25)."""
+        with db.transaction(conn):
+            audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "assistant_fallback", {"reason": reason})
+        ai.record_outcome("fallback", reason)
+        sim = await self._simulated_reply(ctx)
+        text = sim.text
+        if reason == "refusal" and not sim.handoff_reason and "person" not in text.lower():
+            text = f"{text}\n{PERSON_OFFER['hinglish' if sim.language == 'hinglish' else 'en']}"
+        if keep_turn:
+            with db.transaction(conn):
+                self._note_turn(conn, int(ctx.renewal_id), history, key, opening, text)
+        return AssistantReply(
+            text=text, language=sim.language, answered_by="simulated", tool_calls=sim.tool_calls, sources=sim.sources,
+            show_options=sim.show_options, handoff_reason=sim.handoff_reason or handoff,
+        )
+
+    async def _block(self, conn: Any, ctx: TurnContext, verdict: grounding.Verdict, history: list[dict[str, Any]],
+                     key: str, opening: list[dict[str, Any]], person_reason: str | None) -> AssistantReply:
+        """Two drafts failed the check: send the simulated reply instead.
+
+        When the figures or the wording failed, a person is asked to help as well (PRD 4.8). A draft
+        that was only in the wrong language is replaced and nothing more.
+        """
+        detail = {
+            "reason": verdict.reason,
+            "unsupported": verdict.unsupported[: grounding.MAX_LISTED],
+            "banned": verdict.banned[: grounding.MAX_LISTED],
+        }
+        with db.transaction(conn):
+            audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "reply_blocked", detail)
+        ai.record_outcome("blocked", "language check" if verdict.grounded else "figure check")
+        sim = await self._simulated_reply(ctx)
+        with db.transaction(conn):
+            self._note_turn(conn, int(ctx.renewal_id), history, key, opening, sim.text)
+        handoff = sim.handoff_reason or person_reason or (None if verdict.grounded else REASON_BLOCKED)
+        return AssistantReply(
+            text=sim.text, language=sim.language, answered_by="simulated", tool_calls=sim.tool_calls,
+            sources=sim.sources, show_options=sim.show_options, handoff_reason=handoff,
+        )
+
+    # ------------------------------------------------------------------ the end of every turn
+
+    def _finish(self, ctx: TurnContext, stats: _Stats, started: float, outcome: str, reason: str | None,
+                reply: AssistantReply, ledger_calls: list[dict[str, Any]]) -> AssistantReply:
+        """Log the numbers of the turn (never its text) and keep them for the smoke script."""
+        latency_ms = int((time.monotonic() - started) * 1000)
+        self.last_turn = {
+            "renewal_id": int(ctx.renewal_id), "outcome": outcome, "reason": reason, "requests": stats.requests,
+            "tool_rounds": stats.tool_rounds, "draft_retried": stats.draft_retried, "history_reset": stats.history_reset,
+            "input_tokens": stats.input_tokens, "output_tokens": stats.output_tokens,
+            "cache_read_tokens": stats.cache_read_tokens, "cache_write_tokens": stats.cache_write_tokens,
+            "latency_ms": latency_ms, "model": stats.model, "drafts": list(stats.drafts), "trace": list(stats.trace),
+            "ledger_calls": ledger_calls, "today": ctx.now.date().isoformat(),
+        }
+        log.info(
+            "assistant turn: renewal=%s outcome=%s reason=%s requests=%s tool_rounds=%s input_tokens=%s "
+            "output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s latency_ms=%s",
+            ctx.renewal_id, outcome, reason, stats.requests, stats.tool_rounds, stats.input_tokens,
+            stats.output_tokens, stats.cache_read_tokens, stats.cache_write_tokens, latency_ms,
+        )
+        return reply

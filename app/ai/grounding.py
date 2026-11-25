@@ -1,0 +1,217 @@
+"""The check every draft reply of the Claude assistant must pass (PRD 11.6, FR-18, FR-19, rule R-5).
+
+Two checks, both in code:
+
+* **Figures.** Every amount, percentage, date and count in the draft must come from a tool
+  result of this conversation (``app.ai.figures.match``): it is in the ledger, or it is the sum
+  or difference of two ledger amounts, or it sits in a phrase on the short allow-list. Two small
+  allowances are added here, each still tied to a tool result: the number of items in a list a
+  tool returned ("5 insurers are cashless at your workshop"), and a bare year that is the year
+  of a date a tool returned ("2027").
+* **Wording.** The draft must not contain "best", "recommended", "top pick", "should buy",
+  "guaranteed", "last chance", "hurry" or "only today", nor the same ideas in Roman-script
+  Hindi. The match is on whole words, so "bestow" passes and "best" does not.
+
+``build_ledger(tool_calls, today=...)`` makes the ledger; ``verify(text, ledger)`` gives a
+``Verdict``. A failed verdict can describe itself for the one retry (``feedback()``).
+
+``verify(text, ledger, language=...)`` also checks the language of the draft (FR-21): an English
+reply must hold no Hinglish, a Hinglish reply must not be plain English, and neither may be in
+Devanagari script. The live run of 25 Nov 2026 showed why: after several Hinglish turns the model
+ended an English answer with a Hinglish line.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any, Iterable
+
+from app.ai import figures
+from app.ai.figures import Ledger
+from app.ai.language import detect
+
+BANNED_ENGLISH = ("best", "recommended", "top pick", "should buy", "guaranteed", "last chance", "hurry", "only today")
+"""The words of FR-19."""
+
+BANNED_HINGLISH = (
+    # best
+    "sabse accha", "sabse achha", "sabse acha", "sabse achcha", "sabse badhiya", "sabse behtar", "sabse behtareen",
+    "sarvottam",
+    # recommended, top pick
+    "sifarish", "sifaarish", "pehli pasand",
+    # should buy
+    "kharidna chahiye", "kharid lena chahiye", "le lena chahiye", "lena hi chahiye",
+    # guaranteed
+    "pakki guarantee", "pakka guarantee", "guarantee hai", "guarantee ke saath",
+    # last chance
+    "aakhri mauka", "akhri mauka", "aakhiri mauka", "akhiri mauka", "antim mauka", "last mauka",
+    # hurry
+    "jaldi karo", "jaldi kijiye", "jaldi karein", "jaldi karen", "jaldi kariye", "jaldi kar lo", "jaldi kar lijiye",
+    "der mat karo", "der mat kijiye", "der na karein",
+    # only today
+    "sirf aaj", "keval aaj", "bas aaj",
+)
+"""The same ideas as an owner would read them in Roman-script Hindi."""
+
+MAX_LISTED = 6  # offending items named in the retry message
+_YEARS = range(1900, 2101)
+_DEVANAGARI = re.compile(r"[ऀ-ॿ]")
+
+LANGUAGE_PROBLEMS = {
+    "english_expected": "Write the whole reply in plain English. Your draft had Hindi words or a Hindi sentence in it.",
+    "hinglish_expected": "Write the reply in Hinglish (Hindi in Roman letters). Your draft was in English.",
+    "roman_script_expected": "Write the reply in Roman letters only. Your draft used Devanagari script.",
+}
+"""What the model is told when its draft is in the wrong language or script."""
+
+
+def _phrase_pattern(phrases: Iterable[str]) -> re.Pattern[str]:
+    """Whole-word match for any of the phrases; words may be joined by spaces or hyphens."""
+    parts = [r"[\s\-]+".join(re.escape(word) for word in phrase.split()) for phrase in phrases]
+    parts.sort(key=len, reverse=True)
+    return re.compile(r"(?<![A-Za-z])(?:" + "|".join(parts) + r")(?![A-Za-z])", re.I)
+
+
+_BANNED = _phrase_pattern(BANNED_ENGLISH + BANNED_HINGLISH)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """The outcome of ``verify``.
+
+    ``sources`` lists ``{figure, tool, field}`` for each supported figure, ``unsupported`` the
+    figures nothing supports (as written in the draft) and ``banned`` the banned words found.
+    """
+
+    ok: bool
+    sources: list[dict[str, Any]] = field(default_factory=list)
+    unsupported: list[str] = field(default_factory=list)
+    banned: list[str] = field(default_factory=list)
+    language_problem: str | None = None  # a key of LANGUAGE_PROBLEMS, when the language was checked and is wrong
+
+    @property
+    def grounded(self) -> bool:
+        """Did the figures and the wording pass (whatever the language check said)?"""
+        return not self.unsupported and not self.banned
+
+    @property
+    def reason(self) -> str:
+        """A short label for the audit trail: which check failed."""
+        checks = (("figures", self.unsupported), ("wording", self.banned), ("language", self.language_problem))
+        return " and ".join(name for name, failed in checks if failed) or "passed"
+
+    def feedback(self) -> str:
+        """What to tell the model before its one retry, naming the offending text."""
+        lines = ["Your draft was not sent to the owner, because it did not pass the automatic check."]
+        if self.unsupported:
+            listed = ", ".join(f'"{item}"' for item in self.unsupported[:MAX_LISTED])
+            lines.append(
+                f"These figures are not in any tool result of this conversation: {listed}. State only figures a tool "
+                "returned, exactly as returned. Call a tool first if you need the figure; otherwise leave it out."
+            )
+        if self.banned:
+            listed = ", ".join(f'"{item}"' for item in self.banned[:MAX_LISTED])
+            lines.append(f"These words must not be used, even to say you will not: {listed}. Say it another way.")
+        if self.language_problem:
+            lines.append(LANGUAGE_PROBLEMS[self.language_problem])
+        lines.append("Write the reply again as one chat message, in the language the turn context names.")
+        return "\n".join(lines)
+
+
+def find_banned_wording(text: str | None) -> list[str]:
+    """The banned words and phrases in a text, as written, each listed once."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for match in _BANNED.finditer(text or ""):
+        key = " ".join(re.split(r"[\s\-]+", match.group().lower()))
+        if key not in seen:
+            seen.add(key)
+            found.append(match.group())
+    return found
+
+
+def _add_list_counts(ledger: Ledger, tool: str, value: Any, path: str = "") -> None:
+    """Add the length of every list in a tool result to the ledger, as a count (never as an amount)."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _add_list_counts(ledger, tool, item, f"{path}.{key}" if path else str(key))
+    elif isinstance(value, (list, tuple)):
+        if value:
+            ledger.add(tool, len(value), f"{path} (number of items)")
+        for index, item in enumerate(value):
+            _add_list_counts(ledger, tool, item, f"{path}[{index}]")
+
+
+def build_ledger(tool_calls: Iterable[Any] | None = None, *, today: date | datetime | str | None = None) -> Ledger:
+    """The ledger for a conversation: every figure in its tool results, the list counts, and today's date.
+
+    ``tool_calls`` is a list of ``{name, input, result}`` (what ``ToolBox.calls`` and the
+    ``messages.tool_calls`` column hold). ``today`` is the date the turn context gave the model.
+    """
+    calls = list(tool_calls or [])
+    ledger = Ledger(calls)
+    for call in calls:
+        if isinstance(call, dict) and "result" in call:
+            _add_list_counts(ledger, str(call.get("name", "tool")), call["result"])
+    if today is not None:
+        if isinstance(today, datetime):
+            today = today.date()
+        ledger.add("turn_context", {"today": today.isoformat() if isinstance(today, date) else str(today)})
+    return ledger
+
+
+def _year_source(text: str, ledger: Ledger) -> dict[str, Any] | None:
+    """A source for a bare year ("2027") that is the year of a date some tool returned."""
+    found = figures.extract_figures(text)
+    if len(found) != 1 or found[0].kind != "number" or found[0].approximate:
+        return None
+    value = found[0].value
+    if value != int(value) or int(value) not in _YEARS or not re.fullmatch(r"\d{4}", text.strip()):
+        return None
+    year = f"{int(value):04d}"
+    for table in (ledger.dates, ledger.months):
+        for key, sources in table.items():
+            if key.startswith(year):
+                tool, path = sources[0]
+                return {"figure": text, "tool": tool, "field": f"{path} (year)"}
+    return None
+
+
+def language_problem(text: str | None, language: str | None) -> str | None:
+    """Why a draft is in the wrong language for ``language`` ('en' or 'hinglish'), or None when it is right."""
+    text = text or ""
+    if language not in ("en", "hinglish") or not text.strip():
+        return None
+    if _DEVANAGARI.search(text):
+        return "roman_script_expected"
+    found = detect(text)
+    if language == "en" and found == "hinglish":
+        return "english_expected"
+    if language == "hinglish" and found == "en":
+        return "hinglish_expected"
+    return None
+
+
+def verify(text: str | None, ledger: Ledger, *, language: str | None = None) -> Verdict:
+    """Check a draft against the ledger and the wording rule, and its language when one is given.
+
+    Never raises on odd text.
+    """
+    text = text or ""
+    matched = figures.match(text, ledger)
+    sources = list(matched.sources)
+    unsupported: list[str] = []
+    for item in matched.unsupported:
+        source = _year_source(item, ledger)
+        if source is None:
+            unsupported.append(item)
+        elif source not in sources:
+            sources.append(source)
+    banned = find_banned_wording(text)
+    wrong_language = language_problem(text, language)
+    return Verdict(
+        ok=not unsupported and not banned and wrong_language is None,
+        sources=sources, unsupported=unsupported, banned=banned, language_problem=wrong_language,
+    )

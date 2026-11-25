@@ -953,7 +953,8 @@ async def test_see_options_shows_the_prices_card_of_the_prd(conn, journey) -> No
     assert card["body"]["list_button"] == "Choose or compare"
     assert [item["title"] for item in card["body"]["rows"]] == [
         "Choose HDFC ERGO", "Choose SBI General", "Choose Bajaj Allianz", "Choose New India",
-        "Compare these 4", "See all 10 insurers", "Something is wrong", "Talk to a person",
+        "Compare these 4", "Help me choose", "See all 10 insurers", "Change cover",
+        "Something is wrong", "Talk to a person",
     ]
     for word in ("best", "recommended", "top pick", "should buy", "hurry", "only today"):
         assert not re.search(rf"\b{word}\b", text.lower())
@@ -991,7 +992,9 @@ async def test_compare_puts_the_shortlist_in_plain_words(conn, journey) -> None:
     assert "HDFC ERGO and Bajaj Allianz have a cashless tie-up with the workshop of Demo Motors Dwarka (sample dealer); the other 2 do not." in text
     assert "It does not tell you how any one claim will go." in text
     assert "sample figures, not published data" in text and "Workshop tie-ups are sample data from the dealer record" in text
-    assert [item["id"] for item in card["body"]["rows"]][-4:] == ["compare", "see_all", "something_wrong", "talk_to_person"]
+    assert [item["id"] for item in card["body"]["rows"]][-6:] == [
+        "compare", "help_me_choose", "see_all", "change_cover", "something_wrong", "talk_to_person",
+    ]
     assert changed(before, row(conn, renewal["id"])) <= {"window_expires_at"}  # information only
 
 
@@ -1384,6 +1387,7 @@ def test_the_string_table_falls_back_to_english(conn, make_renewal) -> None:
 
 async def test_cards_follow_the_language_stored_on_the_renewal(conn, journey) -> None:
     renewal = await journey("quotes_shown")
+    earlier = dict(cards.STRINGS["hinglish"]) if "hinglish" in cards.STRINGS else None
     try:
         cards.register_language("hinglish", {"line.unknown": "Yeh option abhi available nahi hai."})
         await handle_inbound(renewal["id"], say("premium itna zyada kyun hai?"), assistant=StubAssistant("Dekhiye."))
@@ -1393,7 +1397,10 @@ async def test_cards_follow_the_language_stored_on_the_renewal(conn, journey) ->
         (reply,) = await handle_inbound(renewal["id"], tap("mystery"), assistant=StubAssistant())
         assert reply["body"]["text"].startswith("Sorry, that option is not available right now.")
     finally:
-        cards.STRINGS.pop("hinglish", None)
+        if earlier is None:
+            cards.STRINGS.pop("hinglish", None)
+        else:
+            cards.STRINGS["hinglish"] = earlier
 
 
 def test_split_text_keeps_every_word_and_every_piece_fits() -> None:
