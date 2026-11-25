@@ -65,6 +65,8 @@ OTHER_ACTIONS = (
     "transition_rejected",
     "choice_cleared",
     "v2_push_failed",
+    # A payment link that was still open when its renewal was closed. Detail {payment_id, amount, reason}.
+    "payment_link_cancelled",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS

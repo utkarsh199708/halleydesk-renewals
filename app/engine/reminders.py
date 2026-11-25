@@ -1,8 +1,12 @@
 """The reminder gate and the Send reminder action (PRD 4.2 and 4.3, rule R-7, FR-1 to FR-4).
 
-``can_send`` is the gate: consent, opt-out, state, cap, snooze and quiet hours, in that
-order. ``send_reminder`` sends exactly the next step of the schedule through the gate.
-There is no background scheduler: the console's button calls ``send_reminder``.
+``can_send`` is the gate: consent, opt-out, state, a person holding the conversation, a reply
+from the owner, cap, snooze and quiet hours, in that order. ``send_reminder`` sends exactly
+the next step of the schedule through the gate. There is no background scheduler: the
+console's button calls ``send_reminder``.
+
+A reply from the owner stops the schedule (PRD 4.3). The one exception is an owner who tapped
+"Remind me in 3 days": once that date has passed, the one reminder they asked for goes out.
 
 The schedule is data (``app/data/reminder_schedule.json``) and is read on every send, so
 editing the file changes the next step with no restart.
@@ -33,6 +37,13 @@ _STATE_REASONS = {
     "paid": "Payment confirmed, the policy is being issued",
     "issued": "Policy already issued",
 }
+OWNER_REPLIED = "The owner has replied, so reminders have stopped"
+WITH_A_PERSON = "A person has this conversation, so no reminder is sent"
+SENT_JUST_NOW = "A reminder was sent less than a minute ago"
+MIN_GAP_SECONDS = 60
+"""A second press of Send reminder within this time is refused: it is a double click, not a follow-up."""
+_BROWSING = ("engaged", "quotes_shown")
+_MID_PURCHASE = ("insurer_chosen", "payment_pending")
 _CLOSED_REASONS = {
     "not_my_car": "Closed: the owner said this is not their car",
     "sold": "Closed: the owner sold the car",
@@ -66,8 +77,10 @@ def can_send(renewal_row: Mapping[str, Any], now: datetime | None = None) -> tup
     """May a reminder be sent for this renewal now? Returns ``(ok, reason)``; the reason is in plain words.
 
     Checks, in order: a phone number and a recorded consent; no opt-out; the renewal is not
-    paid, issued or closed; the reminder cap; a "remind me later" date; quiet hours when they
-    are set (the reason then names RENEWALS_QUIET_HOURS).
+    paid, issued or closed; no person holds the conversation; the owner has not replied (a reply
+    stops the schedule, unless the owner asked to be reminded later and has not yet chosen an
+    insurer); the reminder cap; a "remind me later" date; no reminder in the last minute; quiet
+    hours when they are set (the reason then names RENEWALS_QUIET_HOURS).
     """
     now = clock.to_ist(now) if now is not None else clock.now()
     settings = get_settings()
@@ -84,13 +97,22 @@ def can_send(renewal_row: Mapping[str, Any], now: datetime | None = None) -> tup
     if current in _STATE_REASONS:
         return False, _STATE_REASONS[current]
 
+    if renewal_row["handled_by"] == "operator":
+        return False, WITH_A_PERSON
+    snooze = _snooze_end(renewal_row["snooze_until"])
+    if current in _MID_PURCHASE or (current in _BROWSING and snooze is None):
+        return False, OWNER_REPLIED
+
     sent = int(renewal_row["reminders_sent"] or 0)
     if sent >= settings.reminder_cap:
         return False, f"Reminder cap reached ({sent} of {settings.reminder_cap} sent)"
 
-    snooze = _snooze_end(renewal_row["snooze_until"])
     if snooze is not None and now < snooze:
         return False, f"The owner asked to be reminded later, not before {templates.format_date(snooze.date())}"
+
+    last = clock.parse(renewal_row["last_reminder_at"])
+    if last is not None and 0 <= (now - last).total_seconds() < MIN_GAP_SECONDS:
+        return False, SENT_JUST_NOW
 
     if settings.in_quiet_hours(now):
         return False, f"Quiet hours ({settings.quiet_hours} India time) are on: RENEWALS_QUIET_HOURS"
@@ -170,8 +192,10 @@ def send_reminder(renewal_id: int, actor: str = "operator") -> SendResult:
                 return _refused(conn, renewal_id, actor, outcome.reason or "The message was refused", step)
 
             number = int(step["step"])
+            # A "remind me later" is used up by the reminder it asked for.
             conn.execute(
-                "UPDATE renewals SET reminders_sent = reminders_sent + 1, last_reminder_at = ? WHERE id = ?",
+                "UPDATE renewals SET reminders_sent = reminders_sent + 1, last_reminder_at = ?, snooze_until = NULL"
+                " WHERE id = ?",
                 (clock.iso(now), renewal_id),
             )
             detail = {"step": number, "template": name}

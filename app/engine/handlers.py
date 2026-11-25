@@ -60,6 +60,25 @@ def _open_payment(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] |
     return dict(row) if row is not None else None
 
 
+def _link_expired(payment: dict[str, Any]) -> bool:
+    """Has the payment link run out (it lives as long as the price hold)?"""
+    expires = clock.parse(payment["link_expires_at"])
+    return expires is not None and expires <= clock.now()
+
+
+def _was_offered(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> bool:
+    """Was this Choose row on a list the engine sent in this conversation?
+
+    A quote can be stored without ever being offered: the assistant's tools store the
+    third-party prices they read, for information only. Such a quote cannot be chosen.
+    """
+    rows = conn.execute(
+        "SELECT body FROM messages WHERE renewal_id = ? AND direction = 'out' AND kind = 'list' ORDER BY id DESC",
+        (renewal_id,),
+    ).fetchall()
+    return any(item.get("id") == tap_id for row in rows for item in db.from_json(row["body"], {}).get("rows", []))
+
+
 def _policy_number(conn: sqlite3.Connection, renewal_id: int) -> str | None:
     row = conn.execute("SELECT policy_number FROM policies WHERE renewal_id = ?", (renewal_id,)).fetchone()
     return row["policy_number"] if row is not None else None
@@ -73,7 +92,10 @@ def _not_available(conn: sqlite3.Connection, renewal: dict[str, Any]) -> None:
         payment = _open_payment(conn, renewal["id"])
         if payment is not None:
             name = catalog.insurer_name(payment["insurer_code"])
-            outbound.send_all(conn, renewal["id"], cards.payment_open(payment["amount"], name, lang))
+            if _link_expired(payment):  # never say a dead link is open
+                outbound.send_all(conn, renewal["id"], cards.payment_link_expired(payment["amount"], name, lang))
+            else:
+                outbound.send_all(conn, renewal["id"], cards.payment_open(payment["amount"], name, lang))
             return
     if current in ("paid", "issued"):
         outbound.send_all(conn, renewal["id"], cards.already_issued(_policy_number(conn, renewal["id"]), lang))
@@ -226,11 +248,15 @@ def see_all(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
 
 @on_tap("choose:")
 def choose(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
-    """'Choose <insurer>': the only way an insurer is chosen. Sends the summary to confirm."""
+    """'Choose <insurer>': the only way an insurer is chosen. Sends the summary to confirm.
+
+    The row must be one the engine offered on a card of this conversation. A quote id that was
+    never on a list (made up, or from prices the assistant only read out) chooses nothing.
+    """
     renewal = _renewal(conn, renewal_id)
     lang = cards.language_of(renewal)
     found = _own_quote(conn, renewal_id, tap_id.split(":", 1)[1])
-    if found is None:
+    if found is None or not _was_offered(conn, renewal_id, tap_id):
         audit.record(conn, renewal_id, "owner", "unknown_tap", {"tap_id": tap_id[:120]})
         outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=renewal["state"] not in state.FINISHED_STATES))
         return
@@ -282,12 +308,14 @@ def confirm_pay(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
         if payment is None:
             outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=False))
             return
-        expires = clock.parse(payment["link_expires_at"])
-        if expires is not None and expires <= clock.now():
-            outbound.send(conn, renewal_id, cards.expired_price(lang))
-            return
         name = catalog.insurer_name(payment["insurer_code"])
+        if _link_expired(payment):
+            # The fixed line of FR-14 would point to See renewal options, which cannot help while
+            # a payment is open. Say what is true and offer a person.
+            outbound.send_all(conn, renewal_id, cards.payment_link_expired(payment["amount"], name, lang))
+            return
         url = get_provider().create_link(payment["id"])
+        expires = clock.parse(payment["link_expires_at"])
         outbound.send_all(conn, renewal_id, cards.pay_link_message(payment["amount"], name, url, expires, lang))
         return
 
@@ -339,7 +367,8 @@ def change(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
 def check_again(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
     """'Check again': the payment status, read from what the payment provider has confirmed."""
     renewal = _renewal(conn, renewal_id)
-    if renewal["state"] == "payment_pending":
+    payment = _open_payment(conn, renewal_id) if renewal["state"] == "payment_pending" else None
+    if payment is not None and not _link_expired(payment):
         outbound.send_all(conn, renewal_id, cards.payment_not_seen(cards.language_of(renewal)))
     else:
         _not_available(conn, renewal)

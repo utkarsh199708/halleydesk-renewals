@@ -1,12 +1,16 @@
 """The pay page and the payment callback (FR-10 to FR-13, PRD 10 R-3 and R-13).
 
-* ``GET /pay/{token}``           the hosted page (400 tampered, 410 expired, "already paid" page).
+* ``GET /pay/{token}``           the hosted page (400 tampered, 410 expired or no longer valid, "already paid" page).
 * ``POST /pay/{token}/submit``   the owner's button; the simulator signs an event and hands it to
                                  ``process_callback`` in this process (D-17).
 * ``POST /api/payments/callback`` the same ``process_callback`` for a signed event sent over HTTP.
 
 ``process_callback`` checks the signature, applies the event in its own transaction and commits,
 and only then tells the conversation engine. A failure in the engine never undoes the payment.
+
+The page takes a payment only while its renewal is waiting for one (state ``payment_pending``).
+Once the owner has closed the renewal ("Not my car", sold, renewed elsewhere) the link shows
+"no longer valid" and nothing can be paid on it.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ router = APIRouter()
 
 NO_STORE = {"Cache-Control": "no-store"}
 FAIL_FIRST = "fail_first_payment"
+NOT_VALID_TITLE = "This payment link is no longer valid"
 
 
 # --------------------------------------------------------------------------
@@ -133,11 +138,17 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
         payment = get_payment(conn, payment_id)
         renewal = None
         if payment is not None:
-            renewal = conn.execute("SELECT record FROM renewals WHERE id = ?", (payment["renewal_id"],)).fetchone()
+            renewal = conn.execute("SELECT record, state FROM renewals WHERE id = ?", (payment["renewal_id"],)).fetchone()
     finally:
         conn.close()
     if payment is None or renewal is None:
         return _html(page.problem_page("Payment not found", "We could not find this payment."), 404)
+    if payment["status"] != "paid":
+        # An unpaid link works only while its renewal is waiting for the payment.
+        if renewal["state"] == "closed":
+            return _html(page.problem_page(NOT_VALID_TITLE, "This renewal is closed. Nothing was charged."), 410)
+        if renewal["state"] != "payment_pending":
+            return _html(page.problem_page(NOT_VALID_TITLE, "Please use the latest payment link in the chat."), 410)
     expires = clock.parse(payment["link_expires_at"])
     if expires is not None and clock.now() > expires:
         return _bad_link(security.TokenExpired("This link has expired."))
@@ -201,11 +212,15 @@ async def pay_submit(token: str, request: Request) -> HTMLResponse:
         latest = get_payment(conn, payment["id"])
     finally:
         conn.close()
-    if latest is None or result["outcome"] == "rejected":
+    if latest is None:
         return _html(page.problem_page("Something went wrong", "Your payment was not recorded. Please try again."), 500)
     view = {**view, "reference": latest["provider_ref"] or ""}
     if latest["status"] == "paid":
-        return _html(page.success_page(view))
+        # Paid is paid, whichever request got there first. A second press of Pay (a double click) is
+        # refused as "already paid" by the payment rules; the owner must still see that it went through.
+        return _html(page.success_page(view) if result["outcome"] != "rejected" else page.already_paid_page(view))
+    if result["outcome"] == "rejected":
+        return _html(page.problem_page("Something went wrong", "Your payment was not recorded. Please try again."), 500)
     return _html(page.failed_page(view, token))
 
 

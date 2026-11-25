@@ -151,3 +151,36 @@ def test_figures_from_the_real_tools_ground_a_comparison(conn, make_renewal) -> 
     assert match(text, ledger).unsupported == []
     invented = inr(sbi["premium"] - 1)
     assert match(f"SBI General is {invented}.", ledger).unsupported == [invented]
+
+
+# ------------------------------------------------------------------------------------------------ kinds of figure
+
+
+def test_the_ledger_knows_money_from_percentages_from_counts() -> None:
+    ledger = Ledger([("get_quotes", {
+        "answered": 10, "idv": 750000, "ncb_percent": 35,
+        "quotes": [{"premium": 15260, "claims_paid": {"value": 99.5}, "garages": {"value": 6800},
+                    "difference_vs_lowest": 1050, "breakdown": {"addon_lines": {"key_cover": 400}}}],
+        "text": "Renew within 90 days. An add-on of ₹400 and a bonus of 20%.",
+    })])
+    assert set(ledger.amounts) == {750000.0, 15260.0, 1050.0, 400.0}
+    assert set(ledger.percents) == {35.0, 99.5, 20.0}
+    assert set(ledger.counts) == {10.0, 6800.0, 90.0}
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("fifteen thousand rupees", ["fifteen thousand rupees"]),
+    ("about two and a half lakh", ["two and a half lakh"]),
+    ("do hazaar", ["do hazaar"]),
+    ("ten percent", ["ten percent"]),
+    ("double the premium", ["double the premium"]),
+    ("the three lowest premiums, one claim, pay twice", []),
+    ("7.5 lakh", []),  # read as an amount, not as words
+])
+def test_extract_reads_figures_written_in_words(text, expected) -> None:
+    assert [f.text for f in extract_figures(text) if f.kind == "words"] == expected
+
+
+def test_a_plain_number_is_money_by_the_words_around_it() -> None:
+    found = extract_figures("It costs 4,000 more, has 4,100 garages, 5 more insurers and 30 days less.")
+    assert [(f.text, f.kind) for f in found] == [("4,000", "amount"), ("4,100", "number"), ("5", "number"), ("30", "number")]

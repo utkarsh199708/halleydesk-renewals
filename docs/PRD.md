@@ -1,6 +1,6 @@
 # Ria Renewals: product requirements (demo build)
 
-Status: merged from three drafts (journey, technical, pilot) on 25 November 2026, then revised the same day after an independent review (fourteen findings, all accepted; the changes are listed in section 19). This is the document the team builds from. The build plan is in `docs/TASKS.json`.
+Status: merged from three drafts (journey, technical, pilot) on 25 November 2026, then revised the same day after an independent review (fourteen findings, all accepted; the changes are listed in section 19), and again on 26 November 2026 after three reviews of the finished build (section 20). This is the document the team builds from. The build plan is in `docs/TASKS.json`.
 
 Words used here: **owner** is the vehicle owner on the phone. **Broker** is the prospect, the insurance broking arm of a large Indian car maker. **Dealer** is one of their motor insurance service providers. **v2.0** is their existing platform. **Console** is our operations screen for the broker's team. **Partner name** is the configurable name shown in the product (default "Demo Motors Insurance Broking").
 
@@ -65,7 +65,10 @@ A reminder is sent only if all of these are true. Each failed check is audited a
 - The renewal came from the v2.0 adapter with a phone number and a recorded WhatsApp consent (flag, date, source).
 - The owner has not opted out.
 - The renewal is not issued or closed (sold, renewed elsewhere, wrong number).
+- No person holds the conversation.
+- The owner has not replied. A reply stops the schedule (section 4.3). One exception: an owner who tapped "Remind me in 3 days" and has not yet chosen an insurer gets that one reminder once the date has passed.
 - The reminder cap for this policy is not used up (default 5, configurable).
+- No reminder went to this owner in the last minute (a second press is a double click, not a follow-up).
 - It is outside quiet hours, when quiet hours are set. They are off by default in the demo so that a rehearsal at night works; the pilot sets them (21:00 to 09:00 India time).
 - The owner has not asked to be reminded later than now.
 
@@ -81,7 +84,7 @@ The schedule is data (`app/data/reminder_schedule.json`), counted from the polic
 | 4 | 1 day before | `renewal_last_week` | "Ends tomorrow at midnight." |
 | 5 | 3 days after | `renewal_lapsed` | The car is not insured; days left to keep the No Claim Bonus. |
 
-The demo has no background scheduler. The console's **Send reminder** button sends exactly the next step for that renewal, through the same gate. A reply from the owner stops the schedule. No urgency that is not a fact: "ends on 25 Dec 2026" is fine, "only today" is never used.
+The demo has no background scheduler. The console's **Send reminder** button sends exactly the next step for that renewal, through the same gate. A reply from the owner stops the schedule: from the first message or tap on, the gate refuses with "The owner has replied, so reminders have stopped", and the book shows that reason on the row. The same goes for a conversation a person holds. No urgency that is not a fact: "ends on 25 Dec 2026" is fine, "only today" is never used.
 
 For real WhatsApp (to confirm against Meta's current documentation before the pilot): a message sent more than 24 hours after the owner's last message must be an approved template, and Meta assigns its category and price. So every outbound message in the demo is tagged `template` or `session`, and the simulator refuses a `session` message outside the 24-hour window.
 
@@ -192,6 +195,8 @@ Buttons: **Check again** · **Talk to a person**. The pay link stays in the earl
 
 Free text never chooses, confirms or pays. It can bring up information, the standard price card or a person. Taps are answered by fixed cards built in code, with no model call; the model is called only for free text.
 
+A **Choose** tap counts only when its row was on a card the engine sent in this conversation. Prices the assistant only read out (third-party cover, for example) are stored for the record but were never offered, so their rows choose nothing.
+
 ### 4.6 Likely questions and the right response
 
 | Owner says | Right response |
@@ -207,6 +212,9 @@ Free text never chooses, confirms or pays. It can bring up information, the stan
 | "Is this a scam? Who are you?" | Say who the partner is, which dealer the policy came through, that payment happens only on the payment page, and that the assistant never asks for card details or OTPs. Offer a call. |
 | "Remove the bank's name, my loan is closed" | That is a change to the policy (an endorsement), outside renewal. Hand to a person. |
 | "Call me" / "I want to talk to someone" | Hand off. Do not argue or keep selling. |
+| "Yes" / "confirm" / "ok, go ahead" | Never a choice or a confirmation, and never a reason to look confused or to hand off. Say which button does it at this step: **Confirm and pay** on the summary, **Choose** on the price card (and send the card again), the payment page while a link is open. Before any prices, send the price card. |
+| "Show me all insurers" | Send the standard price card and say what it shows (the current insurer and the three lowest premiums). Point to **See all 10 insurers** on its list. Never say that the card shows all of them. |
+| "Are you a real person?" / "Am I talking to a bot?" | Answer: an automated assistant, not a person. Offer a person. A question that only mentions a person is not a request for one. |
 | Anything outside motor renewal | Say it is outside what the assistant can do and offer a person. |
 
 ### 4.7 The Hinglish path (Ananya Deshpande, Tata Harrier, MH12AB1234, one claim on record)
@@ -223,7 +231,7 @@ An English message after this ("ok show me all insurers") gets an English reply.
 
 ### 4.8 Consent, opt-out, handoff
 
-**Opt-out.** "STOP" in any case, "unsubscribe", "stop messages", the Hinglish "band karo" and "mat bhejo", and the **Stop reminders** row are matched in code before the assistant sees the message. One reply is sent:
+**Opt-out.** "STOP" in any case, "unsubscribe", "stop messages", the Hinglish "band karo" and "mat bhejo", and the **Stop reminders** row are matched in code before the assistant sees the message. So are the same wish in other everyday words: "opt out", "do not message me", "don't text me", "remove my number", "no more messages", "leave me alone", "message mat karo". A question about it ("what happens if I opt out?") is not an opt-out. One reply is sent:
 
 > Done. You will not get renewal messages from us on WhatsApp. Your policy on DL3CAB1234 still ends on 25 Dec 2026. To start them again, contact Demo Motors Dwarka (sample dealer).
 
@@ -231,14 +239,14 @@ After that every send is refused in code, including reminders and a person's mes
 
 **Handoff to a person.** Triggers:
 
-- The owner asks ("call me", "agent", "talk to a person", "kisi se baat", or the button). Matched in code.
+- The owner asks ("call me", "agent", "talk to a person", "kisi se baat", or the button). Matched in code. A request names what the owner wants: a call, or a person to talk to. "Agent", "customer care" or "a real person" as the whole message is a request. The same words inside a question ("Are you a real person?", "Do I need an agent to renew?", "Is the agent's commission included?") or after a "not" ("I do not want to talk to a person") are not: those go to the assistant, which answers and can still bring a person in.
 - "Something is wrong" with the record, or a claim the record does not show.
 - A request outside renewal (endorsement, claim, refund, a change of cover type or insured value).
 - A lapsed policy (section 4.9).
 - The assistant asks for a person through its `request_person` tool, or its draft failed the grounding check twice in a row.
 - An operator takes over from the console.
 
-What happens: the assistant says so and goes silent; the conversation appears on the console under "Needs a person" with the reason and a short summary; the person replies in the same thread and their messages are marked as from a person; they can hand back. If the 24-hour window has closed when the person replies, the `person_followup` template goes out instead of their text (section 4.3).
+What happens: the assistant says so and goes silent; the conversation appears on the console under "Needs a person" with the reason and a short summary; the person replies in the same thread and their messages are marked as from a person; they can hand back. Until they do, typed text is stored for the person and gets no answer, and a tap gets one fixed line built in code: "A member of the Demo Motors Insurance Broking team is helping you now, so the buttons are paused. They will reply here." The journey waits for the hand-back on purpose: a handoff may be about the record itself (a wrong detail, a claim the record does not show), and a tap must not carry the owner past the person to a payment. No reminder is sent while a person holds the conversation. If the 24-hour window has closed when the person replies, the `person_followup` template goes out instead of their text (section 4.3).
 
 > I've asked a member of the Demo Motors Insurance Broking team to help. They work 9:30 am to 6:30 pm, Monday to Saturday, and will message or call you on this number. I'll stay quiet until they hand back.
 
@@ -251,14 +259,17 @@ The assistant never claims to be a person.
 | **Lapsed policy** (Kabir Sample, 12 days after expiry) | The `renewal_lapsed` template: the insurance ended on [date]; the car is not insured now; third-party cover is required by law to drive; if renewed within [N] days the [x]% No Claim Bonus is kept. No blame. Tapping "See renewal options" gets: "Because the policy has lapsed, the insurer may need to inspect the car first. I've asked a person to help." | Hands to a person with reason "lapsed policy". The bonus window is a data setting (default 90 days). No simulated inspection step. |
 | **Payment fails** | The `payment_failed` template: "The payment did not go through. No money was taken." with a button to try again. The same link works until the price hold ends. | Payment status `failed`, attempt counted, no policy. |
 | **Owner pays the next day** | The receipt and the policy arrive as templates even though the 24-hour window has closed. | Section 4.3. |
-| **Owner pays twice** | The payment page says "already paid". | One policy per renewal, enforced by a unique provider reference and a unique policy per renewal. |
+| **Owner pays twice** | The payment page says "already paid". A double click on Pay sends the form once; if a second request still arrives, it too gets "already paid", never an error. | One policy per renewal, enforced by a unique provider reference and a unique policy per renewal. |
 | **Not my car** | "Sorry for the trouble. I won't message this number about this car again." No policy details. | Closed as `not_my_car`; flagged on the console as wrong number; status to v2.0. |
+| **Typed text after a renewal is closed** (not my car, sold, renewed elsewhere) | One fixed line: "This renewal is closed, so I can't help with it in this chat. If something is wrong, tap Talk to a person." No policy details. | The assistant is not called, so nothing about the policy can be read or repeated to a number that may have changed hands. STOP and a request for a person still work. |
+| **Pay link after the renewal is closed** | The pay page reads "This payment link is no longer valid. This renewal is closed. Nothing was charged." | A pay link takes a payment only while its renewal is waiting for one (`payment_pending`). Closing cancels an open link (audit `payment_link_cancelled`). If a signed payment event still arrives for a closed renewal, the money is recorded, nothing is issued, a person is brought in, the payer gets the receipt (rule R-13) and one plain line in place of the standard handoff message: "A payment of [amount] was confirmed after this renewal was closed, so no policy has been issued. A member of the team will contact you about the payment." |
+| **Payment link whose price hold has ended** | Any tap gets: "The payment link for [amount] to [insurer] has expired, and that price is no longer held. To renew at today's prices, please tap Talk to a person." | Nothing changes. Re-pricing from here is outside the first build (section 9.1), so the way on is a person; the card never says the link is open and never points to a button that cannot help. |
 | **Remind me later** | A short list: Remind me in 3 days · I already renewed · I sold the car · Stop reminders. | "In 3 days" stores the date and the reminder gate refuses sends before it. The two closures close the renewal with the reason, push a status to v2.0 and are not counted as failures in the funnel. |
 | **Change cover** | One choice in the first build: the same prices without zero depreciation, and back. The card states the difference. If the expiring policy has no zero depreciation, the card says there is nothing to change and offers a person. | Code re-prices; a new choose tap is needed. |
 | **Help me choose** | One fixed card with the computed facts: lowest premium, which options are cashless at the dealer's workshop, highest share of claims paid, the current insurer. It ends "The choice is yours." | No re-sorting, no question. |
 | **Tap on a price whose hold has ended** | "That price is no longer held. Tap See renewal options for today's prices." | Nothing changes. The hold is 7 days in the demo, so this does not come up live. |
 | **An insurer returns no price** | The card says "8 of 10 insurers returned a price" and "lowest of the insurers that answered". | Used for the high-value luxury model in the demo data. |
-| **Message while a person has taken over** | Nothing from the assistant. | Stored and shown on the console. |
+| **Message while a person has taken over** | Typed text: nothing from the assistant. A tap: the one fixed "buttons are paused" line of section 4.8, so a button never looks dead. | Stored and shown on the console. No card is sent and nothing moves until the person hands back. |
 | **No AI key, or the model fails** | Same journey; replies carry a "Simulated assistant" label. | Rule-based replies; figures still from tools. The console header says which assistant answered last and why (section 6). |
 | **Phase-2 teaser** (one, small) | After issue, the **Report a claim** button replies: "Reporting a claim in this chat is planned for the next phase and is not live in this demo. For now, please call your insurer's claim helpline printed on your policy." | Nothing else from phase 2 is shown. |
 
@@ -511,7 +522,7 @@ Priority: **P0** needed for the demo call, **P1** should have, **Later** not in 
 | # | Requirement | Check | Pri |
 |---|---|---|---|
 | FR-17 | Free text is answered by the assistant using tools bound to the conversation's own renewal. Six tools read. Two ask the engine for something: show the standard price card, or bring in a person. No tool chooses, confirms, pays, issues, opts out, changes a price or picks which insurers are shown. | Tool schema test; a tool call cannot reach another renewal; after any model turn the only changes are those in rule R-1. | P0 |
-| FR-18 | Every figure in an assistant reply appears in a tool result from this conversation, or is the sum or difference of two such amounts, or is on a short allow-list. The prompt tells the model to state figures exactly as returned: no rounding, no "about", no percentage it worked out itself. A failing draft is retried once, then replaced by a fixed reply built from the same tool facts. Both outcomes are audited. | Invented figure blocked; real difference allowed; a table of at least 20 drafts captured from the real model all pass. | P0 |
+| FR-18 | Every figure in an assistant reply appears in a tool result from this conversation, or is the sum or difference of two such amounts, or is on a short allow-list. A figure is matched only to a field of its own kind: a rupee amount to a money field, a percentage to a percentage field, never to a count such as a garage network or the number of insurers. A sum or difference is accepted only for amounts that belong together: two premium totals of one quote set, one insurer's premium totals for two covers, or two lines of one breakdown. A figure written in words ("two thousand rupees") is not grounded. The prompt tells the model to state figures exactly as returned: no rounding, no "about", no percentage it worked out itself. A failing draft is retried once, then replaced by a fixed reply built from the same tool facts. Both outcomes are audited. | Invented figure blocked; real difference allowed; a table of at least 20 drafts captured from the real model all pass. | P0 |
 | FR-19 | Replies never contain "best", "recommended", "top pick", "should buy", "guaranteed", "last chance", "hurry" or "only today" (word match, both languages). | Word check over test conversations. | P0 |
 | FR-20 | "Why is it costlier than last year" is answered from the price-change tool; its lines add up to the difference; with no prior-year figures the reply states none. | Sum test; missing-data test. | P0 |
 | FR-21 | Replies are English unless the owner's message is clearly Hinglish (Roman script); language follows each message. | 30 English messages with Hindi-looking words stay English; 20 Hinglish messages get Hinglish; English after Hinglish returns English. | P0 |
@@ -620,13 +631,15 @@ These are not prompt instructions. Each is a code path with a test.
 | R-4 | A policy is issued only for a payment in status `paid`, once per renewal. | `app/policy/issue.py`, unique keys |
 | R-5 | Every figure the assistant states comes from a tool result (FR-18). | `app/ai/grounding.py` |
 | R-6 | Opt-out is matched before the model and blocks every later send. | `app/engine/consent.py`, `app/engine/send.py` |
-| R-7 | The reminder gate (consent, opt-out, state, cap, quiet hours when set, snooze). | `app/engine/reminders.py` |
-| R-8 | While a person has the conversation, the assistant is not called. | `app/engine/conversation.py` |
+| R-7 | The reminder gate (consent, opt-out, state, no person holding the conversation, no reply from the owner, cap, snooze, no reminder in the last minute, quiet hours when set). | `app/engine/reminders.py` |
+| R-8 | While a person has the conversation, the assistant is not called, and no tap moves the journey: a tap gets one fixed line. On a closed renewal the assistant is not called either. | `app/engine/conversation.py` |
 | R-9 | Shortlist and order are fixed functions with no commission input. The model has no say in them. | `app/quotes/compare.py` |
 | R-10 | Channel limits and the 24-hour window. Transactional messages are templates. | `app/channel/` |
 | R-11 | A tool call is bound by the server to the conversation's own renewal; no tool takes a renewal id. | `app/ai/tools.py` |
 | R-12 | Owner text and tool results are data, not instructions. The system prompt says so, and an instruction hidden in a message can reach nothing beyond the two requests in R-1. | Design |
 | R-13 | A confirmed payment is final. The payment and the policy are committed before any message is sent; a send that is refused or fails is caught, audited and shown, and changes nothing. | `app/engine/conversation.py`, `app/engine/send.py` |
+| R-14 | A pay link takes a payment only while its renewal is in `payment_pending`. After the renewal is closed the pay page refuses, and says that nothing was charged. | `app/api/pay.py`, `app/engine/conversation.py` |
+| R-15 | An insurer is chosen only by a Choose row that the engine offered on a card of this conversation. | `app/engine/handlers.py` |
 
 ---
 
@@ -760,7 +773,7 @@ Audit actions that mark the funnel, with the detail each carries:
 | `payment_confirmed` | `{payment_id, provider_ref, amount}` |
 | `policy_issued` | `{policy_id, policy_number, insurer_code}` |
 
-Other actions: `record_imported`, `reminder_refused`, `message_in`, `message_out`, `send_refused`, `unknown_tap`, `tool_called`, `reply_blocked`, `assistant_fallback`, `assistant_history_reset`, `typed_claim_ignored`, `opted_out`, `handoff_raised`, `operator_takeover`, `operator_reply`, `operator_release`, `payment_link_created`, `payment_failed`, `payment_event_rejected`, `v2_status_pushed`, `v2_policy_pushed`, `closed`, `snoozed`, `baseline_set`, `demo_reset`.
+Other actions: `record_imported`, `reminder_refused`, `message_in`, `message_out`, `send_refused`, `unknown_tap`, `tool_called`, `reply_blocked`, `assistant_fallback`, `assistant_history_reset`, `typed_claim_ignored`, `opted_out`, `handoff_raised`, `operator_takeover`, `operator_reply`, `operator_release`, `payment_link_created`, `payment_link_cancelled`, `payment_failed`, `payment_event_rejected`, `v2_status_pushed`, `v2_policy_pushed`, `closed`, `snoozed`, `baseline_set`, `demo_reset`.
 
 ### 11.6 AI design
 
@@ -802,11 +815,11 @@ resp = await client.messages.create(
 | `show_options()` | No arguments. Asks the engine to send the standard price card (the fixed shortlist). If the owner's message names an insurer, code adds that row. |
 | `request_person(reason)` | Asks the engine to hand the conversation to a person. |
 
-**Grounding check** (`app/ai/grounding.py`). Each conversation keeps a ledger of every number in its tool results (amounts, percentages, dates, counts), normalised (`₹21,137`, `21137`, `9.75 lakh`). The check extracts every number from the draft; each must be in the ledger, be a sum or difference of two ledger amounts, or be on the allow-list (for example "24 hours"). It also runs the wording check (FR-19). On failure: one retry naming the offending text, then the fixed reply. The check is tested on at least 20 good drafts captured from the real model (`tests/fixtures/model_drafts.json`), all of which must pass.
+**Grounding check** (`app/ai/grounding.py`). Each conversation keeps a ledger of every number in its tool results (amounts, percentages, dates, counts), normalised (`₹21,137`, `21137`, `9.75 lakh`). The check extracts every number from the draft; each must be in the ledger, be a sum or difference of two ledger amounts, or be on the allow-list (for example "24 hours"). The ledger remembers the kind of field each number came from, and a figure is matched only to its own kind: a rupee amount to a money field, a percentage to a percentage field, a plain number to any field. (Without this, a made-up "10% discount" was backed by the count of 10 insurers, and "₹4,000 cashback" by a network of 4,000 garages.) A plain number that stands where money is meant ("costs 4,000 more") is read as an amount. Sums and differences are accepted only for amounts that belong together: two premium totals of one quote set, one insurer's premium totals for two covers (with and without an add-on), or two lines of one breakdown that go together (parts of one whole added, a part taken from its whole). A figure written in words ("fifteen thousand rupees", "do hazaar", "ten percent", "half the premium") is extracted too and is not grounded unless a tool result holds the same words. It also runs the wording check (FR-19). On failure: one retry naming the offending text, then the fixed reply. The check is tested on at least 20 good drafts captured from the real model (`tests/fixtures/model_drafts.json`), all of which must pass.
 
 **Truthful status.** Every turn ends with `app.ai.record_outcome("ok")`, `("fallback", reason)` or `("blocked")`. `/healthz` and the console header show the result (FR-60). A header that reads "Claude" while every bubble reads "Simulated assistant" cannot happen.
 
-**Simulated assistant** (`app/ai/simulated.py`). Same interface. Keyword and pattern intents (options, cheapest, compare two, why higher, what is IDV / NCB / zero dep, keep my insurer, third party only, discount, which one should I take, who are you, a change to the policy or the insured value, talk to a person, greetings, out of scope), the same tool functions, replies from English and Hinglish templates. Used when there is no key, when `RENEWALS_LLM=simulated`, and when a Claude call fails before anything was sent. Seeding always uses it.
+**Simulated assistant** (`app/ai/simulated.py`). Same interface. Keyword and pattern intents (options, a bare go-ahead such as "yes" or "confirm", cheapest, compare two, why higher, what is IDV / NCB / zero dep, keep my insurer, third party only, discount, which one should I take, who are you, a change to the policy or the insured value, talk to a person, greetings, out of scope), the same tool functions, replies from English and Hinglish templates. Used when there is no key, when `RENEWALS_LLM=simulated`, and when a Claude call fails before anything was sent. Seeding always uses it.
 
 **Live gate (FR-65).** `ANTHROPIC_API_KEY` must be in the environment of whoever builds the Claude assistant and whoever does the final integration. `scripts/llm_smoke.py` runs at least 20 prompts on Rohan's and Ananya's records through the engine and the real model and fails unless: every figure is grounded; each reply is in the right language; nothing changed outside rule R-1; 9 in 10 replies took under 10 seconds; fewer than 1 in 10 drafts were replaced. It writes the result (date, model id, counts, latency, block rate, cache-read tokens; no key) to `docs/llm-smoke.md`. `--capture` saves passing drafts with their tool results as fixtures. `--quick` runs three prompts for the pre-call check.
 
@@ -1063,3 +1076,24 @@ If the model or network fails: keep going. The assistant falls back by itself, t
 | 12 | Quiet hours on by default broke evening runs. | Off by default; the refusal names the setting (D-11; FR-4). |
 | 13 | Several checks could not be run by a build agent. | Linux start checked in a container; scripted checks replace human ones; a frontend smoke test; the recording has an owner (FR-63; section 14). |
 | 14 | The console frontend task was unordered. | P0 and P1 lists in section 6; two script files. |
+
+
+---
+
+## 20. Changes made after the reviews of the finished build
+
+Three independent reviewers went through the finished build on 26 November 2026. Each finding was reproduced before anything was changed, and each change has a test that fails on the old code (`tests/test_review_fixes.py`, and the new cases in `test_grounding`, `test_figures`, `test_reminders`, `test_consent` and `test_simulated`). Where a finding offered a choice, the decision and its reason are recorded here.
+
+| # | Finding | What changed |
+|---|---|---|
+| 1 | After a handoff the owner's taps were swallowed, and the simulated assistant handed off after "yes" and "confirm" on the summary, so the journey could dead-end at the confirmation step. | "Yes", "confirm" and "ok" are understood: the reply says which button does it at this step and never counts as a miss (section 4.6). **Decision:** while a person holds the conversation a tap gets one fixed line ("the buttons are paused; they will reply here") and the journey waits for the hand-back (sections 4.8, 4.9; rule R-8). The other option, letting choose and confirm taps go on working, was not taken: a handoff may be about the record itself, and a tap must not carry the owner past the person to a payment. |
+| 2 | The figure check passed made-up amounts and percentages by matching them to counts, and accepted the sum or difference of any two amounts. | A figure is matched only to a field of its own kind; sums and differences only for amounts that belong together; figures written in words are caught (FR-18; section 11.6). On the ledger of a normal first question, made-up round amounts that pass fell from 20 of 46 to 3 of 46 (the three are real values), random amounts from about 12% to under 1%, and percentages to the two that are real. |
+| 3 | "Send reminder" went through after the owner had replied, mid-payment, and while a person held the conversation. A double click sent two steps. | Three gates added (sections 4.2, 4.3; rule R-7). An owner who asked to be reminded in 3 days still gets that one reminder, unless they have since chosen an insurer. |
+| 4 | A pay link still took a payment after the owner closed the renewal, and the owner then got a message that contradicted the closure. | Rule R-14 and the two rows of section 4.9. **Decision:** closing stays allowed while a payment is open (an owner who sold the car must be able to say so) and the link dies with the renewal. The `payments` table keeps its three statuses; the cancellation is an audit row. |
+| 5 | A double click on Pay showed "your payment was not recorded" for a payment that went through. | The page sends its form once, and a second request that still arrives gets "already paid" (section 4.9). |
+| 6 | An insurer could be chosen with a row id that no card had offered, including a third-party quote. | Rule R-15 (section 4.5). The console's quote panel shows the quote set the owner is on, not the newest one stored. |
+| 7 | After "Not my car", typed text still reached the assistant, which can read the policy. | A closed renewal gets one fixed line and no assistant (section 4.9; rule R-8). |
+| 8 | Everyday opt-out wording was not recognised, and the reply then promised more messages. | The phrase list of section 4.8. |
+| 9 | Questions that mention a person ("Are you a real person?") silenced the assistant. | A request for a person needs a request; a question or a refusal goes to the assistant (sections 4.6, 4.8). |
+| 10 | "Show me all insurers" got "Here are the prices from the 10 insurers" above a card with four rows. | The reply says what the card shows and points to **See all 10 insurers** (section 4.6). |
+| 11 | A payment link whose price hold had ended was described as open, and the fixed line pointed to a button that refused. | The fixed card of section 4.9. **Decision:** the way on is a person. A move from `payment_pending` back to the prices was not added, because re-pricing after a hold ends is outside the first build (section 9.1). The console still has no action to cancel a payment; it is listed in `docs/KNOWN_ISSUES.md`. |

@@ -489,11 +489,23 @@ def test_during_takeover_the_assistant_is_silent(api: Api, conn: Any, rohan: int
     for words in ("why is it costlier than last year?", "hello?"):
         clock.advance(minutes=1)
         assert api.says(rohan, words) == []
-    assert api.tap(rohan, "see_options") == []
+    assert api.messages(rohan)[-1]["direction"] == "in"  # stored and shown on the console
+    assert count(conn, "messages", rohan, "AND direction = 'out'") == sent_before
+
+    # A tap is not left unanswered: one fixed line, built in code, says the buttons are paused.
+    # No card follows, nothing moves and the assistant is still not asked.
+    quote_sets_before = count(conn, "quote_sets", rohan)
+    (paused,) = api.tap(rohan, "see_options")
+    assert paused["answered_by"] == "system" and paused["kind"] == "text"
+    assert "is helping you now, so the buttons are paused" in paused["body"]["text"]
+    for tap_id in ("confirm_pay", "talk_to_person"):
+        assert [item["body"]["text"] for item in api.tap(rohan, tap_id)] == [paused["body"]["text"]]
 
     assert calls["assistant"] == 0
-    assert count(conn, "messages", rohan, "AND direction = 'out'") == sent_before
-    assert api.messages(rohan)[-1]["direction"] == "in"  # stored and shown on the console
+    assert count(conn, "messages", rohan, "AND direction = 'out'") == sent_before + 3
+    after = renewal(conn, rohan)
+    assert after["state"] == "quotes_shown" and after["handled_by"] == "operator"
+    assert count(conn, "quote_sets", rohan) == quote_sets_before and count(conn, "payments", rohan) == 0
 
     released = client.post(f"/api/console/conversations/{rohan}/release").json()
     assert released["handled_by"] == "assistant"

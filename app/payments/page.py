@@ -1,4 +1,5 @@
-"""The hosted payment page (FR-10). Plain HTML, no script, no logo.
+"""The hosted payment page (FR-10). Plain HTML, no logo, and one small script that stops a double
+click on Pay from sending the form twice (the server allows it by its hash, like every inline script).
 
 Everything on the page is read from the database by the route and passed in;
 nothing comes from the address. The page is a stand-in for the payment page of
@@ -25,7 +26,16 @@ button{width:100%;border:0;border-radius:6px;height:36px;font-size:14px;font-wei
 button:hover{background:#3F3F46}button.quiet{background:#fff;color:#18181B;border:1px solid #E4E4E7}button.quiet:hover{background:#F4F4F5}
 .badge{display:inline-block;background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;border-radius:4px;padding:1px 6px;font-size:12px;margin-bottom:12px}
 .ok{color:#15803D;font-size:14px;font-weight:500;line-height:1.5}.bad{color:#B91C1C;font-size:14px;font-weight:500;line-height:1.5}
-p{color:#52525B;font-size:14px;line-height:1.5;margin:8px 0}form{margin:0}a{color:#18181B}"""
+p{color:#52525B;font-size:14px;line-height:1.5;margin:8px 0}form{margin:0}a{color:#18181B}
+button:disabled{opacity:.5;cursor:default}"""
+
+# One press, one payment attempt. The buttons are switched off just after the form has gone, not
+# before: a button that is already disabled when the form is read would drop its "outcome" value.
+_ONE_SUBMIT = (
+    '<script>document.querySelector("form").addEventListener("submit",function(e){var f=e.target;'
+    'if(f.dataset.sent){e.preventDefault();return}f.dataset.sent="1";'
+    'setTimeout(function(){f.querySelectorAll("button").forEach(function(b){b.disabled=true})},0)});</script>'
+)
 
 
 def inr(amount: int) -> str:
@@ -96,6 +106,7 @@ def payment_page(view: dict[str, Any], token: str, partner_name: str = DEFAULT_P
         "</form>"
         "<p>This page stands in for the payment page of the customer's own platform. "
         "Do not enter any card details anywhere in this demo.</p>"
+        f"{_ONE_SUBMIT}"
     )
     return _shell("Simulated payment", body)
 

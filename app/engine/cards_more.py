@@ -201,6 +201,14 @@ HINGLISH_TABLE: dict[str, str] = {
         "{insurer} ke liye {amount} ka payment link pehle se khula hai. Woh pichhle message mein hai. "
         "Insurer ya cover abhi badalna ho toh kripya Kisi se baat karein dabayein."
     ),
+    "pay.expired": (
+        "{insurer} ke liye {amount} ka payment link expire ho gaya hai, aur woh price ab held nahi hai. "
+        "Aaj ke prices par renew karne ke liye kripya Kisi se baat karein dabayein."
+    ),
+    "pay.after_close": (
+        "Yeh renewal band hone ke baad {amount} ka payment confirm hua hai, isliye koi policy issue nahi hui. "
+        "{partner} team ke ek member payment ke baare mein aapse sampark karenge."
+    ),
     "issued.done": (
         "Yeh renewal poora ho chuka hai: aapki policy {policy_number} issue ho gayi hai. "
         "Policy document pichhle message mein hai."
@@ -216,6 +224,10 @@ HINGLISH_TABLE: dict[str, str] = {
         "Maine ek vyakti se madad maangi hai. {partner} team subah 9:30 se shaam 6:30 tak, somvaar se shanivaar, "
         "kaam karti hai aur isi number par aapko message ya call karegi."
     ),
+    "handoff.tap": (
+        "{partner} team ke ek member abhi aapki madad kar rahe hain, isliye buttons abhi ruke hue hain. "
+        "Woh yahin jawab denge."
+    ),
     "optout.stopped": "Is number par messages band hain. Dobara shuru karne ke liye {dealer} se sampark karein.",
     "closed.not_my_car": "Takleef ke liye maaf kijiye. Main is car ke baare mein is number par dobara message nahi karungi.",
     "closed.sold": "Bataane ke liye shukriya. Maine yeh renewal band kar di hai aur is car ke baare mein ab reminders nahi bhejungi.",
@@ -224,6 +236,10 @@ HINGLISH_TABLE: dict[str, str] = {
         "Is car ke baare mein ab reminders nahi bhejungi."
     ),
     "closed.already": "Yeh renewal band hai, isliye yeh option ab available nahi hai.",
+    "closed.text": (
+        "Yeh renewal band hai, isliye main is chat mein ismein madad nahi kar sakti. "
+        "Kuch galat ho toh Kisi se baat karein dabayein."
+    ),
     # Short lines
     "line.expired": "Yeh price ab held nahi hai. Aaj ke prices ke liye Options dekhein dabayein.",
     "line.unknown": "Maaf kijiye, yeh option abhi available nahi hai. Aap apna sawal likh sakte hain, ya neeche ka button dabayein.",

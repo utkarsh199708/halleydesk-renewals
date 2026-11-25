@@ -210,17 +210,32 @@ def safe_fallback(language: str) -> str:
 # ---------------------------------------------------------------------------------------------- prices
 
 
-def options(quotes: dict[str, Any], language: str) -> str:
+def options(quotes: dict[str, Any], language: str, *, asked_for_all: bool = False) -> str:
+    """What goes with the standard price card. It says what the card shows, never more.
+
+    The card holds the current insurer and the three lowest premiums, by the fixed rule. The
+    whole panel is one tap away, on the card's own list, so the reply points there; it does not
+    say that every insurer is shown. ``asked_for_all`` is for an owner who asked for all of them.
+    """
     answered, panel = quotes["answered"], quotes["panel_size"]
     if _hi(language):
-        lead = (f"Yeh rahe renewal prices, {answered} insurers se, wahi cover jo aaj hai." if answered == panel else
-                f"{panel} mein se {answered} insurers ne price bheja hai, wahi cover jo aaj hai.")
-        return (f"{lead} Neeche list mein pehle aapka current insurer hai, phir teen sabse kam premium. "
+        if answered != panel:
+            lead = f"{panel} mein se {answered} insurers ne price bheja hai, wahi cover jo aaj hai."
+        elif asked_for_all:
+            lead = "Saare insurers ek tap door hain."
+        else:
+            lead = "Yeh rahe aaj ke renewal prices, wahi cover jo aaj hai."
+        return (f"{lead} Neeche card mein pehle aapka current insurer hai, phir teen sabse kam premium. "
+                f"Sabhi {panel} dekhne ke liye uski list mein \"Sab {panel} insurers dekhein\" tap kijiye. "
                 f"Prices mein GST shaamil hai. (Demo: sample prices.)")
-    lead = (f"Here are the renewal prices from the {answered} insurers on the panel, for the same cover as today."
-            if answered == panel else
-            f"{answered} of {panel} insurers returned a price, for the same cover as today.")
-    return (f"{lead} The list below shows your current insurer first, then the three lowest premiums. "
+    if answered != panel:
+        lead = f"{answered} of {panel} insurers returned a price, for the same cover as today."
+    elif asked_for_all:
+        lead = "All of them are one tap away."
+    else:
+        lead = "Here are today's renewal prices, for the same cover as today."
+    return (f"{lead} The price card below shows your current insurer first, then the three lowest premiums. "
+            f"To see all {panel}, open its list and tap \"See all {panel} insurers\". "
             f"Prices include GST. (Demo: sample prices.)")
 
 
@@ -354,6 +369,71 @@ def choose_by_tap(name: str, language: str) -> str:
     return _pick(language,
                  f"To choose {name}, tap \"Choose {name}\" in the list below. I can't choose for you from a message.",
                  f"{name} chunne ke liye neeche list mein \"Choose {name}\" tap kijiye. Message se main choose nahi kar sakti.")
+
+
+def confirm_by_tap(status: dict[str, Any], language: str) -> str:
+    """Typed "yes" or "confirm" on the summary never confirms (FR-9): point at the button."""
+    chosen = status.get("chosen")
+    if not chosen:
+        return _pick(language,
+                     "To create the payment link, tap Confirm and pay on the summary above. I can't confirm from a "
+                     "typed message.",
+                     "Payment link banane ke liye upar summary par \"Confirm aur pay\" tap kijiye. Likhe hue message "
+                     "se main confirm nahi kar sakti.")
+    name, premium = chosen["insurer_name"], inr(chosen["premium"])
+    return _pick(language,
+                 f"To create the payment link for {name} at {premium}, tap Confirm and pay on the summary above. "
+                 f"I can't confirm from a typed message.",
+                 f"{name} ({premium}) ka payment link banane ke liye upar summary par \"Confirm aur pay\" tap kijiye. "
+                 f"Likhe hue message se main confirm nahi kar sakti.")
+
+
+def choose_from_list(language: str) -> str:
+    """Typed "yes" or "go ahead" on the prices never chooses (FR-8): the card comes back with its list."""
+    return _pick(language,
+                 "To go ahead, open the list on the price card below and tap Choose next to the insurer you want. "
+                 "I can't choose from a typed message.",
+                 "Aage badhne ke liye neeche price card ki list kholiye aur jo insurer chahiye uske saamne Choose tap "
+                 "kijiye. Likhe hue message se main choose nahi kar sakti.")
+
+
+def pay_on_link(status: dict[str, Any], language: str) -> str:
+    """Typed "yes" or "pay now" while the link is open: payment happens on the payment page only."""
+    payment = status.get("payment")
+    if not payment:
+        return _pick(language,
+                     "Payment happens only on the payment page of the link in this chat. I can't take it from a "
+                     "typed message.",
+                     "Payment sirf is chat ke link ke payment page par hota hai. Likhe hue message se main payment "
+                     "nahi le sakti.")
+    amount, name = inr(payment["amount"]), payment["insurer_name"]
+    return _pick(language,
+                 f"Your payment link for {amount} to {name} is in an earlier message. Payment happens only on that "
+                 f"page; I can't take it from a typed message.",
+                 f"{name} ke liye {amount} ka payment link pichhle message mein hai. Payment sirf usi page par hota "
+                 f"hai; likhe hue message se main payment nahi le sakti.")
+
+
+def no_agent_needed(partner: str, language: str) -> str:
+    """"Do I need an agent to renew?": no, and a person is still on offer."""
+    return _pick(language,
+                 f"No, you don't need an agent or a visit. You can renew right here: see the prices, tap Choose for an "
+                 f"insurer, check the summary and pay through the link. If you'd rather talk to someone, I can ask a "
+                 f"person from {partner}.",
+                 f"Nahi, agent ya dealer ke paas jaane ki zaroorat nahi hai. Aap yahin renew kar sakte hain: prices "
+                 f"dekhiye, insurer ke liye Choose tap kijiye, summary check kijiye aur link se pay kijiye. Kisi se baat "
+                 f"karni ho toh main {partner} se ek person ko bula sakti hoon.")
+
+
+def commission(language: str) -> str:
+    """A question about commission: the assistant holds none, and it plays no part in what is shown (PRD 5)."""
+    return _pick(language,
+                 "I don't have anyone's commission, and it plays no part in what I show. The price card lists your "
+                 "current insurer first and then the lowest premiums, by a fixed rule. The premium on the card includes "
+                 "GST and is the amount on your payment link.",
+                 "Mere paas kisi ka commission nahi hota, aur jo main dikhati hoon usmein uska koi role nahi hai. Price "
+                 "card mein pehle aapka current insurer hota hai, phir sabse kam premium, ek fixed rule se. Card ke "
+                 "premium mein GST shaamil hai, aur payment link par wahi amount hota hai.")
 
 
 def keep_current(facts: dict[str, Any], language: str) -> str:

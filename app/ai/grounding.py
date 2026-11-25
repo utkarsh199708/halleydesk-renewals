@@ -3,11 +3,15 @@
 Two checks, both in code:
 
 * **Figures.** Every amount, percentage, date and count in the draft must come from a tool
-  result of this conversation (``app.ai.figures.match``): it is in the ledger, or it is the sum
-  or difference of two ledger amounts, or it sits in a phrase on the short allow-list. Two small
-  allowances are added here, each still tied to a tool result: the number of items in a list a
-  tool returned ("5 insurers are cashless at your workshop"), and a bare year that is the year
-  of a date a tool returned ("2027").
+  result of this conversation (``app.ai.figures.match``): it is in the ledger under a field of
+  its own kind (a rupee amount needs a money field, a percentage a percentage field), or it is
+  the sum or difference of two ledger amounts that belong together (two premiums of one quote
+  set, one insurer's premiums for two covers, two lines of one breakdown), or it sits in a
+  phrase on the short allow-list. A figure written in words ("two thousand rupees") is not
+  grounded. Two small allowances are added here, each still tied to a tool result: the number
+  of items in a list a tool returned ("5 insurers are cashless at your workshop"), which backs
+  a plain count and never an amount or a percentage, and a bare year that is the year of a
+  date a tool returned ("2027").
 * **Wording.** The draft must not contain "best", "recommended", "top pick", "should buy",
   "guaranteed", "last chance", "hurry" or "only today", nor the same ideas in Roman-script
   Hindi. The match is on whole words, so "bestow" passes and "best" does not. The name of a
@@ -148,13 +152,13 @@ def find_internal_names(text: str | None) -> list[str]:
 
 
 def _add_list_counts(ledger: Ledger, tool: str, value: Any, path: str = "") -> None:
-    """Add the length of every list in a tool result to the ledger, as a count (never as an amount)."""
+    """Add the length of every list in a tool result to the ledger, as a count (never an amount or a percentage)."""
     if isinstance(value, dict):
         for key, item in value.items():
             _add_list_counts(ledger, tool, item, f"{path}.{key}" if path else str(key))
     elif isinstance(value, (list, tuple)):
         if value:
-            ledger.add(tool, len(value), f"{path} (number of items)")
+            ledger.add_count(tool, f"{path} (number of items)", len(value))
         for index, item in enumerate(value):
             _add_list_counts(ledger, tool, item, f"{path}[{index}]")
 

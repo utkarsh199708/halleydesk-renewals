@@ -719,7 +719,7 @@ function drawNextReminder(data) {
     children.push(make("p", "muted", "No reminder is left in the schedule."));
   }
   if (!data.contactable && data.reason) {
-    children.push(make("p", "msg-warn", `Cannot be contacted now: ${data.reason}`));
+    children.push(make("p", "msg-warn", `No reminder can be sent now: ${data.reason}`));
   }
   const send = button("Send reminder", "btn btn-primary btn-small");
   send.addEventListener("click", () => act("remind"));

@@ -79,6 +79,8 @@ Keep going. Nothing in the journey depends on the model.
 - Taps and the payment do not use the model, so the rest of the demo runs as written.
 - If Claude is slow rather than down, stop the demo and start it again with `RENEWALS_LLM=simulated` (PowerShell: `$env:RENEWALS_LLM = "simulated"` then `python run.py`). Pay links and document links keep working after a restart, because the signing secret is saved. Press **Reset demo** if you have not started the renewal yet.
 - If the network to the call fails, say you will send the recording, and send it.
+- If the phone answers a tap with "A member of the team is helping you now, so the buttons are paused", a person holds that conversation (a handoff happened). Open it under **Needs a person**, press **Hand back to the assistant**, and tap again. Say: "While our colleague has the conversation, the buttons wait for them."
+- If **Send reminder** answers "Refused: The owner has replied, so reminders have stopped", that is the rule working: a reply ends the reminder schedule. Rohan's reminder at 1:30 goes out before he replies.
 
 ## The answers for their technology team
 

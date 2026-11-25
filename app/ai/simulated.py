@@ -21,6 +21,7 @@ from app import db
 from app.ai import figures, kb, render
 from app.ai.tools import ToolBox, find_insurers
 from app.config import get_settings
+from app.engine import consent
 from app.models import AssistantReply, TurnContext
 
 HANDOFF_ASKED = "owner asked for a person"
@@ -35,13 +36,44 @@ def _rx(*patterns: str) -> re.Pattern[str]:
     return re.compile("|".join(f"(?:{p})" for p in patterns), re.I)
 
 
-PERSON = _rx(r"\b(talk|speak|chat)\s+(to|with)\s+(a\s+|an\s+|some\s*one|someone|the\s+)?(person|human|agent|someone|"
-             r"executive|team|advisor|adviser|representative|real)", r"\bcall\s+me\b", r"\bcall\s+back\b",
-             r"\b(real person|customer care)\b", r"\bagent\b", r"\bkisi\s+se\s+baat\b",
-             r"\bbaat\s+karni\b", r"\bbaat\s+karwa", r"\bcall\s+(karo|kijiye|karwao)\b", r"\binsaan\b")
-SCAM = _rx(r"\bscam\b", r"\bfraud\b", r"\bfake\b", r"\bwho\s+are\s+you\b", r"\bwho\s+is\s+this\b", r"\bare\s+you\s+(a\s+)?"
-           r"(bot|robot|human|real|person|genuine)\b", r"\bgenuine\b", r"\blegit", r"\bkaun\s+(ho|hai|hain)\b",
-           r"\baap\s+kaun\b", r"\bdhokha\b", r"\bcan\s+i\s+trust\b")
+# A request for a person is matched by ``app.engine.consent.wants_person``, the same check the engine
+# runs first. These are softer forms only this assistant reads. A question that merely mentions a
+# person ("Are you a real person?") is answered, not handed off.
+PERSON = _rx(r"\b(talk|speak|chat)\s+(to|with)\s+(the\s+|your\s+)?team\b", r"\bbaat\s+karni\b", r"\bbaat\s+karwa",
+             r"\bcall\s+(karo|kijiye|karwao)\b")
+SCAM = _rx(r"\bscam\b", r"\bfraud\b", r"\bfake\b", r"\bwho\s+are\s+you\b", r"\bwho\s+is\s+this\b", r"\bare\s+you\s+(a\s+|an\s+)?"
+           r"(bot|robot|human|real|person|genuine|machine|computer|ai|automated)\b", r"\bgenuine\b", r"\blegit",
+           r"\b(talking|speaking|chatting)\s+(to|with)\s+(a\s+|an\s+)?(bot|robot|machine|computer|ai|human|person|real)\b",
+           r"\bis\s+this\s+(a\s+|an\s+)?(bot|robot|machine|ai|automated|real)\b", r"\b(bot|robot|machine)\s+or\s+",
+           r"\bkaun\s+(ho|hai|hain)\b", r"\baap\s+kaun\b", r"\bdhokha\b", r"\bcan\s+i\s+trust\b",
+           r"\b(insaan|bot|robot|machine)\s+(ho|hai|hain)\b")
+NEED_AGENT = _rx(r"\b(do|should|must|will|would)\s+(i|we)\s+(really\s+)?(need|have\s+to)\b[^.?!]*"
+                 r"\b(agent|dealer|branch|office|showroom|person|someone|visit|come|go)\b")
+COMMISSION = _rx(r"\bcommission\b", r"\bbrokerage\b")
+ALL_INSURERS = _rx(r"\ball\b[^.?!]*\b(insurers?|companies|options|prices|quotes)\b", r"\b(every|each)\s+(insurer|company|option)\b",
+                   r"\b(full|whole|complete|entire)\s+(list|panel)\b", r"\b(sab|sabhi|saare|saari)\b")
+
+# A bare go-ahead: "yes", "confirm", "ok go ahead", "haan kar do". Typed words never choose, confirm
+# or pay, so the answer says which button does it at this step. It is understood, not a miss.
+_GO_AHEAD_PHRASES = ("go ahead", "do it", "book it", "pay now", "kar do", "kar dijiye", "theek hai", "thik hai",
+                     "aage badho", "aage badhiye", "let s do it", "lets do it", "let s go", "lets go", "confirm and pay")
+_GO_AHEAD_WORDS = {"yes", "yeah", "yep", "yup", "ya", "sure", "alright", "confirm", "confirmed", "proceed", "haan",
+                   "haanji", "han", "ji", "bilkul", "zaroor"}
+_OK_WORDS = {"ok", "okay", "k", "fine", "great", "cool", "good"}
+_GO_AHEAD_FILLER = {"please", "pls", "plz", "it", "this", "that", "i", "now", "then", "ria", "karo", "kijiye", "hai"}
+
+
+def go_ahead(text: str | None) -> str | None:
+    """``"yes"`` for a clear go-ahead, ``"ok"`` for a bare "ok", None for anything else."""
+    plain = consent.normalise(text)
+    for phrase in _GO_AHEAD_PHRASES:
+        plain = re.sub(rf"\b{phrase}\b", " yes ", plain)
+    words = plain.split()
+    if not words or len(words) > 6 or not all(w in _GO_AHEAD_WORDS | _OK_WORDS | _GO_AHEAD_FILLER for w in words):
+        return None
+    if any(word in _GO_AHEAD_WORDS for word in words):
+        return "yes"
+    return "ok" if any(word in _OK_WORDS for word in words) else None
 BANK = _rx(r"\bbank('s)?\s+name\b", r"\bloan\b.*\b(closed|close|paid|over|band|khatam)\b", r"\bhypothecation\b",
            r"\bfinancier\b", r"\bnoc\b", r"\bbank\s+ka\s+naam\b", r"\b(remove|delete|hata\w*)\b.*\bbank\b")
 IDV_CHANGE = _rx(r"\b(higher|increase|more|raise|bigger|change|lower|reduce|decrease|less|different|badha\w*|kam)\b[^.?!]*"
@@ -88,7 +120,9 @@ DISCOUNT = _rx(r"\bdiscount\b", r"\bnegotiat\w*", r"\b(reduce|lower|bring\s+down
                r"\bcan\s+you\s+do\s+(it\s+)?(cheaper|less)\b")
 OPTIONS = _rx(r"\b(show|see|send|give|share|list)\b[^.?!]*\b(price|prices|options|quotes?|insurers|premium|all)\b",
               r"\b(price|prices|quotes?|options)\s+(please|pls|batao|dikhao|bhejo)\b", r"\bhow\s+much\b",
-              r"\bkitna\b", r"\b(options|prices)\s+dikha", r"\ball\s+insurers\b", r"\brenew\s+(my\s+)?(policy|insurance)\b",
+              r"\bkitna\b", r"\b(options|prices|insurers?|companies)\s+dikha", r"\ball\s+insurers\b",
+              r"\b(every|each)\s+insurer\b",
+              r"\brenew\s+(my\s+)?(policy|insurance)\b",
               r"\bwhat\s+(is|are)\s+(the\s+)?(price|prices|premium|quotes?)\b", r"\bpremium\s+kya\b")
 STATUS = _rx(r"\b(i\s+have|i've|i)\s+(already\s+|just\s+)?paid\b", r"\bpaid\s+(already|now|yesterday|today|it|online)\b",
              r"\balready\s+paid\b", r"\bpaise\s+(bhej|kat)\w*", r"\bpayment\s+(done|status|ho\s+gaya|kar\s+diy?)",
@@ -184,7 +218,7 @@ class SimulatedAssistant:
             return reply
 
         # People and safety first: they never wait behind a price answer.
-        if PERSON.search(text):
+        if consent.wants_person(text) or PERSON.search(text):
             handoff(HANDOFF_ASKED)
             return understood(render.person(partner, language))
         if BANK.search(text):
@@ -204,6 +238,17 @@ class SimulatedAssistant:
             return understood(render.claim_not_on_record(partner, language))
         if SCAM.search(text):
             return understood(render.who_are_you(renewal, partner, language))
+
+        if NEED_AGENT.search(text):
+            return understood(render.no_agent_needed(partner, language))
+        if COMMISSION.search(text):
+            return understood(render.commission(language))
+
+        said = go_ahead(text)
+        if said == "yes" or (said == "ok" and ctx.state == "insurer_chosen"):
+            reply = self._go_ahead(ctx.state, tools, language)
+            if reply is not None:
+                return understood(reply)
 
         if OUT_OF_SCOPE.search(text) and not named and kb.resolve(text) is None:
             return understood(render.out_of_scope(renewal, partner, language))
@@ -283,11 +328,27 @@ class SimulatedAssistant:
         if OPTIONS.search(text):
             quotes = call("get_quotes")
             call("show_options")
-            return render.options(quotes, language)
+            return render.options(quotes, language, asked_for_all=bool(ALL_INSURERS.search(text)))
         if COMPARE.search(text) and re.search(r"\b(compare|difference|farak|fark)\b", text, re.I):
             facts = call("compare_quotes")
             call("show_options")
             return render.compare_options(facts, language)
+        return None
+
+    @staticmethod
+    def _go_ahead(state: str, tools: ToolBox, language: str) -> str | None:
+        """The answer to a bare "yes" or "confirm": which tap does it at this step. Nothing is chosen or confirmed."""
+        if state == "insurer_chosen":
+            return render.confirm_by_tap(tools.call("get_status"), language)
+        if state == "payment_pending":
+            return render.pay_on_link(tools.call("get_status"), language)
+        if state == "quotes_shown":
+            tools.call("show_options")
+            return render.choose_from_list(language)
+        if state in ("due", "reminded", "engaged"):
+            quotes = tools.call("get_quotes")
+            tools.call("show_options")
+            return render.options(quotes, language)
         return None
 
     @staticmethod

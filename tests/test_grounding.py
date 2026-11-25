@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from app import clock
 from app.ai import grounding
 from app.ai.grounding import build_ledger, find_banned_wording, language_problem, verify
 from app.ai.simulated import SimulatedAssistant
+from app.ai.tools import ToolBox
 from app.models import TurnContext
 
 DRAFTS = Path(__file__).resolve().parent / "fixtures" / "model_drafts.json"
@@ -114,6 +116,137 @@ def test_an_empty_ledger_supports_nothing_but_the_allow_list() -> None:
     empty = build_ledger(None)
     assert not verify("It is ₹100.", empty).ok
     assert verify("A person replies within 24 hours.", empty).ok
+
+
+# ------------------------------------------------------------------ a figure needs a field of its own kind
+#
+# Found in the review of 26 Nov 2026: a made-up percentage was matched to the number of insurers, a made-up
+# rupee amount to a garage count, and about one round amount in three to the difference of two unrelated fields.
+
+
+@pytest.mark.parametrize(("draft", "offending"), [
+    ("SBI General gives you a 10% discount if you renew today.", ["10%"]),          # 10 is the size of the panel
+    ("SBI General is 5% cheaper.", ["5%"]),                                         # 5 is the length of a list
+    ("That is 30% of the premium.", ["30%"]),                                       # 30 is the days left
+    ("HDFC ERGO gives you ₹6,800 cashback.", ["₹6,800"]),                           # 6,800 is a garage network
+    ("You get a refund of Rs 16,000.", ["Rs 16,000"]),
+    ("It costs 6,800 more.", ["6,800"]),                                            # money by its place in the sentence
+    ("You save 16,000 with SBI General.", ["16,000"]),
+    ("₹35 is your bonus.", ["₹35"]),                                                # 35 is a percentage
+])
+def test_a_percentage_or_an_amount_is_never_backed_by_a_count(ledger, draft, offending) -> None:
+    verdict = verify(draft, ledger)
+    assert not verdict.ok and verdict.unsupported == offending
+
+
+@pytest.mark.parametrize("draft", [
+    "HDFC ERGO has 6,800 garages and SBI General 16,000.",       # a count is still a count
+    "There are 10 insurers on the panel and 30 days left.",
+    "Your bonus goes to 35 percent.",
+    "SBI General costs 14,948 and HDFC ERGO 15,508.",            # money by its place, and a money field holds it
+    "SBI General is 560 less.",
+])
+def test_figures_of_the_right_kind_still_pass(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, verdict.unsupported
+
+
+@pytest.mark.parametrize(("draft", "offending"), [
+    ("SBI General is fifteen thousand rupees cheaper.", ["fifteen thousand rupees"]),
+    ("That is around two thousand rupees.", ["two thousand rupees"]),
+    ("It is a few hundred more.", ["a few hundred"]),
+    ("Yeh do hazaar rupaye sasta hai.", ["do hazaar rupaye"]),
+    ("Ek lakh ka cover milega.", ["Ek lakh"]),
+    ("You get a ten percent discount.", ["ten percent"]),
+    ("SBI General is half the price.", ["half the price"]),
+])
+def test_a_figure_written_in_words_is_not_grounded(ledger, draft, offending) -> None:
+    verdict = verify(draft, ledger)
+    assert not verdict.ok and verdict.unsupported == offending and verdict.reason == "figures"
+
+
+@pytest.mark.parametrize("draft", [
+    "The list shows your current insurer first, then the three lowest premiums.",
+    "The record shows one claim this policy year.",
+    "Please do not pay twice.",
+    "Kya karna hai, yeh aap tay kijiye. Do options hain.",
+])
+def test_small_counts_in_words_are_not_figures(ledger, draft) -> None:
+    assert verify(draft, ledger).ok
+
+
+def test_words_a_tool_returned_may_be_repeated() -> None:
+    ledger = build_ledger([{"name": "explain_term", "input": {}, "result": {"text": "A repair can cost a few thousand rupees."}}])
+    assert verify("A repair can cost a few thousand rupees.", ledger).ok
+    assert not verify("A repair can cost ten thousand rupees.", ledger).ok
+
+
+def _quote(name: str, own_damage: int, bonus: int, zero_dep: int, roadside: int, third_party: int) -> dict[str, Any]:
+    """One row of get_quotes whose lines add up, so a test can name every sum that means something."""
+    addons = zero_dep + roadside
+    net = own_damage - bonus + addons + third_party
+    gst = round(net * 0.18)
+    lines = {"zero_dep": zero_dep, "roadside_assistance": roadside} if zero_dep else {"roadside_assistance": roadside}
+    return {"insurer_name": name, "premium": net + gst, "garages": {"value": 4000}, "breakdown": {
+        "own_damage": own_damage, "ncb_discount": bonus, "addons": addons, "third_party": third_party, "net": net,
+        "gst": gst, "total": net + gst, "addon_lines": lines}}
+
+
+WITH_ZERO_DEP = {"cover_type": "comprehensive", "addons": ["roadside_assistance", "zero_dep"], "quotes": [
+    _quote("HDFC ERGO", 10579, 3703, 2250, 600, 3416), _quote("SBI General", 9811, 3434, 2087, 557, 3416)]}
+WITHOUT_ZERO_DEP = {"cover_type": "comprehensive", "addons": ["roadside_assistance"], "quotes": [
+    _quote("HDFC ERGO", 10579, 3703, 0, 600, 3416), _quote("SBI General", 9811, 3434, 0, 557, 3416)]}
+
+
+def _rupees(amount: int) -> str:
+    return f"₹{amount:,}"
+
+
+def test_sums_and_differences_are_only_for_amounts_that_belong_together() -> None:
+    ledger = build_ledger([{"name": "get_quotes", "input": {}, "result": WITH_ZERO_DEP},
+                           {"name": "get_quotes", "input": {"addons": ["roadside_assistance"]}, "result": WITHOUT_ZERO_DEP}])
+    (hdfc, sbi), (hdfc_bare, sbi_bare) = WITH_ZERO_DEP["quotes"], WITHOUT_ZERO_DEP["quotes"]
+    lines = hdfc["breakdown"]
+
+    def passes(amount: int) -> bool:
+        return verify(f"That comes to {_rupees(amount)}.", ledger).ok
+
+    # Arithmetic an owner could ask for.
+    assert passes(hdfc["premium"] - sbi["premium"])                    # two premiums of one quote set
+    assert passes(hdfc["premium"] - hdfc_bare["premium"])              # one insurer, with and without the add-on
+    assert passes(lines["own_damage"] - lines["ncb_discount"])         # the bonus taken off the own-damage premium
+    assert passes(lines["own_damage"] + lines["gst"])                  # two lines that make up the total
+    assert passes(lines["net"] - lines["third_party"])                 # a part taken from its whole
+    # Arithmetic nobody asked for: each was accepted before the review.
+    assert not passes(hdfc["premium"] - sbi["breakdown"]["net"])       # a premium and another insurer's net price
+    assert not passes(lines["own_damage"] - sbi["breakdown"]["third_party"])  # lines of two different insurers
+    assert not passes(hdfc["premium"] - sbi_bare["premium"])           # two insurers, two different covers
+    assert not passes(lines["addons"] + lines["addon_lines"]["zero_dep"])     # a whole and its own part, counted twice
+    assert not passes(hdfc["premium"] + lines["gst"])                  # a total with one of its own lines added again
+    assert not passes(hdfc["premium"] + 4000)                          # a premium and a garage count
+    assert not passes(2 * hdfc["premium"])                             # the same price twice
+
+
+def test_few_made_up_figures_pass_against_a_real_ledger(conn, make_renewal) -> None:
+    """The measure the review used: random amounts and percentages against the tool results of a normal first
+    question. Before the fix about one random amount in nine passed, and one percentage in seven."""
+    box = ToolBox(conn, make_renewal(state="quotes_shown")["id"])
+    for name in ("get_renewal", "get_quotes", "compare_quotes"):
+        box.call(name, {})
+    ledger = build_ledger(box.calls, today=clock.now())
+
+    # A count never backs a rupee amount or a percentage, whatever its value.
+    for value in ledger.counts:
+        if value >= 1 and value not in ledger.amounts:
+            assert not verify(f"You get {_rupees(int(value))} cashback.", ledger).ok, value
+        if value not in ledger.percents:
+            assert not verify(f"It is {value:g}% cheaper.", ledger).ok, value
+
+    rng = random.Random(7)
+    amounts = [rng.randint(100, 20000) for _ in range(1000)]
+    passed = [amount for amount in amounts if verify(f"You would save {_rupees(amount)}.", ledger).ok]
+    assert len(passed) <= 20, passed  # was more than 100 in 1,000
+    assert {float(p) for p in range(1, 61) if verify(f"It is {p}% cheaper.", ledger).ok} <= set(ledger.percents)
 
 
 # ------------------------------------------------------------------ wording (FR-19)

@@ -124,3 +124,69 @@ def test_the_checks_only_read_text() -> None:
         assert check("STOP call me I have paid") in (True, False)
         assert check(None) is False
     assert consent.normalise("  Don't   STOP-me!! ") == "don t stop me"
+
+
+# ------------------------------------------------------------------ found in the review of 26 Nov 2026
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I want to opt out", "opt out", "Opt-out please", "please opt me out", "I am opting out",
+        "do not message me again", "Don't message me", "please dont text me", "never contact me again",
+        "do not WhatsApp me", "don't send me any more reminders", "do not send messages", "don't remind me again",
+        "remove my number from your list", "delete my number", "take me off your list", "remove me from this list",
+        "no more messages", "No more reminders please", "no further messages", "leave me alone", "DND",
+        "do not disturb", "message mat karo", "mujhe message mat kijiye", "msg mat bhejo", "reminder mat bhejna",
+        "mat karo message", "mujhe pareshan mat karo", "disturb mat karo", "messages nahi chahiye",
+        "mera number hata do",
+    ],
+)
+def test_everyday_ways_to_opt_out(text: str) -> None:
+    """Rule 4.1.5: the owner can stop at any time, in their own words."""
+    assert is_opt_out(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "what happens if I opt out?", "can I renew now and opt out later?",
+        "do not send me the policy by post", "don't call me", "remove my name from the policy",
+        "remove the bank's name, my loan is closed", "bank ka naam hata do",
+        "I do not want to renew", "do not add zero dep", "no more add-ons please", "is my number on record?",
+        "message me the link", "text me tomorrow", "contact me after 6 pm",
+    ],
+)
+def test_messages_that_only_sound_like_an_opt_out(text: str) -> None:
+    assert is_opt_out(text) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Are you a real person?", "Am I talking to a bot or a real person?", "is this a real person or a robot",
+        "Do I need an agent to renew?", "should I need an agent for this", "Is the agent commission included in the price?",
+        "Is there a customer care number for claims?", "what are the customer care hours",
+        "I do not want to talk to a person, just show prices", "don't want an agent, just tell me the price",
+        "no need to connect me to an executive", "never mind the agent",
+        "kisi se baat nahi karni", "agent se baat mat karwao",
+    ],
+)
+def test_a_question_or_a_refusal_that_mentions_a_person_is_not_a_request(text: str) -> None:
+    """These used to silence the assistant: a bare "agent", "real person" or "customer care" anywhere in a
+    sentence raised a handoff. PRD 4.1 rule 4 wants "are you a person?" answered."""
+    assert wants_person(text) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a real person please", "customer care please", "Real person", "human", "representative",
+        "connect me to customer care", "I want customer care", "talk to customer care", "get me a real person",
+        "agent chahiye", "customer care se baat karni hai", "kisi insaan se baat karwao", "agent ko bulao",
+        "I don't understand, call me", "No, call me", "you are not a person, I want a person",
+        "I do not want the bot, connect me to an agent",
+    ],
+)
+def test_requests_for_a_person_in_other_words(text: str) -> None:
+    assert wants_person(text) is True

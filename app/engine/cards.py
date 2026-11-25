@@ -147,6 +147,14 @@ STRINGS: dict[str, dict[str, str]] = {
             "A payment link for {amount} to {insurer} is already open. It is in an earlier message. "
             "To change the insurer or the cover now, please tap Talk to a person."
         ),
+        "pay.expired": (
+            "The payment link for {amount} to {insurer} has expired, and that price is no longer held. "
+            "To renew at today's prices, please tap Talk to a person."
+        ),
+        "pay.after_close": (
+            "A payment of {amount} was confirmed after this renewal was closed, so no policy has been issued. "
+            "A member of the {partner} team will contact you about the payment."
+        ),
         "issued.done": (
             "This renewal is complete: your policy {policy_number} is issued. "
             "The policy document is in an earlier message."
@@ -161,6 +169,9 @@ STRINGS: dict[str, dict[str, str]] = {
             "Because the policy has lapsed, the insurer may need to inspect the car first. "
             "I've asked a person to help. The {partner} team works 9:30 am to 6:30 pm, Monday to Saturday, "
             "and will message or call you on this number."
+        ),
+        "handoff.tap": (
+            "A member of the {partner} team is helping you now, so the buttons are paused. They will reply here."
         ),
         "optout.confirm": (
             "Done. You will not get renewal messages from us on WhatsApp. "
@@ -178,6 +189,9 @@ STRINGS: dict[str, dict[str, str]] = {
             "I won't send more reminders about it."
         ),
         "closed.already": "This renewal is closed, so that option is no longer available.",
+        "closed.text": (
+            "This renewal is closed, so I can't help with it in this chat. If something is wrong, tap Talk to a person."
+        ),
         # Short fixed lines.
         "line.expired": "That price is no longer held. Tap See renewal options for today's prices.",
         "line.unknown": "Sorry, that option is not available right now. You can type your question, or use a button below.",
@@ -693,6 +707,18 @@ def payment_open(amount: int, insurer_name: str, lang: str = DEFAULT_LANGUAGE) -
     return _messages([text], buttons=[_person_button(lang)])
 
 
+def payment_link_expired(amount: int, insurer_name: str, lang: str = DEFAULT_LANGUAGE) -> list[OutboundMessage]:
+    """A tap while the payment link has run out with its price hold. Only a person can start again from here."""
+    text = text_for("pay.expired", lang, amount=rupees(amount), insurer=insurer_name)
+    return _messages([text], buttons=[_person_button(lang)])
+
+
+def paid_after_close(amount: int, lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """What the payer is told when a payment is confirmed on a renewal that was already closed. No policy details."""
+    text = text_for("pay.after_close", lang, amount=rupees(amount), partner=get_settings().partner_name)
+    return _messages([text])[0]
+
+
 def already_issued(policy_number: str | None, lang: str = DEFAULT_LANGUAGE) -> list[OutboundMessage]:
     """A tap on an old card after the payment is confirmed."""
     if policy_number:
@@ -713,6 +739,11 @@ def handoff_message(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE
 def lapsed_handoff(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
     """The handoff message for a lapsed policy (PRD 4.9). No prices are shown."""
     return _messages([text_for("handoff.lapsed", lang, partner=get_settings().partner_name)])[0]
+
+
+def with_a_person(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """The one line for a tap while a person holds the conversation: the buttons wait until the hand-back."""
+    return _messages([text_for("handoff.tap", lang, partner=get_settings().partner_name)])[0]
 
 
 def opt_out_confirmation(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
@@ -738,6 +769,11 @@ def closure_message(reason: str, lang: str = DEFAULT_LANGUAGE) -> OutboundMessag
 def closed_line(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
     """A tap on an old card after the renewal was closed."""
     return _messages([text_for("closed.already", lang)], buttons=[_person_button(lang)])[0]
+
+
+def closed_text(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """Typed text after the renewal was closed. One fixed line with no policy details; the assistant is not asked."""
+    return _messages([text_for("closed.text", lang)], buttons=[_person_button(lang)])[0]
 
 
 def expired_price(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:

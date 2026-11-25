@@ -13,6 +13,11 @@ R-6 and R-8): opt-out words and a request for a person are matched in code befor
 else; a tap is answered by a fixed card with no model call; typed text can bring up
 information, the standard price card or a person, and there is no code path from typed text
 to choosing, confirming or paying. No transaction is open while the assistant is awaited.
+
+Two more things are decided in code and never reach the assistant. While a person holds the
+conversation, typed text is stored and a tap gets one fixed line (the buttons are paused, a
+person will reply), so a button never looks dead. On a closed renewal typed text gets one
+fixed line with no policy details: after "Not my car" the number may belong to someone else.
 """
 
 from __future__ import annotations
@@ -138,11 +143,21 @@ def close_renewal(conn: sqlite3.Connection, renewal_id: int, reason: str, actor:
     """Close a renewal with a reason (not_my_car, sold, renewed_elsewhere). Takes ``conn`` and never commits.
 
     Audits ``closed``, pushes the status ``closed`` and, for the owner's own taps, sends the
-    one-line reply. Returns False when the renewal cannot be closed (already paid, issued or closed).
+    one-line reply. A payment link that was still open is cancelled (audited as
+    ``payment_link_cancelled``): the pay page takes a payment only while its renewal is waiting
+    for one. Returns False when the renewal cannot be closed (already paid, issued or closed).
     """
     renewal = _require(conn, renewal_id)
     if state.try_transition(conn, renewal_id, "close", actor, {"reason": reason}) is None:
         return False
+    open_payments = conn.execute(
+        "SELECT id, amount FROM payments WHERE renewal_id = ? AND status != 'paid' ORDER BY id", (renewal_id,)
+    ).fetchall()
+    for payment in open_payments:
+        audit.record(
+            conn, renewal_id, actor, "payment_link_cancelled",
+            {"payment_id": payment["id"], "amount": payment["amount"], "reason": reason},
+        )
     outbound.push_status(conn, renewal_id, "closed", {"reason": reason})
     reply = cards.closure_message(reason, cards.language_of(renewal)) if actor == "owner" else None
     if reply is not None:
@@ -242,8 +257,12 @@ def _before_the_assistant(
         opt_out(conn, renewal_id, text or inbound.id or "")
         return inbound_id, None
 
-    # While a person holds the conversation the message is stored and nothing answers (rule R-8).
+    # While a person holds the conversation the assistant is not called (rule R-8). Typed text is
+    # stored for the person to read. A tap gets one fixed line, so a button never looks dead; the
+    # journey waits until the person hands back, because the handoff may be about the record itself.
     if renewal["handled_by"] == "operator":
+        if inbound.is_tap:
+            outbound.send(conn, renewal_id, cards.with_a_person(lang))
         return inbound_id, None
 
     if inbound.kind == "text" and consent.wants_person(text):
@@ -259,6 +278,12 @@ def _before_the_assistant(
             outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=offer))
         else:
             handler(conn, renewal_id, str(inbound.id))
+        return inbound_id, None
+
+    # A closed renewal gets one fixed line and no assistant. After "Not my car" the number may have
+    # changed hands, so nothing about the policy is read or repeated (PRD 4.9).
+    if renewal["state"] == "closed":
+        outbound.send(conn, renewal_id, cards.closed_text(lang))
         return inbound_id, None
 
     # "I have paid" is a status check and nothing else. Only the payment provider confirms a payment.
@@ -406,8 +431,8 @@ def _document_link(policy_id: int) -> str | None:
         return None
 
 
-def _announce_issue(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any], policy: dict[str, Any]) -> None:
-    """After the payment and the policy are committed: the two templates, the statuses, the renewed policy."""
+def _send_receipt(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any]) -> None:
+    """The receipt for a confirmed payment. It is owed whatever else happens (R-13, FR-61), so it is guarded."""
 
     def receipt() -> None:
         renewal = _require(conn, renewal_id)
@@ -415,6 +440,12 @@ def _announce_issue(conn: sqlite3.Connection, renewal_id: int, payment: dict[str
             "payment_received", renewal, amount=payment["amount"], provider_ref=payment["provider_ref"]
         )
         outbound.send(conn, renewal_id, message, detail={"provider_ref": payment["provider_ref"]})
+
+    _guarded(conn, renewal_id, "payment_received", receipt)
+
+
+def _announce_issue(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any], policy: dict[str, Any]) -> None:
+    """After the payment and the policy are committed: the two templates, the statuses, the renewed policy."""
 
     def policy_message() -> None:
         renewal = _require(conn, renewal_id)
@@ -427,7 +458,7 @@ def _announce_issue(conn: sqlite3.Connection, renewal_id: int, payment: dict[str
 
     paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
     issued_detail = {"policy_number": policy["policy_number"], "insurer_code": policy["insurer_code"]}
-    _guarded(conn, renewal_id, "payment_received", receipt)
+    _send_receipt(conn, renewal_id, payment)
     _guarded(conn, renewal_id, "policy_issued", policy_message)
     _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
     _guarded(conn, renewal_id, "status issued", lambda: outbound.push_status(conn, renewal_id, "issued", issued_detail))
@@ -452,11 +483,15 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     if current in ("paid", "issued"):
         return "already issued"  # a second event for the same payment changes nothing
     if not state.can(current, "paid"):
-        # The payment stands, but the renewal was not waiting for one (it was closed, say).
-        # The refused move is audited and a person sorts it out.
+        # The payment stands, but the renewal was not waiting for one (it was closed, say). The pay
+        # page refuses such a payment, so this is an event that was already on its way. The refused
+        # move is audited, the payer is told plainly and gets the receipt, and a person sorts it out.
         with db.transaction(conn):
             state.try_transition(conn, renewal_id, "paid", "payment_provider")
-            _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED)
+            renewal = _require(conn, renewal_id)
+            told = cards.paid_after_close(payment["amount"], cards.language_of(renewal))
+            _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED, message=told)
+        _send_receipt(conn, renewal_id, payment)
         return "needs a person"
     try:
         with db.transaction(conn):
@@ -473,10 +508,18 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     return "issued"
 
 
-def _needs_person_after_payment(conn: sqlite3.Connection, renewal_id: int, reason: str) -> None:
-    """Bring in a person for a confirmed payment the engine could not finish; always leaves an audit row."""
-    if not raise_handoff(conn, renewal_id, reason):
+def _needs_person_after_payment(
+    conn: sqlite3.Connection, renewal_id: int, reason: str, *, message: OutboundMessage | None = None
+) -> None:
+    """Bring in a person for a confirmed payment the engine could not finish; always leaves an audit row.
+
+    ``message`` replaces the standard handoff message. When a person already holds the
+    conversation the flag stays as it is and ``message`` is still sent, because it is about money.
+    """
+    if not raise_handoff(conn, renewal_id, reason, message=message):
         audit.record(conn, renewal_id, "system", "handoff_raised", {"reason": reason, "already_with_a_person": True})
+        if message is not None:
+            outbound.send(conn, renewal_id, message)
 
 
 def _on_failed(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any]) -> str:

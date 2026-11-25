@@ -808,10 +808,17 @@ async def test_call_me_raises_a_handoff_and_release_restores_the_assistant(conn,
     assert audit.list(conn, renewal["id"], action="handoff_raised")[0]["actor"] == "owner"
     assert statuses(conn, renewal["id"])[-1] == "needs_person"
 
-    # The next messages are stored and nobody answers: no assistant, no card.
-    for message in (say("are you there?"), tap("see_options"), say("call me")):
-        assert await handle_inbound(renewal["id"], message, assistant=stub) == []
-    assert stub.calls == []
+    # The next messages are stored and the assistant is not asked. Typed text gets no answer. A tap
+    # gets one fixed line saying the buttons are paused (so the phone never looks frozen) and no card.
+    assert await handle_inbound(renewal["id"], say("are you there?"), assistant=stub) == []
+    (paused,) = await handle_inbound(renewal["id"], tap("see_options"), assistant=stub)
+    assert paused["answered_by"] == "system" and paused["kind"] == "text" and paused["category"] == "session"
+    assert paused["body"]["text"] == (
+        "A member of the Demo Motors Insurance Broking team is helping you now, so the buttons are paused. "
+        "They will reply here."
+    )
+    assert await handle_inbound(renewal["id"], say("call me"), assistant=stub) == []
+    assert stub.calls == [] and row(conn, renewal["id"])["state"] == "quotes_shown"
     stored = conn.execute("SELECT COUNT(*) FROM messages WHERE direction = 'in' AND renewal_id = ?", (renewal["id"],)).fetchone()[0]
     assert stored == 5  # see_options from the journey, Call me, and the three above
     assert len(audit.list(conn, renewal["id"], action="handoff_raised")) == 1

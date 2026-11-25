@@ -26,6 +26,7 @@ from app.api import health
 from app.config import get_settings
 from app.engine import conversation, reminders
 from app.engine import send as outbound
+from app.models import parse_quote_id
 
 router = APIRouter(prefix="/api/console", tags=["console"])
 
@@ -240,6 +241,33 @@ def _masked_record(record: dict[str, Any]) -> dict[str, Any]:
     return masked
 
 
+def _owner_quote_set(conn: Any, row: Any) -> Any:
+    """The quote set the owner is on: the one chosen from, else the one on the last price card, else the newest.
+
+    The assistant's tools also store the prices they read out (third-party cover, say). Those sets
+    are for information only and must not show on the console as the renewal's current prices.
+    """
+    renewal_id = row["id"]
+    wanted: int | None = None
+    chosen = parse_quote_id(row["chosen_quote_id"] or "")
+    if chosen is not None:
+        wanted = chosen[0]
+    else:
+        payment = conn.execute(
+            "SELECT quote_set_id FROM payments WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)
+        ).fetchone()
+        shown = audit.list(conn, renewal_id, action="quotes_shown", limit=1, newest_first=True)
+        if payment is not None:
+            wanted = payment["quote_set_id"]
+        elif shown:
+            wanted = shown[0]["detail"].get("quote_set_id")
+    if wanted is not None:
+        found = conn.execute("SELECT * FROM quote_sets WHERE id = ? AND renewal_id = ?", (wanted, renewal_id)).fetchone()
+        if found is not None:
+            return found
+    return conn.execute("SELECT * FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)).fetchone()
+
+
 @router.get("/renewals/{renewal_id}")
 def detail(renewal_id: int) -> dict[str, Any]:
     """One renewal: record, timeline, conversation, quotes, payment, policy, audit and the next reminder."""
@@ -251,9 +279,7 @@ def detail(renewal_id: int) -> dict[str, Any]:
             outbound.message_dict(item)
             for item in conn.execute("SELECT * FROM messages WHERE renewal_id = ? ORDER BY id", (renewal_id,))
         ]
-        quote_row = conn.execute(
-            "SELECT * FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)
-        ).fetchone()
+        quote_row = _owner_quote_set(conn, row)
         quotes = None
         if quote_row is not None:
             quotes = {

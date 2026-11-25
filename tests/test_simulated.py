@@ -217,6 +217,136 @@ def test_an_understood_message_resets_the_failure_count(conn, rohan) -> None:
     assert ask(conn, rohan, "qwerty", assistant=assistant).handoff_reason is None
 
 
+# ------------------------------------------------------------------------------------------------ the review of 26 Nov 2026
+
+
+def at(make_renewal, state: str, **columns: Any) -> dict[str, Any]:
+    return make_renewal(state=state, **columns)
+
+
+@pytest.mark.parametrize("text", ["yes", "Yes!", "confirm", "Confirm please", "ok", "okay", "go ahead", "yes, proceed",
+                                  "I confirm", "ok confirm", "haan", "theek hai, kar do"])
+def test_a_go_ahead_on_the_summary_points_to_the_confirm_button(conn, make_renewal, text) -> None:
+    """PRD 4.5: typing "confirm" does not create a link. It also must not look like confusion: the reply
+    says which button confirms. It is understood, so it never counts towards "did not understand twice"."""
+    renewal = at(make_renewal, "insurer_chosen")
+    before = snapshot(conn)
+    assistant = SimulatedAssistant()
+    for _ in range(3):  # three in a row: still no handoff
+        reply = ask(conn, renewal, text, assistant=assistant)
+        assert "tap Confirm and pay on the summary above" in reply.text and "can't confirm from a typed message" in reply.text
+        assert reply.handoff_reason is None and reply.show_options is False
+        assert reply.text != render.NOT_UNDERSTOOD["en"]
+    assert snapshot(conn) == before
+
+
+def test_the_confirm_reply_names_the_chosen_insurer_and_its_premium(conn, make_renewal) -> None:
+    from app.quotes import store
+
+    renewal = at(make_renewal, "insurer_chosen")
+    quote = next(q for q in store.current_quote_set(conn, renewal["id"]).quotes if q.insurer_code == "SBI_GENERAL")
+    conn.execute("UPDATE renewals SET chosen_quote_id = ? WHERE id = ?", (quote.quote_id, renewal["id"]))
+    reply = ask(conn, renewal, "confirm")
+    assert f"for SBI General at {render.inr(quote.premium.total)}" in reply.text
+    assert unsupported(reply) == []
+    hinglish = ask(conn, renewal, "haan confirm kar do", language="hinglish")
+    assert "Confirm aur pay" in hinglish.text and detect(hinglish.text) == "hinglish" and unsupported(hinglish) == []
+
+
+@pytest.mark.parametrize(("state", "expect", "card"), [
+    ("engaged", "The price card below shows your current insurer first", True),
+    ("quotes_shown", "tap Choose next to the insurer you want", True),
+    ("payment_pending", "Payment happens only on", False),
+])
+def test_a_go_ahead_is_answered_from_where_the_owner_is(conn, make_renewal, state, expect, card) -> None:
+    renewal = at(make_renewal, state)
+    before = snapshot(conn)
+    reply = ask(conn, renewal, "yes")
+    assert expect in reply.text and reply.show_options is card and reply.handoff_reason is None
+    assert unsupported(reply) == [] and snapshot(conn) == before
+
+
+@pytest.mark.parametrize("text", ["ok", "okay", "great"])
+def test_a_bare_ok_before_the_summary_is_still_just_an_ok(conn, rohan, text) -> None:
+    reply = ask(conn, rohan, text)
+    assert reply.show_options is False and reply.handoff_reason is None and "welcome" in reply.text
+
+
+def test_yes_then_confirm_no_longer_ends_with_a_person(conn, make_renewal) -> None:
+    """The dead end of the review: "yes" was a miss, "confirm" the second miss, and the second miss hands off."""
+    renewal = at(make_renewal, "insurer_chosen")
+    assistant = SimulatedAssistant()
+    replies = [ask(conn, renewal, text, assistant=assistant) for text in ("yes", "confirm")]
+    assert [reply.handoff_reason for reply in replies] == [None, None]
+    assert all("request_person" not in [call["name"] for call in reply.tool_calls] for reply in replies)
+
+
+@pytest.mark.parametrize("text", ["ok show me all insurers", "show me all insurers", "can I see every insurer?",
+                                  "send the full list of prices"])
+def test_asking_for_all_insurers_points_to_the_see_all_row(conn, rohan, text) -> None:
+    """The reply used to say "Here are the renewal prices from the 10 insurers" above a card with four rows."""
+    reply = ask(conn, rohan, text)
+    assert reply.show_options is True
+    assert "from the 10 insurers" not in reply.text and "Here are the renewal prices from" not in reply.text
+    assert "your current insurer first, then the three lowest premiums" in reply.text
+    assert 'tap "See all 10 insurers"' in reply.text
+    assert unsupported(reply) == []
+
+
+def test_the_see_all_row_the_reply_names_is_the_one_on_the_card(conn, rohan) -> None:
+    from app.engine import cards
+    from app.quotes import compare, store
+
+    quote_set = store.current_quote_set(conn, rohan["id"])
+    shown = compare.shortlist(quote_set, "HDFC_ERGO")
+    titles = {"en": [], "hinglish": []}
+    for language in titles:
+        titles[language] = [row.title for row in cards.option_rows(shown, quote_set, language)]
+    assert "See all 10 insurers" in titles["en"] and "Sab 10 insurers dekhein" in titles["hinglish"]
+    assert '"Sab 10 insurers dekhein"' in ask(conn, rohan, "saare insurers ke prices dikhao", language="hinglish").text
+
+
+def test_the_options_reply_says_how_many_answered_when_some_did_not() -> None:
+    text = render.options({"answered": 8, "panel_size": 10}, "en", asked_for_all=True)
+    assert text.startswith("8 of 10 insurers returned a price") and "All of them" not in text
+
+
+@pytest.mark.parametrize("text", ["Are you a real person?", "Am I talking to a bot or a real person?", "are you a robot",
+                                  "is this a real person", "kya aap insaan ho?"])
+def test_asked_whether_it_is_a_person_it_answers_and_does_not_hand_off(conn, rohan, text) -> None:
+    """PRD 4.1 rule 4: it says it is an automated assistant when asked. It used to go silent instead."""
+    language = "hinglish" if text.startswith("kya") else "en"
+    reply = ask(conn, rohan, text, language=language)
+    assert reply.handoff_reason is None
+    assert ("automated assistant, not a person" in reply.text) or ("automated assistant, koi insaan nahi" in reply.text)
+
+
+def test_not_wanting_a_person_is_not_a_request_for_one(conn, rohan) -> None:
+    reply = ask(conn, rohan, "I do not want to talk to a person, just show prices")
+    assert reply.handoff_reason is None and reply.show_options is True
+
+
+@pytest.mark.parametrize(("text", "language", "expect"), [
+    ("Do I need an agent to renew?", "en", "No, you don't need an agent or a visit"),
+    ("do I have to go to the dealer for this?", "en", "No, you don't need an agent or a visit"),
+    ("Is the agent commission included in the price?", "en", "it plays no part in what I show"),
+    ("kya dealer ko commission milta hai?", "hinglish", "commission nahi hota"),
+])
+def test_two_questions_that_used_to_silence_the_assistant_are_answered(conn, rohan, text, language, expect) -> None:
+    """They mention an agent, so they used to raise a handoff. Commission is a fact the assistant may not use
+    (PRD section 5): it says it holds none and that the order is a fixed rule."""
+    before = snapshot(conn)
+    reply = ask(conn, rohan, text, language=language)
+    assert expect in reply.text and detect(reply.text) == language
+    assert reply.handoff_reason is None and reply.show_options is False
+    assert unsupported(reply) == [] and not BANNED.search(reply.text) and snapshot(conn) == before
+
+
+def test_all_insurers_in_hinglish_brings_the_card(conn, rohan) -> None:
+    reply = ask(conn, rohan, "saare insurers dikhao", language="hinglish")
+    assert reply.show_options is True and '"Sab 10 insurers dekhein"' in reply.text and detect(reply.text) == "hinglish"
+
+
 # ------------------------------------------------------------------------------------------------ the two requests
 
 

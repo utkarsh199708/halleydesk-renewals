@@ -72,7 +72,10 @@ def test_the_first_reminder_is_sent_and_moves_due_to_reminded(conn, make_renewal
 
 def test_each_press_sends_exactly_the_next_step(conn, make_renewal) -> None:
     renewal = make_renewal()
-    sent = [send_reminder(renewal["id"], "operator") for _ in range(4)]
+    sent = []
+    for _ in range(4):
+        sent.append(send_reminder(renewal["id"], "operator"))
+        clock.advance(minutes=2)  # a second press within a minute is a double click, and is refused
     assert [(item.step, item.template_name) for item in sent] == [
         (1, "renewal_first"), (2, "renewal_followup"), (3, "renewal_last_week"), (4, "renewal_last_week"),
     ]
@@ -102,11 +105,20 @@ def test_the_fifth_step_says_lapsed_only_when_the_policy_has_lapsed(conn, make_r
 
 
 def test_a_reminder_after_the_owner_engaged_does_not_move_the_state(conn, make_renewal) -> None:
-    renewal = make_renewal(state="quotes_shown", reminders_sent=1)
+    """The one reminder that goes to an owner who has replied: the one they asked for with "Remind me in 3 days"."""
+    asked = clock.iso(clock.now() - timedelta(hours=1))
+    renewal = make_renewal(state="quotes_shown", reminders_sent=1, snooze_until=asked)
     result = send_reminder(renewal["id"], "operator")
     assert result.sent is True and result.step == 2
     assert _row(conn, renewal["id"])["state"] == "quotes_shown"
     assert len(audit.list(conn, renewal["id"], action="reminder_sent")) == 1
+
+    # That reminder uses the request up: the next press is refused, because the owner has replied.
+    clock.advance(minutes=5)
+    assert _row(conn, renewal["id"])["snooze_until"] is None
+    again = send_reminder(renewal["id"], "operator")
+    assert again.sent is False and again.reason == reminders.OWNER_REPLIED
+    assert len(_messages(conn, renewal["id"])) == 1
 
 
 def test_the_schedule_is_data(conn, make_renewal, tmp_path, monkeypatch) -> None:
@@ -122,8 +134,10 @@ def test_the_schedule_is_data(conn, make_renewal, tmp_path, monkeypatch) -> None
     )
     monkeypatch.setattr(reminders, "SCHEDULE_PATH", edited)
     assert send_reminder(renewal["id"], "operator").template_name == "renewal_followup"
+    clock.advance(minutes=2)
     assert send_reminder(renewal["id"], "operator").template_name == "renewal_first"
 
+    clock.advance(minutes=2)
     refused = send_reminder(renewal["id"], "operator")  # the schedule is used up before the cap
     assert refused.sent is False and "schedule" in refused.reason
     assert len(_messages(conn, renewal["id"])) == 2
@@ -239,7 +253,9 @@ def test_gate_cap_is_a_setting(conn, make_renewal, monkeypatch) -> None:
     monkeypatch.setenv("RENEWALS_REMINDER_CAP", "2")
     renewal = make_renewal()
     assert send_reminder(renewal["id"], "operator").sent is True
+    clock.advance(minutes=2)
     assert send_reminder(renewal["id"], "operator").sent is True
+    clock.advance(minutes=2)
     third = send_reminder(renewal["id"], "operator")
     assert third.sent is False and third.reason == "Reminder cap reached (2 of 2 sent)"
     assert len(_messages(conn, renewal["id"])) == 2
@@ -322,3 +338,68 @@ def test_a_refused_message_is_audited_and_counts_nothing(conn, make_renewal, mon
     assert row["state"] == "due" and row["reminders_sent"] == 0
     assert len(audit.list(conn, renewal["id"], action="send_refused")) == 1
     assert len(audit.list(conn, renewal["id"], action="reminder_refused")) == 1
+
+
+# ------------------------------------------------------------------ a reply stops the schedule (PRD 4.3)
+#
+# Found in the review of 26 Nov 2026: "Send reminder" went through for an owner who was comparing prices, who
+# had a payment link open, or whose conversation a person held, and a double click sent two steps at once.
+
+
+@pytest.mark.parametrize("state", ["engaged", "quotes_shown", "insurer_chosen", "payment_pending"])
+def test_gate_the_owner_has_replied(conn, make_renewal, state) -> None:
+    renewal = make_renewal(state=state, reminders_sent=1)
+    assert can_send(renewal, clock.now()) == (False, "The owner has replied, so reminders have stopped")
+    _assert_refused(conn, renewal, "The owner has replied, so reminders have stopped")
+
+
+@pytest.mark.parametrize("state", ["reminded", "engaged", "quotes_shown"])
+def test_gate_a_person_has_the_conversation(conn, make_renewal, state) -> None:
+    renewal = make_renewal(state=state, reminders_sent=1, handled_by="operator", handoff_reason="asked for a person")
+    assert can_send(renewal, clock.now()) == (False, "A person has this conversation, so no reminder is sent")
+    _assert_refused(conn, renewal, "A person has this conversation, so no reminder is sent")
+
+
+@pytest.mark.parametrize("state", ["insurer_chosen", "payment_pending"])
+def test_a_remind_me_later_does_not_reach_an_owner_who_is_paying(conn, make_renewal, state) -> None:
+    asked = clock.iso(clock.now() - timedelta(days=1))
+    renewal = make_renewal(state=state, reminders_sent=1, snooze_until=asked)
+    _assert_refused(conn, renewal, "The owner has replied, so reminders have stopped")
+
+
+def test_an_owner_who_never_replied_still_gets_every_step(conn, make_renewal, renewal_record) -> None:
+    """The schedule runs on for an owner who stays silent, also after the policy has lapsed."""
+    expiry = clock.today() - timedelta(days=12)
+    record = renewal_record(policy={"expiry_date": expiry.isoformat(), "start_date": (expiry - timedelta(days=364)).isoformat()})
+    lapsed = make_renewal(state="reminded", reminders_sent=4, policy=record["policy"])
+    assert can_send(lapsed, clock.now()) == (True, None)
+    assert send_reminder(lapsed["id"], "operator").template_name == "renewal_lapsed"
+
+
+def test_a_double_click_sends_one_reminder(conn, make_renewal) -> None:
+    renewal = make_renewal()
+    first, second = send_reminder(renewal["id"], "operator"), send_reminder(renewal["id"], "operator")
+    assert first.sent is True and first.template_name == "renewal_first"
+    assert second.sent is False and second.reason == "A reminder was sent less than a minute ago"
+    assert len(_messages(conn, renewal["id"])) == 1 and _row(conn, renewal["id"])["reminders_sent"] == 1
+
+    clock.advance(seconds=61)  # a follow-up later is still the next step
+    assert send_reminder(renewal["id"], "operator").template_name == "renewal_followup"
+
+
+async def test_a_reminder_is_refused_once_the_owner_taps(conn, make_renewal) -> None:
+    """The live demo: the reminder goes out, Rohan taps, and a second press on his row is refused."""
+    from app.engine.conversation import handle_inbound
+    from app.models import InboundMessage
+
+    renewal = make_renewal()
+    assert send_reminder(renewal["id"], "operator").sent is True
+    clock.advance(minutes=3)
+    await handle_inbound(renewal["id"], InboundMessage(kind="button", id="see_options"))
+    assert _row(conn, renewal["id"])["state"] == "quotes_shown"
+
+    refused = send_reminder(renewal["id"], "operator")
+    assert refused.sent is False and refused.reason == "The owner has replied, so reminders have stopped"
+    templates_sent = [item for item in _messages(conn, renewal["id"]) if item["kind"] == "template"]
+    assert len(templates_sent) == 1
+    assert [item["event"] for item in _outbox(conn, renewal["id"])].count("reminded") == 1
