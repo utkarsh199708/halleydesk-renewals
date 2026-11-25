@@ -1,0 +1,8 @@
+# Runtime dependencies, pinned to the versions the demo was verified with,
+# so a rebuild right before a call cannot pick up a breaking release.
+fastapi==0.163.1
+uvicorn==0.54.0
+pydantic==2.14.3
+# Claude API client. The key is read only from the ANTHROPIC_API_KEY environment variable.
+anthropic==2.9.0
+httpx==0.28.1

@@ -1,0 +1,179 @@
+"""The web app: one process serving the API and the no-build frontend in ``web/``.
+
+Routers are found, not listed: every module in ``app/api/`` that defines
+``router`` is included, so a task adds a file there and never edits this one.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import logging
+import mimetypes
+import pkgutil
+from contextlib import asynccontextmanager
+from html import escape
+from typing import Any, AsyncIterator
+
+from fastapi import APIRouter, FastAPI
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+from app import __version__, db
+from app.config import WEB_DIR, check_startable
+from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware
+
+log = logging.getLogger("renewals")
+
+BANNER_TEXT = "Demo. Sample data. No real messages, payments or policies."
+
+# Some Windows machines map .js to text/plain in the registry, and a browser will not run
+# a module script served that way. Fix the two types the frontend needs.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+
+_PLACEHOLDER = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}: Ria Renewals demo</title>
+<link rel="stylesheet" href="/css/base.css">
+</head>
+<body>
+<div class="demo-banner" role="note">{banner}</div>
+<main class="placeholder">
+<h1>{title}</h1>
+<p>This screen is not built yet. The rest of the demo is running.</p>
+</main>
+<script type="module">
+import {{ markReady }} from "/js/api.js";
+markReady();
+</script>
+</body>
+</html>
+"""
+
+
+def _page(file_name: str, title: str) -> HTMLResponse:
+    """A page from ``web/``, or a plain placeholder while that page does not exist yet."""
+    path = WEB_DIR / file_name
+    if path.is_file():
+        return HTMLResponse(path.read_text(encoding="utf-8"))
+    return HTMLResponse(_PLACEHOLDER.format(title=escape(title), banner=escape(BANNER_TEXT)))
+
+
+def _optional_module(name: str) -> Any | None:
+    """Import a module that a later task builds; None while it does not exist."""
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as error:
+        if error.name and (name == error.name or name.startswith(error.name + ".")):
+            return None  # the module itself (or its package) is not there yet
+        raise  # the module exists but one of its own imports is broken
+
+
+def _start_data(problems: list[str]) -> None:
+    """Fill an empty database: the seeder if it exists, otherwise the feed import."""
+    try:
+        seed = _optional_module("app.seed")
+        if seed is not None and hasattr(seed, "seed_if_empty"):
+            seed.seed_if_empty()
+            return
+        importer = _optional_module("app.v2.importer")
+        if importer is None or not hasattr(importer, "import_due"):
+            return
+        conn = db.connect()
+        try:
+            if conn.execute("SELECT 1 FROM renewals LIMIT 1").fetchone() is None:
+                with db.transaction(conn):
+                    importer.import_due(conn)
+        finally:
+            conn.close()
+    except Exception:
+        log.exception("Loading the demo data failed. The app is running with what the database holds.")
+        problems.append("demo data could not be loaded")
+
+
+def _include_routers(web_app: FastAPI, problems: list[str]) -> list[str]:
+    """Include the ``router`` of every module in ``app/api/``. Returns the module names included."""
+    api_package = importlib.import_module("app.api")
+    included = []
+    for info in sorted(pkgutil.iter_modules(api_package.__path__), key=lambda item: item.name):
+        if info.name.startswith("_"):
+            continue
+        try:
+            module = importlib.import_module(f"{api_package.__name__}.{info.name}")
+        except Exception:
+            log.exception("Could not load the routes in app/api/%s.py. They are not served.", info.name)
+            problems.append(f"routes in app/api/{info.name}.py could not be loaded")
+            continue
+        router = getattr(module, "router", None)
+        if isinstance(router, APIRouter):
+            web_app.include_router(router)
+            included.append(info.name)
+    return included
+
+
+def create_app(*, seed_on_start: bool = True) -> FastAPI:
+    """Build the app. Refuses (ConfigError) when open to other machines with no access code.
+
+    ``seed_on_start=False`` leaves an empty database empty; tests use it.
+    """
+    check_startable()
+    problems: list[str] = []
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        conn = db.connect()
+        try:
+            db.init_schema(conn)
+        finally:
+            conn.close()
+        if seed_on_start:
+            # In a worker thread: the seeder drives the (async) engine with its own event loop.
+            await asyncio.to_thread(_start_data, problems)
+        yield
+
+    app = FastAPI(
+        title="Ria Renewals (demo)",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.problems = problems
+
+    # The middleware added last runs first: headers, then the body cap, then the access gate.
+    app.add_middleware(AccessGateMiddleware)
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
+
+    app.state.routers = _include_routers(app, problems)
+
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    def split_page() -> HTMLResponse:
+        """The owner's phone and the operations console side by side."""
+        return _page("index.html", "Ria Renewals")
+
+    @app.api_route("/phone", methods=["GET", "HEAD"], include_in_schema=False)
+    def phone_page() -> HTMLResponse:
+        return _page("phone.html", "Owner's phone (simulated channel)")
+
+    @app.api_route("/console", methods=["GET", "HEAD"], include_in_schema=False)
+    def console_page() -> HTMLResponse:
+        return _page("console.html", "Operations console")
+
+    if WEB_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=WEB_DIR), name="web")
+    return app
+
+
+def __getattr__(name: str) -> Any:
+    """``app.main.app`` is built the first time it is asked for (for tools that expect it)."""
+    if name == "app":
+        instance = create_app()
+        globals()["app"] = instance
+        return instance
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -1,0 +1,128 @@
+"""The audit trail: append-only (FR-44).
+
+This module has two functions, ``record`` and ``list``. There is no function
+that changes or removes an audit row, and none may be added. The funnel and
+the turnaround times on the console are queries over these rows.
+"""
+
+from __future__ import annotations
+
+import builtins
+import sqlite3
+from datetime import datetime
+from typing import Any
+
+from app import clock
+from app.db import from_json, to_json
+
+ACTORS = (
+    "owner",
+    "assistant",
+    "simulated_assistant",
+    "operator",
+    "payment_provider",
+    "v2_adapter",
+    "system",
+)
+
+FUNNEL_ACTIONS = (
+    "reminder_sent",      # detail {step, template}
+    "owner_replied",      # detail {kind}
+    "quotes_shown",       # detail {quote_set_id, via: "tap" or "assistant"}
+    "insurer_chosen",     # detail {quote_id, insurer_code, current_insurer_code, premium}
+    "payment_confirmed",  # detail {payment_id, provider_ref, amount}
+    "policy_issued",      # detail {policy_id, policy_number, insurer_code}
+)
+"""The six actions that mark the funnel and the timeline, in order (PRD 11.5)."""
+
+OTHER_ACTIONS = (
+    "record_imported",
+    "reminder_refused",
+    "message_in",
+    "message_out",
+    "send_refused",
+    "unknown_tap",
+    "tool_called",
+    "reply_blocked",
+    "assistant_fallback",
+    "assistant_history_reset",
+    "typed_claim_ignored",
+    "opted_out",
+    "handoff_raised",
+    "operator_takeover",
+    "operator_reply",
+    "operator_release",
+    "payment_link_created",
+    "payment_failed",
+    "payment_event_rejected",
+    "v2_status_pushed",
+    "v2_policy_pushed",
+    "closed",
+    "snoozed",
+    "baseline_set",
+    "demo_reset",
+)
+
+ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS
+
+
+def record(
+    conn: sqlite3.Connection,
+    renewal_id: int | None,
+    actor: str,
+    action: str,
+    detail: dict[str, Any] | None = None,
+    *,
+    at: datetime | str | None = None,
+) -> int:
+    """Add one audit row and return its id. Takes ``conn`` and never commits.
+
+    ``renewal_id`` is None for events that belong to no renewal (a demo reset,
+    for example). ``at`` is only for the seeder, which writes history at past
+    times; everything else leaves it out and gets the clock's current time.
+    """
+    if actor not in ACTORS:
+        raise ValueError(f"Unknown audit actor {actor!r}. Use one of: {', '.join(ACTORS)}.")
+    if not action or not isinstance(action, str):
+        raise ValueError("An audit row needs an action name.")
+    cursor = conn.execute(
+        "INSERT INTO audit_log (at, renewal_id, actor, action, detail) VALUES (?, ?, ?, ?, ?)",
+        (clock.iso(clock.to_ist(at) if at is not None else None), renewal_id, actor, action, to_json(detail or {})),
+    )
+    return int(cursor.lastrowid)
+
+
+def list(  # noqa: A001 - the PRD names this function
+    conn: sqlite3.Connection,
+    renewal_id: int | None = None,
+    *,
+    action: str | None = None,
+    actor: str | None = None,
+    limit: int | None = None,
+    newest_first: bool = False,
+) -> builtins.list[dict[str, Any]]:
+    """Read audit rows, oldest first unless asked otherwise. ``detail`` comes back as a dict."""
+    where: builtins.list[str] = []
+    params: builtins.list[Any] = []
+    if renewal_id is not None:
+        where.append("renewal_id = ?")
+        params.append(renewal_id)
+    if action is not None:
+        where.append("action = ?")
+        params.append(action)
+    if actor is not None:
+        where.append("actor = ?")
+        params.append(actor)
+    sql = "SELECT id, at, renewal_id, actor, action, detail FROM audit_log"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY id DESC" if newest_first else " ORDER BY id ASC"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(int(limit))
+    rows = []
+    for row in conn.execute(sql, params):
+        item = dict(row)
+        item["detail"] = from_json(item["detail"], {})
+        rows.append(item)
+    return rows

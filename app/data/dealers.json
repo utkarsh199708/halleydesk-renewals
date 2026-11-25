@@ -1,0 +1,41 @@
+{
+  "_about": "The four synthetic dealers of the demo. workshop_cashless_insurers lists the panel codes of insurers with a cashless tie-up at the dealer's workshop. These lists are SAMPLE DATA, not real tie-ups; in the pilot they come from the broker's own dealer records in v2.0. The feed generator copies each dealer into the dealer block of every renewal it sells.",
+  "dealers": [
+    {
+      "dealer_code": "DLR-014",
+      "dealer_name": "Demo Motors Dwarka (sample dealer)",
+      "city": "Delhi",
+      "brand_tier": "passenger",
+      "rto_codes": ["DL03", "DL09"],
+      "workshop_cashless_insurers": ["HDFC_ERGO", "BAJAJ_ALLIANZ", "ICICI_LOMBARD", "TATA_AIG", "ROYAL_SUNDARAM"],
+      "workshop_cashless_is_sample": true
+    },
+    {
+      "dealer_code": "DLR-027",
+      "dealer_name": "Demo Motors Baner (sample dealer)",
+      "city": "Pune",
+      "brand_tier": "passenger",
+      "rto_codes": ["MH12", "MH14"],
+      "workshop_cashless_insurers": ["ICICI_LOMBARD", "HDFC_ERGO", "TATA_AIG", "CHOLA_MS"],
+      "workshop_cashless_is_sample": true
+    },
+    {
+      "dealer_code": "DLR-L03",
+      "dealer_name": "Demo Luxury Cars Gurugram (sample dealer)",
+      "city": "Gurugram",
+      "brand_tier": "luxury",
+      "rto_codes": ["HR26", "HR55"],
+      "workshop_cashless_insurers": ["ICICI_LOMBARD", "HDFC_ERGO", "TATA_AIG", "BAJAJ_ALLIANZ", "ROYAL_SUNDARAM", "IFFCO_TOKIO"],
+      "workshop_cashless_is_sample": true
+    },
+    {
+      "dealer_code": "DLR-G41",
+      "dealer_name": "Demo Auto Group (sample dealer)",
+      "city": "Lucknow and Ghaziabad",
+      "brand_tier": "passenger",
+      "rto_codes": ["UP32", "UP14"],
+      "workshop_cashless_insurers": ["BAJAJ_ALLIANZ", "SBI_GENERAL", "NEW_INDIA", "IFFCO_TOKIO", "CHOLA_MS"],
+      "workshop_cashless_is_sample": true
+    }
+  ]
+}

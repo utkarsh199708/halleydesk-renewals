@@ -1,0 +1,10 @@
+{
+  "_about": "The reminder schedule (PRD 4.3), counted from the policy end date (day 0): a negative number is days before it, a positive one days after. The console's Send reminder button sends exactly the next step through the reminder gate; there is no background scheduler. A reply from the owner stops the schedule. Every step is a template message.",
+  "steps": [
+    {"step": 1, "days_from_expiry": -30, "template": "renewal_first", "category": "template", "adds": "Offer to show prices."},
+    {"step": 2, "days_from_expiry": -15, "template": "renewal_followup", "category": "template", "adds": "Nothing new."},
+    {"step": 3, "days_from_expiry": -7, "template": "renewal_last_week", "category": "template", "adds": "One fact: what a lapse means."},
+    {"step": 4, "days_from_expiry": -1, "template": "renewal_last_week", "category": "template", "adds": "Ends tomorrow at midnight."},
+    {"step": 5, "days_from_expiry": 3, "template": "renewal_lapsed", "category": "template", "adds": "The car is not insured; days left to keep the No Claim Bonus."}
+  ]
+}

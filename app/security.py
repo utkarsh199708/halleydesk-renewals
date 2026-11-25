@@ -1,0 +1,452 @@
+"""Signing, the access-code gate and the HTTP safety middleware (PRD 11.8).
+
+* One secret. It comes from RENEWALS_SECRET; if that is unset it is read from
+  ``var/secret``; if that file does not exist it is generated once and saved
+  there, so pay links and document links survive a restart (FR-64).
+* ``sign_token`` / ``verify_token`` make the signed, expiring links.
+* ``hmac_sign`` / ``hmac_verify`` sign raw bodies (payment events).
+* Three small middlewares: response headers, a 64 KB body cap, and the access
+  code gate used when the app is reachable from other machines (FR-52, FR-56).
+
+Nothing in this module logs or returns the secret, the access code or a token.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any, Iterable
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.requests import Request
+from starlette.responses import JSONResponse, RedirectResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app import clock
+from app.config import get_settings, set_request_base
+
+log = logging.getLogger("renewals.security")
+
+MAX_BODY_BYTES = 64 * 1024
+ACCESS_COOKIE = "renewals_access"
+ACCESS_COOKIE_TTL = 12 * 60 * 60  # seconds
+LOGIN_PATH = "/login"
+
+_secret_cache: dict[str, bytes] = {}
+
+
+# --------------------------------------------------------------------------
+# The secret and the keys derived from it
+# --------------------------------------------------------------------------
+
+
+def _read_or_create_secret(path: Path) -> bytes:
+    """Read the saved secret, or generate one and save it with owner-only permissions."""
+    for _ in range(3):
+        try:
+            saved = path.read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            saved = ""
+        if saved:
+            return saved.encode("ascii")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fresh = secrets.token_urlsafe(48)
+        try:
+            handle = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            # Another process saved one first, or left an empty file behind.
+            if path.stat().st_size == 0:
+                path.unlink(missing_ok=True)
+            continue
+        with os.fdopen(handle, "w", encoding="ascii") as out:
+            out.write(fresh)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass  # not every file system has owner-only permissions
+        return fresh.encode("ascii")
+    raise RuntimeError("Could not read or create the signing secret file.")
+
+
+def _secret() -> bytes:
+    settings = get_settings()
+    if settings.secret:
+        return settings.secret.encode("utf-8")
+    key = str(settings.secret_path)
+    if key not in _secret_cache:
+        _secret_cache[key] = _read_or_create_secret(settings.secret_path)
+    return _secret_cache[key]
+
+
+def derive_key(purpose: str) -> bytes:
+    """A signing key for one purpose ('link', 'event', ...), derived from the one secret."""
+    return hmac.new(_secret(), b"renewals:" + purpose.encode("utf-8"), hashlib.sha256).digest()
+
+
+# --------------------------------------------------------------------------
+# Signed, expiring tokens
+# --------------------------------------------------------------------------
+
+
+class TokenError(ValueError):
+    """The token cannot be trusted."""
+
+
+class TokenInvalid(TokenError):
+    """The token is malformed or its signature does not match."""
+
+
+class TokenExpired(TokenError):
+    """The signature is right but the token is past its expiry time."""
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _unb64(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text.encode("ascii") + b"=" * (-len(text) % 4))
+
+
+def sign_token(payload: dict[str, Any], ttl_seconds: int) -> str:
+    """Sign ``payload`` with an expiry ``ttl_seconds`` from now.
+
+    token = base64url(payload) + "." + base64url(HMAC-SHA256(key, payload)).
+    The payload gets an ``exp`` field (seconds since 1970). It is readable by
+    anyone who holds the token, so put ids in it, never personal details.
+    """
+    body = dict(payload)
+    body["exp"] = int(clock.now().timestamp()) + int(ttl_seconds)
+    raw = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    signature = hmac.new(derive_key("link"), raw, hashlib.sha256).digest()
+    return f"{_b64(raw)}.{_b64(signature)}"
+
+
+def verify_token(token: str) -> dict[str, Any]:
+    """Return the payload of a token made by ``sign_token``.
+
+    Raises TokenInvalid for a malformed or tampered token and TokenExpired for
+    one that is past its time. Both are TokenError.
+    """
+    try:
+        raw_part, signature_part = token.split(".")
+        raw = _unb64(raw_part)
+        signature = _unb64(signature_part)
+    except (AttributeError, ValueError, UnicodeError):
+        raise TokenInvalid("This link is not valid.") from None
+    expected = hmac.new(derive_key("link"), raw, hashlib.sha256).digest()
+    if not hmac.compare_digest(signature, expected):
+        raise TokenInvalid("This link is not valid.")
+    try:
+        payload = json.loads(raw)
+        expires = int(payload["exp"])
+    except (ValueError, KeyError, TypeError):
+        raise TokenInvalid("This link is not valid.") from None
+    if clock.now().timestamp() > expires:
+        raise TokenExpired("This link has expired.")
+    return payload
+
+
+def hmac_sign(raw_body: bytes, purpose: str = "event") -> str:
+    """HMAC-SHA256 of a raw body, as hex."""
+    return hmac.new(derive_key(purpose), raw_body, hashlib.sha256).hexdigest()
+
+
+def hmac_verify(raw_body: bytes, signature: str | None, purpose: str = "event") -> bool:
+    """True when ``signature`` is the HMAC of ``raw_body``. Constant-time compare."""
+    if not signature or not isinstance(signature, str):
+        return False
+    return hmac.compare_digest(hmac_sign(raw_body, purpose), signature.strip().lower())
+
+
+# --------------------------------------------------------------------------
+# The access code (FR-52, D-19)
+# --------------------------------------------------------------------------
+
+_OPEN_EXACT = frozenset({"/healthz", LOGIN_PATH})
+_OPEN_PDF = re.compile(r"^/api/policies/[^/]+/pdf$")
+
+_failed_logins: deque[float] = deque(maxlen=64)
+_FAILED_LOGIN_LIMIT = 10  # wrong codes allowed per minute, across all visitors
+
+
+def is_open_path(path: str) -> bool:
+    """Paths that need no access code: health, login, the pay page, signed document links.
+
+    The pay page and the document links carry their own signed token.
+    """
+    if ".." in path or "\\" in path or "//" in path:
+        return False
+    if path in _OPEN_EXACT:
+        return True
+    if path.startswith("/pay/"):
+        return True
+    return bool(_OPEN_PDF.match(path))
+
+
+def _code_mark(access_code: str) -> str:
+    """A short fingerprint of the access code, so a changed code ends old sessions."""
+    return hmac.new(derive_key("access"), access_code.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
+def check_access_code(candidate: str | None) -> bool:
+    """Is this the configured access code? Constant-time compare; False when none is set."""
+    expected = get_settings().access_code
+    if not expected or not isinstance(candidate, str):
+        return False
+    return hmac.compare_digest(candidate.strip().encode("utf-8"), expected.encode("utf-8"))
+
+
+def login_allowed() -> bool:
+    """False for a minute after too many wrong codes."""
+    cutoff = time.monotonic() - 60
+    return sum(1 for moment in _failed_logins if moment > cutoff) < _FAILED_LOGIN_LIMIT
+
+
+def note_failed_login() -> None:
+    _failed_logins.append(time.monotonic())
+
+
+def make_access_cookie() -> str:
+    """The value of the access cookie for someone who gave the right code."""
+    code = get_settings().access_code or ""
+    return sign_token({"scope": "access", "mark": _code_mark(code)}, ACCESS_COOKIE_TTL)
+
+
+def access_cookie_ok(value: str | None) -> bool:
+    """Is this cookie value a live session for the current access code?"""
+    code = get_settings().access_code
+    if not code or not value:
+        return False
+    try:
+        payload = verify_token(value)
+    except TokenError:
+        return False
+    return payload.get("scope") == "access" and hmac.compare_digest(str(payload.get("mark", "")), _code_mark(code))
+
+
+def request_scheme(scope: Scope) -> str:
+    """http or https, as the visitor's browser sees it (a proxy says so in a header)."""
+    forwarded = Headers(scope=scope).get("x-forwarded-proto", "")
+    scheme = forwarded.split(",")[0].strip().lower() or scope.get("scheme", "http")
+    return scheme if scheme in ("http", "https") else "http"
+
+
+# --------------------------------------------------------------------------
+# Response headers (FR-56)
+# --------------------------------------------------------------------------
+
+_INLINE_SCRIPT = re.compile(rb"<script\b([^>]*)>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
+_HAS_SRC = re.compile(rb"\bsrc\s*=", re.IGNORECASE)
+_HTML_BUFFER_LIMIT = 2 * 1024 * 1024
+
+_BASE_HEADERS = (
+    ("x-content-type-options", "nosniff"),
+    ("referrer-policy", "no-referrer"),
+    ("x-frame-options", "SAMEORIGIN"),
+    ("cache-control", "no-store"),
+)
+
+
+def inline_script_hashes(html: bytes) -> list[str]:
+    """CSP hash sources for the inline scripts in a page the server itself wrote."""
+    hashes = []
+    for attributes, content in _INLINE_SCRIPT.findall(html):
+        if _HAS_SRC.search(attributes) or not content.strip():
+            continue
+        text = content.replace(b"\r\n", b"\n").replace(b"\r", b"\n")  # as the browser reads it
+        digest = base64.b64encode(hashlib.sha256(text).digest()).decode("ascii")
+        hashes.append(f"'sha256-{digest}'")
+    return hashes
+
+
+def content_security_policy(script_hashes: Iterable[str] = ()) -> str:
+    """The content security policy for an HTML page.
+
+    Everything loads from this origin only. Scripts run only from our own files,
+    or when they are part of the HTML the server sent (allowed by hash). A script
+    or an event handler added in the browser, for example through message text,
+    does not run. A page that builds HTML on the server must still escape
+    anything it did not write itself.
+    """
+    script_src = " ".join(["'self'", *script_hashes])
+    return "; ".join(
+        [
+            "default-src 'self'",
+            f"script-src {script_src}",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data:",
+            "connect-src 'self'",
+            "frame-src 'self'",
+            "frame-ancestors 'self'",
+            "object-src 'self'",
+            "base-uri 'none'",
+            "form-action 'self'",
+        ]
+    )
+
+
+def _safe_path(path: str) -> str:
+    """A request path for a log line, with long parts (tokens) cut out."""
+    return "/".join(part if len(part) <= 24 else "..." for part in path.split("/"))
+
+
+class SecurityHeadersMiddleware:
+    """Adds the safety headers to every response, and a content security policy to every page.
+
+    A route that sets one of these headers itself keeps its own value. Also
+    notes the address the request came to, for links built during the request.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        set_request_base(request_scheme(scope), Headers(scope=scope).get("host"))
+
+        held_start: Message | None = None
+        chunks: list[bytes] = []
+        started = False
+
+        async def flush_html(more_body: bool) -> None:
+            nonlocal held_start, started
+            body = b"".join(chunks)
+            chunks.clear()
+            headers = MutableHeaders(raw=held_start["headers"])
+            hashes = [] if more_body else inline_script_hashes(body)
+            headers["content-security-policy"] = content_security_policy(hashes)
+            start, held_start = held_start, None
+            started = True
+            await send(start)
+            await send({"type": "http.response.body", "body": body, "more_body": more_body})
+
+        async def send_with_headers(message: Message) -> None:
+            nonlocal held_start, started
+            if message["type"] == "http.response.start":
+                message["headers"] = list(message.get("headers", []))
+                headers = MutableHeaders(raw=message["headers"])
+                for name, value in _BASE_HEADERS:
+                    if name not in headers:
+                        headers[name] = value
+                is_page = headers.get("content-type", "").lower().startswith("text/html")
+                if is_page and "content-security-policy" not in headers and "content-encoding" not in headers:
+                    held_start = message  # wait for the body, to allow its own inline scripts by hash
+                    return
+                started = True
+                await send(message)
+            elif message["type"] == "http.response.body" and held_start is not None:
+                chunks.append(message.get("body", b""))
+                more_body = bool(message.get("more_body", False))
+                if not more_body or sum(len(chunk) for chunk in chunks) > _HTML_BUFFER_LIMIT:
+                    await flush_html(more_body)
+            else:
+                await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception:
+            log.error("Unhandled error on %s %s", scope.get("method"), _safe_path(scope.get("path", "")))
+            if not started:
+                response = JSONResponse({"detail": "Something went wrong on the server."}, status_code=500)
+                held_start = None
+                await response(scope, receive, send_with_headers)
+            raise
+
+
+# --------------------------------------------------------------------------
+# Body cap (FR-56)
+# --------------------------------------------------------------------------
+
+
+class BodyLimitMiddleware:
+    """Refuses a request body over 64 KB with HTTP 413. There is no upload endpoint."""
+
+    def __init__(self, app: ASGIApp, max_bytes: int = MAX_BODY_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
+            await self.app(scope, receive, send)
+            return
+
+        too_large = JSONResponse(
+            {"detail": f"The request is too large. The limit is {self.max_bytes // 1024} KB."}, status_code=413
+        )
+        declared = Headers(scope=scope).get("content-length")
+        if declared is not None:
+            try:
+                if int(declared) > self.max_bytes:
+                    await too_large(scope, receive, send)
+                    return
+            except ValueError:
+                await JSONResponse({"detail": "Bad Content-Length header."}, status_code=400)(scope, receive, send)
+                return
+
+        # Read the whole (small) body first, so a body with no declared length is capped too.
+        body = b""
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                break  # the client went away
+            body += message.get("body", b"")
+            if len(body) > self.max_bytes:
+                await too_large(scope, receive, send)
+                return
+            if not message.get("more_body", False):
+                break
+
+        replayed = False
+
+        async def replay() -> Message:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+
+# --------------------------------------------------------------------------
+# Access-code gate (FR-52)
+# --------------------------------------------------------------------------
+
+
+class AccessGateMiddleware:
+    """When an access code is set, every page and API needs the access cookie.
+
+    Open without it: /healthz, /login, the pay page and signed document links.
+    A page request without the cookie is sent to /login; an API call gets 401.
+    With no access code set (a run on this machine only) the gate does nothing.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not get_settings().access_code:
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if is_open_path(path) or access_cookie_ok(Request(scope).cookies.get(ACCESS_COOKIE)):
+            await self.app(scope, receive, send)
+            return
+        if path.startswith("/api/") or scope.get("method") not in ("GET", "HEAD"):
+            response = JSONResponse({"detail": "An access code is needed. Open /login first."}, status_code=401)
+        else:
+            response = RedirectResponse(LOGIN_PATH, status_code=303)
+        await response(scope, receive, send)

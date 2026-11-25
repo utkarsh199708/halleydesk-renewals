@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ria Renewals: demo</title>
+<link rel="stylesheet" href="/css/base.css">
+</head>
+<body class="split-page">
+<div id="banner" class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
+<main class="split">
+  <section class="split-phone" aria-label="Owner's phone, simulated channel">
+    <iframe id="phone-frame" src="/phone" title="Owner's phone (simulated channel)"></iframe>
+  </section>
+  <section class="split-console" aria-label="Operations console">
+    <iframe id="console-frame" src="/console" title="Operations console"></iframe>
+  </section>
+</main>
+<script type="module">
+import { markReady } from "/js/api.js";
+
+// Ready once the page and both frames have loaded.
+if (document.readyState === "complete") {
+  markReady();
+} else {
+  window.addEventListener("load", () => markReady());
+}
+</script>
+</body>
+</html>

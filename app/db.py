@@ -1,0 +1,248 @@
+"""SQLite access: one file, eight tables, written-down locking rules (PRD 11.4 and 12).
+
+The rules every task follows:
+
+* ``connect()`` gives a new autocommit connection. Use it for one call, then close it.
+* ``transaction(conn)`` wraps writes that must land together. It can be nested:
+  an inner use joins the outer one.
+* Building blocks take ``conn`` and never commit. Entry points open their own
+  connection and own their transactions.
+* No transaction is held across an ``await``.
+* ":memory:" is not supported: every new connection to it is a separate empty database.
+
+Times are stored as ISO text in India time (see ``app.clock.iso``); JSON columns
+hold text written with ``to_json``.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from app.config import get_settings
+
+BUSY_TIMEOUT_MS = 5000
+
+TABLES = (
+    "renewals",
+    "messages",
+    "quote_sets",
+    "payments",
+    "policies",
+    "audit_log",
+    "v2_outbox",
+    "settings",
+)
+"""The eight tables, parents first. Empty them in reverse order to respect foreign keys."""
+
+STATES = (
+    "due",
+    "reminded",
+    "engaged",
+    "quotes_shown",
+    "insurer_chosen",
+    "payment_pending",
+    "paid",
+    "issued",
+    "closed",
+)
+"""Journey states (PRD 11.5). Opt-out and handoff are flags, not states."""
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS renewals (
+    id                INTEGER PRIMARY KEY,
+    v2_renewal_id     TEXT    NOT NULL UNIQUE,
+    record            TEXT    NOT NULL,
+    state             TEXT    NOT NULL DEFAULT 'due'
+                      CHECK (state IN ('due', 'reminded', 'engaged', 'quotes_shown', 'insurer_chosen',
+                                       'payment_pending', 'paid', 'issued', 'closed')),
+    closed_reason     TEXT,
+    expiry_date       TEXT    NOT NULL,
+    owner_name        TEXT    NOT NULL,
+    owner_first_name  TEXT    NOT NULL,
+    mobile            TEXT    NOT NULL DEFAULT '',
+    dealer_code       TEXT    NOT NULL,
+    language          TEXT    NOT NULL DEFAULT 'en',
+    consent_opted_in  INTEGER NOT NULL DEFAULT 0,
+    consent_at        TEXT,
+    consent_source    TEXT,
+    opted_out_at      TEXT,
+    opt_out_text      TEXT,
+    handled_by        TEXT    NOT NULL DEFAULT 'assistant' CHECK (handled_by IN ('assistant', 'operator')),
+    handoff_reason    TEXT,
+    handoff_at        TEXT,
+    handoff_summary   TEXT,
+    window_expires_at TEXT,
+    reminders_sent    INTEGER NOT NULL DEFAULT 0,
+    last_reminder_at  TEXT,
+    snooze_until      TEXT,
+    chosen_quote_id   TEXT,
+    llm_history       TEXT,
+    llm_history_key   TEXT,
+    scenario          TEXT,
+    is_sample_history INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_renewals_state  ON renewals (state);
+CREATE INDEX IF NOT EXISTS idx_renewals_dealer ON renewals (dealer_code);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id            INTEGER PRIMARY KEY,
+    renewal_id    INTEGER NOT NULL REFERENCES renewals (id),
+    direction     TEXT    NOT NULL CHECK (direction IN ('in', 'out')),
+    kind          TEXT    NOT NULL
+                  CHECK (kind IN ('text', 'button', 'buttons', 'list', 'link_button', 'document', 'template')),
+    category      TEXT    CHECK (category IS NULL OR category IN ('template', 'session')),
+    body          TEXT    NOT NULL,
+    answered_by   TEXT    NOT NULL DEFAULT 'system'
+                  CHECK (answered_by IN ('owner', 'system', 'model', 'simulated', 'operator')),
+    template_name TEXT,
+    tool_calls    TEXT,
+    sources       TEXT,
+    status        TEXT    NOT NULL DEFAULT 'sent',
+    at            TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_renewal ON messages (renewal_id, id);
+
+CREATE TABLE IF NOT EXISTS quote_sets (
+    id          INTEGER PRIMARY KEY,
+    renewal_id  INTEGER NOT NULL REFERENCES renewals (id),
+    inputs      TEXT    NOT NULL,
+    quotes      TEXT    NOT NULL,
+    valid_until TEXT    NOT NULL,
+    created_at  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quote_sets_renewal ON quote_sets (renewal_id, id);
+
+CREATE TABLE IF NOT EXISTS payments (
+    id              INTEGER PRIMARY KEY,
+    renewal_id      INTEGER NOT NULL REFERENCES renewals (id),
+    quote_set_id    INTEGER NOT NULL REFERENCES quote_sets (id),
+    quote_id        TEXT    NOT NULL,
+    insurer_code    TEXT    NOT NULL,
+    amount          INTEGER NOT NULL CHECK (amount > 0),
+    status          TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'failed', 'paid')),
+    provider_ref    TEXT    UNIQUE,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    method          TEXT,
+    link_expires_at TEXT,
+    created_at      TEXT,
+    paid_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_payments_renewal ON payments (renewal_id, id);
+
+CREATE TABLE IF NOT EXISTS policies (
+    id            INTEGER PRIMARY KEY,
+    renewal_id    INTEGER NOT NULL UNIQUE REFERENCES renewals (id),
+    payment_id    INTEGER NOT NULL UNIQUE REFERENCES payments (id),
+    policy_number TEXT    NOT NULL UNIQUE,
+    policy        TEXT    NOT NULL,
+    issued_at     TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id         INTEGER PRIMARY KEY,
+    at         TEXT    NOT NULL,
+    renewal_id INTEGER,
+    actor      TEXT    NOT NULL,
+    action     TEXT    NOT NULL,
+    detail     TEXT    NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_audit_renewal ON audit_log (renewal_id, id);
+CREATE INDEX IF NOT EXISTS idx_audit_action  ON audit_log (action, id);
+
+CREATE TABLE IF NOT EXISTS v2_outbox (
+    id              INTEGER PRIMARY KEY,
+    kind            TEXT    NOT NULL CHECK (kind IN ('status', 'renewed_policy')),
+    renewal_id      INTEGER NOT NULL REFERENCES renewals (id),
+    payload         TEXT    NOT NULL,
+    idempotency_key TEXT    NOT NULL UNIQUE,
+    ack             TEXT,
+    at              TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_renewal ON v2_outbox (renewal_id, id);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+def connect(path: str | Path | None = None) -> sqlite3.Connection:
+    """Open a new autocommit connection to the database file.
+
+    Write-ahead logging, a 5-second busy timeout, foreign keys on, rows readable
+    by column name. The tables are created on first use, so a script can call
+    this before the web app has ever started. Close the connection when done.
+    """
+    target = Path(path) if path is not None else get_settings().db_path
+    if ":memory:" in str(target):
+        raise ValueError("An in-memory database is not supported. Use a file (a temporary one in tests).")
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    conn = sqlite3.connect(
+        str(target),
+        timeout=BUSY_TIMEOUT_MS / 1000,
+        isolation_level=None,  # autocommit: a transaction starts only in transaction()
+        check_same_thread=False,  # a call may hand its connection to a worker thread; never share it
+    )
+    conn.row_factory = sqlite3.Row
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA foreign_keys = ON")
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").fetchone() is None:
+        init_schema(conn)
+    return conn
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    """Create the eight tables and their indexes. Safe to call again."""
+    if conn.in_transaction:
+        for statement in SCHEMA.split(";"):
+            if statement.strip():
+                conn.execute(statement)
+    else:
+        conn.executescript(SCHEMA)
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Run a block of writes as one unit: BEGIN IMMEDIATE, then COMMIT, or ROLLBACK on an error.
+
+    Re-entrant: used inside an open transaction it joins that one, and the
+    outermost use decides whether everything is kept.
+    """
+    if conn.in_transaction:
+        yield conn
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    else:
+        conn.execute("COMMIT")
+
+
+def to_json(value: Any) -> str:
+    """JSON text for a JSON column. Dates and other odd values are written as text."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def from_json(text: str | None, default: Any = None) -> Any:
+    """Read a JSON column. An empty column gives ``default``."""
+    if text is None or text == "":
+        return default
+    return json.loads(text)
+
+
+def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    """A row as a plain dict (None stays None)."""
+    return dict(row) if row is not None else None

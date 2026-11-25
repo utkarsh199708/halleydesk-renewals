@@ -1,0 +1,14 @@
+{
+  "_about": "Demo vehicle catalogue. Vehicle names only, as plain text: no maker artwork. ex_showroom_price is a sample figure in rupees, used by the demo rate card only (in the pilot, prices come from v2.0). cubic_capacity is 0 for electric. brand_tier is 'passenger' or 'luxury'.",
+  "vehicles": [
+    {"key": "nexon", "make": "Tata", "model": "Nexon", "variant": "XZ+", "fuel": "Petrol", "cubic_capacity": 1199, "ex_showroom_price": 1250000, "brand_tier": "passenger"},
+    {"key": "punch", "make": "Tata", "model": "Punch", "variant": "Accomplished", "fuel": "Petrol", "cubic_capacity": 1199, "ex_showroom_price": 900000, "brand_tier": "passenger"},
+    {"key": "harrier", "make": "Tata", "model": "Harrier", "variant": "XZ+", "fuel": "Diesel", "cubic_capacity": 1956, "ex_showroom_price": 2000000, "brand_tier": "passenger"},
+    {"key": "safari", "make": "Tata", "model": "Safari", "variant": "XZA+", "fuel": "Diesel", "cubic_capacity": 1956, "ex_showroom_price": 2350000, "brand_tier": "passenger"},
+    {"key": "tiago", "make": "Tata", "model": "Tiago", "variant": "XZ", "fuel": "Petrol", "cubic_capacity": 1199, "ex_showroom_price": 700000, "brand_tier": "passenger"},
+    {"key": "nexon_ev", "make": "Tata", "model": "Nexon EV", "variant": "Long Range", "fuel": "Electric", "cubic_capacity": 0, "ex_showroom_price": 1700000, "brand_tier": "passenger"},
+    {"key": "defender", "make": "Land Rover", "model": "Defender", "variant": "110 X-Dynamic HSE", "fuel": "Diesel", "cubic_capacity": 2997, "ex_showroom_price": 13500000, "brand_tier": "luxury"},
+    {"key": "evoque", "make": "Land Rover", "model": "Range Rover Evoque", "variant": "Dynamic SE", "fuel": "Petrol", "cubic_capacity": 1997, "ex_showroom_price": 6700000, "brand_tier": "luxury"},
+    {"key": "velar", "make": "Land Rover", "model": "Range Rover Velar", "variant": "Dynamic HSE", "fuel": "Petrol", "cubic_capacity": 1997, "ex_showroom_price": 8800000, "brand_tier": "luxury"}
+  ]
+}

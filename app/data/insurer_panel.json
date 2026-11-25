@@ -1,0 +1,97 @@
+{
+  "_about": "The demo insurer panel: ten Indian motor insurers, shown by name as plain text badges. price_factor scales the sample rate card (stand-in for v2.0 quotes). claims_paid is the share of claims settled in a year, in percent; cashless_garages is the size of the national cashless garage network. Both are SAMPLE FIGURES, not published data, while source and as_of are null; the card then prints 'sample figure'. To load a sourced figure, edit this file only: set value to the published number, source to where it was published (for example 'IRDAI annual report') and as_of to the date it refers to as YYYY-MM-DD; the card then prints 'Source: <source>, <year>'. No code change is needed. max_idv, where set, is the highest insured value (rupees) that insurer prices in this demo; above it the insurer returns no price.",
+  "insurers": [
+    {
+      "code": "BAJAJ_ALLIANZ",
+      "name": "Bajaj Allianz",
+      "short_name": "Bajaj",
+      "aliases": ["bajaj allianz", "bajaj"],
+      "price_factor": 1.0,
+      "claims_paid": {"value": 98.5, "source": null, "as_of": null},
+      "cashless_garages": {"value": 4000, "source": null, "as_of": null}
+    },
+    {
+      "code": "HDFC_ERGO",
+      "name": "HDFC ERGO",
+      "short_name": "HDFC ERGO",
+      "aliases": ["hdfc ergo", "hdfc"],
+      "price_factor": 1.0526,
+      "claims_paid": {"value": 99.5, "source": null, "as_of": null},
+      "cashless_garages": {"value": 6800, "source": null, "as_of": null}
+    },
+    {
+      "code": "ICICI_LOMBARD",
+      "name": "ICICI Lombard",
+      "short_name": "ICICI Lombard",
+      "aliases": ["icici lombard", "icici"],
+      "price_factor": 1.1158,
+      "claims_paid": {"value": 94.8, "source": null, "as_of": null},
+      "cashless_garages": {"value": 5600, "source": null, "as_of": null}
+    },
+    {
+      "code": "TATA_AIG",
+      "name": "Tata AIG",
+      "short_name": "Tata AIG",
+      "aliases": ["tata aig", "tata a i g"],
+      "price_factor": 1.07,
+      "claims_paid": {"value": 91.8, "source": null, "as_of": null},
+      "cashless_garages": {"value": 5000, "source": null, "as_of": null}
+    },
+    {
+      "code": "SBI_GENERAL",
+      "name": "SBI General",
+      "short_name": "SBI General",
+      "aliases": ["sbi general", "sbi"],
+      "price_factor": 0.98,
+      "claims_paid": {"value": 97.1, "source": null, "as_of": null},
+      "cashless_garages": {"value": 16000, "source": null, "as_of": null}
+    },
+    {
+      "code": "DIGIT_GENERAL",
+      "name": "Digit General",
+      "short_name": "Digit",
+      "aliases": ["digit general", "go digit", "digit"],
+      "price_factor": 1.1789,
+      "claims_paid": {"value": 96.0, "source": null, "as_of": null},
+      "cashless_garages": {"value": 1400, "source": null, "as_of": null},
+      "max_idv": 7500000
+    },
+    {
+      "code": "ROYAL_SUNDARAM",
+      "name": "Royal Sundaram",
+      "short_name": "Royal Sundaram",
+      "aliases": ["royal sundaram", "sundaram"],
+      "price_factor": 1.09,
+      "claims_paid": {"value": 98.6, "source": null, "as_of": null},
+      "cashless_garages": {"value": 4600, "source": null, "as_of": null}
+    },
+    {
+      "code": "CHOLA_MS",
+      "name": "Chola MS",
+      "short_name": "Chola MS",
+      "aliases": ["chola ms", "cholamandalam", "chola"],
+      "price_factor": 1.04,
+      "claims_paid": {"value": 96.0, "source": null, "as_of": null},
+      "cashless_garages": {"value": 7100, "source": null, "as_of": null}
+    },
+    {
+      "code": "NEW_INDIA",
+      "name": "New India",
+      "short_name": "New India",
+      "aliases": ["new india assurance", "new india"],
+      "price_factor": 1.02,
+      "claims_paid": {"value": 92.2, "source": null, "as_of": null},
+      "cashless_garages": {"value": 3000, "source": null, "as_of": null}
+    },
+    {
+      "code": "IFFCO_TOKIO",
+      "name": "IFFCO Tokio",
+      "short_name": "IFFCO Tokio",
+      "aliases": ["iffco tokio", "iffco"],
+      "price_factor": 1.08,
+      "claims_paid": {"value": 95.8, "source": null, "as_of": null},
+      "cashless_garages": {"value": 4300, "source": null, "as_of": null},
+      "max_idv": 7500000
+    }
+  ]
+}

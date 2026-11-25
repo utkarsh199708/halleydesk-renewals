@@ -1,14 +1,21 @@
+# Python
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# Run-time state: the database, the saved signing secret, launcher state
+var/
 *.db
 *.db-wal
 *.db-shm
+.run/
+*.log
+
+# Secrets never go in the repository
 .env
 *.env
 !.env.example
 secrets/
-.pytest_cache/
+
 node_modules/
-*.log
-.run/
