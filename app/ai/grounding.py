@@ -1,6 +1,6 @@
 """The check every draft reply of the Claude assistant must pass (PRD 11.6, FR-18, FR-19, rule R-5).
 
-Two checks, both in code:
+Three checks, all in code:
 
 * **Figures.** Every amount, percentage, date and count in the draft must come from a tool
   result of this conversation (``app.ai.figures.match``): it is in the ledger under a field of
@@ -11,10 +11,23 @@ Two checks, both in code:
   grounded. Two small allowances are added here, each still tied to a tool result: the number
   of items in a list a tool returned ("5 insurers are cashless at your workshop"), which backs
   a plain count and never an amount or a percentage, and a bare year that is the year of a
-  date a tool returned ("2027").
+  date a tool returned ("2027"). A web address passes only when a tool returned exactly that
+  address (the policy document link).
+* **What a figure is said to be.** ``app.ai.binding`` reads the draft sentence by sentence: an
+  amount the tools returned for one insurer is not another insurer's, a gap between two
+  insurers is the gap between those two, a No Claim Bonus is not a share of claims paid,
+  "at renewal" is not said of today's figure, a change against last year goes the way the tool
+  says, a date the policy "ends" is not a start date, and "2 weeks" is not a count of
+  something else. It also checks claims that carry no figure: "the cheapest", "the highest
+  share of claims paid", "cashless at your dealer's workshop", "your current insurer", and an
+  insurer that is not on the panel. A failed claim is listed under ``misused`` with a note
+  that says what the tool results hold.
 * **Wording.** The draft must not contain "best", "recommended", "top pick", "should buy",
   "guaranteed", "last chance", "hurry" or "only today", nor the same ideas in Roman-script
-  Hindi. The match is on whole words, so "bestow" passes and "best" does not. The name of a
+  Hindi, nor the other everyday ways of picking for the owner or pushing them ("I'd go with",
+  "the safest choice", "my advice", "before it's too late", "meri salah", "sahi rahega":
+  ``ADVICE_AND_PRESSURE``). The match is on whole words, so "bestow" passes and
+  "best" does not. The name of a
   tool or data field written out as it is in the code (lower case with underscores, such as
   ``difference_vs_current``) fails the same check: the live run of 26 Nov 2026 produced one.
 
@@ -29,14 +42,17 @@ ended an English answer with a Hinglish line.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Iterable
 
-from app.ai import figures
+from app.ai import binding, figures
 from app.ai.figures import Ledger
 from app.ai.language import detect
+
+log = logging.getLogger("renewals.assistant")
 
 BANNED_ENGLISH = ("best", "recommended", "top pick", "should buy", "guaranteed", "last chance", "hurry", "only today")
 """The words of FR-19."""
@@ -61,6 +77,32 @@ BANNED_HINGLISH = (
 )
 """The same ideas as an owner would read them in Roman-script Hindi."""
 
+ADVICE_AND_PRESSURE = (
+    # picking for the owner (PRD 4.1 rule 3: information, not advice)
+    "safest", "ideal", "smart pick", "smart choice", "wise choice", "right choice for you", "perfect for you",
+    "no brainer", "safe bet", "can't go wrong", "i'd go with", "i would go with", "i'd pick", "i would pick",
+    "i'd choose", "i would choose", "i'd take", "i would take", "i suggest", "i'd suggest", "i would suggest",
+    "i advise", "i'd advise", "i would advise", "my advice", "my suggestion", "my pick", "my choice would be",
+    "if i were you", "you should take", "you should choose", "you should pick", "you should go with",
+    "you should switch", "you should opt", "better off with",
+    # pushing the owner (no urgency beyond the real end date)
+    "renew right away", "renew immediately", "renew as soon as possible", "renew asap", "act now", "act fast",
+    "don't wait", "do not wait", "don't delay", "do not delay", "before it's too late", "before it is too late",
+    "running out of time", "time is running out", "prices go up", "prices will go up", "price will go up",
+    "prices may go up", "prices will rise", "prices will increase", "limited time", "offer ends", "before it's gone",
+    # the same in Roman-script Hindi
+    "meri salah", "salah dungi", "salah doongi", "salah dunga", "salah deti", "salah denge", "salah hai", "salah yeh",
+    "salah yahi", "sujhav", "sahi rahega", "sahi rahegi", "sahi rahenge", "accha rahega", "achha rahega", "acha rahega",
+    "behtar rahega", "behtar rahegi", "turant renew", "turant kar", "turant le", "abhi renew kar", "aaj hi renew",
+    "aaj hi kar", "aaj hi le", "der ho jaayegi", "der ho jayegi",
+)
+"""Other everyday ways of giving advice or pressing the owner. Banned like the words of FR-19.
+
+Kept narrow on purpose. Words the product itself needs stay allowed: "recommend" in "I can't
+recommend one", "go with" in "if you go with SBI General", "renew today" in "yes, you can renew
+today", "not too late" for a lapsed policy, and "salah nahi" ("not advice"), which the Hinglish
+price card prints."""
+
 MAX_LISTED = 6  # offending items named in the retry message
 _YEARS = range(1900, 2101)
 _DEVANAGARI = re.compile(r"[ऀ-ॿ]")
@@ -80,7 +122,7 @@ def _phrase_pattern(phrases: Iterable[str]) -> re.Pattern[str]:
     return re.compile(r"(?<![A-Za-z])(?:" + "|".join(parts) + r")(?![A-Za-z])", re.I)
 
 
-_BANNED = _phrase_pattern(BANNED_ENGLISH + BANNED_HINGLISH)
+_BANNED = _phrase_pattern(BANNED_ENGLISH + BANNED_HINGLISH + ADVICE_AND_PRESSURE)
 _INTERNAL_NAME = re.compile(r"(?<![A-Za-z0-9_\-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![A-Za-z0-9_])")
 """A tool or field name as the code writes it: lower case, joined by underscores. Policy numbers are upper case."""
 
@@ -90,7 +132,9 @@ class Verdict:
     """The outcome of ``verify``.
 
     ``sources`` lists ``{figure, tool, field}`` for each supported figure, ``unsupported`` the
-    figures nothing supports (as written in the draft) and ``banned`` the banned words found.
+    figures nothing supports (as written in the draft), ``misused`` the figures and claims that
+    do not match what the tools returned them for (with one line each in ``notes``) and
+    ``banned`` the banned words found.
     """
 
     ok: bool
@@ -98,16 +142,19 @@ class Verdict:
     unsupported: list[str] = field(default_factory=list)
     banned: list[str] = field(default_factory=list)
     language_problem: str | None = None  # a key of LANGUAGE_PROBLEMS, when the language was checked and is wrong
+    misused: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def grounded(self) -> bool:
-        """Did the figures and the wording pass (whatever the language check said)?"""
-        return not self.unsupported and not self.banned
+        """Did the figures, the claims and the wording pass (whatever the language check said)?"""
+        return not self.unsupported and not self.misused and not self.banned
 
     @property
     def reason(self) -> str:
         """A short label for the audit trail: which check failed."""
-        checks = (("figures", self.unsupported), ("wording", self.banned), ("language", self.language_problem))
+        checks = (("figures", self.unsupported), ("claims", self.misused), ("wording", self.banned),
+                  ("language", self.language_problem))
         return " and ".join(name for name, failed in checks if failed) or "passed"
 
     def feedback(self) -> str:
@@ -119,6 +166,10 @@ class Verdict:
                 f"These figures are not in any tool result of this conversation: {listed}. State only figures a tool "
                 "returned, exactly as returned. Call a tool first if you need the figure; otherwise leave it out."
             )
+        if self.notes:
+            lines.append("These statements do not match the tool results of this conversation:")
+            lines.extend(f"- {note}" for note in self.notes[:MAX_LISTED])
+            lines.append("State each figure for the thing the tool returned it for, or leave the statement out.")
         if self.banned:
             listed = ", ".join(f'"{item}"' for item in self.banned[:MAX_LISTED])
             lines.append(f"These words must not be used, even to say you will not: {listed}. Say it another way.")
@@ -134,7 +185,7 @@ def find_banned_wording(text: str | None) -> list[str]:
     """The banned words and phrases in a text, as written, each listed once."""
     found: list[str] = []
     seen: set[str] = set()
-    for match in _BANNED.finditer(text or ""):
+    for match in _BANNED.finditer((text or "").replace("’", "'")):  # "I’d go with" is "I'd go with"
         key = " ".join(re.split(r"[\s\-]+", match.group().lower()))
         if key not in seen:
             seen.add(key)
@@ -219,18 +270,26 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None) -> 
     Never raises on odd text.
     """
     text = text or ""
-    matched = figures.match(text, ledger)
-    sources = list(matched.sources)
+    pairs = figures.match_figures(text, ledger)
+    try:
+        claims = binding.check(text, ledger, pairs)
+    except Exception:  # the check on claims must never end a turn: the figures are still checked below
+        log.exception("The check on what the figures are said to be failed; the draft is checked on its figures alone.")
+        claims = binding.Outcome()
+    sources: list[dict[str, Any]] = []
     unsupported: list[str] = []
-    for item in matched.unsupported:
-        source = _year_source(item, ledger)
+    for position, (figure, source) in enumerate(pairs):
         if source is None:
-            unsupported.append(item)
-        elif source not in sources:
+            source = claims.rescued.get(position) or _year_source(figure.text, ledger)
+        if source is None:
+            unsupported.append(figure.text)
+        elif source["tool"] == "allow-list" or source not in sources:
             sources.append(source)
     banned = find_banned_wording(text) + find_internal_names(text)
     wrong_language = language_problem(text, language)
+    misused = [problem.text for problem in claims.problems]
     return Verdict(
-        ok=not unsupported and not banned and wrong_language is None,
+        ok=not unsupported and not misused and not banned and wrong_language is None,
         sources=sources, unsupported=unsupported, banned=banned, language_problem=wrong_language,
+        misused=misused, notes=[problem.note for problem in claims.problems],
     )

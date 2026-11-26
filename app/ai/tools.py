@@ -110,8 +110,9 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "name": "get_status",
         "description": (
-            "Where this renewal stands: journey state, the insurer chosen, payment status, and the issued policy with "
-            "its document link if there is one."
+            "Where this renewal stands: journey state, the insurer the owner chose (premium, breakdown, add-ons, insured "
+            "value), the payment (status, amount, whether its link has expired), and the issued policy with its document "
+            "link if there is one."
         ),
         "input_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
         "strict": True,
@@ -482,15 +483,27 @@ class ToolBox:
         if row["chosen_quote_id"]:
             quote = store.get_quote(self.conn, row["chosen_quote_id"])
             if quote is not None:
-                result["chosen"] = {"insurer_name": quote.insurer_name, "premium": int(quote.premium.total or 0)}
+                result["chosen"] = {
+                    "insurer_name": quote.insurer_name, "premium": int(quote.premium.total or 0),
+                    "cover_type": quote.cover_type, "addons": list(quote.addons), "idv": quote.idv,
+                    "ncb_percent": quote.ncb_percent,
+                    "breakdown": {
+                        "own_damage": quote.premium.own_damage, "ncb_discount": quote.premium.ncb_discount,
+                        "addons": quote.premium.addons, "third_party": quote.premium.third_party,
+                        "net": quote.premium.net, "gst": quote.premium.gst, "total": quote.premium.total,
+                        "addon_lines": dict(quote.premium.addon_lines),
+                    },
+                }
         payment = self.conn.execute(
             "SELECT * FROM payments WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (self.renewal_id,)
         ).fetchone()
         if payment is not None:
+            expires = clock.parse(payment["link_expires_at"])
             result["payment"] = {
                 "status": payment["status"], "amount": payment["amount"],
                 "insurer_name": catalog.insurer_name(payment["insurer_code"]), "attempts": payment["attempts"],
                 "link_expires_at": payment["link_expires_at"], "paid_at": payment["paid_at"],
+                "link_expired": payment["status"] != "paid" and expires is not None and expires <= clock.now(),
             }
         policy = self.conn.execute("SELECT * FROM policies WHERE renewal_id = ?", (self.renewal_id,)).fetchone()
         if policy is not None:

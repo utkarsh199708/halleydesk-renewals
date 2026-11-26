@@ -3,7 +3,12 @@
 Three checks, all on the owner's typed text:
 
 * ``is_opt_out``   the owner wants the messages to stop (STOP, unsubscribe, "opt out",
-                     "do not message me", "band karo" ...);
+                     "do not message me", "band karo" ...). An opt-out cannot be undone in the
+                     first build, so a question about it ("Will opting out cancel my policy?",
+                     "How do I stop these messages?"), a refusal ("I do not want to opt out",
+                     "don't stop the messages") and a wish that is about one thing or one stretch
+                     of time ("don't text me the price", "do not message me before Friday") are
+                     not opt-outs: they go to the assistant, which says how to stop;
 * ``wants_person`` the owner asks for a person ("call me", "agent", "kisi se baat" ...);
 * ``says_paid``    the owner says the payment is made ("I have paid", "payment ho gaya" ...).
 
@@ -67,15 +72,75 @@ _OPT_OUT_PHRASES = re.compile(
 # "What happens if I opt out?" asks about it; it does not ask for it.
 _OPT_OUT_ASKED_ABOUT = re.compile(r"\b(?:if|when|after|before|once) (?:i|we|you) (?:ever )?opt\b|\bopt(?:ing)? out later\b")
 
+# "I do not want to opt out", "don't stop the messages", "band mat karo": the owner wants to keep them.
+_KEPT = re.compile(
+    r"\b(?:do not|don t|dont|never|not|no need to|will not|won t|wont|would not|wouldn t|cannot|can t|cant|nahi|nahin|mat)"
+    r"(?: (?:want|wish|like|need|plan|mean|intend|going|wanna|to|you|u|me|us|really|ever|please|just))*"
+    r" (?:opt(?:ing|ed)? (?:me )?out|unsubscrib\w*|stop(?:ping)?|band kar\w*)\b"
+    r"|\bband (?:mat|na|nahi|nahin) kar\w*"
+    r"|\b(?:opt out|unsubscribe|band) (?:nahi|nahin|nhi) (?:kar\w*|chahiye|hona)"
+)
+
+# What starts a question about stopping, rather than a request to stop.
+_OPENERS = r"(?:(?:and|but|so|ok|okay|hi|hello|hey|please|pls|also|btw|ria|one question|just a question|quick question) )*"
+_ASKS = re.compile(
+    "^" + _OPENERS + r"(?:what|how|when|where|why|which|who|if|agar|kaise|kab|kyun|kyon|kyu|is there|are there|"
+    r"kya (?:main|mai|mein|hum|me) )\b"
+)
+_ASKS_WITH_MARK = re.compile(
+    "^" + _OPENERS + r"(?:will|would|does|do|did|is|are|am|can i|could i|may i|should i|shall i|can we|could we|kya)\b"
+)
+# A polite request is a request, whatever its mark: "Can you stop messaging me?", "kya aap band kar denge?".
+_ASKS_FOR_IT = re.compile(
+    "^" + _OPENERS + r"(?:(?:can|could) (?:you|u)\b|(?:will|would) (?:you|u) (?:please|pls|plz|kindly)\b|kya aap\b)"
+)
+_WHAT_THEN = re.compile(r"\bkya (?:hoga|hota|hogi|hoti)\b|\bho jaa?ye?g[ai] kya\b")
+
+# "do not message me before Friday", "don't text me the price", "stop reminders till Monday": one
+# stretch of time or one thing, not every message.
+_NOT_EVERYTHING = re.compile(
+    r" (?:before|until|till|unless|while|during|today|tonight|tomorrow|right now|just now|now|"
+    r"for (?:now|today|tonight|a (?:few|while|week|day|month|bit)|the (?:next|time being|moment|week|day)|next|some time|"
+    r"sometime|\d)|this (?:week|month|evening|morning|afternoon)|at (?:night|work)|in the (?:morning|evening|night)|"
+    r"on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?)|jab tak|tab tak|kal tak|abhi ke liye|"
+    r"the |a |an |about |regarding |with (?:the|a|any) )"
+)
+
+_SENTENCE = re.compile(r"[^.!?;\n]+[.!?;\n]*")
+
+
+def _is_a_question(plain: str, marked: bool) -> bool:
+    """Is this sentence a question about stopping ("How do I stop these?"), not a request to stop?"""
+    if _ASKS_FOR_IT.match(plain):
+        return False
+    return bool(_WHAT_THEN.search(plain) or (marked and (_ASKS.match(plain) or _ASKS_WITH_MARK.match(plain))))
+
 
 def is_opt_out(text: str | None) -> bool:
-    """Does the owner ask for the messages to stop? Matched in any letter case."""
+    """Does the owner ask for the messages to stop? Matched in any letter case.
+
+    Read sentence by sentence. A question about stopping, a wish to keep the messages and a wish
+    that is about one thing or one stretch of time are not opt-outs.
+    """
     plain = normalise(text)
     if not plain:
         return False
     if _BARE_STOP.match(plain):
         return True
-    return bool(_OPT_OUT_PHRASES.search(_OPT_OUT_ASKED_ABOUT.sub(" ", plain)))
+    for sentence in _SENTENCE.findall(text or ""):
+        marked = "?" in sentence[len(sentence.rstrip(".!?;\n ")):]
+        parts = [normalise(part) for part in sentence.split(",")]
+        parts = [part for part in parts if part]
+        if not parts or _is_a_question(normalise(sentence), marked):
+            continue
+        if not marked and _ASKS.match(parts[0]):
+            parts = parts[1:]  # "why do you keep sending these, stop sending me messages": the second part is a request
+        for part in parts:
+            part = _KEPT.sub(" ", _OPT_OUT_ASKED_ABOUT.sub(" ", part))
+            for found in _OPT_OUT_PHRASES.finditer(part):
+                if not _NOT_EVERYTHING.match(part[found.end():] + " "):
+                    return True
+    return False
 
 
 # --------------------------------------------------------------------------

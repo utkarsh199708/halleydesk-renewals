@@ -122,11 +122,24 @@ def success_page(view: dict[str, Any]) -> str:
 
 
 def already_paid_page(view: dict[str, Any]) -> str:
-    """Shown when the link is opened again after the payment went through."""
+    """Shown when the link is opened again after the payment went through.
+
+    The policy is mentioned only when one was issued. A payment that was confirmed after its
+    renewal was closed has no policy: the page then says what the chat says, that a member of the
+    team will be in touch about the payment.
+    """
+    if view.get("policy_issued", True):
+        rest = "Nothing more to do here. Your policy is in the chat."
+    else:
+        partner = view.get("partner") or DEFAULT_PARTNER_NAME
+        rest = (
+            "No policy has been issued on this payment, because the renewal was closed first. "
+            f"A member of the {escape(partner)} team will contact you about it."
+        )
     body = (
         '<h1>Already paid</h1><p class="ok">'
         f"This payment of ₹{escape(inr(view['amount']))} to {escape(view['insurer'])} is already done."
-        f"</p><p>Reference {escape(view['reference'])}. Nothing more to do here. Your policy is in the chat.</p>"
+        f"</p><p>Reference {escape(view['reference'])}. {rest}</p>"
     )
     return _shell("Already paid", body)
 

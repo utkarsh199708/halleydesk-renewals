@@ -10,6 +10,10 @@ It never chooses, confirms or pays: naming an insurer brings the standard price 
 (``show_options``), and a claim the record does not show, a change to the policy or a second
 failure to understand ask for a person (``handoff_reason``). It does not call
 ``app.ai.record_outcome``; the caller that decides between assistants does.
+
+A reply never points to something that is not there. While a payment link is out, or after the
+policy is issued, the price card and its list are closed, so the replies that would say "in the
+list below" say what is open instead (``render.list_closed``, ``render.status``).
 """
 
 from __future__ import annotations
@@ -56,20 +60,26 @@ ALL_INSURERS = _rx(r"\ball\b[^.?!]*\b(insurers?|companies|options|prices|quotes)
 # A bare go-ahead: "yes", "confirm", "ok go ahead", "haan kar do". Typed words never choose, confirm
 # or pay, so the answer says which button does it at this step. It is understood, not a miss.
 _GO_AHEAD_PHRASES = ("go ahead", "do it", "book it", "pay now", "kar do", "kar dijiye", "theek hai", "thik hai",
-                     "aage badho", "aage badhiye", "let s do it", "lets do it", "let s go", "lets go", "confirm and pay")
+                     "aage badho", "aage badhiye", "let s do it", "lets do it", "let s go", "lets go", "confirm and pay",
+                     # the same at the confirmation step, in the owner's other everyday words (review of 26 Nov 2026)
+                     "send me the payment link", "send me the link", "send the payment link", "send the link",
+                     "send payment link", "send link", "payment link bhejo", "link bhejo", "link bhej do", "link bhej dijiye",
+                     "issue my policy", "issue the policy", "issue policy", "policy issue kar do", "make the payment",
+                     "make payment", "proceed to pay", "proceed to payment", "i want to pay", "ready to pay")
 _GO_AHEAD_WORDS = {"yes", "yeah", "yep", "yup", "ya", "sure", "alright", "confirm", "confirmed", "proceed", "haan",
-                   "haanji", "han", "ji", "bilkul", "zaroor"}
+                   "haanji", "han", "ji", "bilkul", "zaroor", "pay", "done"}
 _OK_WORDS = {"ok", "okay", "k", "fine", "great", "cool", "good"}
-_GO_AHEAD_FILLER = {"please", "pls", "plz", "it", "this", "that", "i", "now", "then", "ria", "karo", "kijiye", "hai"}
+_GO_AHEAD_FILLER = {"please", "pls", "plz", "it", "this", "that", "i", "now", "then", "ria", "karo", "kijiye", "hai",
+                    "and", "payment", "the", "my", "me", "again"}
 
 
 def go_ahead(text: str | None) -> str | None:
     """``"yes"`` for a clear go-ahead, ``"ok"`` for a bare "ok", None for anything else."""
     plain = consent.normalise(text)
-    for phrase in _GO_AHEAD_PHRASES:
+    for phrase in sorted(_GO_AHEAD_PHRASES, key=len, reverse=True):
         plain = re.sub(rf"\b{phrase}\b", " yes ", plain)
     words = plain.split()
-    if not words or len(words) > 6 or not all(w in _GO_AHEAD_WORDS | _OK_WORDS | _GO_AHEAD_FILLER for w in words):
+    if not words or len(words) > 8 or not all(w in _GO_AHEAD_WORDS | _OK_WORDS | _GO_AHEAD_FILLER for w in words):
         return None
     if any(word in _GO_AHEAD_WORDS for word in words):
         return "yes"
@@ -118,7 +128,29 @@ DISCOUNT = _rx(r"\bdiscount\b", r"\bnegotiat\w*", r"\b(reduce|lower|bring\s+down
                r"\bkuch\s+kam\b", r"\bprice\s+kam\b",
                r"\bkam\s+(karo|kar\s+do|kijiye|kar\s+sakte)\b", r"\bcoupon\b", r"\bcashback\b", r"\bany\s+offer\b",
                r"\bcan\s+you\s+do\s+(it\s+)?(cheaper|less)\b")
+# The owner asks about stopping the messages, or says to keep them. A real opt-out never gets here: the engine
+# matches it first (``app.engine.consent.is_opt_out``).
+ABOUT_STOPPING = _rx(r"\bopt(ing|ed)?\s+(me\s+)?out\b", r"\bunsubscrib\w*",
+                     r"\bstop\w*\b[^.?!]*\b(messages?|msgs?|reminders?|texts?|notifications?|updates?|messaging|texting|"
+                     r"reminding|sending)\b", r"\b(messages?|msgs?|reminders?)\b[^.?!]*\b(stop|band)\b",
+                     r"\b(do\s+not|don'?t|dont)\s+(message|text|msg|contact|remind)\s+(me|us)\b(?!\s+(the|a|an|my|your|about)\b)",
+                     r"\bband\s+(mat\s+|na\s+)?kar\w*")
+# The owner asks for the policy document or its link.
+DOCUMENT = _rx(r"\b(policy|insurance)\s+(document|copy|pdf|papers?|certificate|doc)\b",
+               r"\b(document|pdf|certificate)\b[^.?!]*\b(policy|link|again|send|resend|where|kahan|bhej\w*)\b",
+               r"\b(send|resend|share|download|bhej\w*)\b[^.?!]*\b(policy|document|pdf)\b", r"\bpolicy\s+(bhej\w*|dobara|phir\s+se)\b",
+               r"\b(copy|pdf)\s+of\s+(my|the)\s+policy\b")
+# The owner asks for a link: the payment link while a payment is open, the document once the policy is issued.
+LINK_AGAIN = _rx(r"\b(send|resend|share|give|bhej\w*)\b[^.?!]*\blink\b",
+                 r"\blink\b[^.?!]*\b(again|dobara|phir\s+se|bhej\w*|send|resend|kahan|where|expired?|working|kaam|khul\w*|open\w*)\b",
+                 r"\b(new|fresh|another|naya)\s+(payment\s+)?link\b", r"\bpayment\s+link\b", r"\blink\s+(please|pls|do|dijiye)\b")
+# The owner picks by position: "option 2", "the second one". Typed words never choose; the list comes back.
+POSITION = _rx(r"^\s*(option|number|no\.?|#)\s*\d\b", r"^\s*\d\s*$",
+               r"\b(first|second|third|fourth|last|1st|2nd|3rd|4th|pehl[aei]|doosr[aei]|dusr[aei]|teesr[aei])\s+(one|option|wala|wali)\b")
+CLOSED_LIST_STATES = ("payment_pending", "paid", "issued", "closed")
+"""States in which the engine does not send the price card: a reply must not point to its list."""
 OPTIONS = _rx(r"\b(show|see|send|give|share|list)\b[^.?!]*\b(price|prices|options|quotes?|insurers|premium|all)\b",
+              r"\bshow\s+(it|them)\s+(here|to\s+me|now)\b",
               r"\b(price|prices|quotes?|options)\s+(please|pls|batao|dikhao|bhejo)\b", r"\bhow\s+much\b",
               r"\bkitna\b", r"\b(options|prices|insurers?|companies)\s+dikha", r"\ball\s+insurers\b",
               r"\b(every|each)\s+insurer\b",
@@ -144,6 +176,26 @@ OUT_OF_SCOPE = _rx(r"\bweather\b", r"\bcricket\b", r"\bhealth\s+insurance\b", r"
                    r"\bbike\b", r"\bscooter\b", r"\bnew\s+car\b", r"\bservice\s+(booking|appointment)\b",
                    r"\brestaurant\b", r"\bfood\b", r"\bhotel\b", r"\btrain\b", r"\bticket\b", r"\bsong\b",
                    r"\bmusic\b", r"\bfootball\b", r"\bshopping\b", r"\bpetrol\s+price\b")
+
+
+def policy_change_reason(text: str | None) -> str | None:
+    """The handoff reason when the owner asks for a change to the policy itself (the bank's name, an
+    endorsement, a refund, a cancellation), else None. PRD 4.8 makes these a handoff whoever answers:
+    the Claude turn uses this to raise the handoff when the model explained but did not ask for a person."""
+    words = " ".join((text or "").split())
+    if ABOUT_STOPPING.search(words):
+        return None  # "Will opting out cancel my policy?" asks about the messages
+    if BANK.search(words):
+        return HANDOFF_BANK
+    if OTHER_CHANGE.search(words):
+        return HANDOFF_CHANGE
+    return None
+
+
+def asks_which_to_take(text: str | None) -> bool:
+    """Is this "which one should I take?" (PRD 4.6), in the words this assistant reads it by?"""
+    words = " ".join((text or "").split())
+    return bool(WHICH.search(words) or (WHICH_LOOSE.search(words) and (RENEWAL_WORD.search(words) or len(words.split()) <= 4)))
 
 
 def _last_assistant_text(conn: Any, renewal_id: int) -> str | None:
@@ -221,6 +273,10 @@ class SimulatedAssistant:
         if consent.wants_person(text) or PERSON.search(text):
             handoff(HANDOFF_ASKED)
             return understood(render.person(partner, language))
+        if ABOUT_STOPPING.search(text):
+            # "Will opting out cancel my policy?" is about the messages, not a change to the policy.
+            can_snooze = ctx.state in ("reminded", "engaged", "quotes_shown", "insurer_chosen")
+            return understood(render.about_stopping(renewal, language, can_snooze=can_snooze))
         if BANK.search(text):
             handoff(HANDOFF_BANK)
             return understood(render.policy_change("bank_name", partner, language))
@@ -245,15 +301,32 @@ class SimulatedAssistant:
             return understood(render.commission(language))
 
         said = go_ahead(text)
+        if said and ctx.state == "payment_pending" and re.search(r"\bdone\b", text, re.I):
+            return understood(render.status(tools.call("get_status"), language))  # "done" after the link: a status check
         if said == "yes" or (said == "ok" and ctx.state == "insurer_chosen"):
             reply = self._go_ahead(ctx.state, tools, language)
+            if reply is not None:
+                return understood(reply)
+        if DOCUMENT.search(text) and not named:
+            return understood(render.document_again(tools.call("get_status"), language))
+        if LINK_AGAIN.search(text) and not named:
+            if ctx.state in ("paid", "issued"):
+                return understood(render.document_again(tools.call("get_status"), language))
+            reply = self._go_ahead(ctx.state, tools, language)
+            if reply is not None:
+                return understood(reply)
+        if POSITION.search(text) and not named:
+            reply = self._closed_list(ctx.state, tools, language)
+            if reply is None and ctx.state in ("quotes_shown", "insurer_chosen"):
+                tools.call("show_options")
+                reply = render.choose_from_list(language)
             if reply is not None:
                 return understood(reply)
 
         if OUT_OF_SCOPE.search(text) and not named and kb.resolve(text) is None:
             return understood(render.out_of_scope(renewal, partner, language))
 
-        reply = self._price_answer(text, named, renewal, tools, partner, language)
+        reply = self._price_answer(text, named, renewal, tools, partner, language, ctx.state)
         if reply is not None:
             if term_key and not reply.startswith(kb.explain(term_key, language).get("text") or "\0"):
                 note = tools.call("explain_term", {"term": term_key})
@@ -284,12 +357,24 @@ class SimulatedAssistant:
         return render.not_understood(language)
 
     def _price_answer(self, text: str, named: list[str], renewal: dict[str, Any], tools: ToolBox, partner: str,
-                      language: str) -> str | None:
-        """Answers about prices, insurers and the price change; None when the message is about none of these."""
+                      language: str, state: str = "") -> str | None:
+        """Answers about prices, insurers and the price change; None when the message is about none of these.
+
+        ``state`` is the journey state: with a payment link out or the policy issued, the price
+        card is closed, so nothing here points to its list (``_closed_list``).
+        """
         call: Callable[..., dict[str, Any]] = tools.call
         current_code = renewal["current_insurer"]["code"]
+        listed = state not in CLOSED_LIST_STATES  # will the engine send the price card after this reply?
+
+        def card() -> None:
+            if listed:
+                call("show_options")
 
         if named and CHOOSE_TEXT.search(text) and not WHICH.search(text):
+            closed = self._closed_list(state, tools, language)
+            if closed is not None:
+                return closed
             facts = call("compare_quotes", {"insurers": named[:1]})
             call("show_options")
             option = (facts.get("options") or [None])[0]
@@ -298,10 +383,11 @@ class SimulatedAssistant:
         if KEEP_CURRENT.search(text) or (named == [current_code] and re.search(r"\b(keep|stay|continue)\b", text, re.I)):
             facts = call("compare_quotes", {"insurers": [current_code]})
             facts_all = call("compare_quotes")
-            call("show_options")
-            return render.keep_current({**facts_all, "options": facts["options"] or facts_all["options"]}, language)
+            card()
+            return render.keep_current({**facts_all, "options": facts["options"] or facts_all["options"]}, language,
+                                       list_follows=listed)
         if ZERO_DEP.search(text) and WITHOUT.search(text):
-            return self._without_zero_dep(call, language)
+            return self._without_zero_dep(call, language, listed)
         if DISCOUNT.search(text):
             return self._discount(call, language)
         if WHICH.search(text) or (WHICH_LOOSE.search(text) and (RENEWAL_WORD.search(text) or len(text.split()) <= 4)):
@@ -309,7 +395,7 @@ class SimulatedAssistant:
         if named and (COMPARE.search(text) or len(named) >= 2):
             wanted = named if len(named) >= 2 else named + ([current_code] if named[0] != current_code else [])
             facts = call("compare_quotes", {"insurers": wanted})
-            call("show_options")
+            card()
             return render.compare_options(facts, language)
         if PRICE_CHANGE.search(text):
             return render.price_change(call("explain_price_change"), renewal, language)
@@ -321,18 +407,36 @@ class SimulatedAssistant:
             return render.cheapest(call("compare_quotes"), language)
         if named:
             facts = call("compare_quotes", {"insurers": named})
-            call("show_options")
+            card()
             if len(facts.get("options", [])) == 1:
-                return render.insurer_price(facts, facts["options"][0]["insurer_code"], language)
+                return render.insurer_price(facts, facts["options"][0]["insurer_code"], language, list_follows=listed)
             return render.compare_options(facts, language)
         if OPTIONS.search(text):
+            closed = self._closed_list(state, tools, language)
+            if closed is not None:
+                return closed
             quotes = call("get_quotes")
             call("show_options")
             return render.options(quotes, language, asked_for_all=bool(ALL_INSURERS.search(text)))
         if COMPARE.search(text) and re.search(r"\b(compare|difference|farak|fark)\b", text, re.I):
             facts = call("compare_quotes")
-            call("show_options")
+            card()
             return render.compare_options(facts, language)
+        return None
+
+    @staticmethod
+    def _closed_list(state: str, tools: ToolBox, language: str) -> str | None:
+        """The reply to a choice or a request for the price card when the card is closed; None when it is open.
+
+        With a payment link out, the reply says the card is closed and the engine's own card follows
+        ("A payment link for ... is already open", or that it has expired, with Talk to a person).
+        After the payment, the reply is the status.
+        """
+        if state == "payment_pending":
+            tools.call("show_options")  # the engine answers with the open-link (or expired-link) card and its button
+            return render.list_closed(language)
+        if state in CLOSED_LIST_STATES:
+            return render.status(tools.call("get_status"), language)
         return None
 
     @staticmethod
@@ -364,6 +468,6 @@ class SimulatedAssistant:
         with_quotes, without = self._with_and_without_zero_dep(call)
         return render.discount(with_quotes, without, call("compare_quotes"), language)
 
-    def _without_zero_dep(self, call: Callable[..., dict[str, Any]], language: str) -> str:
+    def _without_zero_dep(self, call: Callable[..., dict[str, Any]], language: str, listed: bool = True) -> str:
         with_quotes, without = self._with_and_without_zero_dep(call)
-        return render.without_zero_dep(with_quotes, without, call("compare_quotes"), language)
+        return render.without_zero_dep(with_quotes, without, call("compare_quotes"), language, list_follows=listed)

@@ -10,7 +10,10 @@ and only then tells the conversation engine. A failure in the engine never undoe
 
 The page takes a payment only while its renewal is waiting for one (state ``payment_pending``).
 Once the owner has closed the renewal ("Not my car", sold, renewed elsewhere) the link shows
-"no longer valid" and nothing can be paid on it.
+"no longer valid" and nothing can be paid on it. While a person holds the conversation the page
+shows "on hold" and takes no payment: a handoff may be about the record itself (PRD 4.8), and the
+link must not carry the owner past the person, any more than a tap may. After the hand-back the
+same link works again, until its price hold ends.
 """
 
 from __future__ import annotations
@@ -39,6 +42,12 @@ router = APIRouter()
 NO_STORE = {"Cache-Control": "no-store"}
 FAIL_FIRST = "fail_first_payment"
 NOT_VALID_TITLE = "This payment link is no longer valid"
+EXPIRED_TITLE = "This payment link has expired"
+EXPIRED_TEXT = (
+    "The price is no longer held, and nothing was charged. "
+    "To renew at today's prices, tap Talk to a person in the chat."
+)
+ON_HOLD_TITLE = "This payment is on hold"
 
 
 # --------------------------------------------------------------------------
@@ -120,7 +129,8 @@ def _html(markup: str, status: int = 200) -> HTMLResponse:
 
 def _bad_link(error: Exception) -> HTMLResponse:
     if isinstance(error, security.TokenExpired):
-        return _html(page.problem_page("This link has expired", "Ask for a new payment link in the chat."), 410)
+        # The chat cannot make a new link once the price hold has ended (PRD 4.9): say what the chat says.
+        return _html(page.problem_page(EXPIRED_TITLE, EXPIRED_TEXT), 410)
     return _html(page.problem_page("This link is not valid", "Please use the link from the chat."), 400)
 
 
@@ -137,8 +147,14 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
     try:
         payment = get_payment(conn, payment_id)
         renewal = None
+        issued = False
         if payment is not None:
-            renewal = conn.execute("SELECT record, state FROM renewals WHERE id = ?", (payment["renewal_id"],)).fetchone()
+            renewal = conn.execute(
+                "SELECT record, state, handled_by FROM renewals WHERE id = ?", (payment["renewal_id"],)
+            ).fetchone()
+            issued = conn.execute(
+                "SELECT 1 FROM policies WHERE renewal_id = ?", (payment["renewal_id"],)
+            ).fetchone() is not None
     finally:
         conn.close()
     if payment is None or renewal is None:
@@ -150,8 +166,15 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
         if renewal["state"] != "payment_pending":
             return _html(page.problem_page(NOT_VALID_TITLE, "Please use the latest payment link in the chat."), 410)
     expires = clock.parse(payment["link_expires_at"])
-    if expires is not None and clock.now() > expires:
+    if payment["status"] != "paid" and expires is not None and clock.now() > expires:
         return _bad_link(security.TokenExpired("This link has expired."))
+    if payment["status"] != "paid" and renewal["handled_by"] == "operator":
+        partner = get_settings().partner_name
+        return _html(page.problem_page(
+            ON_HOLD_TITLE,
+            f"A member of the {partner} team is helping with this renewal, so payment is paused. "
+            "Nothing was charged. They will reply in the chat.",
+        ), 409)
     vehicle = (from_json(renewal["record"], {}) or {}).get("vehicle", {})
     view = {
         "insurer": page.insurer_name(payment["insurer_code"]),
@@ -160,6 +183,8 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
         "amount": payment["amount"],
         "reference": payment["provider_ref"] or "",
         "failed_before": payment["status"] == "failed",
+        "policy_issued": issued,
+        "partner": get_settings().partner_name,
     }
     return payment, view
 

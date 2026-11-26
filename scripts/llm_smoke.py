@@ -84,7 +84,8 @@ TABLES = ("renewals", "messages", "quote_sets", "payments", "policies", "audit_l
 RENEWAL_COLUMNS = {"state", "handled_by", "handoff_reason", "handoff_at", "handoff_summary", "window_expires_at",
                    "language", "llm_history", "llm_history_key"}
 AUDIT_ACTIONS = {"message_in", "message_out", "tool_called", "quotes_shown", "handoff_raised", "v2_status_pushed",
-                 "v2_push_failed", "send_refused", "reply_blocked", "assistant_fallback", "assistant_history_reset"}
+                 "v2_push_failed", "send_refused", "reply_blocked", "assistant_fallback", "assistant_history_reset",
+                 "payment_link_paused"}  # the last one: a handoff while a payment link is open pauses the link
 STATUS_EVENTS = {"quote_viewed", "needs_person"}
 
 
@@ -207,7 +208,7 @@ async def run_prompts(indexes: list[int], show: bool) -> list[dict[str, Any]]:
             result = {
                 "number": number, "index": index, "owner": owner, "prompt": words, "language": language,
                 "reached": bool(turn), "answered_by": answered_by,
-                "grounded": bool(reply_text) and verdict.ok, "ungrounded": verdict.unsupported + verdict.banned,
+                "grounded": bool(reply_text) and verdict.ok, "ungrounded": verdict.unsupported + verdict.misused + verdict.banned,
                 "language_ok": bool(reply_text) and detect(reply_text) == language == detect(words),
                 "r1_problems": r1_violations(before, after, renewal_id),
                 "seconds": seconds, "replaced": answered_by != "model",

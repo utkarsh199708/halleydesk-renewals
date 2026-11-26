@@ -105,6 +105,18 @@ def _not_available(conn: sqlite3.Connection, renewal: dict[str, Any]) -> None:
         outbound.send(conn, renewal["id"], cards.unknown_option(lang))
 
 
+def _link_has_run_out(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
+    """While a payment is open and its link has run out with the price hold, every tap gets the one fixed
+    card (PRD 4.9): the prices on the old cards are no longer held. True when that card was sent."""
+    if renewal["state"] != "payment_pending":
+        return False
+    payment = _open_payment(conn, renewal["id"])
+    if payment is None or not _link_expired(payment):
+        return False
+    _not_available(conn, renewal)
+    return True
+
+
 def _hand_off_if_lapsed(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
     """A lapsed policy gets a person, never a price (PRD 4.9). True when the policy is lapsed."""
     if not rules.is_lapsed(db.from_json(renewal["record"], {})):
@@ -215,6 +227,8 @@ def compare_shown(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> Non
     if renewal["state"] in state.FINISHED_STATES:
         _not_available(conn, renewal)
         return
+    if _link_has_run_out(conn, renewal):
+        return
     if renewal["state"] == "engaged":  # no prices seen yet: the standard card comes first
         show_options(conn, renewal_id, via="tap", actor="owner")
         return
@@ -231,6 +245,8 @@ def see_all(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
     renewal = _renewal(conn, renewal_id)
     if renewal["state"] in state.FINISHED_STATES:
         _not_available(conn, renewal)
+        return
+    if _link_has_run_out(conn, renewal):
         return
     if renewal["state"] == "engaged":
         show_options(conn, renewal_id, via="tap", actor="owner")

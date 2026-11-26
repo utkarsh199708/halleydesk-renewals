@@ -908,7 +908,14 @@ function boot() {
   el.baselineForm.addEventListener("submit", saveBaseline);
   el.stripOpen.addEventListener("click", () => openDetail(Number(el.stripOpen.dataset.id)));
   for (const tab of el.tabs) {
-    tab.addEventListener("click", () => selectTab(tab.dataset.tab));
+    tab.addEventListener("click", () => {
+      // The detail panel lies over the right half of the console. Moving to another tab closes
+      // it, so the Integration and Audit tabs are never read under a panel left open.
+      if (tab.dataset.tab !== state.tab) {
+        closeDetail();
+      }
+      selectTab(tab.dataset.tab);
+    });
   }
   window.setInterval(tickClock, 1000);
   window.addEventListener("scroll", placeDetail, { passive: true });

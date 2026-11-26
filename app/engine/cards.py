@@ -151,6 +151,11 @@ STRINGS: dict[str, dict[str, str]] = {
             "The payment link for {amount} to {insurer} has expired, and that price is no longer held. "
             "To renew at today's prices, please tap Talk to a person."
         ),
+        "pay.expired_not_seen": (
+            "I checked with the payment provider and I do not see a payment on this link. "
+            "The link for {amount} to {insurer} has expired, and that price is no longer held. "
+            "If money has left your account, or to renew at today's prices, please tap Talk to a person."
+        ),
         "pay.after_close": (
             "A payment of {amount} was confirmed after this renewal was closed, so no policy has been issued. "
             "A member of the {partner} team will contact you about the payment."
@@ -165,6 +170,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "I've asked a member of the {partner} team to help. They work 9:30 am to 6:30 pm, Monday to Saturday, "
             "and will message or call you on this number. I'll stay quiet until they hand back."
         ),
+        "handoff.pay_paused": "The payment link is paused until then; nothing can be charged on it.",
         "handoff.lapsed": (
             "Because the policy has lapsed, the insurer may need to inspect the car first. "
             "I've asked a person to help. The {partner} team works 9:30 am to 6:30 pm, Monday to Saturday, "
@@ -182,6 +188,12 @@ STRINGS: dict[str, dict[str, str]] = {
             "Your policy on {registration} ended on {expiry}. To start them again, contact {dealer}."
         ),
         "optout.stopped": "Messages are stopped for this number. To start them again, contact {dealer}.",
+        # After "Not my car", "I sold the car" or "I already renewed" the number may belong to someone else:
+        # no registration, no end date and no dealer (PRD 4.9).
+        "optout.confirm_closed": (
+            "Done. You will not get renewal messages from us on WhatsApp. To start them again, contact {partner}."
+        ),
+        "optout.stopped_closed": "Messages are stopped for this number. To start them again, contact {partner}.",
         "closed.not_my_car": "Sorry for the trouble. I won't message this number about this car again.",
         "closed.sold": "Thank you for telling me. I have closed this renewal and won't send more reminders about this car.",
         "closed.renewed_elsewhere": (
@@ -713,6 +725,12 @@ def payment_link_expired(amount: int, insurer_name: str, lang: str = DEFAULT_LAN
     return _messages([text], buttons=[_person_button(lang)])
 
 
+def payment_expired_not_seen(amount: int, insurer_name: str, lang: str = DEFAULT_LANGUAGE) -> list[OutboundMessage]:
+    """The reply to "I have paid" when the link has run out and the payment provider has confirmed nothing."""
+    text = text_for("pay.expired_not_seen", lang, amount=rupees(amount), insurer=insurer_name)
+    return _messages([text], buttons=[_person_button(lang)])
+
+
 def paid_after_close(amount: int, lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
     """What the payer is told when a payment is confirmed on a renewal that was already closed. No policy details."""
     text = text_for("pay.after_close", lang, amount=rupees(amount), partner=get_settings().partner_name)
@@ -731,9 +749,14 @@ def already_issued(policy_number: str | None, lang: str = DEFAULT_LANGUAGE) -> l
 # --------------------------------------------------------------------------
 
 
-def handoff_message(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
-    """What the owner is told when a person is brought in."""
-    return _messages([text_for("handoff.message", lang, partner=get_settings().partner_name)])[0]
+def handoff_message(
+    renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE, *, pay_link_paused: bool = False
+) -> OutboundMessage:
+    """What the owner is told when a person is brought in. With a payment link open, it says the link is paused."""
+    text = text_for("handoff.message", lang, partner=get_settings().partner_name)
+    if pay_link_paused:
+        text = f"{text} {text_for('handoff.pay_paused', lang)}"
+    return _messages([text])[0]
 
 
 def lapsed_handoff(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
@@ -746,8 +769,17 @@ def with_a_person(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
     return _messages([text_for("handoff.tap", lang, partner=get_settings().partner_name)])[0]
 
 
+def _is_closed(renewal_row: Mapping[str, Any]) -> bool:
+    try:
+        return renewal_row["state"] == "closed"
+    except (KeyError, IndexError, TypeError):
+        return False
+
+
 def opt_out_confirmation(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
-    """The one reply to an opt-out (PRD 4.8)."""
+    """The one reply to an opt-out (PRD 4.8). On a closed renewal it carries no policy details (PRD 4.9)."""
+    if _is_closed(renewal_row):
+        return _messages([text_for("optout.confirm_closed", lang, partner=get_settings().partner_name)])[0]
     facts = Facts(renewal_row)
     key = "optout.confirm_lapsed" if facts.lapsed else "optout.confirm"
     text = text_for(key, lang, registration=facts.registration, expiry=format_date(facts.expiry), dealer=facts.dealer)
@@ -755,7 +787,9 @@ def opt_out_confirmation(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LAN
 
 
 def messages_stopped(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
-    """The fixed line for an opted-out owner who writes again."""
+    """The fixed line for an opted-out owner who writes again. On a closed renewal it does not name the dealer."""
+    if _is_closed(renewal_row):
+        return _messages([text_for("optout.stopped_closed", lang, partner=get_settings().partner_name)])[0]
     return _messages([text_for("optout.stopped", lang, dealer=Facts(renewal_row).dealer)])[0]
 
 

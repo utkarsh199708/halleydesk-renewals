@@ -2,11 +2,14 @@
 
 * ``extract_figures(text)`` finds every rupee amount, plain number, percentage, date, month and
   clock time in a text. Indian forms are read: ``Rs 21,137``, ``₹7,50,000``, ``21137``,
-  ``9.75 lakh``, ``1.2 crore``, ``35%``, ``25 Dec 2026``, ``2026-12-25``, ``March 2026``.
-  Identifiers that mix letters and digits (``DL3CAB1234``, ``DEMO-PAY-7F3A21``) are not figures,
-  and neither is a list marker at the start of a line (``1.``). A figure written in words
-  ("fifteen thousand rupees", "do hazaar", "ten percent", "half the premium") is found too, as
-  kind ``words``.
+  ``9.75 lakh``, ``1.2 crore``, ``35%``, ``25 Dec 2026``, ``2026-12-25``, ``26-12-2026``,
+  ``31-Dec-2026``, ``March 2026``. A figure glued to letters is still a figure (``14948INR``,
+  ``15000rs``, ``12pc``, ``5Dec``, ``2weeks``), and a range gives both ends (``14-16k``). An
+  identifier is a token that starts with a letter and mixes letters and digits (``DL3CAB1234``,
+  ``DEMO-PAY-7F3A21``): it is not a figure, and neither is a list marker at the start of a line
+  (``1.``) or a web address. A figure written in words ("fifteen thousand rupees", "do hazaar",
+  "ten percent", "half the premium") or as a multiple ("2x cheaper") is found too, as kind
+  ``words``.
 * ``Ledger`` collects every number, date and time from a list of tool results, and remembers
   what kind of field each number came from: money, a percentage or a count.
 * ``match(text, ledger)`` says, for each figure in the text, which tool result supports it, as
@@ -26,17 +29,28 @@ covers (with and without an add-on), or two lines of one breakdown that go toget
 one whole added up, a part taken from its whole). Any other pair is not arithmetic the owner
 asked for, and is not accepted.
 
+The insured value today against the insured value at renewal is a difference of the same kind.
+Two more are real arithmetic but come in great numbers, so this module only lists them
+(``Ledger.line_differences``, ``Ledger.count_differences``) and ``app.ai.binding`` accepts one
+when the reply itself shows what it is: the same line of two breakdowns (one insurer's
+own-damage price against another's), and two counts of one kind in one result (two garage
+networks).
+
 A figure that sits in a phrase on the short allow-list (``24 hours``) is supported. A figure
-written as an approximation ("about Rs 1,000") never is, and neither is a figure written in
-words, unless a tool result holds the same words: figures are stated exactly as the tools
-returned them.
+written as an approximation ("about Rs 1,000", "₹2,000-ish") never is, and neither is a figure
+written in words, unless a tool result holds the same words: figures are stated exactly as the
+tools returned them.
+
+A web address is supported only when a tool returned exactly that address (the policy document
+link of ``get_status``); its digits are never read as figures. A token of letters and digits
+that a tool result holds as it is (a model name such as ``XUV700``) is an identifier.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Iterable, NamedTuple
+from typing import Any, Iterable, Iterator, NamedTuple
 
 ALLOWED_PHRASES = (
     "24 hours",
@@ -56,38 +70,59 @@ _MONTHS = {
 }
 _MONTH = r"(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\.?"
 _ORD = r"(?:st|nd|rd|th)?"
+_MONTH_WORD = _MONTH[:-3]  # the month names without the optional full stop
 _UNITS = {"lakh": 100_000, "lakhs": 100_000, "lac": 100_000, "lacs": 100_000, "l": 100_000,
-          "crore": 10_000_000, "crores": 10_000_000, "cr": 10_000_000, "k": 1_000}
+          "crore": 10_000_000, "crores": 10_000_000, "cr": 10_000_000, "k": 1_000,
+          "thousand": 1_000, "hazaar": 1_000, "hazar": 1_000, "hajaar": 1_000, "hajar": 1_000}
+_UNIT = r"(?:lakhs|lakh|lacs|lac|crores|crore|cr|k|l|thousand|hazaar|hazar|hajaar|hajar)"
+_RANGE_UNIT = r"(?:lakhs|lakh|lacs|lac|crores|crore|cr|k|thousand|hazaar|hazar|hajaar|hajar)"
+_PLAIN = r"(?:\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
 
-_DATE_ISO = re.compile(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?:T[\d:.]+(?:[+-]\d{2}:\d{2}|Z)?)?(?!\d)")
-_DATE_SLASH = re.compile(r"(?<!\d)(\d{1,2})/(\d{1,2})/(\d{4})(?!\d)")
-_DATE_DMY = re.compile(rf"(?<![\w])(\d{{1,2}}){_ORD}\s+(?:of\s+)?{_MONTH},?(?:\s+(\d{{4}}))?(?![\w])", re.I)
-_DATE_MDY = re.compile(rf"(?<![\w]){_MONTH}\s+(\d{{1,2}}){_ORD}(?:,?\s+(\d{{4}}))?(?![\w])", re.I)
-_MONTH_YEAR = re.compile(rf"(?<![\w]){_MONTH},?\s+(\d{{4}})(?![\w])", re.I)
+_DATE_ISO = re.compile(r"(?<!\d)(\d{4})([-/])(\d{2})\2(\d{2})(?:T[\d:.]+(?:[+-]\d{2}:\d{2}|Z)?)?(?!\d)")
+_DATE_NUMERIC = re.compile(r"(?<![\w./-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4})(?![\d/-])")
+_DATE_DMY = re.compile(
+    rf"(?<![\w])(\d{{1,2}}){_ORD}(?:\s+of\s+|\s*[-/]?\s*){_MONTH}(?:,?\s*[-/]?\s*(\d{{4}}))?(?![\w])", re.I
+)
+_DATE_MDY = re.compile(rf"(?<![\w]){_MONTH}\s*-?\s*(\d{{1,2}}){_ORD}(?:,?\s*[-/]?\s*(\d{{4}}))?(?![\w])", re.I)
+_MONTH_YEAR = re.compile(rf"(?<![\w]){_MONTH},?\s*[-/]?\s*(\d{{4}})(?![\w])", re.I)
 _TIME = re.compile(r"(?<![\w:])(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)(?![\w])|(?<![\w:])(\d{1,2}):(\d{2})(?![\w:])", re.I)
+# "14-16k", "2 to 3 lakh", "between 14 and 17 thousand": both ends carry the unit.
+_RANGE = re.compile(
+    rf"(?<![\w.,])(?P<low>{_PLAIN})\s*(?:-|–|—|to|se)\s*(?P<high>{_PLAIN})\s*(?P<unit>{_RANGE_UNIT})(?![A-Za-z])"
+    rf"|\bbetween\s+(?P<low2>{_PLAIN})\s+and\s+(?P<high2>{_PLAIN})\s*(?P<unit2>{_RANGE_UNIT})(?![A-Za-z])",
+    re.I,
+)
+# "2x cheaper", "1.5x more", "3 times cheaper": a multiple is worked out, never returned by a tool.
+_MULTIPLE = re.compile(
+    r"(?<![\w.,])\d+(?:\.\d+)?\s?[x×](?![\w])"
+    r"|(?<![\w.,])\d+(?:\.\d+)?\s*(?:times|guna|guni)\s+(?:cheaper|costlier|more|less|higher|lower|as|the|sasta|sasti|"
+    r"mehenga|mehnga|zyada|jyada|kam)(?![\w])",
+    re.I,
+)
 _NUMBER = re.compile(
-    r"(?P<cur>₹|\brs\.?|\binr\b)?\s*"
-    r"(?:(?<=₹)|(?<=rs)|(?<=rs\.)|(?<![\w.,]))(?P<num>\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
-    r"(?:\s*(?P<unit>lakhs|lakh|lacs|lac|crores|crore|cr|k|l)(?![A-Za-z]))?"
-    r"(?P<pct>\s*%|\s*per\s?cent(?![A-Za-z]))?"
-    r"(?P<rupees>\s*(?:rupees|rupaye|rupay|rs)(?![A-Za-z]))?",
+    r"(?P<cur>₹|\brs\.?|\binr)?\s*"
+    rf"(?:(?<=₹)|(?<=rs)|(?<=rs\.)|(?<=inr)|(?<![\w.,]))(?P<num>{_PLAIN})"
+    rf"(?:\s*(?P<unit>{_UNIT})(?![A-Za-z]))?"
+    r"(?P<pct>\s*%|\s*(?:per\s?cent|pratishat|pc|pct)(?![A-Za-z]))?"
+    r"(?P<rupees>\s*(?:rupees|rupaye|rupay|rs|inr)(?![A-Za-z]))?",
     re.I,
 )
 _LIST_MARKER = re.compile(r"(?m)^[ \t]*(?:[-*•][ \t]*)?\d{1,2}[.)](?=[ \t])")
+_URL = re.compile(r"(?:https?://|www\.)[^\s<>\"']+", re.I)
+_URL_TAIL = ".,;:!?)]}'\""
 _TOKEN = re.compile(r"[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*")
-_NUMERIC_TOKEN = re.compile(
-    r"(?:rs|inr)?\.?\d[\d,]*(?:\.\d+)?(?:k|l|lakhs?|lacs?|cr|crores?|st|nd|rd|th|am|pm|hrs?|hours?|days?|yrs?|years?|"
-    r"months?|mins?|minutes?|percent)?|\d{4}-\d{2}-\d{2}",
-    re.I,
-)
+# A token that starts with a letter and is still a figure: "Rs2000", "INR2000", "Dec5", "Dec-2026".
+_LETTER_FIGURE = re.compile(rf"(?:rs|inr)\.?\d[\w,.-]*|{_MONTH_WORD}-?\d[\d-]*(?:st|nd|rd|th)?", re.I)
 _HEDGE = re.compile(
     r"(?:\babout|\baround|\bapprox\.?|\bapproximately|\bnearly|\broughly|\balmost|\bclose to|\bcirca|~|\blagbhag|\btakriban|"
     r"\bkareeb|\bkarib|\bqareeb)\s*(?:of\s+)?(?:₹|rs\.?|inr)?\s*$",
     re.I,
 )
+# The same after the figure: "₹2,000-ish", "2000 or so", "2,000 ke aas paas".
+_HEDGE_AFTER = re.compile(r"\s*-?\s*(?:ish|odd|or so|or thereabouts|ke aas ?paas|ke kareeb|ke karib|ke lagbhag)(?![A-Za-z])", re.I)
 # A figure written in words. Small counts ("the three lowest premiums", "one claim") are not
 # figures here; a quantity is: a magnitude word, a number word before "percent" or "rupees",
-# or a fraction or multiple of a price.
+# a number of weeks or months ("two weeks", "ek hafta"), or a fraction or multiple of a price.
 _COUNT_WORD = (
     r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
     r"eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|ek|do|teen|chaa?r|paa?nch|chhe|chhah|"
@@ -97,10 +132,12 @@ _LOOSE_WORD = r"(?:an?|few|several|couple of|many|half|kuch|kai|kayi|dedh|dhai|a
 _MAGNITUDE = r"(?:hundreds?|thousands?|lakhs?|lacs?|crores?|millions?|hazaa?r|hajaa?r|sau)"
 _MONEY_WORD = r"(?:rupees|rupaye|rupay|rs)"
 _PRICE_WORD = r"(?:price|premium|cost|amount|rate|keemat|daam)"
+_PERCENT_WORD = r"(?:per\s?cent|pratishat|taka|feesadi?|fisadi?)"
 _WORD_FIGURE = re.compile(
     rf"(?<![\w])(?:(?:{_COUNT_WORD}|{_LOOSE_WORD})[\s-]+(?:and[\s-]+)?(?:a[\s-]+)?)*{_MAGNITUDE}"
-    rf"(?:\s+(?:{_MONEY_WORD}|per\s?cent))?(?![\w])"
-    rf"|(?<![\w]){_COUNT_WORD}(?:[\s-]+{_COUNT_WORD})*\s+(?:per\s?cent|{_MONEY_WORD})(?![\w])"
+    rf"(?:\s+(?:{_MONEY_WORD}|{_PERCENT_WORD}))?(?![\w])"
+    rf"|(?<![\w]){_COUNT_WORD}(?:[\s-]+{_COUNT_WORD})*\s+(?:{_PERCENT_WORD}|{_MONEY_WORD})(?![\w])"
+    rf"|(?<![\w])(?:{_COUNT_WORD}|few|several|couple\s+of|kuch|kai|kayi)\s+(?:weeks?|haft[ae]|months?|mahin[ae])(?![\w])"
     rf"|(?<![\w])(?:half|double|twice|triple|aadha|aadhe|aadhi|dugna|dugni|dedh|dhai)\s+(?:of\s+)?"
     rf"(?:the\s+|your\s+|that\s+|this\s+|a\s+)?{_PRICE_WORD}(?![\w])",
     re.I,
@@ -142,8 +179,9 @@ class Figure:
     ``kind`` is ``amount`` (marked as rupees, written in lakh or crore, or a plain number standing
     where money is meant), ``number``, ``percent``, ``date`` (value ``YYYY-MM-DD``, or ``--MM-DD``
     with no year), ``month`` (``YYYY-MM``), ``time`` (``HH:MM``) or ``words`` (a quantity written
-    in words; its ``value`` is the words in lower case). Amounts, numbers and percents have a
-    float ``value``.
+    in words or as a multiple; its ``value`` is the words in lower case). Amounts, numbers and
+    percents have a float ``value``. ``plain`` is true for an amount that carries no rupee mark
+    and no unit: a plain number read as money from the words around it.
     """
 
     text: str
@@ -152,6 +190,7 @@ class Figure:
     start: int
     end: int
     approximate: bool = False
+    plain: bool = False
 
 
 class Match(NamedTuple):
@@ -191,17 +230,56 @@ def _time_value(hour: int, minute: int, half: str | None) -> str | None:
     return f"{hour:02d}:{minute:02d}"
 
 
-def extract_figures(text: str | None) -> list[Figure]:
-    """Every figure in the text, in order. See the module notes for the forms read."""
+def _is_mixed(word: str) -> bool:
+    return any(c.isdigit() for c in word) and any(c.isalpha() for c in word)
+
+
+def is_identifier(word: str) -> bool:
+    """Is this token an identifier (a registration or policy number), not a figure?
+
+    An identifier mixes letters and digits and starts with a letter: ``DL3CAB1234``,
+    ``DEMO-PAY-7F3A21``. A token that starts with a digit is a figure with something glued to it
+    (``15000rs``, ``14-16k``, ``5Dec``), and so is a currency or month word glued to a number
+    (``INR2000``, ``Dec5``).
+    """
+    return _is_mixed(word) and word[0].isalpha() and not _LETTER_FIGURE.fullmatch(word)
+
+
+def find_links(text: str | None) -> list[tuple[str, int, int]]:
+    """Every web address in the text as ``(address, start, end)``, without the punctuation that ends a sentence."""
+    found = []
+    for m in _URL.finditer(text or ""):
+        address = m.group().rstrip(_URL_TAIL)
+        if address:
+            found.append((address, m.start(), m.start() + len(address)))
+    return found
+
+
+def extract_figures(text: str | None, *, identifiers: Iterable[str] = ()) -> list[Figure]:
+    """Every figure in the text, in order. See the module notes for the forms read.
+
+    ``identifiers`` are tokens (lower case) that are known to be names, not figures: ``match``
+    passes the letter-and-digit tokens the tool results hold as they are.
+    """
     text = text or ""
     lowered = text.lower()
+    known = set(identifiers)
     skip = [m.span() for m in _LIST_MARKER.finditer(text)]
+    skip += [(start, end) for _, start, end in find_links(text)]
     for token in _TOKEN.finditer(text):
         word = token.group()
-        if any(c.isdigit() for c in word) and any(c.isalpha() for c in word) and not _NUMERIC_TOKEN.fullmatch(word):
+        if is_identifier(word) or (known and _is_mixed(word) and word.lower() in known):
             skip.append(token.span())
     work = _mask(text, skip)
     found: list[Figure] = []
+
+    def hedged(start: int, end: int) -> bool:
+        return bool(_HEDGE.search(lowered[max(0, start - 24):start]) or _HEDGE_AFTER.match(lowered[end:end + 20]))
+
+    def add(kind: str, value: Any, start: int, end: int, *, plain: bool = False) -> None:
+        while start < end and work[start].isspace():
+            start += 1
+        found.append(Figure(text[start:end], kind, value, start, end, hedged(start, end), plain))
 
     def take(pattern: re.Pattern[str], build) -> None:
         nonlocal work
@@ -210,12 +288,9 @@ def extract_figures(text: str | None) -> list[Figure]:
             made = build(m)
             if made is None:
                 continue
-            kind, value = made
-            start, end = m.span()
-            while start < end and work[start].isspace():
-                start += 1
-            found.append(Figure(text[start:end], kind, value, start, end, bool(_HEDGE.search(lowered[max(0, start - 24):start]))))
-            spans.append((start, end))
+            kind, value = made[0], made[1]
+            add(kind, value, m.start(), m.end(), plain=len(made) > 2 and bool(made[2]))
+            spans.append(m.span())
         work = _mask(work, spans)
 
     def date_of(year: str | None, month: str | int, day: str) -> tuple[str, str] | None:
@@ -223,8 +298,8 @@ def extract_figures(text: str | None) -> list[Figure]:
         value = _date_value(year, number, int(day))
         return ("date", value) if value else None
 
-    take(_DATE_ISO, lambda m: date_of(m.group(1), m.group(2), m.group(3)))
-    take(_DATE_SLASH, lambda m: date_of(m.group(3), m.group(2), m.group(1)))
+    take(_DATE_ISO, lambda m: date_of(m.group(1), m.group(3), m.group(4)))
+    take(_DATE_NUMERIC, lambda m: date_of(m.group(4), m.group(3), m.group(1)))
     take(_DATE_DMY, lambda m: date_of(m.group(3), m.group(2), m.group(1)))
     take(_DATE_MDY, lambda m: date_of(m.group(3), m.group(1), m.group(2)))
     take(_MONTH_YEAR, lambda m: ("month", f"{int(m.group(2)):04d}-{_MONTHS[m.group(1).lower().rstrip('.')]:02d}"))
@@ -238,6 +313,18 @@ def extract_figures(text: str | None) -> list[Figure]:
 
     take(_TIME, time_of)
 
+    # A range with one unit ("14-16k"): both ends are amounts in that unit.
+    spans = []
+    for m in _RANGE.finditer(work):
+        low, high, unit = (("low", "high", "unit") if m.group("low") is not None else ("low2", "high2", "unit2"))
+        factor = _UNITS[m.group(unit).lower()]
+        add("amount", round(_number(m.group(low)) * factor, 2), m.start(), m.end())
+        add("amount", round(_number(m.group(high)) * factor, 2), m.start(high), m.end())
+        spans.append(m.span())
+    work = _mask(work, spans)
+
+    take(_MULTIPLE, lambda m: ("words", " ".join(m.group().lower().split())))
+
     def number_of(m: re.Match[str]):
         value = _number(m.group("num"))
         unit = (m.group("unit") or "").lower()
@@ -248,12 +335,12 @@ def extract_figures(text: str | None) -> list[Figure]:
         if m.group("cur") or unit or m.group("rupees"):
             return "amount", value
         if value >= MONEY_CONTEXT_FROM and _in_money_context(text, m.start("num"), m.end("num")):
-            return "amount", value
+            return "amount", value, True
         return "number", value
 
     take(_NUMBER, number_of)
     take(_WORD_FIGURE, lambda m: ("words", " ".join(re.split(r"[\s-]+", m.group().lower()))))
-    return sorted(found, key=lambda f: f.start)
+    return sorted(found, key=lambda f: (f.start, f.end))
 
 
 def _in_money_context(text: str, start: int, end: int) -> bool:
@@ -272,8 +359,10 @@ class Source:
     ``kind`` is ``amount`` (a money field), ``percent`` or ``count`` (anything else: days, garages,
     insurers, a year). ``premium_set`` is set for a premium total and names its quote set;
     ``breakdown`` is set for a line of a premium breakdown and names that breakdown, with ``line``
-    the name of the line (``addon`` for any one add-on). Only these two groups take part in sums
-    and differences.
+    the name of the line (``addon`` for any one add-on). ``quote_set`` names the quote set of the
+    result the number came from, ``result`` is the position of that result in the conversation,
+    ``sign`` is the sign the tool gave the number (the ledger keeps numbers without it) and
+    ``from_text`` is true for a number read out of a sentence a tool returned.
     """
 
     tool: str
@@ -283,8 +372,56 @@ class Source:
     breakdown: str = ""
     line: str = ""
     insurer: str = ""
+    quote_set: str = ""
+    result: int = 0
+    sign: int = 0
+    from_text: bool = False
+
+    @property
+    def keys(self) -> list[str]:
+        """The field names along the path, without list positions."""
+        return [re.sub(r"\[\d+\]", "", part) for part in self.path.split(".")]
+
+    @property
+    def field(self) -> str:
+        """The name of the field: ``garages`` for ``quotes[1].garages.value``."""
+        keys = self.keys
+        return keys[-2] if keys[-1] == "value" and len(keys) > 1 else keys[-1]
+
+    @property
+    def topic(self) -> str:
+        """What the number is about, where the field name says so: ``ncb``, ``idv``, ``claims_paid``,
+        ``addon_price`` (an add-on before GST), ``difference`` (a gap between two premiums) or
+        ``change`` (this year against last year). Empty for anything else."""
+        if self.from_text:
+            return ""
+        field, keys = self.field, self.keys
+        if "ncb_percent" in field:
+            return "ncb"
+        if field in _IDV_FIELDS:
+            return "idv"
+        if field == "claims_paid":
+            return "claims_paid"
+        if field == "price_before_gst" or (len(keys) > 1 and keys[-2] == "addon_lines"):
+            return "addon_price"
+        if field.startswith("difference_") or (len(keys) > 1 and keys[-2] == "difference_between_the_two"):
+            return "difference"
+        if self.tool == "explain_price_change" and field in ("difference", "change"):
+            return "change"
+        return ""
+
+    @property
+    def when(self) -> str:
+        """``now`` for a field of the expiring policy, ``renewal`` for one of the renewal, else empty."""
+        field = self.field
+        if self.topic not in ("ncb", "idv"):
+            return ""
+        if field.endswith("_now") or field.startswith("previous_"):
+            return "now"
+        return "renewal"
 
 
+_IDV_FIELDS = {"idv", "insured_value_now", "insured_value_at_renewal", "previous_idv", "new_idv"}
 _ADDED_LINES = {"own_damage", "addons", "third_party", "gst"}
 """Lines of a breakdown that add up towards the total. The bonus is a discount and is never added."""
 _PARTS_OF = {
@@ -312,15 +449,27 @@ def _lines_go_together(first: Source, second: Source, how: str) -> bool:
     return b in _PARTS_OF.get(a, ())
 
 
+def _same_line_elsewhere(first: Source, second: Source) -> bool:
+    """The same line of two breakdowns: two insurers in one quote set, or one insurer for two covers."""
+    if not first.line or first.line != second.line or first.line == "addon" or first.breakdown == second.breakdown:
+        return False
+    same_set = bool(first.quote_set) and first.quote_set == second.quote_set
+    same_insurer = bool(first.insurer) and first.insurer == second.insurer
+    return same_set or same_insurer
+
+
 def _belong_together(first: Source, second: Source, how: str) -> bool:
     """May ``first + second`` (``how`` is "+") or ``first - second`` ("-") be worked out?
 
-    Only for two premium totals of one quote set or of one insurer, or for two lines of one
-    breakdown that go together (see the module notes).
+    Only for two premium totals of one quote set or of one insurer, for two lines of one
+    breakdown that go together, and, as a difference only, for the insured value today against
+    the one at renewal (see the module notes).
     """
     if first.breakdown and first.breakdown == second.breakdown and first.path != second.path:
         if _lines_go_together(first, second, how):
             return True
+    if how == "-" and first.topic == "idv" and second.topic == "idv" and first.when != second.when:
+        return True
     if first.premium_set and second.premium_set:
         return first.premium_set == second.premium_set or bool(first.insurer) and first.insurer == second.insurer
     return False
@@ -333,6 +482,7 @@ class Ledger:
     or of bare result dicts; add more with ``add(tool, result)``. Numbers are kept without sign:
     a difference of -560 supports "560 less". Each number remembers the kind of field it came
     from (``Source.kind``), and a figure in a reply is matched only to a field of its own kind.
+    ``results`` keeps the tool results themselves, in order, as ``(tool, result)``.
     """
 
     def __init__(self, results: Iterable[Any] | None = None) -> None:
@@ -341,6 +491,9 @@ class Ledger:
         self.months: dict[str, list[tuple[str, str]]] = {}
         self.times: dict[str, list[tuple[str, str]]] = {}
         self.words: dict[str, list[tuple[str, str]]] = {}
+        self.links: dict[str, list[tuple[str, str]]] = {}
+        self.identifiers: set[str] = set()
+        self.results: list[tuple[str, Any]] = []
         self._results = 0
         self._quote_set = ""
         for item in results or []:
@@ -384,6 +537,11 @@ class Ledger:
         """The numbers that are neither money nor a percentage: days, garages, list lengths, years."""
         return self._of_kind("count")
 
+    def sources_for(self, value: float, kind: str | None = None) -> list[Source]:
+        """The ledger's sources for a number (of one kind, when a kind is given)."""
+        sources = self.entries.get(round(abs(float(value)), 2)) or []
+        return [source for source in sources if kind is None or source.kind == kind]
+
     # ------------------------------------------------------------------ collecting
 
     def add(self, tool: str, result: Any) -> None:
@@ -393,6 +551,7 @@ class Ledger:
         if isinstance(result, dict) and "cover_type" in result and isinstance(result.get("addons"), (list, tuple)):
             # Two results for the same cover and add-ons are views of one quote set.
             self._quote_set = f"{result['cover_type']}|{','.join(sorted(str(item) for item in result['addons']))}"
+        self.results.append((tool, result))
         self._walk(tool, result, "", "")
 
     def add_count(self, tool: str, path: str, value: float) -> None:
@@ -429,11 +588,13 @@ class Ledger:
             return "amount"
         return "count"
 
-    def _add_number(self, tool: str, path: str, value: float, *, kind: str | None = None, insurer: str = "") -> None:
+    def _add_number(self, tool: str, path: str, value: float, *, kind: str | None = None, insurer: str = "",
+                    from_text: bool = False) -> None:
+        sign = (value > 0) - (value < 0)
         value = round(abs(value), 2)
         kind = kind or self._field_kind(path)
         premium_set = breakdown = line = ""
-        if kind == "amount":
+        if kind == "amount" and not from_text:
             keys = self._keys(path)
             last = keys[-1]
             in_breakdown, change_line = _BREAKDOWN.match(path), _CHANGE_LINE.match(path)
@@ -444,7 +605,9 @@ class Ledger:
                 breakdown = f"result {self._results}: {change_line.group(1)} {change_line.group(2)}"
             if _PREMIUM_TOTAL.search(last) and (not in_breakdown or last == "total"):
                 premium_set = self._quote_set
-        self.entries.setdefault(value, []).append(Source(tool, path, kind, premium_set, breakdown, line, insurer))
+        self.entries.setdefault(value, []).append(Source(
+            tool, path, kind, premium_set, breakdown, line, insurer, self._quote_set, self._results, sign, from_text,
+        ))
 
     def _add_date(self, tool: str, path: str, iso_date: str) -> None:
         self.dates.setdefault(iso_date, []).append((tool, path))
@@ -463,6 +626,13 @@ class Ledger:
         if re.fullmatch(r"\d{4}-\d{2}", stripped):
             self.months.setdefault(stripped, []).append((tool, path))
             return
+        if _URL.fullmatch(stripped):
+            # A link a tool returned (the policy document). It may be repeated exactly; its digits are not figures.
+            self.links.setdefault(stripped, []).append((tool, path))
+            return
+        for token in _TOKEN.finditer(text):
+            if _is_mixed(token.group()):
+                self.identifiers.add(token.group().lower())
         if self._keys(path)[-1] in _ID_FIELDS:
             return
         for figure in extract_figures(text):
@@ -477,7 +647,7 @@ class Ledger:
             elif figure.kind in ("amount", "number", "percent"):
                 # A number inside a sentence a tool returned keeps the kind it was written with.
                 kind = "count" if figure.kind == "number" else figure.kind
-                self._add_number(tool, path, float(figure.value), kind=kind)
+                self._add_number(tool, path, float(figure.value), kind=kind, from_text=True)
 
     # ------------------------------------------------------------------ lookups
 
@@ -530,11 +700,14 @@ class Ledger:
             sources = sorted(sources, key=lambda source: order[source.kind])
         return (sources[0].tool, sources[0].path) if sources else None
 
-    def _sum_or_difference(self, value: float) -> tuple[str, str] | None:
-        """(tools, fields) when ``value`` is a + b or a - b for two ledger amounts that belong together."""
+    def derivations(self, value: float) -> Iterator[tuple[Source, Source, str]]:
+        """Every ``(first, second, how)`` with ``first + second`` or ``first - second`` equal to ``value``,
+        for two ledger amounts that belong together."""
+        value = round(abs(float(value)), 2)
         grouped = [
             (amount, source) for amount, sources in self.entries.items() if amount >= 1
-            for source in sources if source.kind == "amount" and (source.premium_set or source.breakdown)
+            for source in sources
+            if source.kind == "amount" and (source.premium_set or source.breakdown or source.topic == "idv")
         ]
         for a, first in grouped:
             for b, how in ((round(value - a, 2), "+"), (round(a - value, 2), "-")):
@@ -545,9 +718,50 @@ class Ledger:
                         continue
                     if a == b and first.premium_set and second.premium_set:
                         continue  # the same price twice is not a sum anyone asked for
-                    tools = first.tool if first.tool == second.tool else f"{first.tool}+{second.tool}"
-                    return tools, f"{first.path} {how} {second.path}"
+                    yield first, second, how
+
+    def _sum_or_difference(self, value: float) -> tuple[str, str] | None:
+        """(tools, fields) when ``value`` is a + b or a - b for two ledger amounts that belong together."""
+        for first, second, how in self.derivations(value):
+            tools = first.tool if first.tool == second.tool else f"{first.tool}+{second.tool}"
+            return tools, f"{first.path} {how} {second.path}"
         return None
+
+    def line_differences(self, value: float) -> Iterator[tuple[float, Source, float, Source]]:
+        """Every ``(a, first, b, second)`` with ``a - b`` equal to ``value`` for the same line of two
+        breakdowns: two insurers in one quote set (own damage against own damage), or one insurer for two covers.
+
+        There are many such pairs, so ``source_of`` does not accept them on the number alone: the
+        check on what a figure is said to be (``app.ai.binding``) accepts one only when the reply
+        names the insurers or states both lines.
+        """
+        value = round(abs(float(value)), 2)
+        if value < 1:
+            return
+        for a, sources in self.entries.items():
+            for first in sources:
+                if first.kind != "amount" or not first.breakdown:
+                    continue
+                b = round(a - value, 2)
+                for second in self.entries.get(b) or []:
+                    if second.kind == "amount" and second.breakdown and _same_line_elsewhere(first, second):
+                        yield a, first, b, second
+
+    def count_differences(self, value: float) -> Iterator[tuple[float, Source, float, Source]]:
+        """Every ``(a, first, b, second)`` with ``a - b`` equal to ``value`` for two counts of one kind
+        in one result (two garage networks). Accepted like ``line_differences``, never on the number alone."""
+        value = round(abs(float(value)), 2)
+        if value < 1:
+            return
+        for a, sources in self.entries.items():
+            for first in sources:
+                if first.kind != "count" or first.from_text or first.keys[-1] != "value":
+                    continue
+                b = round(a - value, 2)
+                for second in self.entries.get(b) or []:
+                    same_kind = second.kind == "count" and not second.from_text and second.keys == first.keys
+                    if same_kind and second.result == first.result and second.path != first.path:
+                        yield a, first, b, second
 
 
 def _allowed_spans(text: str) -> list[tuple[int, int]]:
@@ -561,19 +775,39 @@ def _allowed_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def match(text: str | None, ledger: Ledger) -> Match:
-    """Sources of the supported figures in ``text`` and the list of unsupported figure texts."""
+def figures_in(text: str | None, ledger: Ledger) -> list[Figure]:
+    """The figures of a reply as ``match`` reads them: the tool results' own names are not figures."""
+    return extract_figures(text, identifiers=ledger.identifiers)
+
+
+def match_figures(text: str | None, ledger: Ledger) -> list[tuple[Figure, dict[str, Any] | None]]:
+    """Every figure of ``text`` with the ``{figure, tool, field}`` that supports it, or None.
+
+    A web address comes back as a figure of kind ``link``: it is supported only when a tool
+    returned exactly that address.
+    """
     text = text or ""
     allowed = _allowed_spans(text)
+    found: list[tuple[Figure, dict[str, Any] | None]] = []
+    for address, start, end in find_links(text):
+        known = ledger.links.get(address)
+        source = {"figure": address, "tool": known[0][0], "field": known[0][1]} if known else None
+        found.append((Figure(address, "link", address, start, end), source))
+    for figure in figures_in(text, ledger):
+        if any(start <= figure.start and figure.end <= end for start, end in allowed):
+            found.append((figure, {"figure": figure.text, "tool": "allow-list", "field": "allowed phrase"}))
+        else:
+            found.append((figure, ledger.source_of(figure)))
+    return found
+
+
+def match(text: str | None, ledger: Ledger) -> Match:
+    """Sources of the supported figures in ``text`` and the list of unsupported figure texts."""
     sources: list[dict[str, Any]] = []
     unsupported: list[str] = []
-    for figure in extract_figures(text):
-        if any(start <= figure.start and figure.end <= end for start, end in allowed):
-            sources.append({"figure": figure.text, "tool": "allow-list", "field": "allowed phrase"})
-            continue
-        source = ledger.source_of(figure)
+    for figure, source in match_figures(text, ledger):
         if source is None:
             unsupported.append(figure.text)
-        elif source not in sources:
+        elif source["tool"] == "allow-list" or source not in sources:
             sources.append(source)
     return Match(sources, unsupported)

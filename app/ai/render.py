@@ -348,8 +348,8 @@ def compare_options(facts: dict[str, Any], language: str) -> str:
     return head + "\n" + "\n".join(lines)
 
 
-def insurer_price(facts: dict[str, Any], code: str, language: str) -> str:
-    """One named insurer's price, its gap to the lowest premium, and that it joins the list."""
+def insurer_price(facts: dict[str, Any], code: str, language: str, *, list_follows: bool = True) -> str:
+    """One named insurer's price, its gap to the lowest premium, and (when the price card follows) that it joins the list."""
     option = _option(facts, code)
     if option is None:
         return _pick(language, "That insurer has not returned a price for this cover.",
@@ -358,10 +358,10 @@ def insurer_price(facts: dict[str, Any], code: str, language: str) -> str:
     if _hi(language):
         text = f"{name} ka premium {premium} hai, wahi cover jo aaj hai."
         text += " Yeh sabse kam premium hai." if not gap else f" Yeh sabse kam premium se {inr(gap)} zyada hai."
-        return text + " Neeche list mein isse bhi jod rahi hoon."
+        return text + (" Neeche list mein isse bhi jod rahi hoon." if list_follows else "")
     text = f"{name} is {premium} for the same cover as today."
     text += " That is the lowest premium." if not gap else f" That is {inr(gap)} more than the lowest premium."
-    return text + " I've added it to the list below."
+    return text + (" I've added it to the list below." if list_follows else "")
 
 
 def choose_by_tap(name: str, language: str) -> str:
@@ -369,6 +369,45 @@ def choose_by_tap(name: str, language: str) -> str:
     return _pick(language,
                  f"To choose {name}, tap \"Choose {name}\" in the list below. I can't choose for you from a message.",
                  f"{name} chunne ke liye neeche list mein \"Choose {name}\" tap kijiye. Message se main choose nahi kar sakti.")
+
+
+def list_closed(language: str) -> str:
+    """A choice, or the price card, asked for while a payment link is out: the card after this reply says what is open."""
+    return _pick(language,
+                 "Choosing is done with a tap on the price card, and that card is closed once a payment link has been sent.",
+                 "Insurer price card par tap karke chuna jaata hai, aur payment link bhejne ke baad woh card band ho jaata hai.")
+
+
+def about_stopping(renewal: dict[str, Any], language: str, *, can_snooze: bool = False) -> str:
+    """A question about stopping the messages, or a wish to keep them. Nothing is stopped by this reply."""
+    end = day(renewal["end_date"])
+    if _hi(language):
+        policy = (f"aapki policy {end} ko khatam ho chuki hai" if renewal.get("lapsed")
+                  else f"aapki policy waise hi rahegi aur {end} ko khatam hogi")
+        text = (f"Maine kuch band nahi kiya hai. Yeh messages kabhi bhi band karne ke liye STOP likh kar bhejiye. Isse sirf "
+                f"renewal messages band hote hain; {policy}.")
+        if can_snooze:
+            text += " Agar sirf kuch din ka break chahiye, toh reminder message par \"Remind me later\" tap kijiye."
+        return text
+    policy = (f"your policy ended on {end}" if renewal.get("lapsed")
+              else f"your policy stays as it is and still ends on {end}")
+    text = (f"I have not stopped anything. To stop these messages at any time, reply STOP. That only stops the renewal "
+            f"messages; {policy}.")
+    if can_snooze:
+        text += " If you only want a break, tap Remind me later on the reminder message."
+    return text
+
+
+def document_again(status: dict[str, Any], language: str) -> str:
+    """The owner asks for the policy document or its link again. Without a policy, this is the status reply."""
+    policy = status.get("policy")
+    if not policy:
+        return globals()["status"](status, language)
+    return _pick(language,
+                 f"Your policy {policy['policy_number']} from {policy['insurer_name']} is issued. The document is attached "
+                 f"to the message that begins \"Your policy is issued\", a little above in this chat: tap it there to open it.",
+                 f"Aapki {policy['insurer_name']} policy {policy['policy_number']} issue ho chuki hai. Document us message ke "
+                 f"saath hai jo \"Your policy is issued\" se shuru hota hai, is chat mein thoda upar: wahan tap karke kholiye.")
 
 
 def confirm_by_tap(status: dict[str, Any], language: str) -> str:
@@ -398,7 +437,8 @@ def choose_from_list(language: str) -> str:
 
 
 def pay_on_link(status: dict[str, Any], language: str) -> str:
-    """Typed "yes" or "pay now" while the link is open: payment happens on the payment page only."""
+    """Typed "yes", "pay now" or "send me the link again" while a payment is open: payment happens on the payment
+    page only. A link that has run out with its price hold is never called open."""
     payment = status.get("payment")
     if not payment:
         return _pick(language,
@@ -407,11 +447,20 @@ def pay_on_link(status: dict[str, Any], language: str) -> str:
                      "Payment sirf is chat ke link ke payment page par hota hai. Likhe hue message se main payment "
                      "nahi le sakti.")
     amount, name = inr(payment["amount"]), payment["insurer_name"]
+    if payment.get("link_expired"):
+        return _pick(language,
+                     f"The payment link for {amount} to {name} has expired, and that price is no longer held. Nothing "
+                     f"was charged. To renew at today's prices a person from the team has to help: tap Talk to a "
+                     f"person, or type \"call me\".",
+                     f"{name} ke liye {amount} ka payment link expire ho gaya hai, aur woh price ab held nahi hai. Koi "
+                     f"paisa nahi kata. Aaj ke prices par renew karne ke liye team ke ek person ki madad chahiye: Kisi se "
+                     f"baat karein tap kijiye, ya \"call me\" likhiye.")
     return _pick(language,
-                 f"Your payment link for {amount} to {name} is in an earlier message. Payment happens only on that "
-                 f"page; I can't take it from a typed message.",
-                 f"{name} ke liye {amount} ka payment link pichhle message mein hai. Payment sirf usi page par hota "
-                 f"hai; likhe hue message se main payment nahi le sakti.")
+                 f"Your payment link for {amount} to {name} is in an earlier message. To get it again, tap Confirm and "
+                 f"pay on the summary. Payment happens only on that page; I can't take it from a typed message.",
+                 f"{name} ke liye {amount} ka payment link pichhle message mein hai. Dobara paane ke liye summary par "
+                 f"\"Confirm aur pay\" tap kijiye. Payment sirf usi page par hota hai; likhe hue message se main payment "
+                 f"nahi le sakti.")
 
 
 def no_agent_needed(partner: str, language: str) -> str:
@@ -436,7 +485,7 @@ def commission(language: str) -> str:
                  "premium mein GST shaamil hai, aur payment link par wahi amount hota hai.")
 
 
-def keep_current(facts: dict[str, Any], language: str) -> str:
+def keep_current(facts: dict[str, Any], language: str, *, list_follows: bool = True) -> str:
     current = _option(facts, current=True)
     low = _lowest(facts)
     if current is None:
@@ -450,13 +499,13 @@ def keep_current(facts: dict[str, Any], language: str) -> str:
             text += f" Yeh sabse kam premium ({low['insurer_name']}, {inr(low['premium'])}) se {inr(gap)} zyada hai."
         elif not gap:
             text += " Yeh sabse kam premium bhi hai."
-        return text + f" Jab chahein, list mein \"Choose {name}\" tap kijiye."
+        return text + (f" Jab chahein, list mein \"Choose {name}\" tap kijiye." if list_follows else "")
     text = f"Yes, you can stay with {name}. Its renewal premium is {premium} for the same cover."
     if gap and low:
         text += f" That is {inr(gap)} more than the lowest premium ({low['insurer_name']}, {inr(low['premium'])})."
     elif not gap:
         text += " It is also the lowest premium."
-    return text + f" Tap \"Choose {name}\" in the list when you're ready."
+    return text + (f" Tap \"Choose {name}\" in the list when you're ready." if list_follows else "")
 
 
 def third_party(tp_quotes: dict[str, Any], current_code: str, partner: str, language: str) -> str:
@@ -518,7 +567,7 @@ def discount(with_quotes: dict[str, Any], without_quotes: dict[str, Any] | None,
 
 
 def without_zero_dep(with_quotes: dict[str, Any], without_quotes: dict[str, Any] | None, facts: dict[str, Any],
-                     language: str) -> str:
+                     language: str, *, list_follows: bool = True) -> str:
     """The price with and without zero depreciation for the current insurer, and where the tap for it is."""
     if without_quotes is None:
         return _pick(language,
@@ -539,11 +588,16 @@ def without_zero_dep(with_quotes: dict[str, Any], without_quotes: dict[str, Any]
     if low:
         parts.append(_pick(language, f"The lowest premium without it is {inr(low)}.",
                            f"Zero dep ke bina sabse kam premium {inr(low)} hai."))
-    parts.append(_pick(language,
-                       "Without it, the cost of worn parts is cut from a claim. To see every price that way, open the "
-                       "list on the price card and tap Change cover. (Demo: sample prices.)",
-                       "Iske bina claim ke time parts ki ghisai ka paisa kata jaata hai. Saare prices is tarah dekhne ke "
-                       "liye price card ki list mein Change cover tap kijiye. (Demo: sample prices.)"))
+    if list_follows:
+        parts.append(_pick(language,
+                           "Without it, the cost of worn parts is cut from a claim. To see every price that way, open the "
+                           "list on the price card and tap Change cover. (Demo: sample prices.)",
+                           "Iske bina claim ke time parts ki ghisai ka paisa kata jaata hai. Saare prices is tarah dekhne ke "
+                           "liye price card ki list mein Change cover tap kijiye. (Demo: sample prices.)"))
+    else:
+        parts.append(_pick(language,
+                           "Without it, the cost of worn parts is cut from a claim. (Demo: sample prices.)",
+                           "Iske bina claim ke time parts ki ghisai ka paisa kata jaata hai. (Demo: sample prices.)"))
     return " ".join(parts)
 
 
@@ -758,6 +812,8 @@ def status(st: dict[str, Any], language: str) -> str:
                      f"{day(policy['start_date'])} to {day(policy['end_date'])}. The document is in this chat.",
                      f"Aapki policy issue ho gayi hai: {policy['insurer_name']}, policy number {policy['policy_number']}, "
                      f"{day(policy['start_date'])} se {day(policy['end_date'])} tak. Document isi chat mein hai.")
+    if payment and payment["status"] != "paid" and payment.get("link_expired"):
+        return pay_on_link(st, language)
     if payment and payment["status"] == "paid":
         return _pick(language, f"Your payment of {inr(payment['amount'])} is confirmed. The policy follows in this chat.",
                      f"Aapka {inr(payment['amount'])} ka payment confirm ho gaya hai. Policy isi chat mein aayegi.")

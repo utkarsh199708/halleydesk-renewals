@@ -25,6 +25,22 @@ or not the model also called ``show_options``: the engine then sends the card, s
 owner reads is true. (The live rehearsal of 26 Nov 2026 produced such a reply with no tool call.)
 This is the same request rule R-1 already allows, and it is skipped when a person was asked for.
 
+The same holds for a person. A reply that tells the owner a person has been asked counts as the
+request for one, whether or not the model called ``request_person``: the owner must never be told
+that somebody is coming when nobody was asked (a live check of 26 Nov 2026 produced such a reply
+on the demo's loan message, one time in five). And a message that asks for a change to the policy
+itself (the bank's name, an endorsement, a refund: the patterns of the simulated assistant) hands
+the conversation to a person whoever answered, as PRD 4.8 lists it; the model's own sentence
+explains why.
+
+Before the first request code reads two things for the model, as ordinary tool calls of the
+turn, and states them in the turn context: once an insurer is chosen, ``get_status`` (the chosen
+quote and the payment), so that a question about "this" is answered about the chosen quote; and
+for "which one should I take?", ``compare_quotes`` for the options on the price card. A reply to
+that question that names the options that are cashless at the dealer's workshop must name every
+such option on the card; a draft that leaves one out is sent back once like any failed draft,
+and a second such draft is replaced by the fixed reply (no person is asked for that alone).
+
 The history is append-only: what is stored only ever grows, and the assistant's content blocks
 are stored exactly as returned, thinking blocks included. Two things are never stored because
 they could not be sent back: a final response that holds no text (only thinking), and the
@@ -78,8 +94,39 @@ CARD_BELOW = re.compile(
 )
 """A sentence that tells the owner the price card or list is below this reply, in English or Hinglish."""
 
+_GAVE = r"d[i]y[ae]"  # a Hindi past-tense form, written as a pattern: see app/engine/consent.py
+PERSON_ASKED = re.compile(
+    # "I've asked a person from the team", "I have passed this on to the team", "I'm bringing in a colleague"
+    r"\bI(?:'ve|’ve| have)\s+(?:now\s+|just\s+|already\s+|also\s+)?(?:asked|requested|flagged|alerted|notified|informed|"
+    r"looped\s+in|brought\s+in|passed|sent|forwarded|raised|escalated|handed)\b[^.?!\n]{0,80}"
+    r"\b(?:person|someone|somebody|team|member|colleague|agent|executive|human|staff|on)\b"
+    r"|\bI(?:'m|’m| am)\s+(?:now\s+)?(?:asking|bringing\s+in|looping\s+in|passing|handing|connecting|transferring|getting)\b"
+    r"[^.?!\n]{0,60}\b(?:person|someone|somebody|team|member|colleague|human|staff)\b"
+    r"|\bI(?:'ll|’ll| will)\s+(?:now\s+)?(?:ask|get|bring\s+in|loop\s+in|pass|hand|connect|transfer)\b[^.?!\n]{0,60}"
+    r"\b(?:person|someone|somebody|team|member|colleague|human|staff)\b"
+    # "A person from the team will contact you", "someone from the team has been asked"
+    r"|\b(?:person|someone|somebody|member|colleague|team)\b[^.?!\n]{0,40}\b(?:has\s+been\s+(?:asked|notified|informed|told)|"
+    r"is\s+being\s+asked|will\s+(?:now\s+)?(?:contact|call|message|reach|get\s+back|be\s+in\s+touch|help|take\s+(?:it|this|over)|"
+    r"pick\s+(?:it|this)\s+up|reply))\b"
+    r"|\b(?:passed|handed|forwarded|escalated)\s+(?:it|this|you|your\s+request|the\s+conversation|the\s+chat)\s+(?:on\s+|over\s+)?to\b"
+    # the same in Roman-script Hindi
+    r"|\bmaine\b[^.?!\n]{0,70}\b(?:bola\s+hai|kaha\s+hai|bula\s+liya|bulaya\s+hai|request\s+ki\s+hai|madad\s+maang\w*|"
+    r"(?:bol|keh|bata|bhej|request\s+kar)\s+" + _GAVE + r")"
+    r"|\b(?:person|team|member|vyakti)\b[^.?!\n]{0,40}\b(?:sampark|contact|call|message|madad)\s+kar(?:enge|egi|ega|engi)\b",
+    re.I,
+)
+"""A sentence that tells the owner a person has been asked, or will be in touch. An offer is not one."""
+ONLY_AN_OFFER = re.compile(
+    r"\bif\b|\bwould\s+you\b|\bshall\s+I\b|\bshould\s+I\b|\bdo\s+you\s+want\b|\bwant\s+me\s+to\b|\blet\s+me\s+know\b|"
+    r"\bjust\s+(?:say|ask|type)\b|\bchah(?:ein|en|e|te|ti)\b|\bagar\b|\?",
+    re.I,
+)
+"""Words that make such a sentence an offer ("If you'd like, I'll ask a person") or a question."""
+
 RETRY_NOTE = "(Automatic check: the draft above was not sent to the owner.)"
 REASON_BLOCKED = "the assistant's answer failed the figure check twice"
+REASON_SAID_SO = "the assistant told the owner that a person has been asked"
+FINISHED_STATES = ("paid", "issued", "closed")
 REASON_TOO_LONG = f"the conversation reached {MAX_TURNS} assistant turns"
 PERSON_OFFER = {
     "en": "If you'd like, I can ask a person from the team to help.",
@@ -197,6 +244,46 @@ def _reply_text(blocks: list[dict[str, Any]]) -> str:
 
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def says_person_asked(text: str | None) -> bool:
+    """Does the reply tell the owner that a person has been asked or will be in touch (not merely offer one)?"""
+    from app.ai.binding import sentences
+
+    text = text or ""
+    for start, end in sentences(text):
+        sentence = text[start:end]
+        if PERSON_ASKED.search(sentence) and not ONLY_AN_OFFER.search(sentence):
+            return True
+    return False
+
+
+def cashless_left_out(text: str | None, comparison: dict[str, Any] | None) -> list[str]:
+    """The options on the price card that are cashless at the dealer's workshop and that a reply about
+    cashless options does not name. Empty when the reply names them all, or says nothing about cashless."""
+    from app.ai.binding import mentions
+    from app.quotes import catalog
+
+    text = text or ""
+    if not comparison or not comparison.get("workshop_list_known") or not re.search(r"\bcashless\b", text, re.I):
+        return []
+    named = {code for code, _, _ in mentions(text)}
+    missing = []
+    for option in comparison.get("options") or []:
+        code = option.get("insurer_code") or catalog.insurer_by_alias(str(option.get("insurer_name") or ""))
+        if option.get("cashless_at_dealer_workshop") is True and code and code not in named:
+            missing.append(str(option.get("insurer_name") or code))
+    return missing
+
+
+def _incomplete_feedback(missing: list[str], comparison: dict[str, Any]) -> str:
+    every = [str(o.get("insurer_name")) for o in comparison.get("options") or [] if o.get("cashless_at_dealer_workshop") is True]
+    return "\n".join([
+        "Your draft was not sent to the owner, because it did not pass the automatic check.",
+        f"It leaves out an option on the price card that is cashless at the dealer's workshop: {', '.join(missing)}. "
+        f"When you say which options are cashless, name every one the comparison marks: {', '.join(every)}.",
+        "Write the reply again as one chat message, in the language the turn context names.",
+    ])
 
 
 def _turn_count(history: list[dict[str, Any]]) -> int:
@@ -342,9 +429,18 @@ class ClaudeAssistant:
             return done("fallback", f"{MAX_TURNS} turns", reply, [])
 
         tools = ToolBox(conn, renewal_id, language=language, actor=AUDIT_ACTOR)
+        from app.ai.simulated import asks_which_to_take, policy_change_reason
+
+        # What code reads for the model before it starts (see the module notes). Both are tool calls of this turn.
+        chosen = tools.call("get_status") if ctx.state in ("insurer_chosen", "payment_pending") else None
+        comparison = None
+        if asks_which_to_take(ctx.text) and ctx.state not in FINISHED_STATES:
+            comparison = tools.call("compare_quotes")
+            if "error" in comparison:
+                comparison = None
         opening = [
             {"role": "user", "content": ctx.text},
-            {"role": "system", "content": prompt.turn_context(ctx)},
+            {"role": "system", "content": prompt.turn_context(ctx, chosen=chosen, comparison=comparison)},
         ]
         messages = history + opening
         prior_calls = _stored_tool_calls(conn, renewal_id)
@@ -363,25 +459,32 @@ class ClaudeAssistant:
             stats.drafts.append(text)
             ledger_calls = prior_calls + tools.calls
             verdict = grounding.verify(text, grounding.build_ledger(ledger_calls, today=ctx.now), language=language)
-            if verdict.ok:
+            missing = cashless_left_out(text, comparison) if verdict.ok else []
+            if verdict.ok and not missing:
                 with db.transaction(conn):
                     _save_history(conn, renewal_id, messages, key)
                 ai.record_outcome("ok")
-                promised = tools.person_reason is None and bool(CARD_BELOW.search(text))
+                # A person: asked for by the model, promised in its words, or owed for a change to the policy itself.
+                handoff = tools.person_reason
+                if handoff is None and says_person_asked(text):
+                    handoff = REASON_SAID_SO
+                handoff = handoff or policy_change_reason(ctx.text)
+                promised = handoff is None and bool(CARD_BELOW.search(text))
                 reply = AssistantReply(
                     text=text, language=language, answered_by="model", tool_calls=tools.calls,
-                    sources=verdict.sources, show_options=tools.options_requested or promised,
-                    handoff_reason=tools.person_reason,
+                    sources=verdict.sources, show_options=handoff is None and (tools.options_requested or promised),
+                    handoff_reason=handoff,
                 )
                 return done("ok", None, reply, ledger_calls)
             if retried:
-                reply = await self._block(conn, ctx, verdict, history, key, opening, tools.person_reason)
-                return done("blocked", verdict.reason, reply, ledger_calls)
+                reply = await self._block(conn, ctx, verdict, history, key, opening, tools.person_reason, missing=missing)
+                return done("blocked", verdict.reason if not verdict.ok else "incomplete", reply, ledger_calls)
             retried = stats.draft_retried = True
             earlier_text = ""
             if after_assistant:  # a system message must follow a user message
                 messages.append({"role": "user", "content": RETRY_NOTE})
-            messages.append({"role": "system", "content": verdict.feedback()})
+            feedback = verdict.feedback() if not verdict.ok else _incomplete_feedback(missing, comparison or {})
+            messages.append({"role": "system", "content": feedback})
             return None
 
         try:
@@ -507,20 +610,26 @@ class ClaudeAssistant:
         )
 
     async def _block(self, conn: Any, ctx: TurnContext, verdict: grounding.Verdict, history: list[dict[str, Any]],
-                     key: str, opening: list[dict[str, Any]], person_reason: str | None) -> AssistantReply:
+                     key: str, opening: list[dict[str, Any]], person_reason: str | None, *,
+                     missing: list[str] | None = None) -> AssistantReply:
         """Two drafts failed the check: send the simulated reply instead.
 
-        When the figures or the wording failed, a person is asked to help as well (PRD 4.8). A draft
-        that was only in the wrong language is replaced and nothing more.
+        When the figures, the claims or the wording failed, a person is asked to help as well
+        (PRD 4.8). A draft that was only in the wrong language, or that only left out a cashless
+        option (``missing``), is replaced and nothing more.
         """
         detail = {
-            "reason": verdict.reason,
+            "reason": verdict.reason if not verdict.ok else "incomplete",
             "unsupported": verdict.unsupported[: grounding.MAX_LISTED],
+            "misused": verdict.misused[: grounding.MAX_LISTED],
             "banned": verdict.banned[: grounding.MAX_LISTED],
         }
+        if missing:
+            detail["left_out"] = missing[: grounding.MAX_LISTED]
         with db.transaction(conn):
             audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "reply_blocked", detail)
-        ai.record_outcome("blocked", "language check" if verdict.grounded else "figure check")
+        which = "figure check" if not verdict.grounded else ("language check" if not verdict.ok else "completeness check")
+        ai.record_outcome("blocked", which)
         sim = await self._simulated_reply(ctx)
         with db.transaction(conn):
             self._note_turn(conn, int(ctx.renewal_id), history, key, opening, sim.text)

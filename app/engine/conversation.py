@@ -16,8 +16,10 @@ to choosing, confirming or paying. No transaction is open while the assistant is
 
 Two more things are decided in code and never reach the assistant. While a person holds the
 conversation, typed text is stored and a tap gets one fixed line (the buttons are paused, a
-person will reply), so a button never looks dead. On a closed renewal typed text gets one
-fixed line with no policy details: after "Not my car" the number may belong to someone else.
+person will reply), so a button never looks dead; an open payment link is paused too (the pay
+page holds it until the hand-back), so neither a tap nor the link carries the owner past the
+person to a payment. On a closed renewal typed text gets one fixed line with no policy details,
+and so does an opt-out: after "Not my car" the number may belong to someone else.
 """
 
 from __future__ import annotations
@@ -123,6 +125,8 @@ def raise_handoff(
     Sets ``handled_by`` to ``operator`` (which silences the assistant, rule R-8), stores the
     reason and a three-line summary, audits ``handoff_raised``, pushes the status
     ``needs_person`` and sends the handoff message (``message`` replaces the standard one).
+    A payment link that is open is paused (audited as ``payment_link_paused``): the pay page takes
+    no payment while a person holds the conversation, and the standard message says so.
     Returns False, and does nothing, when a person already holds the conversation.
     """
     renewal = _require(conn, renewal_id)
@@ -134,8 +138,39 @@ def raise_handoff(
         (reason, clock.iso(), handoff_summary(conn, renewal, reason), renewal_id),
     )
     audit.record(conn, renewal_id, actor, "handoff_raised", {"reason": reason})
+    paused = _pause_pay_link(conn, renewal, actor, reason)
     outbound.push_status(conn, renewal_id, "needs_person", {"reason": reason})
-    outbound.send(conn, renewal_id, message or cards.handoff_message(renewal, cards.language_of(renewal)))
+    standard = cards.handoff_message(renewal, cards.language_of(renewal), pay_link_paused=paused)
+    outbound.send(conn, renewal_id, message or standard)
+    return True
+
+
+def _open_payment(conn: sqlite3.Connection, renewal: dict[str, Any]) -> dict[str, Any] | None:
+    """The unpaid payment of a renewal that is waiting for one, or None. Read only."""
+    if renewal["state"] != "payment_pending":
+        return None
+    row = conn.execute(
+        "SELECT id, amount, insurer_code, link_expires_at FROM payments WHERE renewal_id = ? AND status != 'paid'"
+        " ORDER BY id DESC LIMIT 1",
+        (renewal["id"],),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def _pause_pay_link(conn: sqlite3.Connection, renewal: dict[str, Any], actor: str, reason: str) -> bool:
+    """Audit the pause of an open payment link when a person takes the conversation. True when there is one.
+
+    The pause itself is the pay page's rule (``app.api.pay``): no payment while ``handled_by`` is
+    ``operator``. A handoff may be about the record itself, so the link must not carry the owner
+    past the person to a payment. The link works again after the hand-back, until its hold ends.
+    """
+    payment = _open_payment(conn, renewal)
+    if payment is None:
+        return False
+    audit.record(
+        conn, renewal["id"], actor, "payment_link_paused",
+        {"payment_id": payment["id"], "amount": payment["amount"], "reason": reason},
+    )
     return True
 
 
@@ -288,7 +323,14 @@ def _before_the_assistant(
 
     # "I have paid" is a status check and nothing else. Only the payment provider confirms a payment.
     if renewal["state"] == "payment_pending" and consent.says_paid(text):
-        outbound.send_all(conn, renewal_id, cards.payment_not_seen(lang))
+        payment = _open_payment(conn, renewal)
+        expires = clock.parse(payment["link_expires_at"]) if payment is not None else None
+        if payment is not None and expires is not None and expires <= clock.now():
+            # Never tell the owner to wait for a link that has run out with its price hold (PRD 4.9).
+            name = catalog.insurer_name(payment["insurer_code"])
+            outbound.send_all(conn, renewal_id, cards.payment_expired_not_seen(payment["amount"], name, lang))
+        else:
+            outbound.send_all(conn, renewal_id, cards.payment_not_seen(lang))
         audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
         return inbound_id, None
 
@@ -598,6 +640,7 @@ def takeover(renewal_id: int, operator: str = "operator") -> dict[str, Any]:
                     " WHERE id = ?",
                     (REASON_TAKEOVER, clock.iso(), handoff_summary(conn, renewal, REASON_TAKEOVER), renewal_id),
                 )
+                _pause_pay_link(conn, renewal, "operator", REASON_TAKEOVER)
                 outbound.push_status(conn, renewal_id, "needs_person", {"reason": REASON_TAKEOVER})
             audit.record(conn, renewal_id, "operator", "operator_takeover", {"operator": str(operator or "operator")[:80]})
             return {"ok": True, "renewal_id": renewal_id, "handled_by": "operator", "was_already_with_a_person": already}
@@ -663,6 +706,7 @@ def operator_reply(renewal_id: int, text: str) -> dict[str, Any]:
                     (REASON_TAKEOVER, clock.iso(), handoff_summary(conn, renewal, REASON_TAKEOVER), renewal_id),
                 )
                 audit.record(conn, renewal_id, "operator", "operator_takeover", {"operator": "operator", "by": "reply"})
+                _pause_pay_link(conn, renewal, "operator", REASON_TAKEOVER)
                 outbound.push_status(conn, renewal_id, "needs_person", {"reason": REASON_TAKEOVER})
 
             if _window_open(renewal):

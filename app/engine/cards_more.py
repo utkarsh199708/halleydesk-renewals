@@ -24,8 +24,8 @@ from app.quotes import compare
 
 HINGLISH = "hinglish"
 
-KEPT_IN_ENGLISH = ("optout.confirm", "optout.confirm_lapsed")
-"""Two lines the Hinglish table leaves out on purpose: the opt-out confirmation is the one fixed wording
+KEPT_IN_ENGLISH = ("optout.confirm", "optout.confirm_lapsed", "optout.confirm_closed")
+"""The lines the Hinglish table leaves out on purpose: the opt-out confirmation is the one fixed wording
 of PRD 4.8, so it is the same in every language (the engine's own tests also expect it in English)."""
 
 # The ids of the controls these cards carry.
@@ -205,6 +205,11 @@ HINGLISH_TABLE: dict[str, str] = {
         "{insurer} ke liye {amount} ka payment link expire ho gaya hai, aur woh price ab held nahi hai. "
         "Aaj ke prices par renew karne ke liye kripya Kisi se baat karein dabayein."
     ),
+    "pay.expired_not_seen": (
+        "Maine payment provider se check kiya; is link par koi payment nahi dikh raha. "
+        "{insurer} ke liye {amount} ka link expire ho gaya hai, aur woh price ab held nahi hai. "
+        "Agar aapke account se paisa kat gaya hai, ya aaj ke prices par renew karna ho, toh kripya Kisi se baat karein dabayein."
+    ),
     "pay.after_close": (
         "Yeh renewal band hone ke baad {amount} ka payment confirm hua hai, isliye koi policy issue nahi hui. "
         "{partner} team ke ek member payment ke baare mein aapse sampark karenge."
@@ -219,6 +224,7 @@ HINGLISH_TABLE: dict[str, str] = {
         "Maine {partner} team ke ek member se madad maangi hai. Woh subah 9:30 se shaam 6:30 tak, somvaar se shanivaar, "
         "kaam karte hain aur isi number par aapko message ya call karenge. Jab tak woh wapas na karein, main chup rahungi."
     ),
+    "handoff.pay_paused": "Tab tak payment link ruka hua hai; us par koi paisa nahi katega.",
     "handoff.lapsed": (
         "Policy lapse ho chuki hai, isliye insurer ko pehle car ka inspection karna pad sakta hai. "
         "Maine ek vyakti se madad maangi hai. {partner} team subah 9:30 se shaam 6:30 tak, somvaar se shanivaar, "
@@ -229,6 +235,7 @@ HINGLISH_TABLE: dict[str, str] = {
         "Woh yahin jawab denge."
     ),
     "optout.stopped": "Is number par messages band hain. Dobara shuru karne ke liye {dealer} se sampark karein.",
+    "optout.stopped_closed": "Is number par messages band hain. Dobara shuru karne ke liye {partner} se sampark karein.",
     "closed.not_my_car": "Takleef ke liye maaf kijiye. Main is car ke baare mein is number par dobara message nahi karungi.",
     "closed.sold": "Bataane ke liye shukriya. Maine yeh renewal band kar di hai aur is car ke baare mein ab reminders nahi bhejungi.",
     "closed.renewed_elsewhere": (

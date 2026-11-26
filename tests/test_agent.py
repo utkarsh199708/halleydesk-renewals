@@ -472,7 +472,7 @@ def test_a_second_bad_draft_is_replaced_by_the_simulated_reply(conn, rohan) -> N
     assert "13,999" not in reply.text and "13,000" not in reply.text and "₹14,948" in reply.text
     (blocked,) = audited(conn, rohan["id"], "reply_blocked")
     assert blocked["actor"] == "assistant"
-    assert blocked["detail"] == {"reason": "figures", "unsupported": ["₹13,000"], "banned": []}
+    assert blocked["detail"] == {"reason": "figures", "unsupported": ["₹13,000"], "misused": [], "banned": []}
     status = ai.assistant_status()
     assert (status["last"], status["reason"], status["fallbacks"]) == ("blocked", "figure check", 1)
     assert reply.handoff_reason == agent.REASON_BLOCKED  # PRD 4.8: two failed drafts bring in a person
@@ -518,7 +518,7 @@ def test_two_drafts_in_the_wrong_language_are_replaced_without_a_handoff(conn, r
     reply = ask(conn, rohan, assistant_for(client), "zero dep kya hota hai?", language="hinglish")
     assert reply.answered_by == "simulated" and reply.language == "hinglish" and reply.handoff_reason is None
     (blocked,) = audited(conn, rohan["id"], "reply_blocked")
-    assert blocked["detail"] == {"reason": "language", "unsupported": [], "banned": []}
+    assert blocked["detail"] == {"reason": "language", "unsupported": [], "misused": [], "banned": []}
     status = ai.assistant_status()
     assert (status["last"], status["reason"]) == ("blocked", "language check")
 

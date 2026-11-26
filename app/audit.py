@@ -67,6 +67,9 @@ OTHER_ACTIONS = (
     "v2_push_failed",
     # A payment link that was still open when its renewal was closed. Detail {payment_id, amount, reason}.
     "payment_link_cancelled",
+    # A payment link that is open when a person takes the conversation: the pay page holds it until the
+    # hand-back. Detail {payment_id, amount, reason}.
+    "payment_link_paused",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS

@@ -113,7 +113,7 @@ With a key, the server gets the assistant ready in the background when it starts
 | Simulated (no key) | No key is set |
 | Simulated (RENEWALS_LLM=simulated) | You asked for the simulated assistant |
 
-The model never produces a number. Prices, the No Claim Bonus and the insured value come from code and data, and an answer that states a figure that did not come from a tool is thrown away and replaced. The same check sends back an answer that uses a banned word, is in the wrong language, or shows the name of a tool or data field. When an answer tells the owner the price card is "just below", the card is sent after it, whether or not the model asked for it. Taps and the payment do not depend on the model at all.
+The model never produces a number. Prices, the No Claim Bonus and the insured value come from code and data, and an answer that states a figure that did not come from a tool is thrown away and replaced. The same check sends back an answer that states a real figure for the wrong thing (another insurer's premium, today's bonus as the renewal one), says "the cheapest" or "cashless at your dealer's workshop" of the wrong insurer, uses a banned word, is in the wrong language, or shows the name of a tool or data field. An answer that tells the owner a person has been asked brings one in, whether or not the model asked. When an answer tells the owner the price card is "just below", the card is sent after it, whether or not the model asked for it. Taps and the payment do not depend on the model at all.
 
 ## Settings
 
@@ -211,7 +211,7 @@ The second line passes the access code from your environment into the container 
 | `app/config.py`, `app/runtime.py`, `app/security.py`, `app/clock.py` | Settings, small saved state, signed links and the access code, the demo's clock. |
 | `app/db.py`, `app/models.py`, `app/interfaces.py`, `app/audit.py`, `app/metrics.py`, `app/seed.py` | The database, shared contracts, the audit log, funnel and turnaround queries, and the reset. |
 | `app/engine/` | The conversation engine: consent and STOP words, the state machine, the fixed cards for taps, reminders. |
-| `app/ai/` | The assistant: Claude with its tools, the figure check, the simulated assistant, the knowledge base. |
+| `app/ai/` | The assistant: Claude with its tools, the check on figures (`figures.py`, `grounding.py`) and on what they are said to be (`binding.py`), the simulated assistant, the knowledge base. |
 | `app/quotes/` | The sample rate card, pricing rules and the fair comparison of insurers. |
 | `app/channel/` | The message channel (the simulator today), its WhatsApp limits and the reminder templates. |
 | `app/payments/` | The simulated payment provider, the pay page and the payment rules. |
