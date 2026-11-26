@@ -28,10 +28,15 @@ This is the same request rule R-1 already allows, and it is skipped when a perso
 The same holds for a person. A reply that tells the owner a person has been asked counts as the
 request for one, whether or not the model called ``request_person``: the owner must never be told
 that somebody is coming when nobody was asked (a live check of 26 Nov 2026 produced such a reply
-on the demo's loan message, one time in five). And a message that asks for a change to the policy
-itself (the bank's name, an endorsement, a refund: the patterns of the simulated assistant) hands
-the conversation to a person whoever answered, as PRD 4.8 lists it; the model's own sentence
-explains why.
+on the demo's loan message, one time in five). A sentence that says what a tap would do ("Tap Talk
+to a person and a member of the team will call you") is an instruction, not such a reply. And a
+message that ASKS FOR a change to the policy itself (the bank's name, an endorsement, a refund: an
+instruction or a wish, read by ``simulated.policy_change_reason``) hands the conversation to a
+person whoever answered, as PRD 4.8 lists it; the model's own sentence explains why. A question
+that only mentions such a thing is left to the model. When code makes that handoff and the draft
+offers a person or asks whether the owner wants one, the draft is not sent: the owner would read
+an offer and, right after it, "I've asked a member of the team". The fixed reply that says why
+this needs a person goes out instead (``_replace_offer``).
 
 Before the first request code reads two things for the model, as ordinary tool calls of the
 turn, and states them in the turn context: once an insurer is chosen, ``get_status`` (the chosen
@@ -98,7 +103,7 @@ _GAVE = r"d[i]y[ae]"  # a Hindi past-tense form, written as a pattern: see app/e
 PERSON_ASKED = re.compile(
     # "I've asked a person from the team", "I have passed this on to the team", "I'm bringing in a colleague"
     r"\bI(?:'ve|’ve| have)\s+(?:now\s+|just\s+|already\s+|also\s+)?(?:asked|requested|flagged|alerted|notified|informed|"
-    r"looped\s+in|brought\s+in|passed|sent|forwarded|raised|escalated|handed)\b[^.?!\n]{0,80}"
+    r"looped\s+in|brought\s+in|passed|sent|forwarded|raised|escalated|handed|let|told|contacted)\b[^.?!\n]{0,80}"
     r"\b(?:person|someone|somebody|team|member|colleague|agent|executive|human|staff|on)\b"
     r"|\bI(?:'m|’m| am)\s+(?:now\s+)?(?:asking|bringing\s+in|looping\s+in|passing|handing|connecting|transferring|getting)\b"
     r"[^.?!\n]{0,60}\b(?:person|someone|somebody|team|member|colleague|human|staff)\b"
@@ -109,23 +114,49 @@ PERSON_ASKED = re.compile(
     r"is\s+being\s+asked|will\s+(?:now\s+)?(?:contact|call|message|reach|get\s+back|be\s+in\s+touch|help|take\s+(?:it|this|over)|"
     r"pick\s+(?:it|this)\s+up|reply))\b"
     r"|\b(?:passed|handed|forwarded|escalated)\s+(?:it|this|you|your\s+request|the\s+conversation|the\s+chat)\s+(?:on\s+|over\s+)?to\b"
-    # the same in Roman-script Hindi
-    r"|\bmaine\b[^.?!\n]{0,70}\b(?:bola\s+hai|kaha\s+hai|bula\s+liya|bulaya\s+hai|request\s+ki\s+hai|madad\s+maang\w*|"
-    r"(?:bol|keh|bata|bhej|request\s+kar)\s+" + _GAVE + r")"
-    r"|\b(?:person|team|member|vyakti)\b[^.?!\n]{0,40}\b(?:sampark|contact|call|message|madad)\s+kar(?:enge|egi|ega|engi)\b",
+    # the same in Roman-script Hindi: "maine team ke ek person ko bola hai", "maine aapki request team ko bhej di hai"
+    # (the sentence must name the team or a person: "maine aapko price card bhej di hai" is no handoff)
+    r"|\bmaine\b(?=[^.?!\n]{0,90}\b(?:team|person|member|colleague|executive|agent|staff|insaan|vyakti)\b)[^.?!\n]{0,90}"
+    r"\b(?:bola\s+hai|kaha\s+hai|bula\s+liya|bulaya\s+hai|request\s+ki\s+hai|madad\s+maang\w*|"
+    r"(?:bol|keh|bata|bhej|pahuncha|forward\s+kar|inform\s+kar|request\s+kar)\s+(?:de\s+)?(?:di|" + _GAVE + r")\b)"
+    # "team ka koi member aapse baat karega", "team aapko call karegi"
+    r"|\b(?:person|team|member|vyakti)\b[^.?!\n]{0,40}\b(?:(?:sampark|contact|call|phone|message|madad|baat|reply)\s+"
+    r"kar(?:enge|egi|ega|engi)|(?:jawab|reply)\s+d(?:enge|egi|ega|engi))\b",
     re.I,
 )
 """A sentence that tells the owner a person has been asked, or will be in touch. An offer is not one."""
 ONLY_AN_OFFER = re.compile(
     r"\bif\b|\bwould\s+you\b|\bshall\s+I\b|\bshould\s+I\b|\bdo\s+you\s+want\b|\bwant\s+me\s+to\b|\blet\s+me\s+know\b|"
-    r"\bjust\s+(?:say|ask|type)\b|\bchah(?:ein|en|e|te|ti)\b|\bagar\b|\?",
+    r"\bjust\s+(?:say|ask|type)\b|\bchah(?:ein|en|e|te|ti)\b|\bagar\b|\?|"
+    # an instruction to the owner: "Tap Talk to a person and ...", "... once you tap ...", "When you tap ..., I'll ask ..."
+    r"\btap\b|\bpress\b|\bbutton\b|\b(?:when|once|after|as\s+soon\s+as)\s+you\b|\bjab\s+aap\b",
     re.I,
 )
-"""Words that make such a sentence an offer ("If you'd like, I'll ask a person") or a question."""
+"""Words that make such a sentence an offer ("If you'd like, I'll ask a person"), a question, or an
+instruction that says what a tap would do ("Tap Talk to a person and a member of the team will call you")."""
+_BRING_IN = r"(?:ask|request|get|bring\s+in|connect|loop\s+in|arrange|contact|call|have)"
+OFFER_OF_A_PERSON = re.compile(
+    r"^(?=.*\b(?:person|someone|somebody|team|member|colleague|agent|executive|human|staff|them|they)\b)(?:.*\b(?:"
+    # "Would you like me to ask them ...?", "Shall I ask a person ...?", "I can ask a person from the team"
+    r"(?:would\s+you\s+like|do\s+you\s+want|want)\s+me\s+to\s+" + _BRING_IN + r"\b"
+    r"|(?:shall|should)\s+I\s+" + _BRING_IN + r"\b"
+    r"|I\s+(?:can|could)\s+(?:also\s+|always\s+|still\s+)?" + _BRING_IN + r"\b"
+    r"|if\s+you(?:'d|’d|\s+would)?\s+(?:like|want|prefer|wish)\b[^.?!\n]{0,40}\b" + _BRING_IN + r"\b"
+    r"|would\s+you\s+like\s+(?:a\s+person|someone|somebody|the\s+team|a\s+call|to\s+(?:talk|speak))\b"
+    # "Chahein toh main team ke ek person ko bula sakti hoon"
+    r"|(?:chah(?:ein|en|e|te|ti)|agar)\b[^.?!\n]{0,70}\b(?:bula\w*|baat|call|connect)\b"
+    r"|\b(?:bula|baat\s+kar(?:a|wa)|connect\s+kar(?:a|wa)?)\w*\s+sakt[ie]\s+h(?:oon|un|u|ai|ain)\b"
+    r"))",
+    re.I | re.S,
+)
+"""A sentence that offers to bring a person in ("Would you like me to ask them to contact you?", "If you'd
+like, I can ask a person from the team"). "Outside what I can do here, so I've passed your request to a
+person" is not one: the words that offer must be the ones that ask."""
 
 RETRY_NOTE = "(Automatic check: the draft above was not sent to the owner.)"
 REASON_BLOCKED = "the assistant's answer failed the figure check twice"
 REASON_SAID_SO = "the assistant told the owner that a person has been asked"
+REASON_OFFER = "the draft offered a person where the owner's request already goes to one"
 FINISHED_STATES = ("paid", "issued", "closed")
 REASON_TOO_LONG = f"the conversation reached {MAX_TURNS} assistant turns"
 PERSON_OFFER = {
@@ -256,6 +287,14 @@ def says_person_asked(text: str | None) -> bool:
         if PERSON_ASKED.search(sentence) and not ONLY_AN_OFFER.search(sentence):
             return True
     return False
+
+
+def offers_a_person(text: str | None) -> bool:
+    """Does the reply offer to bring a person in, or ask whether the owner wants one?"""
+    from app.ai.binding import sentences
+
+    text = text or ""
+    return any(OFFER_OF_A_PERSON.search(text[start:end]) for start, end in sentences(text))
 
 
 def cashless_left_out(text: str | None, comparison: dict[str, Any] | None) -> list[str]:
@@ -461,14 +500,20 @@ class ClaudeAssistant:
             verdict = grounding.verify(text, grounding.build_ledger(ledger_calls, today=ctx.now), language=language)
             missing = cashless_left_out(text, comparison) if verdict.ok else []
             if verdict.ok and not missing:
+                # The owner's message asks for a change to the policy itself: code hands over whatever the model wrote.
+                forced = policy_change_reason(ctx.text)
+                if forced and offers_a_person(text):
+                    # "Would you like me to ask a person?" must never stand right before "I've asked a member of the team".
+                    reply = await self._replace_offer(conn, ctx, history, key, opening, forced)
+                    return done("blocked", REASON_OFFER, reply, ledger_calls)
                 with db.transaction(conn):
                     _save_history(conn, renewal_id, messages, key)
                 ai.record_outcome("ok")
-                # A person: asked for by the model, promised in its words, or owed for a change to the policy itself.
+                # A person: asked for by the model, promised in its words, or owed for a change the owner asked for.
                 handoff = tools.person_reason
                 if handoff is None and says_person_asked(text):
                     handoff = REASON_SAID_SO
-                handoff = handoff or policy_change_reason(ctx.text)
+                handoff = handoff or forced
                 promised = handoff is None and bool(CARD_BELOW.search(text))
                 reply = AssistantReply(
                     text=text, language=language, answered_by="model", tool_calls=tools.calls,
@@ -637,6 +682,23 @@ class ClaudeAssistant:
         return AssistantReply(
             text=sim.text, language=sim.language, answered_by="simulated", tool_calls=sim.tool_calls,
             sources=sim.sources, show_options=sim.show_options, handoff_reason=handoff,
+        )
+
+    async def _replace_offer(self, conn: Any, ctx: TurnContext, history: list[dict[str, Any]], key: str,
+                             opening: list[dict[str, Any]], forced: str) -> AssistantReply:
+        """The owner asked for a change to the policy, so code hands the conversation over, and the model's
+        draft offered a person or asked whether the owner wants one. The draft is not sent: the fixed reply
+        that says why this needs a person goes out instead, labelled as the simulated assistant's, and the
+        standard handoff message follows it. The reason on the console is the one read from the owner's message."""
+        with db.transaction(conn):
+            audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "reply_blocked", {"reason": REASON_OFFER})
+        ai.record_outcome("blocked", "handoff wording")
+        sim = await self._simulated_reply(ctx)
+        with db.transaction(conn):
+            self._note_turn(conn, int(ctx.renewal_id), history, key, opening, sim.text)
+        return AssistantReply(
+            text=sim.text, language=sim.language, answered_by="simulated", tool_calls=sim.tool_calls,
+            sources=sim.sources, show_options=False, handoff_reason=forced,
         )
 
     # ------------------------------------------------------------------ the end of every turn

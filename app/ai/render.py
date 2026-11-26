@@ -398,6 +398,60 @@ def about_stopping(renewal: dict[str, Any], language: str, *, can_snooze: bool =
     return text
 
 
+def a_break(renewal: dict[str, Any], language: str, *, can_snooze: bool = False) -> str:
+    """The owner asks for a pause that ends ("don't message me today", "stop reminders till Monday", "not today").
+    Nothing is stopped or paused by this reply: it says what gives a break and how to stop for good."""
+    end = day(renewal["end_date"])
+    if _hi(language):
+        policy = (f"aapki policy {end} ko khatam ho chuki hai" if renewal.get("lapsed")
+                  else f"aapki policy waise hi rahegi aur {end} ko khatam hogi")
+        text = "Likhe hue message se main messages kuch din ke liye rok nahi sakti, isliye abhi kuch badla nahi hai."
+        if can_snooze:
+            text += " Break ke liye reminder message par \"Remind me later\" tap kijiye."
+        return text + (f" Messages hamesha ke liye band karne ke liye STOP likh kar bhejiye: isse sirf renewal messages band "
+                       f"hote hain; {policy}.")
+    policy = (f"your policy ended on {end}" if renewal.get("lapsed")
+              else f"your policy stays as it is and still ends on {end}")
+    text = "I can't pause the messages for a set time from a typed message, so nothing has changed."
+    if can_snooze:
+        text += " For a break, tap Remind me later on the reminder message."
+    return text + f" To stop these messages for good, reply STOP: that only stops the renewal messages; {policy}."
+
+
+def how_to_pay(state: str, status: dict[str, Any], language: str) -> str:
+    """"How do I pay?", "where do I pay?", "pay kaise karu?": what the next step towards the payment is at this
+    point of the journey. Typed words never pay, and nothing is chosen, created or changed by this reply."""
+    if status.get("policy") or state in ("paid", "issued"):
+        done = globals()["status"](status, language)
+        return _pick(language, f"There is nothing more to pay. {done}", f"Ab kuch pay nahi karna hai. {done}")
+    if state == "payment_pending":
+        return pay_on_link(status, language)
+    if state == "insurer_chosen":
+        chosen = status.get("chosen")
+        which = f" for {chosen['insurer_name']} at {inr(chosen['premium'])}" if chosen else ""
+        which_hi = f"{chosen['insurer_name']} ({inr(chosen['premium'])}) ka " if chosen else ""
+        return _pick(language,
+                     f"You pay on a payment page, through a link in this chat. Tap Confirm and pay on the summary above: "
+                     f"it creates the payment link{which}. I can't take a payment from a typed message.",
+                     f"Payment is chat ke link se, payment page par hota hai. Upar summary par \"Confirm aur pay\" tap "
+                     f"kijiye: isse {which_hi}payment link banta hai. Likhe hue message se main payment nahi le sakti.")
+    if state == "quotes_shown":
+        return _pick(language,
+                     "You pay on a payment page, through a link in this chat. First choose an insurer: open the list on "
+                     "the price card above and tap Choose. Then Confirm and pay on the summary creates the payment link. "
+                     "I can't take a payment from a typed message.",
+                     "Payment is chat ke link se, payment page par hota hai. Pehle insurer chuniye: upar price card ki list "
+                     "kholiye aur Choose tap kijiye. Phir summary par \"Confirm aur pay\" tap karne se payment link banta "
+                     "hai. Likhe hue message se main payment nahi le sakti.")
+    return _pick(language,
+                 "You pay on a payment page, through a link in this chat. First tap See renewal options and choose an "
+                 "insurer on the price card. Then Confirm and pay on the summary creates the payment link. I can't take "
+                 "a payment from a typed message.",
+                 "Payment is chat ke link se, payment page par hota hai. Pehle See renewal options tap kijiye aur price card "
+                 "par insurer chuniye. Phir summary par \"Confirm aur pay\" tap karne se payment link banta hai. Likhe hue "
+                 "message se main payment nahi le sakti.")
+
+
 def document_again(status: dict[str, Any], language: str) -> str:
     """The owner asks for the policy document or its link again. Without a policy, this is the status reply."""
     policy = status.get("policy")
@@ -790,6 +844,7 @@ def claim_not_on_record(partner: str, language: str) -> str:
 
 POLICY_CHANGES = {
     "bank_name": ("Removing the bank's name after a loan is closed", "Loan band hone ke baad bank ka naam hatana"),
+    "loan": ("Changing what the policy says about the loan or the bank", "Policy par loan ya bank ki jaankari badalna"),
     "insured_value": ("A change of insured value", "Insured value badalna"),
     "other": ("That", "Yeh"),
 }
@@ -802,6 +857,16 @@ def policy_change(kind: str, partner: str, language: str) -> str:
                  f"a person from {partner} to help with it; the renewal prices stay as they are.",
                  f"{hi} policy mein badlaav (endorsement) hai, jo is renewal chat se bahar hai. Maine {partner} ke ek "
                  f"person ko madad ke liye bola hai; renewal prices waise hi rahenge.")
+
+
+def outside_renewal(partner: str, language: str) -> str:
+    """A question that only mentions the loan, the bank's name or a change to the policy: no change is named,
+    because the owner asked for none."""
+    return _pick(language,
+                 f"That is outside what I can answer in this renewal chat, so I've asked a person from {partner} to help "
+                 f"with it; the renewal prices stay as they are.",
+                 f"Yeh is renewal chat mein mere jawab se bahar hai, isliye maine {partner} ke ek person ko madad ke liye "
+                 f"bola hai; renewal prices waise hi rahenge.")
 
 
 def status(st: dict[str, Any], language: str) -> str:

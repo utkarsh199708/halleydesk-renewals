@@ -11,6 +11,11 @@ It never chooses, confirms or pays: naming an insurer brings the standard price 
 failure to understand ask for a person (``handoff_reason``). It does not call
 ``app.ai.record_outcome``; the caller that decides between assistants does.
 
+Some questions are never a miss, at any step of the journey: a go-ahead ("yes", "pay"), how the
+payment is made ("how do I pay?", "pay kaise karu"), a wish for a break from the messages ("not
+today") and a question about stopping them. Each is answered with what the owner can tap next,
+and nothing is chosen, created, paused or stopped by the answer.
+
 A reply never points to something that is not there. While a payment link is out, or after the
 policy is issued, the price card and its list are closed, so the replies that would say "in the
 list below" say what is open instead (``render.list_closed``, ``render.status``).
@@ -31,8 +36,10 @@ from app.models import AssistantReply, TurnContext
 HANDOFF_ASKED = "owner asked for a person"
 HANDOFF_CLAIM = "owner mentions a claim the record does not show"
 HANDOFF_BANK = "policy change: remove the bank's name (endorsement)"
+HANDOFF_LOAN = "policy change: the loan or the bank's name on the policy"
 HANDOFF_IDV = "policy change: a different insured value"
 HANDOFF_CHANGE = "policy change outside renewal"
+HANDOFF_MENTION = "question outside renewal: it mentions the loan, the bank's name or a change to the policy"
 HANDOFF_NOT_UNDERSTOOD = "the assistant did not understand twice in a row"
 
 
@@ -135,6 +142,20 @@ ABOUT_STOPPING = _rx(r"\bopt(ing|ed)?\s+(me\s+)?out\b", r"\bunsubscrib\w*",
                      r"reminding|sending)\b", r"\b(messages?|msgs?|reminders?)\b[^.?!]*\b(stop|band)\b",
                      r"\b(do\s+not|don'?t|dont)\s+(message|text|msg|contact|remind)\s+(me|us)\b(?!\s+(the|a|an|my|your|about)\b)",
                      r"\bband\s+(mat\s+|na\s+)?kar\w*")
+# "How do I pay?", "where do I pay?", "pay kaise karu?", "pay karna hai": the owner asks how the payment is made.
+PAY_HOW = _rx(
+    r"\b(how|where|when)\s+(do|can|should|shall|will|would|could|must|to)\s+(i\s+|we\s+|one\s+|you\s+)?"
+    r"(have\s+to\s+|need\s+to\s+|go\s+about\s+)?(pay|paying|make\s+(the\s+|a\s+|my\s+)?payment|do\s+(the\s+)?payment|"
+    r"complete\s+(the\s+)?payment)\b(?!\s+(less|more|extra)\b)",
+    r"\bhow\s+(does|is|will|do)\s+(the\s+|my\s+)?(payment|paying)\s+(work|works|happen|done|made|be\s+(made|done|taken))\b",
+    r"\b(mode|modes|method|methods|way|ways|options?)\s+(of|to|for)\s+(pay|paying|payment)\b",
+    r"\bpayment\s+(options?|methods?|modes?)\b", r"\bcan\s+i\s+pay\s+(by|with|through|via|using|online|here|now)\b",
+    r"\bwhere\s+(is|'s)\s+the\s+(pay|payment)\s+(button|page|option)\b",
+    r"\b(pay|payment|bhugtan)\s+(kaise|kese|kahan|kaha|kidhar|kab)\b",
+    r"\b(kaise|kese|kahan|kaha|kidhar|kab)\s+(se\s+)?(pay|payment|bhugtan)\b",
+    r"\b(pay|payment)\s+kar(na|ni|un|u|oon|ein|en|ne|te)\b", r"\bpaise\s+(kaise|kahan|kab)\b",
+)
+HOW_MUCH = _rx(r"\bhow\s+much\b", r"\bkitn[aei]\b")
 # The owner asks for the policy document or its link.
 DOCUMENT = _rx(r"\b(policy|insurance)\s+(document|copy|pdf|papers?|certificate|doc)\b",
                r"\b(document|pdf|certificate)\b[^.?!]*\b(policy|link|again|send|resend|where|kahan|bhej\w*)\b",
@@ -178,18 +199,81 @@ OUT_OF_SCOPE = _rx(r"\bweather\b", r"\bcricket\b", r"\bhealth\s+insurance\b", r"
                    r"\bmusic\b", r"\bfootball\b", r"\bshopping\b", r"\bpetrol\s+price\b")
 
 
+# The bank's name itself is to come off: only then does a handoff reason say so.
+BANK_REMOVAL = _rx(
+    r"\b(remov\w+|delet\w+|drop|take\s+off|taken\s+off|hata\w*|hatwa\w*|nikal\w*|nikaal\w*)\b[^.?!]*"
+    r"\b(bank|financier|hypothecation|lender)\b",
+    r"\b(bank|financier|hypothecation|lender)\b[^.?!]*\b(remov\w+|delet\w+|dropped|taken\s+off|hata\w*|hatwa\w*|nikal\w*|nikaal\w*)\b",
+)
+_CHANGE_SENTENCE = re.compile(r"[^.!?\n]+[.!?\n]*")
+_OPENING_WORDS = r"^\W*(?:(?:and|but|so|ok|okay|hi|hello|hey|also|ria)\W+)*"
+# "Can you remove the bank's name?" asks for it, whatever its mark.
+_POLITE_ASK = re.compile(
+    _OPENING_WORDS + r"(?:(?:can|could)\s+(?:you|u)\b|(?:will|would)\s+(?:you|u)\s+(?:please|pls|plz|kindly)\b|kya\s+aap\b)", re.I
+)
+_QUESTION_START = re.compile(
+    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|do|did|will|would|can|could|should|shall|may|"
+    r"kya|kaise|kyun|kyon|kyu)\b", re.I,
+)
+# What makes a sentence ask for something: a polite word, a wish, or an instruction that opens the sentence or a clause.
+_ASKS_FOR = _rx(
+    r"\b(please|pls|plz|kindly|kripya)\b",
+    r"\b(i|we)\s+(want|need|wish|would\s+like|have\s+to|wanna|must)\b", r"\b(i|we)['’]d\s+like\b",
+    r"\b(want|need|wish|like)\s+(you\s+)?to\b",
+    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|modify|"
+    r"edit|drop|endorse|take\s+off)\b",
+    r"\b(required|needed|zaroori)\b",
+    r"\b(kar|karwa|hata|hatwa|badal|badalwa|nikal|nikaal)\s*(do|dijiye|dena|dein|den|lijiye)\b",
+    r"\b(karna|karwana|hatana|hatwana|badalna|badalwana|nikalna|nikalwana)\s+(hai|h|chahta|chahti|chahte|chahiye)\b",
+    r"\bchahiye\b", r"\b(hatao|hataiye|badlo|badliye|nikalo|nikaliye)\b",
+)
+_CHANGE_VERB = _rx(r"\b(remov\w+|delet\w+|chang\w+|updat\w+|correct\w*|cancel\w*|modif\w+|endors\w+|amend\w*|transfer\w*|"
+                   r"refund\w*|hata\w*|hatwa\w*|badal\w*|nikal\w*|nikaal\w*)\b")
+
+
+def _is_a_question(sentence: str) -> bool:
+    """A question that is not a polite request: "Is the loan paid off if the car is stolen?"."""
+    if _POLITE_ASK.search(sentence):
+        return False
+    return sentence.rstrip().endswith("?") or bool(_QUESTION_START.search(sentence))
+
+
 def policy_change_reason(text: str | None) -> str | None:
-    """The handoff reason when the owner asks for a change to the policy itself (the bank's name, an
-    endorsement, a refund, a cancellation), else None. PRD 4.8 makes these a handoff whoever answers:
-    the Claude turn uses this to raise the handoff when the model explained but did not ask for a person."""
+    """The handoff reason when the owner's message ASKS FOR a change to the policy itself (the bank's
+    name, an endorsement, an address or name, a refund, a cancellation), else None. PRD 4.8 makes such
+    a request a handoff whoever answers: the Claude turn uses this to raise the handoff whatever the
+    model wrote.
+
+    A request is an instruction or a wish ("please remove the bank's name", "I want to change my
+    address on the policy", "cancel my policy and refund me", "Can you remove the bank's name?").
+    A question that only mentions such a thing ("Is the loan paid off by the insurer if the car is
+    stolen?", "Does the renewal price change if I change my address next month?") is not one. The
+    reason says what the message asked for and names no change the owner did not ask for.
+    """
     words = " ".join((text or "").split())
     if ABOUT_STOPPING.search(words):
         return None  # "Will opting out cancel my policy?" asks about the messages
-    if BANK.search(words):
-        return HANDOFF_BANK
-    if OTHER_CHANGE.search(words):
+    sentences = [sentence for sentence in _CHANGE_SENTENCE.findall(text or "") if sentence.strip()]
+    stated = [sentence for sentence in sentences if not _is_a_question(sentence)]
+    about_bank = [sentence for sentence in stated if BANK.search(sentence)]
+    about_other = [sentence for sentence in stated if OTHER_CHANGE.search(sentence)]
+    asked = any(
+        _POLITE_ASK.search(sentence) or _ASKS_FOR.search(sentence) for sentence in stated
+        if sentence in about_bank or sentence in about_other or _CHANGE_VERB.search(sentence)
+    )
+    if not asked:
+        return None
+    if about_bank:
+        return HANDOFF_BANK if BANK_REMOVAL.search(words) else HANDOFF_LOAN
+    if about_other:
         return HANDOFF_CHANGE
     return None
+
+
+def only_mentions_a_change(text: str | None, pattern: re.Pattern[str]) -> bool:
+    """Does ``pattern`` (the loan, the bank's name, another change) appear only inside questions?"""
+    sentences = [sentence for sentence in _CHANGE_SENTENCE.findall(text or "") if pattern.search(sentence)]
+    return bool(sentences) and all(_is_a_question(sentence) for sentence in sentences)
 
 
 def asks_which_to_take(text: str | None) -> bool:
@@ -273,17 +357,28 @@ class SimulatedAssistant:
         if consent.wants_person(text) or PERSON.search(text):
             handoff(HANDOFF_ASKED)
             return understood(render.person(partner, language))
+        can_snooze = ctx.state in ("reminded", "engaged", "quotes_shown", "insurer_chosen")
+        if consent.wants_a_break(ctx.text):
+            # "don't message me today", "stop reminders till Monday", "not today": a pause, not an opt-out.
+            return understood(render.a_break(renewal, language, can_snooze=can_snooze))
         if ABOUT_STOPPING.search(text):
             # "Will opting out cancel my policy?" is about the messages, not a change to the policy.
-            can_snooze = ctx.state in ("reminded", "engaged", "quotes_shown", "insurer_chosen")
             return understood(render.about_stopping(renewal, language, can_snooze=can_snooze))
         if BANK.search(text):
-            handoff(HANDOFF_BANK)
-            return understood(render.policy_change("bank_name", partner, language))
+            if only_mentions_a_change(ctx.text, BANK):
+                # "Is the loan paid off if the car is stolen?": a person answers, and no change is named.
+                handoff(HANDOFF_MENTION)
+                return understood(render.outside_renewal(partner, language))
+            removal = bool(BANK_REMOVAL.search(text))
+            handoff(HANDOFF_BANK if removal else HANDOFF_LOAN)
+            return understood(render.policy_change("bank_name" if removal else "loan", partner, language))
         if IDV_CHANGE.search(text):
             handoff(HANDOFF_IDV)
             return understood(render.policy_change("insured_value", partner, language))
         if OTHER_CHANGE.search(text):
+            if only_mentions_a_change(ctx.text, OTHER_CHANGE):
+                handoff(HANDOFF_MENTION)
+                return understood(render.outside_renewal(partner, language))
             handoff(HANDOFF_CHANGE)
             return understood(render.policy_change("other", partner, language))
         if CLAIM_PAST.search(text):
@@ -299,6 +394,10 @@ class SimulatedAssistant:
             return understood(render.no_agent_needed(partner, language))
         if COMMISSION.search(text):
             return understood(render.commission(language))
+
+        if PAY_HOW.search(text) and not HOW_MUCH.search(text) and not consent.says_paid(text):
+            # Never a miss, at any step: the reply names the next tap towards the payment. Nothing is created.
+            return understood(render.how_to_pay(ctx.state, tools.call("get_status"), language))
 
         said = go_ahead(text)
         if said and ctx.state == "payment_pending" and re.search(r"\bdone\b", text, re.I):

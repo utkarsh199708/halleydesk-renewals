@@ -1,18 +1,25 @@
 """Words that are matched in code before the assistant sees a message (PRD 4.8, rule R-6).
 
-Three checks, all on the owner's typed text:
+Four checks, all on the owner's typed text:
 
-* ``is_opt_out``   the owner wants the messages to stop (STOP, unsubscribe, "opt out",
-                     "do not message me", "band karo" ...). An opt-out cannot be undone in the
-                     first build, so a question about it ("Will opting out cancel my policy?",
-                     "How do I stop these messages?"), a refusal ("I do not want to opt out",
-                     "don't stop the messages") and a wish that is about one thing or one stretch
-                     of time ("don't text me the price", "do not message me before Friday") are
-                     not opt-outs: they go to the assistant, which says how to stop;
+* ``is_opt_out``   the owner tells us to stop the messages (STOP, unsubscribe, "opt out",
+                     "do not message me", "remove my number", "band karo" ...), with or without
+                     a word of immediacy or politeness around it ("stop messaging me now",
+                     "please opt me out today", "band karo abhi"). An instruction to stop that is
+                     unclear is an opt-out (PRD 4.8: an opt-out must be honoured). Only four
+                     things are not: a question about stopping ("Will opting out cancel my
+                     policy?", "How do I stop these messages?"), a wish to keep the messages ("I
+                     do not want to opt out", "don't stop the messages"), a wish about one thing
+                     ("don't text me the price") and a stretch of time that ends ("do not message
+                     me before Friday", "stop reminders till Monday", "don't message me today").
+                     Those go to the assistant, which says how to stop;
+* ``wants_a_break`` the last of the four: the owner asks for a pause that ends, or types
+                     "not today". Nothing acts on it; the assistant answers with the Remind me
+                     later option and how to stop;
 * ``wants_person`` the owner asks for a person ("call me", "agent", "kisi se baat" ...);
 * ``says_paid``    the owner says the payment is made ("I have paid", "payment ho gaya" ...).
 
-Only the first two act on their own. ``says_paid`` never changes anything: it only
+Only ``is_opt_out`` and ``wants_person`` act on their own. ``says_paid`` never changes anything: it only
 decides that the reply is the payment status card rather than the assistant.
 
 One everyday Hindi past-tense form ("gave") cannot be written in this repository, because
@@ -38,7 +45,10 @@ def normalise(text: str | None) -> str:
 
 # "stop" on its own, with or without a polite word. A sentence that merely contains the word
 # ("when does my cover stop?") is a question, not an opt-out.
-_BARE_STOP = re.compile(r"^(?:ok |okay |please |pls |plz |just )*stop(?: it| now| please| pls| plz| all| this| everything)*$")
+_BARE_STOP = re.compile(
+    r"^(?:ok |okay |please |pls |plz |kindly |just |now |abhi |turant )*stop"
+    r"(?: it| now| right now| immediately| at once| today| asap| please| pls| plz| all| this| everything| abhi| turant)*$"
+)
 
 _MESSAGES = r"(?:messages?|msgs?|reminders?|texts?|notifications?|updates?)"
 _NOT = r"(?:do not|don t|dont|never|please do not|no need to)"
@@ -88,22 +98,40 @@ _ASKS = re.compile(
     r"kya (?:main|mai|mein|hum|me) )\b"
 )
 _ASKS_WITH_MARK = re.compile(
-    "^" + _OPENERS + r"(?:will|would|does|do|did|is|are|am|can i|could i|may i|should i|shall i|can we|could we|kya)\b"
-)
+    "^" + _OPENERS + r"(?:will|would|does|do(?! not\b)|did|is|are|am|can i|could i|may i|should i|shall i|can we|could we|kya)\b"
+)  # "Do not contact me?" opens with an instruction, not with a question word
 # A polite request is a request, whatever its mark: "Can you stop messaging me?", "kya aap band kar denge?".
 _ASKS_FOR_IT = re.compile(
     "^" + _OPENERS + r"(?:(?:can|could) (?:you|u)\b|(?:will|would) (?:you|u) (?:please|pls|plz|kindly)\b|kya aap\b)"
 )
 _WHAT_THEN = re.compile(r"\bkya (?:hoga|hota|hogi|hoti)\b|\bho jaa?ye?g[ai] kya\b")
 
-# "do not message me before Friday", "don't text me the price", "stop reminders till Monday": one
-# stretch of time or one thing, not every message.
-_NOT_EVERYTHING = re.compile(
-    r" (?:before|until|till|unless|while|during|today|tonight|tomorrow|right now|just now|now|"
-    r"for (?:now|today|tonight|a (?:few|while|week|day|month|bit)|the (?:next|time being|moment|week|day)|next|some time|"
-    r"sometime|\d)|this (?:week|month|evening|morning|afternoon)|at (?:night|work)|in the (?:morning|evening|night)|"
-    r"on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?)|jab tak|tab tak|kal tak|abhi ke liye|"
-    r"the |a |an |about |regarding |with (?:the|a|any) )"
+# "do not message me before Friday", "stop reminders till Monday", "for a few days", "this week": a
+# stretch of time that ends. The owner wants a pause, not an opt-out.
+_STRETCH = re.compile(
+    r"(?:before|until|till|unless|while|during|"
+    r"for (?:now|today|tonight|tomorrow|a (?:few|while|week|day|month|bit|couple)|the (?:next|time being|moment|week|day|"
+    r"month|weekend)|next|some time|some days|sometime|few|one|two|three|\d)|"
+    r"this (?:week|month|evening|morning|afternoon|weekend)|next (?:week|month|few)|over the weekend|at (?:night|work)|"
+    r"in the (?:morning|evening|night|afternoon)|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?)|"
+    r"jab tak|tab tak|kal tak|abhi ke liye|aaj ke liye|kuch din|thodi der|is hafte) "
+)
+# "don't message me today": a day is a stretch after "do not ..." and "... mat karo". After "stop",
+# "unsubscribe", "opt out" or "remove" the same word only says how soon ("stop messaging me today").
+_DAY = re.compile(r"(?:today|tonight|tomorrow|aaj|kal) ")
+_DAY_FIRST = re.compile(r"(?:^| )(?<!from )(?<!starting )(?:today|tonight|tomorrow|aaj|kal) $")  # "aaj message mat karo"
+_ASKS_NOT_TO = re.compile(r"^(?:do not|don t|dont|please do not|no need to)\b|\bmat\b")
+# Words of immediacy or politeness after the instruction. They change nothing: "stop messaging me now" is an opt-out.
+_HOW_SOON = re.compile(
+    r"(?:right now|just now|now|immediately|at once|asap|today|tonight|please|pls|plz|kindly|abhi ke abhi|abhi|turant|"
+    r"thanks|thank you|ok|okay) "
+)
+# "don't text me the price", "stop messaging me about offers": one thing, not every message.
+_ONE_THING = re.compile(r"(?:the |a |an |about |regarding |with (?:the|a|any) )")
+# "not today", typed on its own: a pause, answered like one.
+_NOT_TODAY = re.compile(
+    r"^(?:no |nahi |nahin |sorry |please |pls |ok |okay )*(?:not (?:today|tonight|now|right now|this week)|"
+    r"(?:aaj|abhi) (?:nahi|nahin|nhi))(?: please| pls| plz| thanks| thank you)*$"
 )
 
 _SENTENCE = re.compile(r"[^.!?;\n]+[.!?;\n]*")
@@ -116,17 +144,27 @@ def _is_a_question(plain: str, marked: bool) -> bool:
     return bool(_WHAT_THEN.search(plain) or (marked and (_ASKS.match(plain) or _ASKS_WITH_MARK.match(plain))))
 
 
-def is_opt_out(text: str | None) -> bool:
-    """Does the owner ask for the messages to stop? Matched in any letter case.
+def _after_the_instruction(tail: str, asks_not_to: bool) -> str:
+    """What the words after an instruction to stop make of it: ``all`` (an opt-out), ``while`` (a
+    stretch of time that ends) or ``one`` (one thing). Words of immediacy and politeness are skipped."""
+    rest = tail.strip() + " "
+    while True:
+        if _STRETCH.match(rest) or (asks_not_to and _DAY.match(rest)):
+            return "while"
+        skipped = _HOW_SOON.match(rest)
+        if skipped is None:
+            break
+        rest = rest[skipped.end():]
+    return "one" if _ONE_THING.match(rest) else "all"
 
-    Read sentence by sentence. A question about stopping, a wish to keep the messages and a wish
-    that is about one thing or one stretch of time are not opt-outs.
+
+def _instructions_to_stop(text: str | None) -> set[str]:
+    """How each instruction to stop in the message reads: ``all``, ``while`` or ``one`` (see above).
+
+    Read sentence by sentence. A question about stopping and a wish to keep the messages are not
+    instructions to stop, so they add nothing.
     """
-    plain = normalise(text)
-    if not plain:
-        return False
-    if _BARE_STOP.match(plain):
-        return True
+    found: set[str] = set()
     for sentence in _SENTENCE.findall(text or ""):
         marked = "?" in sentence[len(sentence.rstrip(".!?;\n ")):]
         parts = [normalise(part) for part in sentence.split(",")]
@@ -137,10 +175,38 @@ def is_opt_out(text: str | None) -> bool:
             parts = parts[1:]  # "why do you keep sending these, stop sending me messages": the second part is a request
         for part in parts:
             part = _KEPT.sub(" ", _OPT_OUT_ASKED_ABOUT.sub(" ", part))
-            for found in _OPT_OUT_PHRASES.finditer(part):
-                if not _NOT_EVERYTHING.match(part[found.end():] + " "):
-                    return True
-    return False
+            for phrase in _OPT_OUT_PHRASES.finditer(part):
+                asks_not_to = bool(_ASKS_NOT_TO.search(phrase.group()))
+                if asks_not_to and _DAY_FIRST.search(part[:phrase.start()].strip() + " "):
+                    found.add("while")
+                else:
+                    found.add(_after_the_instruction(part[phrase.end():], asks_not_to))
+    return found
+
+
+def is_opt_out(text: str | None) -> bool:
+    """Does the owner tell us to stop the messages? Matched in any letter case.
+
+    An instruction to stop is an opt-out with or without a word of immediacy or politeness around
+    it, and when it is unclear. A question about stopping, a wish to keep the messages, a wish
+    about one thing and a stretch of time that ends are not opt-outs.
+    """
+    plain = normalise(text)
+    if not plain:
+        return False
+    if _BARE_STOP.match(plain):
+        return True
+    return "all" in _instructions_to_stop(text)
+
+
+def wants_a_break(text: str | None) -> bool:
+    """Does the owner ask for a pause that ends ("don't message me today", "stop reminders till
+    Monday", "not today"), and not for the messages to stop? Nothing acts on this: the assistant
+    answers it with the Remind me later option and how to stop."""
+    plain = normalise(text)
+    if not plain or is_opt_out(text):
+        return False
+    return bool(_NOT_TODAY.match(plain)) or "while" in _instructions_to_stop(text)
 
 
 # --------------------------------------------------------------------------

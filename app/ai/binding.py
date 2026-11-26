@@ -44,7 +44,21 @@ Claims without a figure:
   record the tools returned. A sentence that says it in a roundabout way ("with A you lose
   cashless", "neither A nor B") is not read.
 * **The current insurer**, when named, must be the one on the record.
-* **An insurer that is not on the panel** ("Reliance General") is not named at all.
+* **An insurer that is not on the panel** ("Reliance General") is not named at all. A name is read
+  as an insurer when it ends like one ("... General", "... Assurance") or stands in the insurer's
+  place of a comparison in English ("Northstar has the lowest premium", "Kite is cheaper than
+  SBI General", "cheaper than Kite").
+* **Advice in three plain shapes** (PRD 4.1 rule 3): an instruction that opens the sentence ("Go
+  with SBI General."), a verdict ("SBI General is the better choice.") and the Hinglish
+  instruction ("SBI General hi lijiye."). A condition keeps a sentence information ("if you go
+  with SBI General", "Go with SBI General if you want the lowest premium"). The wider list of
+  banned wording is in ``app.ai.grounding``.
+
+Shapes added after the re-check of 26 Nov 2026: the insurer's own figure after "you pay", "would
+cost you", "comes in at", "charges" and "is priced at"; "A saves you ₹x compared with (over,
+against) B" in both orders; "your renewal insured value"; and the bonus "at renewal" on a long
+conversation, which must be the bonus the tools state for the renewal and not the nil bonus of a
+third-party quote.
 """
 
 from __future__ import annotations
@@ -276,7 +290,9 @@ _BEFORE_GAP = re.compile(
 _LINK = re.compile(
     r"(?:\s*(?:'s|’s|ka|ki|ke|renewal|premium|price|quote|total|line|own[\s-]damage|gst|net|third[\s-]party|add[\s-]?ons?|"
     r"is|was|are|at|costs?|comes|come|to|out|would|will|be|for|the|a|same|cover|today|now|this|year|it|your|current|"
-    r"insurer|also|still|only|just|hai|hain|tha|thi|ab|abhi|wahi)\b|\s*[:,(\-–—=])*\s*", re.I,
+    r"insurer|also|still|only|just|hai|hain|tha|thi|ab|abhi|wahi|"
+    # "With HDFC ERGO you pay", "HDFC ERGO would cost you", "comes in at", "charges", "is priced at"
+    r"you|pay|pays|paying|in|charges?|priced|quoted)\b|\s*[:,(\-–—=])*\s*", re.I,
 )
 # The same after the figure: "₹9,849 with SBI General", "₹14,948 (SBI General)", "₹14,948 from SBI General".
 _LINK_AFTER = re.compile(r"\s*(?:with|from|for|at|by)\s+(?:the\s+)?", re.I)
@@ -286,6 +302,16 @@ _PAIRED = re.compile(r"\s*(?:vs\.?|versus|against|ke\s+mukable|and|aur)\s+(?:₹
 _THAN = re.compile(
     rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE}|{_LESS})\s+(?:than|compared\s+(?:to|with)|vs\.?|versus|against)?\s*"
     r"(?:the\s+|your\s+)?(?:current\s+)?(?:insurer,?\s*)?", re.I,
+)
+# "A saves you ₹x compared with B", "Compared with B, A saves you ₹x".
+_SAVES = re.compile(r"\s+(?:would\s+|will\s+|could\s+|can\s+)?sav(?:es?|ing)\s+(?:you\s+|yourself\s+)?(?:about\s+)?", re.I)
+_COMPARED = re.compile(
+    r"\s*,?\s*(?:compared\s+(?:with|to)|over|against|versus|vs\.?|than|relative\s+to)\s+(?:the\s+|your\s+)?(?:current\s+)?"
+    r"(?:insurer,?\s*)?", re.I,
+)
+_COMPARED_FIRST = re.compile(
+    r"\b(?:compared\s+(?:with|to)|against|versus|vs\.?|than|relative\s+to|over)\s+(?:the\s+|your\s+)?(?:current\s+)?"
+    r"(?:insurer,?\s*)?$", re.I,
 )
 _YOUR = re.compile(r"\s*(?:aapk[aei]\s+)?(?:current\s+insurer\s+)?", re.I)
 _SE = re.compile(r"\s+se\s+(?:sirf\s+|bas\s+)?", re.I)
@@ -310,7 +336,11 @@ _CLAIMS_PAID = _rx(r"\bclaims?[\s-]paid\b", r"\bclaims?\s+settle\w*", r"\bsettle
                    r"\bclaims\s+(?:it\s+)?(?:paid|settled)\b", r"\bpaid\b[^.]{0,20}\bclaims\b")
 _IDV = _rx(r"\binsured\s+(?:declared\s+)?value\b", r"\bidv\b", r"\bsum\s+insured\b")
 _AT_RENEWAL = _rx(r"\b(?:at|on|upon|after)\s+(?:this\s+|the\s+|your\s+)?renewal\b", r"\brenewal\s+(?:par|pe|ke\s+baad|ke\s+time)\b",
-                  r"\b(?:new|renewed)\s+policy\b", r"\bnayi\s+policy\b")
+                  r"\b(?:new|renewed)\s+policy\b", r"\bnayi\s+policy\b",
+                  # "your renewal insured value", "the renewal bonus"
+                  r"\brenewal\s+(?:insured\s+(?:declared\s+)?value|idv|sum\s+insured|no[\s-]claims?[\s-]bonus|ncb|bonus)\b")
+_THIRD_PARTY = re.compile(r"\bthird[\s-]*party\b|\btp\b", re.I)
+_RENEWAL_BONUS_FIELDS = ("ncb_percent_at_renewal", "new_ncb_percent")
 _NOW = _rx(r"\bnow\b", r"\btoday\b", r"\bcurrently\b", r"\bat\s+present\b", r"\babhi\b", r"\bfilhaal\b", r"\baaj\b",
            r"\bon\s+(?:your\s+|the\s+)?(?:current|expiring|existing|present)\s+policy\b",
            r"\bcurrent\s+(?:no[\s-]claim[\s-]bonus|ncb|bonus|insured\s+value|idv)\b")
@@ -390,6 +420,54 @@ _NOT_A_NAME = {
     "so", "not", "only", "also", "just", "yes", "ok", "sure", "sorry", "hello", "hi", "namaste", "aapka", "aapki", "aapke",
     "yeh", "woh", "ek", "koi", "kya", "mera", "meri",
 }
+
+
+_MASK = "§"  # stands in for a name the tools returned, so that a pattern cannot read across it
+_NAME = r"[A-Z][A-Za-z&]*(?:\s+[A-Z][A-Za-z&]*){0,3}"
+_PRICE_RANK = (
+    r"(?:cheapest|cheaper|costliest|costlier|dearer|dearest|pricier|priciest|(?:least|less|more|most)\s+expensive|"
+    r"most\s+affordable|lowest(?:[\s-]+(?:premium|price|priced|cost|quote))?|highest\s+(?:premium|price|share|claims?[\s-]paid)|"
+    r"(?:largest|biggest|widest)\s+(?:garage\s+|cashless\s+|workshop\s+)?network)"
+)
+# "<Name> has the lowest premium", "<Name> is cheaper than ...", "<Name> is the cheapest"
+_STRANGER_RANKED = re.compile(
+    rf"(?<![A-Za-z{_MASK}])({_NAME})(?:'s|’s)?\s+(?:is|has|offers|gives|comes\s+(?:in|out)|would\s+be|will\s+be)\s+"
+    rf"(?:also\s+|still\s+|again\s+|clearly\s+|now\s+)?(?:the\s+|a\s+)?(?:₹\s?[\d,]+\s+)?{_PRICE_RANK}\b"
+)
+# "... cheaper than <Name>"
+_THAN_STRANGER = re.compile(rf"\b(?:cheaper|costlier|dearer|pricier|expensive)\s+than\s+({_NAME})(?![A-Za-z{_MASK}])")
+_NOT_AN_INSURER = {
+    "it", "he", "she", "they", "we", "i", "you", "there", "here", "neither", "either", "both", "none", "nobody", "nothing",
+    "everything", "everyone", "premium", "premiums", "price", "prices", "cover", "option", "options", "quote", "quotes",
+    "today", "tomorrow", "overall", "renewing", "switching", "staying", "gst", "idv", "ncb", "bonus", "total", "net",
+    "roadside", "engine", "consumables", "dep", "depreciation", "yours", "mine", "last", "next", "year", "rs", "inr",
+    "payment", "policy", "insurer", "insurers", "who", "whichever", "whoever", "three", "five", "everybody", "nothing",
+    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+    "december", "that's", "it's", "ria", "choosing", "paying", "online", "petrol", "diesel", "something", "anything",
+}
+"""Words that open a sentence before "is cheaper" or "has the lowest premium" without being a name."""
+
+# Advice in the shape of an instruction or a verdict (PRD 4.1 rule 3: information, not advice).
+# "Choose" and "select" are left out: "Choose SBI General" is what the button on the price card says.
+_PICK = r"(?:go\s+(?:with|for)|take|pick|opt\s+for|switch\s+to|move\s+to|stick\s+with|stay\s+with|buy|get|renew\s+with)"
+_OPENS = r"^[\s\-•*\"“'(]*(?:(?:so|then|just|simply|please|definitely|honestly|ok|okay|yes|well)[\s,]+)*"
+_IMPERATIVE = re.compile(rf"{_OPENS}{_PICK}\s+(?:the\s+)?$", re.I)
+_CONDITION_AFTER = re.compile(
+    r"\s*,?\s*(?:if|when|only\s+if|and\s+you|and\s+your|to\s+(?:keep|get|have|save)|or\b)", re.I
+)
+_VERDICT = r"(?:better|right|wiser|smarter|sensible|sound|obvious|safer|stronger)\s+(?:choice|option|pick|bet|buy|deal|one)"
+_IS_THE_BETTER = re.compile(
+    rf"(?:'s|’s)?\s+(?:is|would\s+be|will\s+be|looks\s+like|seems(?:\s+like)?|remains)\s+(?:clearly\s+|probably\s+|"
+    rf"definitely\s+|certainly\s+|simply\s+|overall\s+|still\s+)*(?:the|a|your)\s+{_VERDICT}\b", re.I,
+)
+_THE_BETTER_IS = re.compile(
+    rf"\b(?:the|a|your)\s+{_VERDICT}\s+(?:here\s+|overall\s+|for\s+you\s+)?(?:is|would\s+be|will\s+be)?\s*:?\s*$", re.I
+)
+_HI_TAKE = re.compile(
+    r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|le\s+lein|chun\s+lijiye|chuniye|chun\s+lo|chun\s+lein|"
+    r"rakh\s+lijiye|rakhiye)\b", re.I,
+)
+_HI_CONDITION = _rx(r"\bagar\b", r"\bchah(?:ein|en|e|te|ti|iye)\b", r"\btoh\b", r"\bto\b", r"\btap\b", r"\bbutton\b")
 
 
 # --------------------------------------------------------------------------
@@ -518,12 +596,18 @@ def _pair(sentence: _Sentence, figure: Figure) -> tuple[str, str] | None:
     start, end = sentence.span(figure)
     before, after = sentence.last_before(start), sentence.first_after(end)
     if before is not None and after is not None:
-        if _LINK.fullmatch(text[before[2]:start]) and _THAN.fullmatch(text[end:after[1]]):
+        lead, rest = text[before[2]:start], text[end:after[1]]
+        if _LINK.fullmatch(lead) and _THAN.fullmatch(rest):
             return before[0], after[0]
+        if (_SAVES.fullmatch(lead) or _LINK.fullmatch(lead)) and _COMPARED.fullmatch(rest):
+            return before[0], after[0]                   # "A saves you ₹x compared with B"
     if before is not None:
         earlier = sentence.last_before(before[1])
         if earlier is not None:
             between, tail = text[earlier[2]:before[1]], text[before[2]:start]
+            if _COMPARED_FIRST.search(text[:earlier[1]]) and re.fullmatch(r"\s*,?\s*", between) and (
+                    _SAVES.fullmatch(tail) or _LINK.fullmatch(tail)):
+                return before[0], earlier[0]             # "Compared with B, A saves you ₹x"
             if _YOUR.fullmatch(between) and _SE.fullmatch(tail) and _AFTER_GAP.match(text[end:]):
                 return earlier[0], before[0]
             if _BETWEEN_AND.fullmatch(between) and _BETWEEN_TAIL.fullmatch(tail):
@@ -612,7 +696,42 @@ def _topic_and_time(sentence: _Sentence, ledger: Ledger) -> list[Problem]:
                 f'"{figure.text}" is the {label} on the expiring policy in the tool results, not the one at renewal. '
                 "State each with the time the tool gives it.",
             ))
+        elif topic == "ncb" and not _THIRD_PARTY.search(text):
+            # On a long conversation the ledger also holds the bonus of a third-party quote, which is nil.
+            real = _renewal_bonus(ledger)
+            if real and round(float(figure.value), 2) not in real:
+                problems.append(Problem(
+                    figure.text,
+                    f'"{figure.text}" is not the No Claim Bonus at renewal in the tool results. '
+                    f"That is {' or '.join(f'{value:g}%' for value in sorted(real))}.",
+                ))
     return problems
+
+
+def _renewal_bonus(ledger: Ledger) -> set[float]:
+    """The No Claim Bonus at renewal as the tools state it for the record (``get_renewal``, ``explain_term``,
+    ``explain_price_change``); when none of those was called, the bonus of the quotes that are not third-party only."""
+    stated: set[float] = set()
+    quoted: set[float] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in _RENEWAL_BONUS_FIELDS and isinstance(value, (int, float)) and not isinstance(value, bool):
+                    stated.add(round(float(value), 2))
+                else:
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    for _, result in ledger.results:
+        walk(result)
+        if isinstance(result, dict) and result.get("cover_type") != "third_party":
+            value = result.get("ncb_percent")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                quoted.add(round(float(value), 2))
+    return stated or quoted
 
 
 def _addon_saving(sentence: _Sentence, figure: Figure, ledger: Ledger) -> Problem | None:
@@ -808,6 +927,39 @@ def _current_insurer(sentence: _Sentence, panel: Panel) -> list[Problem]:
     return []
 
 
+def _advice(sentence: _Sentence) -> list[Problem]:
+    """Advice in three plain shapes: an instruction that opens the sentence ("Go with SBI General."), a
+    verdict ("SBI General is the better choice.") and the Hinglish instruction ("SBI General hi lijiye.").
+
+    A condition keeps the sentence information ("if you go with SBI General ...", "Go with SBI General if
+    you want the lowest premium", "Agar ... toh SBI General lijiye"). "Choose SBI General" is not read: it
+    is what the button on the price card says.
+    """
+    text = sentence.text
+    if not sentence.named or sentence.is_question:
+        return []
+    note = "picks an insurer for the owner. Give information, not advice: state the facts and leave the choice to the owner."
+    for _, start, end in sentence.named:
+        before, after = text[:start], text[end:]
+        if _IMPERATIVE.fullmatch(before) and not _CONDITION_AFTER.match(after):
+            words = text[:end].strip()
+            return [Problem(words, f'"{words}" {note}')]
+        if not _DENIES.search(before):
+            verdict = _IS_THE_BETTER.match(after)
+            if verdict:
+                words = text[start:end + verdict.end()].strip()
+                return [Problem(words, f'"{words}" {note}')]
+            verdict = _THE_BETTER_IS.search(before)
+            if verdict:
+                words = text[verdict.start():end].strip()
+                return [Problem(words, f'"{words}" {note}')]
+        taken = _HI_TAKE.match(after)
+        if taken and not _HI_CONDITION.search(text):
+            words = text[start:end + taken.end()].strip()
+            return [Problem(words, f'"{words}" {note}')]
+    return []
+
+
 def _own_names(ledger: Ledger) -> list[str]:
     """Names the tool results hold that are not panel insurers: the dealer, the car, and an insurer the owner asked for."""
     names: list[str] = []
@@ -842,6 +994,28 @@ def _strangers(text: str, ledger: Ledger) -> list[Problem]:
         masked = masked[:start] + " " * (end - start) + masked[end:]
     problems: list[Problem] = []
     spans = sentences(text)
+    # A name in the insurer's place of a comparison: "Northstar has the lowest premium", "Kite is cheaper than SBI General".
+    known = text
+    for name in [get_settings().partner_name, *_own_names(ledger)]:
+        if name:
+            known = re.sub(re.escape(name), lambda m: _MASK * len(m.group()), known, flags=re.I)
+    for _, start, end in mentions(known):
+        known = known[:start] + _MASK * (end - start) + known[end:]
+    for pattern in (_STRANGER_RANKED, _THAN_STRANGER):
+        for found in pattern.finditer(known):
+            words = found.group(1).split()
+            while words and words[0].lower() in _NOT_A_NAME | _NOT_AN_INSURER:
+                words = words[1:]  # "Today Northstar has ...": the sentence's own first word is not part of the name
+            name = " ".join(words)
+            inside = next((text[start:end] for start, end in spans if start <= found.start(1) < end), "")
+            if not words or any(word.lower() in _NOT_A_NAME | _NOT_AN_INSURER for word in words):
+                continue
+            if _NEGATIVE.search(inside) or inside.rstrip().endswith("?"):
+                continue
+            if all(problem.text != name for problem in problems):
+                problems.append(Problem(
+                    name, f'"{name}" is not an insurer in the tool results. Name only the insurers the tools return.',
+                ))
     for found in _INSURER_LIKE.finditer(masked):
         words = [word for word in found.group(1).split() if word.lower() not in _NOT_A_NAME]
         if not words:
@@ -850,7 +1024,7 @@ def _strangers(text: str, ledger: Ledger) -> list[Problem]:
         if _NEGATIVE.search(inside):
             continue  # "Reliance General is not on this panel" is a true answer to an owner who asked for it
         name = f"{' '.join(words)} {found.group(2)}"
-        if all(problem.text != name for problem in problems):
+        if all(problem.text != name and problem.text not in name for problem in problems):
             problems.append(Problem(
                 name, f'"{name}" is not an insurer in the tool results. Name only the insurers the tools return.',
             ))
@@ -906,7 +1080,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 report(_direction(sentence, figure, ledger))
             report(_length_of_time(sentence, figure, source, ledger))
         for found in (_topic_and_time(sentence, ledger), _start_or_end(sentence, ledger), _rankings(sentence, panel),
-                      _cashless(sentence, panel), _current_insurer(sentence, panel)):
+                      _cashless(sentence, panel), _current_insurer(sentence, panel), _advice(sentence)):
             for problem in found:
                 report(problem)
     for problem in _strangers(text, ledger):

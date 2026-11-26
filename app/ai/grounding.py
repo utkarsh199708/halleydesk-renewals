@@ -19,9 +19,10 @@ Three checks, all in code:
   "at renewal" is not said of today's figure, a change against last year goes the way the tool
   says, a date the policy "ends" is not a start date, and "2 weeks" is not a count of
   something else. It also checks claims that carry no figure: "the cheapest", "the highest
-  share of claims paid", "cashless at your dealer's workshop", "your current insurer", and an
-  insurer that is not on the panel. A failed claim is listed under ``misused`` with a note
-  that says what the tool results hold.
+  share of claims paid", "cashless at your dealer's workshop", "your current insurer", an
+  insurer that is not on the panel, and advice written as an instruction or a verdict ("Go
+  with SBI General.", "SBI General is the better choice."). A failed claim is listed under
+  ``misused`` with a note that says what the tool results hold.
 * **Wording.** The draft must not contain "best", "recommended", "top pick", "should buy",
   "guaranteed", "last chance", "hurry" or "only today", nor the same ideas in Roman-script
   Hindi, nor the other everyday ways of picking for the owner or pushing them ("I'd go with",
