@@ -49,10 +49,17 @@ Figures:
   and one said to be "now" or "today" must not be the renewal one. A sentence that names both
   moments, or moves from one to the other ("goes from 25% to 35%"), is left alone when the figure
   was written by hand; a figure stated by reference is read clause by clause (``_moment``).
-* **The lowest premium.** "The lowest premium is ₹x": x is the lowest premium of a quote set.
+* **The lowest premium.** "The lowest premium is ₹x", "prices start at ₹x": x is the lowest premium of
+  a quote set; "the most expensive quote is ₹x" is the highest.
+* **What the words beside a figure call it** (``_which_line``, ``_which_year``, ``_called``, ``_counts``).
+  A line of a premium is not another line ("GST on SBI General is ₹9,849"); last year's figure is not
+  this year's ("Last year's premium was ₹15,508"); a share of claims paid, an insured value, and a
+  count of garages or insurers come from a field of that kind; a share of claims paid or a garage
+  count does not follow another insurer's name.
 * **An add-on as a saving.** The price of an add-on before GST is not what the premium falls by.
 * **Up or down.** A change against last year is stated in the direction the tool gave it.
-* **Start and end.** A date said to be when the policy ends must not be a start date only.
+* **Start and end.** A date said to be when the policy ends must not be a start date only, nor the
+  last day of the renewed policy, nor the day the price is held until; "held until" is that day.
 * **A length of time.** "2 weeks", "10 days": the number must come from a field that holds
   that unit (or from a sentence a tool returned), not from a count of something else.
 * **A name for money no tool returns.** "The processing fee is ₹x", "a refund of ₹x", "₹x
@@ -69,8 +76,12 @@ Claims without a figure:
   rank nothing below the first place.
 * **Cashless at the dealer's workshop**, said of a named insurer ("A is cashless...", "A is
   not cashless...", "Cashless at your dealer's workshop: A and B", "with A you lose cashless",
-  "neither A nor B is cashless"), must match the dealer record the tools returned.
-* **The current insurer**, when named, must be the one on the record.
+  "neither A nor B is cashless", "your dealer's workshop is cashless with A"), must match the dealer
+  record the tools returned; so must "all ten insurers are cashless" and "3 insurers are cashless".
+* **One insurer set against another** with no figure ("A is cheaper than B", "A has more garages than
+  B", "A B se sasta hai") must be what the tools return.
+* **The current insurer**, when named ("your current insurer is A", "you are currently insured with
+  A", "your existing policy is with A"), must be the one on the record.
 * **An insurer that is not on the panel** ("Reliance General") is not named at all. A name is read
   as an insurer when it ends like one ("... General", "... Assurance") or stands in the insurer's
   place of a comparison ("Northstar has the lowest premium", "Kite is cheaper than SBI General",
