@@ -219,3 +219,9 @@ Needed only to make the hooks stick for every future worktree and machine: merge
 - **D9. Launch scripts.** Leave running and future launchers unchanged once project settings exist. Alternative: add `--settings` to every launcher, which is redundant and easy to forget.
 - **D10. If a running session does not reload hooks.** Leave it, report it, do not restart. Alternative: restart the session, which the rollout forbids.
 
+## 12. Rollout facts (for the local H-10 step)
+
+- Entry points: `.claude/hooks/guard_key.py`, `guard_port.py`, `guard_git.py`, `guard_commit.py` (timeout 180 s), `guard_files.py`. They need `hooklib.py` and, for ownership, `../ownership.json` beside the hooks directory, so copy `.claude/` as a whole. Run each as `python3 <dir>/hooks/<script>`.
+- No-op rule: every script reads the hook JSON, takes the session's Renewals checkout from `CLAUDE_PROJECT_DIR` (then JSON `cwd`, then the process cwd) and exits 0 with no output when none of them is a checkout (a directory with `.git`, `run.py`, `app/` and `tests/test_hygiene.py`). A user-level bridge can register the same commands with absolute paths and the other demo apps are not affected.
+- Hygiene before commit picks Python from `RENEWALS_HOOK_PYTHON`, then the checkout's and the project's `.venv`, then the hook's own interpreter, and runs pytest with `--noconftest`.
+

@@ -200,6 +200,7 @@ def iter_commands(command: str, depth: int = 0):
     """Every simple command in a shell line, including those inside sh -c strings, eval and substitutions."""
     if depth > 4:
         return
+    command = strip_heredocs(command)
     for body in substitutions(command):
         yield from iter_commands(body, depth + 1)
     for seg in split_segments(command):

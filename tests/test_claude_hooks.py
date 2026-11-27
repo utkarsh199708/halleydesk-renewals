@@ -213,6 +213,12 @@ def test_port_guard_allows(command):
     assert decision(run_hook("guard_port.py", bash(command))) == "allow"
 
 
+def test_heredoc_bodies_are_text_not_commands(wt):
+    body = "cat >> notes.md <<'EOF'\nrun `python3 run.py` and git push origin main\nEOF\ngit status"
+    for hook in ("guard_port.py", "guard_git.py", "guard_files.py"):
+        assert decision(run_hook(hook, bash(body), cwd=wt)) == "allow"
+
+
 # ---------------------------------------------------------------------------------------------------- H-03 / H-04 git
 
 @pytest.mark.parametrize("command", [

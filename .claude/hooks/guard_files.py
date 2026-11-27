@@ -128,8 +128,8 @@ def ownership_warning(root: Path, rel: str) -> str | None:
     if mine is None or any(glob_re(p).match(rel) for p in mine.get("owns", [])):
         return None
     owner = owner_of(manifest, rel)
-    who = owner["id"] if owner else "no task in .claude/ownership.json"
-    return f"{rel} is owned by {who}. This session's branch is {branch}. Two sessions must not edit the same file at the same time."
+    who = f"is owned by {owner['id']}" if owner else "is not listed in .claude/ownership.json"
+    return f"{rel} {who}. This session's branch is {branch}. Two sessions must not edit the same file at the same time."
 
 
 def check_path(path: str, session: Path, inp: dict | None, cwd: str, warnings: list) -> None:
