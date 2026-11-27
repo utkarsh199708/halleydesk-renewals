@@ -749,11 +749,12 @@ _ON_CASHLESS = re.compile(rf"\s+{_ON}\s+(?:a\s+)?cashless\b(?![^.;]*\b(?:and|or|
 # The same with the attribute first: "On price, SBI General is the better one", "Price-wise, ...", "For cashless at
 # your dealer's workshop, HDFC ERGO is the better one", with or without the pair it is said of ("On price, between
 # A and B, ..."). Nothing else may stand before the name, and the verdict must end the clause.
-_LEAD_PAIR = r"(?:(?:of|between|among|out\s+of)\s+[^,;:]{3,80},\s*)"
+_LEAD_PAIR = r"(?:(?:of|between|among|out\s+of)\s+(?P<{}>[^,;:]{{3,80}}),\s*)"
 _LEADS_ON = re.compile(
-    rf"{_OPENS}{_LEAD_PAIR}?(?:(?P<price>{_ON}\s+(?:the\s+)?(?:price|premium|cost)(?:\s+alone)?|price-?wise)"
-    rf"|(?P<cashless>{_ON}\s+(?:a\s+)?cashless\b[^,;:]*?))\s*,?\s*{_LEAD_PAIR}?$", re.I,
+    rf"{_OPENS}{_LEAD_PAIR.format('first')}?(?:(?P<price>{_ON}\s+(?:the\s+)?(?:price|premium|cost)(?:\s+alone)?|price-?wise)"
+    rf"|(?P<cashless>{_ON}\s+(?:a\s+)?cashless\b[^,;:]*?))\s*,?\s*{_LEAD_PAIR.format('second')}?$", re.I,
 )
+_THE_TWO = _rx(r"\b(?:the|these|those)\s+(?:two|three|four)\b", r"\b(?:them|both)\b")
 _SENTENCE_ENDS = re.compile(r"\s*[.!;]?\s*$")
 # "Whether A is the better choice depends ...", "I can't say if A is better": the verdict is only asked about. The
 # clause must still be open at the name: after "If you ask me, ..." the verdict stands on its own.
@@ -811,9 +812,11 @@ _HI_STAYS = r"ke\s+saath\s+(?:rahiye|raho|bane\s+rahiye)"
 _HI_TAKE = re.compile(
     r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|le\s+lein|le\s+lena|chun\s+lijiye|"
     r"chuniye|chun\s+lo|chun\s+lein|rakh\s+lijiye|rakhiye|mat\s+(?:lijiye|lo|chuniye|chhodiye|chhodo|badliye)|"
-    r"(?:select|choose|pick|book|final)\s+(?:kar\s+)?(?:kijiye|karein|karo|lijiye|lo|lein|dijiye)|"
-    rf"ke\s+saath\s+(?:jaiye|jaaiye|jayein|jaayein|jao|chaliye)|(?P<stays>{_HI_STAYS}))\b", re.I,
+    r"(?P<does>(?:select|choose|pick|book|final)\s+(?:kar\s+)?(?:kijiye|karein|karo|lijiye|lo|lein|dijiye)|"
+    rf"ke\s+saath\s+(?:jaiye|jaaiye|jayein|jaayein|jao|chaliye))|(?P<stays>{_HI_STAYS}))\b", re.I,
 )
+# "SBI General select karo toh ₹14,948 dena hoga": with "toh" after it, such a verb states a condition.
+_HI_THEN = re.compile(r"\s+toh?\b", re.I)
 # "Agar aap SBI General select karein, toh premium ₹14,948 hoga": the verb stands inside the condition, which is
 # still open at the name. "Agar sabse kam premium chahiye toh SBI General lijiye" closed it with "toh".
 _HI_IF_OPEN = re.compile(r"\b(?:agar|agr|yadi|jab)\b(?![^.]*\btoh?\b)", re.I)
@@ -2294,13 +2297,17 @@ def _backed(code: str, others: list[str], on: str, panel: Panel) -> bool:
     return False
 
 
-def _leads_on(before: str) -> str | None:
+def _leads_on(before: str, names: list[str]) -> str | None:
     """The one thing a comparison is tied to when it stands before the name ("On price, ..."), in the form
-    ``_backed`` reads, else None."""
+    ``_backed`` reads, else None. A pair it is said of must be insurers of this sentence (``names``) or "the
+    two": "On price, between you and me, ..." is no such comparison."""
     # ... also after an earlier clause: "I can't pick one for you, but on price, SBI General is the better one".
     lead = _LEADS_ON.fullmatch(before) or _LEADS_ON.fullmatch(re.split(r"[,;:]\s+(?:but|and|so|yet|still)\s+", before)[-1])
     if lead is None:
         return None
+    for pair in (lead.group("first"), lead.group("second")):
+        if pair and not _THE_TWO.search(pair) and not any(name in pair for name in names):
+            return None
     return " on price" if lead.group("price") else " " + lead.group("cashless").strip()
 
 
@@ -2374,6 +2381,7 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
         later = [begin for _, begin, _ in sentence.named if begin >= position]
         return bool(later) and bool(re.fullmatch(r"\s*[,;]\s*(?:(?:and|while|but|whereas)\s+)?", text[position:min(later)], re.I))
 
+    names = [text[begin:finish] for _, begin, finish in sentence.named]
     for code, start, end in sentence.named:
         before, after = text[:start], text[end:]
         others = [other for other in sentence.insurers if other != code]
@@ -2386,7 +2394,10 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
         # unless the sentence says how and gives no reason.
         its_own = _ITS_OWN.match(after) and not (_ITS_PRODUCT.match(after) and (reason or not _TAPS.search(after)))
         # "Take SBI General: ₹14,948 including GST", "Take HDFC ERGO's ₹15,508 and subtract ...": the figure is taken.
-        figure = _TAKE.fullmatch(before) and (_FIGURE_MARKED.match(after) or (_FIGURE_NEXT.match(after) and not reason))
+        # "Take SBI General's option on the card: ₹14,948" names a figure too.
+        figure = _TAKE.fullmatch(before) and (
+            _FIGURE_MARKED.match(after)
+            or ((_FIGURE_NEXT.match(after) or re.search(r":\s*(?:₹|rs\.?\s*|inr\s*)\d", after, re.I)) and not reason))
         if order and not _QUOTED.match(text) and not its_own and not _OR_ELSE.match(after) and not figure \
                 and not _is_example(before, after):
             how = _TAPS.search(after) and (_TRANSACTS.fullmatch(" ".join(order.group("verb").split())) or _STEPS.search(after))
@@ -2404,7 +2415,7 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
                     return [Problem(words, f'"{words}" {unbacked}')]
                 # "On price, SBI General is the better one": a comparison ("better"), and nothing more is said of it
                 compares = re.search(r"\bbetter\b", good.group(), re.I) and ends_or_moves_on(end + good.end())
-                lead = _leads_on(before) if compares else None
+                lead = _leads_on(before, names) if compares else None
                 if lead:
                     if _backed(code, others, lead, panel):
                         continue
@@ -2420,7 +2431,7 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
                         continue
                     return [Problem(words, f'"{words}" {unbacked}')]
                 compares = re.search(r"\bbetter\b", verdict.group(), re.I) and ends_or_moves_on(end)
-                lead = _leads_on(before[:verdict.start()]) if compares else None
+                lead = _leads_on(before[:verdict.start()], names) if compares else None
                 if lead:  # "On price, the better one is SBI General"
                     if _backed(code, others, lead, panel):
                         continue
@@ -2432,6 +2443,8 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
                 words = text[start:end + verdict.end()].strip()
                 return [Problem(words, f'"{words}" {note}')]
         taken = _HI_TAKE.match(after)
+        if taken and (taken.group("does") or taken.group("stays")) and _HI_THEN.match(after[taken.end():]):
+            taken = None
         if taken and not _HI_IF_OPEN.search(before) and not _HI_OR_ELSE.match(after[taken.end():]):
             # "... ke saath rahiye" by a named tap, or a run of steps that ends in one, with no reason in it
             how = _TAPS.search(text) and (taken.group("stays") or _STEPS.search(text)) and not _REASON.search(after)

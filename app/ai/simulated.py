@@ -190,14 +190,14 @@ ABOUT_THE_WORD_STOP = _rx(
 # want one kind of message, so the reply says what can and cannot be left out, and brings no card. It is the whole
 # message, in one clause, and it is about what is sent: "don't tell me the price went up", "don't show the bank's
 # name on my policy, please remove it" and "do not share my number" are other things.
+_ONE_THING_OBJECT = (r"(?:me|us)\s+(?:about\s+\w|(?:the|a|an|my|your|any|these|those|that|this)\s+"
+                     r"(?!(?:messages?|msgs?|reminders?|texts?|notifications?|updates?)\b)\w)")
 ONE_THING = re.compile(
     r"^\W*(?:(?:please|pls|plz|kindly|hi|hello|hey|ok|okay|ria|and|but|so)\W+)*(?:"
     r"(?:do\s+not|don'?t|dont|never|no\s+need\s+to)\s+(?:message|text|msg|send|whatsapp|ping|email|mail|post|forward)\s+"
-    r"(?:me\s+|us\s+)?(?:the|a|an|my|your|any|about|these|those|that|this)\b"
     r"|stop\s+(?:messaging|texting|sending|whatsapping|pinging|emailing|mailing|forwarding)\s+"
-    r"(?:me\s+|us\s+)?(?:the|a|an|my|your|any|about|these|those|that|this)\b"
-    r"(?!\s+(?:messages?|msgs?|reminders?|texts?|notifications?|updates?)\b)"
-    r")[^,;:?.!]*[.!\s]*$",
+    r")" + _ONE_THING_OBJECT +
+    r"(?![^,;:?.!]*\band\s+(?:tell|show|send|give|explain|just|please|what|how|why|is|are|can|could)\b)[^,;:?.!]*[.!\s]*$",
     re.I,
 )
 # "can I pay Tata AIG?": with an insurer named, this too asks how the payment is made.
