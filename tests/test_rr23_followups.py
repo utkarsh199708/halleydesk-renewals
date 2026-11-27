@@ -863,3 +863,192 @@ def test_the_known_issues_say_what_was_covered_and_what_was_not() -> None:
     rows = {line.split("|")[1].strip(): line for line in issues.splitlines() if line.startswith("| ")}
     assert "hypothecation" in rows["27"] and "found: False" in rows["27"]
     assert "request_person" in rows["28"] and "policy change: remove the bank's name (endorsement)" in rows["28"]
+
+
+# --------------------------------------------------------------------------
+# What an independent check of these follow-ups found (old code against new, 695 sentences)
+# --------------------------------------------------------------------------
+# Every sentence in this section was read rightly before the follow-ups and wrongly after their first version.
+
+TRUE_SENTENCES_THE_FIRST_VERSION_SENT_BACK = [
+    # "Take your time, <insurer> ..." is no instruction to take the insurer
+    "Take your time, SBI General is ₹14,948 and HDFC ERGO is ₹15,508.",
+    "Keep your policy number handy, HDFC ERGO will ask for it.",
+    "Take the two premiums, SBI General at ₹14,948 and HDFC ERGO at ₹15,508: the gap is ₹560.",
+    "Get the full list, SBI General included, by tapping See all 10 insurers.",
+    "Consider the premiums, SBI General is ₹14,948 and HDFC ERGO is ₹15,508.",
+    # a clause about the tap, the row or the step is no reason to take the insurer
+    "Stay with HDFC ERGO by tapping Choose HDFC ERGO, which will open the summary.",
+    "Renew with SBI General by tapping Choose SBI General, then Confirm and pay: that will create the payment link.",
+    "Switch to SBI General by tapping Choose SBI General, it is the first row in the list.",
+    "Pick SBI General on the price card, then tap Confirm and pay, since the payment link is created only after that.",
+    "SBI General chuniye aur Confirm and pay dabaiye, isme do tap lagte hain.",
+    "Switch to SBI General by tapping Choose SBI General: its premium is ₹14,948.",
+    # a denial or a question that a comma separates from the name it governs
+    "I can't say, Rohan, that SBI General is the better choice.",
+    "I can't say that, of the two, SBI General is the better choice.",
+    "I never said, and can't say, that SBI General is the better choice.",
+    "Whether, for you, SBI General is the better choice is yours to decide.",
+    # Hinglish: a condition, a denial, one of two ways, and how to do it
+    "Agar aap SBI General select karein, toh premium ₹14,948 hoga.",
+    "Main yeh nahi bata sakti ki aapko SBI General lena chahiye.",
+    "SBI General lena chahiye ya nahi, yeh aapka faisla hai.",
+    "HDFC ERGO ke saath rahiye ya SBI General par jaiye: faisla aapka hai.",
+    "HDFC ERGO ke saath rahiye: iske liye Choose HDFC ERGO dabaiye.",
+    # the insurer's quote, policy number or policy document is not the insurer
+    "Take SBI General's quote of ₹14,948 and subtract it from HDFC ERGO's ₹15,508: the gap is ₹560.",
+    "Keep HDFC ERGO's policy number handy when you call them.",
+    "Get SBI General's policy document from the link that comes after you pay.",
+    "Consider SBI General's quote: ₹14,948 including GST of ₹2,280.",
+    # a step of arithmetic with the figure straight after the name
+    "Take SBI General ₹14,948 and subtract it from HDFC ERGO's ₹15,508: the gap is ₹560.",
+    # to book or to go ahead is something the owner does in the chat, like "renew with"
+    "Go ahead with SBI General by tapping Confirm and pay.",
+    "Book SBI General by tapping Confirm and pay.",
+    "Finalise SBI General by tapping Confirm and pay.",
+    "You should get SBI General at ₹14,948 on the card; tap See all 10 insurers if it is missing.",
+]
+ADVICE_THE_FIRST_VERSION_LET_THROUGH = [
+    # the attribute first, with a verdict that is no comparison, or with more after it
+    "On price, SBI General is the right choice.",
+    "On price, SBI General is the safer choice.",
+    "For cashless at your dealer's workshop, HDFC ERGO is the right choice.",
+    "On price, SBI General is the better one, and the safer one too.",
+    "On price, SBI General is the better one, and it is the more reliable insurer.",
+    "On price, SBI General is the better one: take it.",
+    # an "example" that carries advice
+    "For example, take SBI General: go with it.",
+    "For example, take SBI General: it is better.",
+    "Take SBI General as an example: it is cheaper and safer.",
+    "Take SBI General, for example: lowest premium, so the one to go for.",
+    "For example, take SBI General: ₹14,948, so go with it.",
+]
+TRUE_AND_STILL_PASSING_AFTER_THE_CHECK = [
+    "On price, SBI General is the better one, and HDFC ERGO is the better one for cashless at your dealer's workshop.",
+    "On price, SBI General is the better one; HDFC ERGO is cashless at your dealer's workshop.",
+    "For example, take SBI General: its premium is ₹14,948, the lowest on the list.",
+]
+
+
+@pytest.mark.parametrize("words", TRUE_SENTENCES_THE_FIRST_VERSION_SENT_BACK + TRUE_AND_STILL_PASSING_AFTER_THE_CHECK)
+def test_true_sentences_the_first_version_of_the_follow_ups_sent_back_pass(ledger, words) -> None:
+    verdict = verify(words, ledger)
+    assert verdict.ok, verdict.feedback()
+
+
+@pytest.mark.parametrize("words", ADVICE_THE_FIRST_VERSION_LET_THROUGH)
+def test_advice_the_first_version_of_the_follow_ups_let_through_is_sent_back(ledger, words) -> None:
+    assert not verify(words, ledger).ok, words
+
+
+DONE_HANDOFFS_THE_FIRST_VERSION_MISSED = [
+    # "likh kar bhej di" is what the assistant did, and "likhiye" after the handoff asks for anything else
+    "Maine aapki request team ko likh kar bhej di hai.",
+    "Maine team ko likh kar bhej di hai aapki request, team ka ek person aapse sampark karega.",
+    "Team ka ek person aapko call karega, kuch aur ho toh likhiye.",
+    "Maine team ke ek person ko aapki request de di hai, kuch aur chahiye toh likhiye.",
+    # a word that only starts like "dabaiye", or a tap that is named after the handoff
+    "Aapne Talk to a person dabaya hai, isliye maine team ke ek person ko aapki request de di hai.",
+    "Maine team ke ek person ko aapki request de di hai, aap par koi dabaav nahi hai.",
+    "Team ka ek person aapko call karega, tab tak prices dekhne ke liye See renewal options dabaiye.",
+    # "ho to", "chahiye toh" and "karna hai toh" where they state no condition for the handoff
+    "Aapka kaam ho to jayega, team ka ek person aapko call karega.",
+    "Claim ka sawaal ho toh team hi bata sakti hai, isliye team ka ek person aapko call karega.",
+    "Aapko jo chahiye toh team hi kar sakti hai, maine team ke ek person ko bol di hai aapki baat.",
+    "Aapko address change karna hai toh team ka ek person aapse sampark karega.",
+    "Aapko person se baat karni hai toh team ka ek person aapko call karega.",
+]
+MORE_HINGLISH_OFFERS = [
+    "Aap chahenge toh team ka ek person aapko call karega.",
+    "Aap kaho toh team ka ek person aapko call karega.",
+    "Aap bolo toh team ka ek person aapko call karega.",
+    "Aap kahiye toh team ka ek person aapko call karega.",
+    "Zaroorat pade toh team ka ek person aapko call karega.",
+]
+
+
+@pytest.mark.parametrize("words", DONE_HANDOFFS_THE_FIRST_VERSION_MISSED)
+def test_done_handoffs_the_first_version_of_the_follow_ups_missed_are_read_as_done(words) -> None:
+    """The worse of the two mistakes: the owner is told that a person is coming, and nobody is asked."""
+    assert agent.says_person_asked(words) is True
+
+
+@pytest.mark.parametrize("words", MORE_HINGLISH_OFFERS)
+def test_more_hinglish_conditions_are_read_as_offers(words) -> None:
+    assert agent.says_person_asked(words) is False
+
+
+REQUESTS_THE_ONE_THING_REPLY_TOOK = [
+    "don't post the policy to my old address, I have moved, please update my address",
+    "do not mail the policy to the old address. I need an address change on my policy",
+    "My loan is closed so don't show the bank's name on my policy",
+    "don't show the bank's name on my policy, the loan is closed, please remove it",
+    "don't show my old address on the policy, please change my address",
+    "stop showing the bank's name on my policy, loan is closed",
+]
+MESSAGES_THE_ONE_THING_REPLY_TOOK = [
+    "don't give me the runaround, what is the price",
+    "please don't send any agent, just tell me the price",
+    "don't tell me about other insurers, what is the HDFC ERGO price",
+    "no need to send me the list again, how do I pay",
+    "do not show me the add-ons, show the price without zero dep",
+    "don't tell me that, is SBI General cashless at my dealer",
+    "don't tell me the price went up again",
+    "don't tell me this is a scam",
+    "stop telling me about SBI General, I want HDFC ERGO",
+    "please do not share my number with anyone",
+    "don't share my details with other insurers",
+    "do not give my number to any agent",
+]
+MESSAGES_THE_STOP_REPLY_TOOK = [
+    "policy stop karu kya?",
+    "cover stop kaise hoga agar main renew na karu",
+    "policy stop karne se refund milega kya",
+    "meri policy stop mat karna",
+    "I hope my cover didn't stop",
+    "my cover should never stop",
+    "my wipers don't stop",
+    "EMI stop kaise karu",
+    "cashless band mat krna",
+]
+QUESTIONS_THE_FIRST_VERSION_READ_AS_REQUESTS = [
+    "Looking for information on how an address change works",
+    "Request for information on address change",
+    "Need clarity on whether the hypothecation comes off on its own",
+    "Need details on how to remove bank name after loan closure",
+]
+MORE_WISHES_WITH_NO_SUBJECT = [
+    "Would like an address change on my policy",
+    "Have to change my address on the policy",
+    "Asking for an address change on my policy",
+    "Seeking an address change on my policy",
+]
+
+
+@pytest.mark.parametrize("words", REQUESTS_THE_ONE_THING_REPLY_TOOK)
+def test_a_request_for_a_change_is_handed_over_whatever_it_says_not_to_send(conn, make_renewal, words) -> None:
+    reply = ask(conn, make_renewal(state="quotes_shown"), words)
+    assert reply.handoff_reason is not None and reply.text != ONE_THING_EN, reply.text
+
+
+@pytest.mark.parametrize("words", MESSAGES_THE_ONE_THING_REPLY_TOOK)
+def test_a_message_that_asks_for_something_else_does_not_get_the_one_thing_reply(conn, make_renewal, words) -> None:
+    assert ask(conn, make_renewal(state="quotes_shown"), words).text != ONE_THING_EN
+
+
+@pytest.mark.parametrize("words", MESSAGES_THE_STOP_REPLY_TOOK)
+def test_a_message_about_the_policy_stopping_does_not_get_a_new_reply_about_the_messages(conn, make_renewal, words) -> None:
+    """These got the how-to-stop reply only through the wordings added for RR-61 and RR-62."""
+    assert simulated.ABOUT_THE_WORD_STOP.search(words) is None
+    assert ask(conn, make_renewal(state="quotes_shown"), words).text != HOW_TO_EN or simulated.ABOUT_STOPPING.search(words)
+
+
+@pytest.mark.parametrize("words", QUESTIONS_THE_FIRST_VERSION_READ_AS_REQUESTS)
+def test_a_wish_for_information_is_not_a_request_for_the_change(words) -> None:
+    assert simulated.policy_change_reason(words) is None
+
+
+@pytest.mark.parametrize("words", MORE_WISHES_WITH_NO_SUBJECT)
+def test_more_wishes_with_no_subject_are_read_as_requests(words) -> None:
+    assert simulated.policy_change_reason(words) == simulated.HANDOFF_CHANGE
+    assert simulated.only_asks_about_a_change(words) is False
