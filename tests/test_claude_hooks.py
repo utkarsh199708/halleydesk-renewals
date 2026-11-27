@@ -128,6 +128,11 @@ def test_ownership_manifest_lists_each_task_branch_separately():
     "git add -f " + KEY_FILE,
     "bash -c 'cat " + KEY_FILE + "'",
     "cat /proc/self/environ",
+    "grep -r . /workspace/halleydesk/secrets",
+    "cd /workspace/halleydesk/secrets && cat *",
+    "tar cf - /workspace/halleydesk/secrets",
+    "pushd ../secrets; cat ./*",
+    "ls -a SECRETS",
 ])
 def test_key_guard_blocks(command):
     result = run_hook("guard_key.py", bash(command))
@@ -136,6 +141,8 @@ def test_key_guard_blocks(command):
 
 
 @pytest.mark.parametrize("command", [
+    "cd tests && cat conftest.py",
+    "ls docs/secrets_policy.md",
     "unset ANTHROPIC_API_KEY",
     "unset ANTHROPIC_API_KEY && python run.py --check",
     "env -u ANTHROPIC_API_KEY python -m pytest -q",
@@ -153,6 +160,13 @@ def test_key_guard_allows(command):
 @pytest.mark.parametrize("path", [KEY_FILE, "/some/where/anthropic" + ".env", "/repo/.env", "/repo/.env.local", "/x/secrets/key.txt"])
 def test_key_guard_blocks_file_tools(tool, path):
     assert decision(run_hook("guard_key.py", edit(path, tool))) == "deny"
+
+
+@pytest.mark.parametrize("tool", ["Grep", "Glob"])
+@pytest.mark.parametrize("path", ["/workspace/halleydesk/secrets", "/workspace/halleydesk/secrets/", "secrets"])
+def test_key_guard_blocks_search_tools_on_the_secrets_directory(tool, path):
+    payload = {"tool_name": tool, "tool_input": {"pattern": "sk" if tool == "Grep" else "*", "path": path}}
+    assert decision(run_hook("guard_key.py", payload)) == "deny"
 
 
 def test_key_guard_allows_env_example_and_normal_files(wt):
@@ -173,6 +187,11 @@ def test_deny_reasons_never_echo_input():
 @pytest.mark.parametrize("command", [
     "python run.py",
     "python3 run.py --dev",
+    ".venv/bin/python -m app",
+    "python3 -m app --dev",
+    "RENEWALS_PORT=4300 python -m app",
+    "uv run python run.py",
+    "sh scripts/start.sh",
     "scripts/start.sh",
     "bash scripts/start.sh",
     "RENEWALS_PORT=4300 python run.py",
@@ -197,6 +216,15 @@ def test_port_guard_blocks(command):
 
 @pytest.mark.parametrize("command", [
     "python run.py --check",
+    "RENEWALS_PORT=4591 python -m app",
+    "python -m app --check",
+    "ps -eo pid,cmd | grep -F \"python run.py\"",
+    "pgrep -f run.py",
+    "printf '%s\\n' 'RENEWALS_PORT=4300 python run.py' > notes.txt",
+    "echo python run.py",
+    "cat run.py",
+    "less scripts/start.sh",
+    "git log -- run.py",
     "scripts/start.sh --check",
     "RENEWALS_PORT=4601 python run.py",
     "RENEWALS_PORT=4601 RENEWALS_DB_PATH=/tmp/x/r.db python3 run.py --dev",
@@ -449,6 +477,17 @@ def test_synthetic_scan_ignores_files_outside_renewals(tmp_path, wt):
 
 
 # ---------------------------------------------------------------------------------------------------- shape of the hooks
+
+def test_unexpected_errors_exit_2_with_a_fixed_stderr_message(wt):
+    doc = {"tool_name": "Bash", "tool_input": "string-marker-zq9", "cwd": str(wt)}
+    env = {**os.environ, "CLAUDE_PROJECT_DIR": str(wt)}
+    for script in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):
+        proc = subprocess.run([sys.executable, str(HOOKS / script)], input=json.dumps(doc), capture_output=True, text=True,
+                              env=env, cwd=str(wt))
+        assert proc.returncode == 2, script
+        assert "Traceback" not in proc.stderr and "marker-zq9" not in proc.stderr + proc.stdout
+        assert proc.stderr.strip().startswith("Blocked: a guardrail hook failed")
+
 
 def test_hooks_survive_garbage_input_without_crashing(wt):
     for script in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """H-02: port 4300 is the founder's demo. Block start, stop, bind or reuse of it; read-only probes stay allowed."""
+import os
 import re
 import sys
 from pathlib import Path
@@ -17,15 +18,36 @@ BIND_4300 = re.compile(r"(?<![\d.])(?:[\w.\[\]:*-]*:)?4300(?![\d])")
 KILL_WORD = re.compile(r"(?:^|[;&|(\n`]|\$\(|\bxargs\s+(?:-\S+\s+)*|\bsudo\s+)\s*(?:kill|pkill|killall|fuser|docker\s+(?:stop|kill|rm|restart))\b")
 
 
+LAUNCHER_FILES = {"run.py", "start.sh", "start.ps1"}
+INTERPRETERS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "uv", "poetry", "pipenv", "pdm", "pipx", "hatch"}
+
+
+def is_launcher(cmd: h.Cmd) -> bool:
+    """True when the command starts the demo server: the launcher script itself, or an interpreter or shell given run.py,
+    start.sh, or -m app (the module run.py launches, which defaults to port 4300). Other programs that merely name these
+    files (grep, pgrep, printf, cat, git ...) do not count."""
+    if cmd.name in LAUNCHER_FILES:
+        return True
+    if not (cmd.name.startswith("python") or cmd.name in INTERPRETERS):
+        return False
+    args = cmd.args
+    if any(os.path.basename(a) in LAUNCHER_FILES for a in args[:5]):
+        return True
+    for i, a in enumerate(args[:-1]):
+        if a == "-m" and (args[i + 1] == "app" or args[i + 1].startswith("app.")):
+            return True
+    return any(a.replace("\\", "/").endswith("app/__main__.py") for a in args[:5])
+
+
 def runs_server(cmd: h.Cmd) -> bool:
-    if cmd.name in SERVERS:
+    if cmd.name in SERVERS or is_launcher(cmd):
         return True
     if cmd.name.startswith("python"):
         joined = " ".join(cmd.args)
         if "pytest" in joined:
             return False
-        return bool(re.search(r"(?:^|[\s/])(?:run\.py|start\.sh)\b|-m\s+(?:uvicorn|http\.server|flask|gunicorn)|\bbind\b|HTTPServer|listen\(", joined))
-    return cmd.name.endswith(("run.py", "start.sh", "start.ps1")) or any(a.endswith(("run.py", "start.sh")) for a in cmd.args[:2])
+        return bool(re.search(r"-m\s+(?:uvicorn|http\.server|flask|gunicorn)|\bbind\b|HTTPServer|listen\(", joined))
+    return False
 
 
 def effective_port(command_assigns: dict, cmd: h.Cmd) -> str:
@@ -71,9 +93,7 @@ def blocked(command: str) -> bool:
             continue
         if any(a in ("--check", "-h", "--help") for a in cmd.args):
             continue
-        is_launcher = cmd.name.endswith(("run.py", "start.sh", "start.ps1")) or any(
-            a.endswith(("run.py", "start.sh", "start.ps1")) for a in cmd.args[:3])
-        if is_launcher:
+        if is_launcher(cmd):
             if effective_port(assigns, cmd).strip("\"'") == DEFAULT_PORT:
                 return True
             continue

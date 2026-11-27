@@ -18,7 +18,7 @@ PROC_ENV = re.compile(r"/proc/[^\s]*/environ")
 
 
 def reads_key_path(command: str) -> bool:
-    return any(h.is_key_path(w) for w in WORD.findall(command) if ".env" in w or "secrets/" in w or "anthropic" in w)
+    return any(h.is_key_path(w) for w in WORD.findall(command) if ".env" in w or "secrets" in w.lower() or "anthropic" in w)
 
 
 def command_blocked(command: str) -> bool:
@@ -62,8 +62,11 @@ def main(data: dict) -> None:
             if isinstance(value, str) and value and h.is_key_path(h.resolve(value, cwd) if key != "glob" else value):
                 h.deny(MESSAGE)
         return
-    if tool in ("Bash", "Monitor") and command_blocked(str(inp.get("command") or "")):
-        h.deny(MESSAGE)
+    if tool in ("Bash", "Monitor"):
+        command = str(inp.get("command") or "")
+        in_secrets = h.is_key_path(cwd) or h.is_key_path(cwd.rstrip("/") + "/x")
+        if command_blocked(command) or (in_secrets and any(c.name != "cd" for c in h.iter_commands(command))):
+            h.deny(MESSAGE)
 
 
 if __name__ == "__main__":

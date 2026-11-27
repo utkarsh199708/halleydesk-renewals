@@ -117,7 +117,7 @@ def is_key_path(path: str) -> bool:
     base = parts[-1].lower()
     if base == ".env.example":
         return False
-    if base.endswith(".env") or base.startswith(".env."):
+    if base.endswith(".env") or base.startswith(".env.") or base == "secrets":
         return True
     return "secrets" in [x.lower() for x in parts[:-1]]
 
@@ -247,11 +247,17 @@ def walk(command: str, cwd: str):
         yield cmd, cwd
 
 
+FAILURE_MESSAGE = "Blocked: a guardrail hook failed and could not decide, so the call was stopped. Ask the orchestrator."
+
+
 def run_guard(main) -> None:
-    """Run a guard: any unexpected error propagates as a non-zero exit so that onFailure=block stops the call, except
-    for input that is not a hook document at all, which is ignored."""
-    data = read_input()
-    if not data:
-        sys.exit(0)
-    main(data)
+    """Run a guard. Input that is not a hook document is ignored. Any unexpected error stops the call with a fixed message
+    on stderr (exit 2), never a traceback, which could quote part of the tool input."""
+    try:
+        data = read_input()
+        if data:
+            main(data)
+    except Exception:  # noqa: BLE001 - deliberate catch-all, see above
+        sys.stderr.write(FAILURE_MESSAGE + "\n")
+        sys.exit(2)
     sys.exit(0)
