@@ -765,9 +765,12 @@ _ITS_OWN = re.compile(r"(?:'s|’s)\s+\w")  # "Get SBI General's breakdown": the
 _ITS_PRODUCT = re.compile(r"(?:'s|’s)\s+(?:own\s+)?(?:plan|policy|quote|offer|option|cover|deal|package|one)\b", re.I)
 # A reason given for the instruction: "..., it has the lowest premium", "..., you keep cashless", "... because ...",
 # "..., sabse sasta hai". With one, the sentence says why to take the insurer, whatever tap it names after that.
+# What follows the pronoun must say something of the insurer ("it has", "it is", "which costs"): "..., which opens
+# the summary" and "...: that creates the payment link" are about the tap.
 _REASON = _rx(
-    r"[,;:(–—-]\s*(?:and\s+|as\s+|because\s+|since\s+)?(?:it(?:'s|’s)?|its|that(?:'s|’s)?|which|they|this\s+one|"
-    r"the\s+(?:lowest|cheapest|lower|cheaper|best|only))\b",
+    r"[,;:(–—-]\s*(?:and\s+|as\s+)?(?:(?:it|that|which|this\s+one|they)\s+(?:is|are|was|has|have|had|gives?|offers?|costs?|"
+    r"comes?\s+(?:out|in|with)|saves?|keeps?|covers?|includes?|will|would|should|can|could|may|might)\b|"
+    r"(?:it|that)(?:'s|’s)|its\s+\w|the\s+(?:lowest|cheapest|lower|cheaper|best|only)\b)",
     r"\b(?:because|since|as\s+it|as\s+its|kyunki|kyonki|isliye)\b",
     r"[,;:(–—-]\s*you\s+(?:keep|save|get\s+(?:cashless|the\s+lowest)|pay\s+(?:less|the\s+least|only))\b",
     r"\b(?:sabse\s+(?:kam|sasta|sasti|accha|achha|acha|behtar|badhiya)|sasta|sasti)\b",
