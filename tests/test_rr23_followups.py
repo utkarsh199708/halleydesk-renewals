@@ -907,6 +907,10 @@ TRUE_SENTENCES_THE_FIRST_VERSION_SENT_BACK = [
     "Book SBI General by tapping Confirm and pay.",
     "Finalise SBI General by tapping Confirm and pay.",
     "You should get SBI General at ₹14,948 on the card; tap See all 10 insurers if it is missing.",
+    # found when the checker's sentences were run again on the second version
+    "Take SBI General's option on the card: ₹14,948.",
+    "SBI General select karo toh ₹14,948 dena hoga.",
+    "SBI General final karein toh Confirm and pay ka button aayega.",
 ]
 ADVICE_THE_FIRST_VERSION_LET_THROUGH = [
     # the attribute first, with a verdict that is no comparison, or with more after it
@@ -922,6 +926,8 @@ ADVICE_THE_FIRST_VERSION_LET_THROUGH = [
     "Take SBI General as an example: it is cheaper and safer.",
     "Take SBI General, for example: lowest premium, so the one to go for.",
     "For example, take SBI General: ₹14,948, so go with it.",
+    # the pair a comparison is said of must be insurers
+    "On price, between you and me, SBI General is the better one.",
 ]
 TRUE_AND_STILL_PASSING_AFTER_THE_CHECK = [
     "On price, SBI General is the better one, and HDFC ERGO is the better one for cashless at your dealer's workshop.",
@@ -999,6 +1005,10 @@ MESSAGES_THE_ONE_THING_REPLY_TOOK = [
     "please do not share my number with anyone",
     "don't share my details with other insurers",
     "do not give my number to any agent",
+    # found when the checker's messages were run again on the second version
+    "do not send any person to my house",
+    "stop sending me these",
+    "stop sending me the same options and tell me what NCB is",
 ]
 MESSAGES_THE_STOP_REPLY_TOOK = [
     "policy stop karu kya?",
