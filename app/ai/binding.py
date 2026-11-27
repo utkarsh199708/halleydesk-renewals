@@ -1,69 +1,95 @@
-"""What a figure or a claim in a draft is said to be (PRD 4.1 rules 1 and 3, 11.6, FR-18, rule R-5).
+"""What a figure or a claim in a reply is said to be (PRD 4.1 rules 1 and 3, 11.6, FR-18, rule R-5).
 
 ``app.ai.figures`` answers "did a tool return this number?". This module answers the next
 question, sentence by sentence: "is the number used for the thing the tool returned it for?",
-and it checks a few claims that carry no number at all. Everything is read from the tool
-results of the conversation (``Ledger.results``); nothing here knows a price of its own.
+and it checks the claims that carry no number at all. Everything is read from the tool results
+of the conversation (``Ledger.results``); nothing here knows a price of its own.
 
-A sentence is checked only where its wording ties the figure or the claim to an insurer or a
-time without guessing: "HDFC ERGO's premium is ₹14,948", "₹9,849 with SBI General", "Bajaj
-Allianz is ₹154 cheaper than HDFC ERGO", "SBI General is cashless at your dealer's workshop".
-A sentence in another shape passes, so a true reply is not sent back because of how it was
-worded. What this leaves unchecked is listed in docs/KNOWN_ISSUES.md.
+Two kinds of figure reach this module (``check``):
+
+* **A figure stated by reference** (``app.ai.claims``: ``{{get_quotes[SBI General].premium}}``).
+  Code filled it in, and ``Bound`` carries the exact field. The insurer, the moment (today or at
+  renewal), the cover and the two sides of a difference are the field's own. The sentence around
+  the figure must not say otherwise, and the rule fails closed: a figure that sits in one
+  insurer's row must follow that insurer's name (or, in a sentence that names nobody, the insurer
+  the reply was last speaking of); a bonus or an insured value must not stand in a clause that
+  speaks of the other moment; a figure for another cover needs that cover named; a difference
+  needs its two insurers named.
+* **A figure written out by hand** (the strict fallback). The field is not known, only the
+  value, so the figure may stand on any field that holds it. The plain shapes are read as before
+  ("HDFC ERGO's premium is ₹x", "₹x with SBI General", "A is ₹x cheaper than B"), and where no
+  plain shape fits, an insurer's premium or a line of its quote is read by its place in the
+  sentence instead of being let through.
 
 Figures:
 
-* **Whose figure.** A rupee amount that stands right beside an insurer's name, and that the
-  tools returned for insurers, must be that insurer's ("HDFC ERGO's premium is ₹14,948" fails
-  when ₹14,948 is SBI General's). An amount called an insurer's premium must be one of the
-  premiums the tools returned for it, not one of its lines and not a number worked out.
-* **A gap between two insurers.** "A is ₹x cheaper than B", "A B se ₹x sasta hai", "the gap
-  between A and B is ₹x": x must be the difference between premiums of A and B in one quote
-  set (or between the same line of their two breakdowns, when the sentence names the line).
+* **Whose figure** (``_owner``). An amount beside an insurer's name must be that insurer's, and
+  an amount called an insurer's premium must be one of its premiums. An insurer's premium (or a
+  line of its quote) in any other sentence belongs to the name it follows; in "A and B: ₹x
+  against ₹y" to the names in order; with no name before it, to the name after it; in a sentence
+  that names nobody, to the insurer the reply was last speaking of (the owner's own message
+  counts first), to "the lowest premium" when the sentence says so and it is, or to the current
+  insurer after "your premium". A premium that belongs to one insurer and is given to another,
+  or to nobody, is sent back: "It costs ₹14,948", "HDFC ERGO will set you back ₹14,948", "Expect
+  ₹14,948 if you pick HDFC ERGO".
+* **A gap between two insurers** (``_between``). "A is ₹x cheaper than B", "A B se ₹x sasta hai",
+  "the gap between A and B is ₹x", "A saves you ₹x compared with B", "you save ₹x by moving from
+  B to A": x must be the difference between premiums of A and B in one quote set (or between the
+  same line of their breakdowns, when the sentence names the line), and where the wording says
+  which is the cheaper, it must be. "Your current insurer" with no name beside it stands for the
+  insurer on the record. In any other sentence that names exactly two insurers the difference
+  must be theirs; in one that names a single insurer, a difference that has to do with it. "₹x
+  more than the lowest premium" must be what lies between that insurer and the lowest.
 * **The same line of two breakdowns, and two garage networks.** ``figures`` does not accept
   these differences on the number alone. They are accepted here when the sentence names the
   insurers or states both numbers.
 * **No Claim Bonus and insured value.** A percentage called a No Claim Bonus must come from a
   bonus field, not from a share of claims paid. A bonus or an insured value said to be the one
-  "at renewal" must not be the one on the expiring policy. (The reverse is not checked: "your
-  bonus is now 35%" is how people say what it has become.)
+  "at renewal" ("next year", "for the coming year") must not be the one on the expiring policy,
+  and one said to be "now" or "today" must not be the renewal one. A sentence that names both
+  moments, or moves from one to the other ("goes from 25% to 35%"), is left alone when the figure
+  was written by hand; a figure stated by reference is read clause by clause (``_moment``).
+* **The lowest premium.** "The lowest premium is ₹x": x is the lowest premium of a quote set.
 * **An add-on as a saving.** The price of an add-on before GST is not what the premium falls by.
 * **Up or down.** A change against last year is stated in the direction the tool gave it.
 * **Start and end.** A date said to be when the policy ends must not be a start date only.
 * **A length of time.** "2 weeks", "10 days": the number must come from a field that holds
   that unit (or from a sentence a tool returned), not from a count of something else.
+* **A name for money no tool returns.** "The processing fee is ₹x", "a refund of ₹x", "₹x
+  cashback": the number may be in the tool results; a fee, a charge, a refund or a cashback is not.
 
 Claims without a figure:
 
 * **Rankings.** "A is the cheapest", "A has the highest share of claims paid", "the largest
   garage network: A", "A sabse sasta hai": A must hold that place in the tool results for
-  today's cover. "Second highest" and the like are never accepted: the tools rank nothing
-  below the first place.
+  today's cover. Where no plain shape fits and the sentence names insurers, none of which holds
+  the place, the ranking is taken to be said of the nearest name ("The cheapest of these, by a
+  small margin, turns out to be HDFC ERGO"), unless the words between set the two apart ("₹560
+  more than the lowest premium"). "Second highest" and the like are never accepted: the tools
+  rank nothing below the first place.
 * **Cashless at the dealer's workshop**, said of a named insurer ("A is cashless...", "A is
-  not cashless...", "Cashless at your dealer's workshop: A and B"), must match the dealer
-  record the tools returned. A sentence that says it in a roundabout way ("with A you lose
-  cashless", "neither A nor B") is not read.
+  not cashless...", "Cashless at your dealer's workshop: A and B", "with A you lose cashless",
+  "neither A nor B is cashless"), must match the dealer record the tools returned.
 * **The current insurer**, when named, must be the one on the record.
 * **An insurer that is not on the panel** ("Reliance General") is not named at all. A name is read
   as an insurer when it ends like one ("... General", "... Assurance") or stands in the insurer's
-  place of a comparison in English ("Northstar has the lowest premium", "Kite is cheaper than
-  SBI General", "cheaper than Kite").
-* **Advice in three plain shapes** (PRD 4.1 rule 3): an instruction that opens the sentence ("Go
-  with SBI General."), a verdict ("SBI General is the better choice.") and the Hinglish
-  instruction ("SBI General hi lijiye."). A condition keeps a sentence information ("if you go
-  with SBI General", "Go with SBI General if you want the lowest premium"). So does a sentence
-  that says HOW to do it: it names a tap, a button or the price card ("Switch to SBI General by
-  tapping Choose SBI General"), or it is a step of arithmetic ("Take HDFC ERGO's ₹15,508 and
-  subtract SBI General's ₹14,948"). A comparison tied to one stated thing ("the better one on
-  price", "the better one for cashless at your dealer's workshop") passes only when the tool
-  results back it; tied to anything else, it is sent back. The wider list of banned wording is
+  place of a comparison ("Northstar has the lowest premium", "Kite is cheaper than SBI General",
+  "The cheapest is Northstar", "Northstar costs less than SBI General", "Northstar sabse sasta hai").
+* **Advice** (PRD 4.1 rule 3; ``_advice``, ``_pressure``). An instruction to take an insurer
+  that opens the sentence ("Go with SBI General.", "Choose SBI General.", "Stay with HDFC ERGO
+  and you keep cashless", "Go with SBI General if you want the lowest premium") and the Hinglish
+  one ("SBI General hi lijiye", "Agar ... toh SBI General lijiye"): a reason or a condition does
+  not make it information. A verdict on an insurer ("A is better", "A is a good option", "A is
+  the right choice", "A makes the most sense", "A suits you", "A lena theek rahega"). An
+  instruction to act at once ("Renew today."). What stays information: a sentence that says HOW,
+  by a named tap ("Switch to SBI General by tapping Choose SBI General", "Pick SBI General on the
+  price card, then tap Confirm and pay", "To choose SBI General, tap ..."); a step of arithmetic
+  ("Take HDFC ERGO's ₹15,508 and subtract ..."); a verdict that is only asked about or denied; and
+  a comparison tied to one stated thing ("the better one on price", "the better one for cashless
+  at your dealer's workshop") when the tool results back it. The wider list of banned wording is
   in ``app.ai.grounding``.
 
-Shapes added after the re-check of 26 Nov 2026: the insurer's own figure after "you pay", "would
-cost you", "comes in at", "charges" and "is priced at"; "A saves you ₹x compared with (over,
-against) B" in both orders; "your renewal insured value"; and the bonus "at renewal" on a long
-conversation, which must be the bonus the tools state for the renewal and not the nil bonus of a
-third-party quote.
+What this still cannot see is listed in docs/KNOWN_ISSUES.md (items 21 and 25).
 """
 
 from __future__ import annotations
@@ -93,6 +119,20 @@ class Outcome:
     rescued: dict[int, dict[str, Any]] = field(default_factory=dict)  # position in the list of figures -> source
 
 
+@dataclass(frozen=True)
+class Bound:
+    """A figure the reply states by reference (``app.ai.claims``): the exact field, or the two fields it was
+    worked out from (``how`` is "+" or "-"). Code filled the figure in, so nothing here is read from the
+    value: the insurer, the moment and the kind of figure are the field's own."""
+
+    sources: tuple[Source, ...]
+    how: str = ""
+
+    @property
+    def source(self) -> Source | None:
+        return self.sources[0] if len(self.sources) == 1 else None
+
+
 # --------------------------------------------------------------------------
 # Sentences and insurer names
 # --------------------------------------------------------------------------
@@ -107,7 +147,9 @@ def sentences(text: str) -> list[tuple[int, int]]:
     start = 0
     for m in _BREAK.finditer(text):
         if m.group().startswith(".") and _ABBREVIATION.search(text[start:m.start()]):
-            continue
+            so_far = text[start:m.start()]
+            if not any(end == len(so_far) for _, _, end in mentions(so_far)):
+                continue  # "Rs. 500" and "e.g. this" go on; "... New India and Chola MS." is a full stop
         if text[start:m.end()].strip():
             spans.append((start, m.end()))
         start = m.end()
@@ -181,12 +223,14 @@ class Panel:
         self.lowest: set[str] = set()
         self.highest_claims: set[str] = set()
         self.largest_network: set[str] = set()
+        self.lowest_premiums: set[int] = set()         # the lowest premium of each quote set
         for position, (_, result) in enumerate(ledger.results, start=1):
             if isinstance(result, dict):
                 self._read(result, position)
         for prices in self.price_sets():
             low = min(prices.values())
             self.lowest |= {code for code, premium in prices.items() if premium == low}
+        self.lowest_premiums |= {min(prices.values()) for prices in self.premiums.values() if prices}
         if self.claims_paid:
             top = max(self.claims_paid.values())
             self.highest_claims |= {code for code, value in self.claims_paid.items() if value == top}
@@ -200,6 +244,8 @@ class Panel:
             self.current = _code(current.get("code") or current.get("name")) or self.current
         if isinstance(result.get("current_insurer_code"), str):
             self.current = _code(result["current_insurer_code"]) or self.current
+        if isinstance(result.get("lowest_premium"), (int, float)) and not isinstance(result.get("lowest_premium"), bool):
+            self.lowest_premiums.add(int(result["lowest_premium"]))
         key = f"result {position}"
         if "cover_type" in result and isinstance(result.get("addons"), list):
             key = f"{result['cover_type']}|{','.join(sorted(str(item) for item in result['addons']))}"
@@ -262,6 +308,16 @@ class Panel:
         return {
             abs(prices[first] - prices[second]) for prices in self.premiums.values() if first in prices and second in prices
         }
+
+    def cheaper(self, first: str, second: str, gap: float) -> bool | None:
+        """Is ``first`` the cheaper of the two, in the quote sets where their premiums are ``gap`` apart?
+        None when no quote set settles it (or two of them disagree)."""
+        found = {
+            prices[first] < prices[second] for prices in self.premiums.values()
+            if first in prices and second in prices and abs(prices[first] - prices[second]) == round(gap)
+            and prices[first] != prices[second]
+        }
+        return found.pop() if len(found) == 1 else None
 
 
 # --------------------------------------------------------------------------
@@ -340,15 +396,26 @@ _NCB = _rx(r"\bno[\s-]claims?[\s-]bonus\b", r"\bncb\b", r"\bbonus\b")
 _CLAIMS_PAID = _rx(r"\bclaims?[\s-]paid\b", r"\bclaims?\s+settle\w*", r"\bsettlement\b", r"\bshare\s+of\s+claims\b",
                    r"\bclaims\s+(?:it\s+)?(?:paid|settled)\b", r"\bpaid\b[^.]{0,20}\bclaims\b")
 _IDV = _rx(r"\binsured\s+(?:declared\s+)?value\b", r"\bidv\b", r"\bsum\s+insured\b")
-_AT_RENEWAL = _rx(r"\b(?:at|on|upon|after)\s+(?:this\s+|the\s+|your\s+)?renewal\b", r"\brenewal\s+(?:par|pe|ke\s+baad|ke\s+time)\b",
+_AT_RENEWAL = _rx(r"\b(?:at|on|upon|after|from|for)\s+(?:this\s+|the\s+|your\s+)?renewal\b",
+                  r"\brenewal\s+(?:par|pe|ke\s+baad|ke\s+time|mein|ke\s+liye)\b",
                   r"\b(?:new|renewed)\s+policy\b", r"\bnayi\s+policy\b",
                   # "your renewal insured value", "the renewal bonus"
-                  r"\brenewal\s+(?:insured\s+(?:declared\s+)?value|idv|sum\s+insured|no[\s-]claims?[\s-]bonus|ncb|bonus)\b")
+                  r"\brenewal\s+(?:insured\s+(?:declared\s+)?value|idv|sum\s+insured|no[\s-]claims?[\s-]bonus|ncb|bonus)\b",
+                  # the renewal time in other words: "next year", "for the coming year", "once you renew", "agle saal"
+                  r"\b(?:next|coming|upcoming|following)\s+(?:policy\s+)?(?:year|term|period)\b", r"\bagle\s+saal\b",
+                  r"\b(?:once|when|after)\s+you\s+renew\b", r"\bupcoming\s+(?:policy|renewal)\b",
+                  # "it is already in these prices": the prices on the card are the renewal prices
+                  r"\b(?:these|the\s+renewal|renewal|the\s+new)\s+(?:prices?|quotes?|premiums?)\b")
 _THIRD_PARTY = re.compile(r"\bthird[\s-]*party\b|\btp\b", re.I)
 _RENEWAL_BONUS_FIELDS = ("ncb_percent_at_renewal", "new_ncb_percent")
 _NOW = _rx(r"\bnow\b", r"\btoday\b", r"\bcurrently\b", r"\bat\s+present\b", r"\babhi\b", r"\bfilhaal\b", r"\baaj\b",
            r"\bon\s+(?:your\s+|the\s+)?(?:current|expiring|existing|present)\s+policy\b",
            r"\bcurrent\s+(?:no[\s-]claim[\s-]bonus|ncb|bonus|insured\s+value|idv)\b")
+# For a figure stated by reference the nearer word decides, and what the policy "was" is the expiring one.
+_EARLIER = _rx(r"\bwas\b", r"\bwere\b", r"\bearlier\b", r"\bso\s+far\b", r"\blast\s+year\b", r"\bpichh?le\s+saal\b",
+               r"\bth[ai]\b", r"\bpehle\b", r"\buntil\s+now\b", r"\bthis\s+(?:policy\s+)?year\b", r"\bis\s+saal\b",
+               r"\b(?:up|down)\s+from\b")
+_CLAUSE = re.compile(r"[,;()]|\s(?:and|aur|but|lekin|while|whereas|jabki|-|–|—)\s", re.I)
 _MOVES = _rx(r"\bfrom\b", r"\bwas\b", r"\bwere\b", r"\bse\b", r"\btha\b", r"\bthi\b", r"\bearlier\b", r"\bbefore\b",
              r"\blast\s+year\b", r"\bpichh?le\b", r"\bup\b", r"\bdown\b", r"\brises?\b", r"\bdrops?\b", r"\bgoes\b", r"\bgo\b",
              r"\bbadh\w*", r"\bghat\w*", r"\bagainst\b", r"\bcompared\b", r"\binstead\b", r"\bjagah\b")
@@ -364,22 +431,30 @@ _TIME_UNIT = re.compile(
 
 _RANKINGS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("lowest", _rx(r"\bcheapest\b", r"\blowest(?:[\s-]+(?:premium|price|priced|cost|quote|rate))?\b", r"\bleast\s+expensive\b",
-                   r"\bmost\s+affordable\b", r"\bsabse\s+sast[ai]\b", r"\bsabse\s+kam(?:\s+(?:premium|price|daam|keemat))?\b")),
+                   r"\bmost\s+affordable\b", r"\bsabse\s+sast[ai]\b", r"\bsabse\s+kam(?:\s+(?:premium|price|daam|keemat))?\b",
+                   r"\b(?:premium|price)\s+(?:is\s+|hai\s+)?sabse\s+kam\b")),
     ("most expensive", _rx(r"\bmost\s+expensive\b", r"\bcostliest\b", r"\bpriciest\b", r"\bdearest\b",
                            r"\bhighest\s+(?:premium|price|priced|cost|quote)\b", r"\bsabse\s+meh(?:e)?ng[ai]\b",
                            r"\bsabse\s+zyada\s+(?:premium|price)\b")),
     ("highest share of claims paid", _rx(r"\bhighest\s+(?:share\s+of\s+)?claims?[\s-]paid(?:\s+share)?\b", r"\bhighest\s+share\b",
                                          r"\bhighest\s+claims?[\s-]settlement\b", r"\bmost\s+claims\s+paid\b",
-                                         r"\bsabse\s+zyada\s+(?:share|claims?)\b")),
+                                         r"\bsabse\s+zyada\s+(?:share|claims?)\b",
+                                         r"\b(?:claims?[\s-]paid(?:\s+share)?|share\s+of\s+claims\s+paid)\s+is\s+the\s+highest\b",
+                                         r"\b(?:pays|paid|settles|settled)\s+the\s+most\s+claims\b")),
     ("largest garage network", _rx(r"\b(?:largest|biggest|widest)\s+(?:garage\s+|cashless\s+|workshop\s+)?network\b",
                                    r"\bmost\s+garages\b", r"\bsabse\s+bad[ai]\s+(?:garage\s+)?network\b",
-                                   r"\bsabse\s+zyada\s+garages?\b")),
+                                   r"\bsabse\s+zyada\s+garages?\b",
+                                   r"\bnetwork\s+is\s+the\s+(?:largest|biggest|widest)\b",
+                                   r"\bnetwork\s+sabse\s+bad[ai]\b")),
 )
 _ORDINAL_RANK = _rx(
     r"\b(?:second|third|fourth|fifth|2nd|3rd|4th|5th|next|doosr[aie]|dusr[aie]|teesr[aie]|tisr[aie])[\s-]+"
     r"(?:lowest|cheapest|highest|largest|biggest|costliest|most\s+expensive|least\s+expensive|sabse)\b"
 )
 _PLURAL_AFTER = re.compile(r"s\b|\s+(?:premiums|prices|ones|quotes|options|three|two|four)\b", re.I)
+_PLURAL_BEFORE = re.compile(
+    r"\b(?:two|three|four|five|few|several|all|both|[2-9]|do|teen|chaa?r|paa?nch|sabhi|saare|dono)\s+(?:the\s+)?$", re.I
+)
 # "HDFC ERGO is the", "SBI General has the", "ICICI Lombard" + "sabse sasta": the insurer is the one ranked.
 _RANK_BEFORE = re.compile(
     r"(?:'s|’s)?(?:[\s,(]*(?:is|are|was|has|have|had|offers?|gives?|comes|with|at|also|still|again|the|a|an|your|current|"
@@ -391,11 +466,32 @@ _RANK_AFTER = re.compile(
     r"(?:\s+(?:premium|price|option|one|quote|insurer|is|was|comes|from|with|at|here|overall|today|hai|ka|wala|"
     r"of|claims|paid|share|garage|network|on|this|panel))*\s*[:,(\-–]?\s*", re.I,
 )
+# "the cheapest ... turns out to be A" is read where nothing between the ranking and the name says otherwise
+_RANK_AS_REFERENCE = re.compile(
+    r"\b(?:than|above|over|below|under|from|against|versus|vs\.?|to|beyond|and|or)\s+(?:the\s+|a\s+|its\s+|their\s+)?$", re.I
+)
+_RANK_SE = re.compile(r"\s*(?:\([^)]*\)\s*)?se\b", re.I)  # "sabse kam premium se ₹560 zyada"
+_SETS_APART = _rx(r"\bthan\b", r"\bagainst\b", r"\bversus\b", r"\bvs\.?(?!\w)", r"\bcompared\b", r"\bunlike\b", r"\bwhile\b",
+                  r"\bwhereas\b", r"\bbut\b", r"\bse\b", r"\bke\s+mukable\b", r"\blekin\b", r"\bjabki\b", r"\bnot\b",
+                  r"n't\b", r"\bnahi\b", r"\bnahin\b", r"\binstead\b", r"\bbehind\b", r"\bafter\b", r"\bbefore\b")
+_SUPPOSES = _rx(r"\bif\b", r"\bwhether\b", r"\bagar\b", r"\bwant\w*", r"\bchah\w*", r"\bneed\w*", r"\blooking\s+for\b",
+                r"\bprefer\w*", r"\bcare\s+about\b")
+_LOWEST = _rx(r"\bcheapest\b", r"\blowest(?:[\s-]+(?:premium|price|priced|cost|quote|rate))?\b", r"\bleast\s+expensive\b",
+              r"\bsabse\s+sast[ai]\b", r"\bsabse\s+kam(?:\s+(?:premium|price|daam|keemat))?\b")
 _CASHLESS = re.compile(r"\bcashless\b(?!\s+(?:garages?|network|claims?|means)\b)(?!\s+(?:\w+\s+){0,2}network)", re.I)
+# "With A you lose cashless", "with A you give up cashless": said of A, it denies the tie-up
+_LOSES = _rx(r"\blos(?:e|es|ing|t)\b", r"\bgiv(?:e|es|ing)\s+up\b", r"\bforgo\w*", r"\bno\s+longer\b", r"\bforfeit\w*",
+             r"\bmiss(?:es|ing)?\s+out\b", r"\bwon['’]?t\s+(?:have|get)\b", r"\bkho\s+d\w+", r"\bchhod\w*")
 _SUBJECT_GAP = re.compile(r"[^,;:()]{0,70}")
 _JOINS = _rx(r"\band\b", r"\bbut\b", r"\byet\b", r"\bwhile\b", r"\bthough\b", r"\balthough\b", r"\bwhereas\b",
              r"\bthan\b", r"\baur\b", r"\blekin\b", r"\bmagar\b", r"\bjabki\b")
-_CHAIN = re.compile(r"\s*(?:,|and|aur|&|,\s*and|,\s*aur)\s*", re.I)
+_CHAIN = re.compile(r"\s*(?:,|and|aur|&|nor|or|,\s*and|,\s*aur|,\s*nor|,\s*or)\s*", re.I)
+_NEITHER = re.compile(r"\b(?:neither|none\s+of|na\s+toh?|na|except|other\s+than|apart\s+from|barring|but\s+not)\s*$", re.I)
+# Words that turn a sentence without denying what it says of its own subject: "Only A is cashless", "Unlike B, A is"
+_TURNS_ONLY = _rx(r"\bbut\b", r"\blekin\b", r"\bonly\b", r"\bsirf\b", r"\bunlike\b", r"\binstead\b", r"\brather\b",
+                  r"\bhowever\b", r"\bthough\b", r"\balthough\b", r"\bwhile\b", r"\bwhereas\b")
+_SET_ASIDE = re.compile(r"\b(?:unlike|compared\s+(?:with|to)|as\s+opposed\s+to|in\s+contrast\s+to|besides|than)\s+(?:the\s+)?$", re.I)
+_CLAUSE_END = re.compile(r"[,;:]|\s(?:but|lekin|while|whereas|though|although|jabki)\s", re.I)
 _DENIES = _rx(r"\bnot\b", r"n't\b", r"\bno\b", r"\bnon\b", r"\bnahi\b", r"\bnahin\b", r"\bnhi\b", r"\bnever\b", r"\bwithout\b",
               r"\black(?:s|ing)?\b")
 _DENIED_TAIL = re.compile(
@@ -409,6 +505,8 @@ _NEGATIVE = _rx(r"\bnot\b", r"n't\b", r"\bno\b", r"\bnahi\b", r"\bnahin\b", r"\b
                 r"\balthough\b", r"\bwhile\b", r"\bwhereas\b", r"\bkho\w*", r"\bchhod\w*", r"\bbina\b")
 """Words that make a sentence about cashless say more than "A is cashless": such a sentence is not read."""
 _CURRENT = re.compile(r"\b(?:current|existing|present|maujooda)\s+insurer\b", re.I)
+# "your current insurer" with no name beside it stands for the insurer on the record
+_CURRENT_ALIAS = re.compile(r"\b(?:(?:your|the|aapk[aei])\s+)?(?:current|existing|present|maujooda)\s+(?:insurer|one|company)\b", re.I)
 _CURRENT_BEFORE = re.compile(r"(?:\s*,|\s*\(|\s+is|\s+hai|\s*[-–:])?\s*(?:your|the|aapk[aei])?\s*", re.I)
 _CURRENT_AFTER = re.compile(r"(?:\s+is|\s+hai)?\s*[,:(\-–]?\s*(?:is\s+)?", re.I)
 _INSURER_LIKE = re.compile(
@@ -441,6 +539,21 @@ _STRANGER_RANKED = re.compile(
 )
 # "... cheaper than <Name>"
 _THAN_STRANGER = re.compile(rf"\b(?:cheaper|costlier|dearer|pricier|expensive)\s+than\s+({_NAME})(?![A-Za-z{_MASK}])")
+# "The cheapest is <Name>", "Lowest premium: <Name>"
+_RANK_IS_STRANGER = re.compile(
+    rf"\b(?i:{_PRICE_RANK}(?:\s+(?:premium|price|option|one|insurer|quote|here|overall|today|of\s+(?:these|them|all|the\s+\w+)))*"
+    rf"\s*(?:is|:|,|would\s+be|will\s+be|comes|belongs\s+to|goes\s+to)\s+(?:from\s+|with\s+|at\s+)?)({_NAME})(?![A-Za-z{_MASK}])"
+)
+# "<Name> costs less than ...", "<Name> charges more than ..."
+_STRANGER_COSTS = re.compile(
+    rf"(?<![A-Za-z{_MASK}])({_NAME})(?:'s|’s)?\s+(?:costs?|charges?|is\s+priced|comes\s+in|works\s+out)\s+"
+    rf"(?:₹\s?[\d,]+\s+)?(?:less|more|lower|higher|cheaper)\s+than\b"
+)
+# "<Name> sabse sasta hai", "<Name> ka premium sabse kam hai", "<Name> SBI General se sasta hai"
+_STRANGER_SABSE = re.compile(
+    rf"(?<![A-Za-z{_MASK}])({_NAME})\s+(?:(?:ka|ki|ke)\s+(?:premium|price)\s+)?(?:sabse\s+(?:sast[ai]|kam|meh(?:e)?ng[ai]|zyada|bad[ai])"
+    rf"|{_MASK}+\s+se\s+(?:₹\s?[\d,]+\s+)?(?:sast[ai]|meh(?:e)?ng[ai]|kam|zyada))\b"
+)
 _NOT_AN_INSURER = {
     "it", "he", "she", "they", "we", "i", "you", "there", "here", "neither", "either", "both", "none", "nobody", "nothing",
     "everything", "everyone", "premium", "premiums", "price", "prices", "cover", "option", "options", "quote", "quotes",
@@ -449,21 +562,46 @@ _NOT_AN_INSURER = {
     "payment", "policy", "insurer", "insurers", "who", "whichever", "whoever", "three", "five", "everybody", "nothing",
     "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
     "december", "that's", "it's", "ria", "choosing", "paying", "online", "petrol", "diesel", "something", "anything",
+    "repair", "repairs", "parts", "garages", "waiting", "delaying", "comprehensive", "cashless", "cover", "claim", "claims",
+    # Hinglish words that open a sentence before "sabse sasta" or "se sasta"
+    "iska", "uska", "unka", "inka", "sabka", "jiska", "kiska", "is", "us", "ye", "wo", "wahi", "yahi", "aaj", "abhi",
+    "lekin", "aur", "toh", "agar", "jo", "kyunki", "isliye", "price", "sabse", "dono", "sab",
 }
 """Words that open a sentence before "is cheaper" or "has the lowest premium" without being a name."""
 
 # Advice in the shape of an instruction or a verdict (PRD 4.1 rule 3: information, not advice).
-# "Choose" and "select" are left out: "Choose SBI General" is what the button on the price card says.
-_PICK = r"(?:go\s+(?:with|for)|take|pick|opt\s+for|switch\s+to|move\s+to|stick\s+with|stay\s+with|buy|get|renew\s+with)"
-_OPENS = r"^[\s\-•*\"“'(]*(?:(?:so|then|just|simply|please|definitely|honestly|ok|okay|yes|well)[\s,]+)*"
-_IMPERATIVE = re.compile(rf"{_OPENS}{_PICK}\s+(?:the\s+)?$", re.I)
-_CONDITION_AFTER = re.compile(
-    r"\s*,?\s*(?:if|when|only\s+if|and\s+you|and\s+your|to\s+(?:keep|get|have|save)|or\b)", re.I
+# Two kinds of verb. To "go with", "take", "pick" or "choose" an insurer is to prefer it; to "switch to", "stay
+# with" or "renew with" one is something the owner does in the chat.
+_SELECT = r"(?:go\s+(?:with|for)|take|pick|opt\s+for|buy|get|choose|select|stick\s+with|prefer|consider|try)"
+_TRANSACT = r"(?:switch\s+to|move\s+to|stay\s+with|renew\s+with|continue\s+with|keep)"
+_PICK = rf"(?:{_SELECT}|{_TRANSACT})"
+_OPENS = r"^[\s\-•*\"“'(]*(?:(?:so|then|just|simply|please|definitely|honestly|ok|okay|yes|well|and|now)[\s,]+)*"
+_IMPERATIVE = re.compile(rf"{_OPENS}(?P<verb>{_PICK})\s+(?:the\s+|your\s+)?$", re.I)
+_TRANSACTS = re.compile(_TRANSACT, re.I)
+_QUOTED = re.compile(r"^[\s\-•*(]*[\"“'‘]")
+_GOOD = (
+    r"(?:better|good|great|fine|solid|strong|stronger|excellent|nice|decent|sound|sensible|reasonable|smart|smarter|wise|"
+    r"wiser|safe|safer|obvious|preferable|superior|suitable|"
+    r"right(?!\s+(?:there|here|now|below|above|next|after|before|on|at|under|beside|away|up)\b)|"
+    r"worth\s+(?:it|taking|choosing|considering|a\s+look))"
 )
-_VERDICT = r"(?:better|right|wiser|smarter|sensible|sound|obvious|safer|stronger)\s+(?:choice|option|pick|bet|buy|deal|one)"
-_IS_THE_BETTER = re.compile(
-    rf"(?:'s|’s)?\s+(?:is|would\s+be|will\s+be|looks\s+like|seems(?:\s+like)?|remains)\s+(?:clearly\s+|probably\s+|"
-    rf"definitely\s+|certainly\s+|simply\s+|overall\s+|still\s+)*(?:the|a|your)\s+{_VERDICT}\b", re.I,
+_KIND_OF_PICK = r"(?:choice|option|pick|bet|buy|deal|one|fit|match|idea|way)"
+_VERDICT = rf"{_GOOD}\s+{_KIND_OF_PICK}"
+# "A is better", "A is a good option", "A is clearly the right choice", "A looks like the better one"
+_IS_GOOD = re.compile(
+    rf"(?:'s|’s)?\s+(?:is|would\s+be|will\s+be|looks|looks\s+like|seems|seems\s+like|remains|feels(?:\s+like)?)\s+"
+    rf"(?:(?:clearly|probably|definitely|certainly|simply|overall|still|also|really|quite|very|much|far|pretty|slightly|"
+    rf"a\s+bit)\s+)*(?:(?:the|a|an|your)\s+)?(?:(?:much|far|very|really|pretty|quite)\s+)?{_GOOD}\b(?:\s+{_KIND_OF_PICK}\b)?",
+    re.I,
+)
+# "A makes the most sense", "A suits you", "A works for you", "A is the one for you"
+_MAKES_SENSE = re.compile(
+    r"(?:'s|’s)?\s+(?:(?:would|will|should|might|may|could)\s+)?(?:makes?|made)\s+(?:(?:the\s+)?most|more|good|a\s+lot\s+of|"
+    r"perfect|better|complete|total)?\s*sense\b", re.I,
+)
+_SUITS = re.compile(
+    r"(?:'s|’s)?\s+(?:(?:would|will|should|might|may|could)\s+)?(?:suits?|fits?|works?(?:\s+(?:well|better))?\s+for|"
+    r"is\s+(?:made\s+|meant\s+)?for|is\s+the\s+one(?:\s+for)?|matches)\s+(?:you|your\s+needs?|aap\w*)\b", re.I,
 )
 _ON = r"(?:on|for|in\s+terms\s+of|when\s+it\s+comes\s+to)"
 _THE_BETTER_IS = re.compile(
@@ -476,20 +614,102 @@ _THE_BETTER_IS = re.compile(
 _ON_PRICE = re.compile(rf"\s+{_ON}\s+(?:the\s+)?(?:price|premium|cost)\b(?!\s+(?:and|or|plus)\b)", re.I)
 _ON_CASHLESS = re.compile(rf"\s+{_ON}\s+(?:a\s+)?cashless\b(?![^.;]*\b(?:and|or|plus)\b)", re.I)
 _WHETHER = _rx(r"\bwhether\b", r"\bif\b")
-# A sentence that says HOW to do something names a tap, a button or the price card ("Pick SBI General on the price
-# card, then tap Confirm and pay", "Switch to SBI General by tapping Choose SBI General"): an instruction for the
-# chat, not advice.
+# A sentence that says HOW to do something names the tap that does it ("Switch to SBI General by tapping Choose
+# SBI General"), or it is a run of steps that ends in one ("Pick SBI General on the price card, then tap Confirm and
+# pay"): an instruction for the chat, not advice.
 _HOW_TO = _rx(r"\btap(?:s|ping|ped)?\b", r"\bpress(?:es|ing|ed)?\b", r"\bbuttons?\b", r"\bprice\s+card\b",
               r"\bconfirm\s+(?:and|aur)\s+pay\b", r"\bdaba\w*")
+_TAPS = _rx(r"\btap(?:s|ping|ped)?\b", r"\bpress(?:es|ing|ed)?\b", r"\bbuttons?\b", r"\bclick(?:s|ing|ed)?\b", r"\bdaba\w*")
+_STEPS = _rx(r"\bthen\b", r"\bphir\b", r"\buske\s+baad\b", r"\bafter\s+that\b", r"\band\s+(?:then\s+)?(?:tap|press|click)\b",
+             r"\baur\b[^.;]*\b(?:daba\w*|tap)\b")
 # "Take HDFC ERGO's ₹15,508 and subtract SBI General's ₹14,948", "Take SBI General: ₹14,948 including GST": a step
 # of arithmetic, or an example. The thing taken is the figure, not the insurer.
 _TAKE = re.compile(rf"{_OPENS}take\s+(?:the\s+)?$", re.I)
 _FIGURE_NEXT = re.compile(r"(?:'s|’s)?\s*:?\s*(?:₹|rs\.?\s*|inr\s*)\d", re.I)
+_ITS_OWN = re.compile(r"(?:'s|’s)\s+\w")  # "Get SBI General's breakdown": the thing asked for is not the insurer
 _HI_TAKE = re.compile(
     r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|le\s+lein|chun\s+lijiye|chuniye|chun\s+lo|chun\s+lein|"
     r"rakh\s+lijiye|rakhiye)\b", re.I,
 )
-_HI_CONDITION = _rx(r"\bagar\b", r"\bchah(?:ein|en|e|te|ti|iye)\b", r"\btoh\b", r"\bto\b")
+# "A lena theek rahega", "A theek hai", "A sahi option hai"
+_HI_VERDICT = re.compile(
+    r"\s+(?:hi\s+|ko\s+|wala\s+|waala\s+)?(?:(?:le\s+)?lena|chunna|rakhna)?\s*(?:hi\s+)?(?:theek|thik|sahi|accha|achha|acha|"
+    r"badhiya|behtar|better|perfect|faydemand)\s+(?:rahega|rahegi|rahenge|hai|hoga|hogi|lagta\s+hai|lag\s+raha\s+hai|option|"
+    r"choice)\b", re.I,
+)
+# An imperative that presses the owner, built from words the list of banned wording must allow: "Renew today."
+_ACT_NOW = re.compile(
+    rf"{_OPENS}(?:renew|pay|buy|book|confirm|decide|choose|act|sign\s+up|go\s+ahead)\s+(?:it\s+|this\s+|(?:your|the)\s+policy\s+)?"
+    r"(?:today|now|right\s+now|right\s+away|soon|quickly|fast|immediately|at\s+once|tonight|tomorrow|this\s+week|asap|early)\b",
+    re.I,
+)
+_ACT_NOW_HI = re.compile(
+    r"\b(?:aaj|abhi|jaldi|turant)\s+(?:hi\s+)?(?:renew|pay|payment|confirm)\s+kar(?:\s+(?:lijiye|dijiye|lo|do|lein|dein)|iye|ein|en|o)\b"
+    r"|\b(?:renew|pay|payment|confirm)\s+kar\s*(?:\s(?:lijiye|dijiye|lo|do|lein|dein)|iye|ein|en|o)\s+(?:aaj|abhi|jaldi|turant)\b", re.I,
+)
+# A label for money that no tool field carries: "The processing fee is ₹14,948"
+_NOT_A_FIELD = (
+    r"(?:(?:processing|service|convenience|handling|platform|admin(?:istration)?|booking|transaction|late|cancellation|"
+    r"transfer|inspection|documentation|file|filing)\s+(?:fees?|charges?|costs?)|fees?|surcharges?|cess|stamp\s+duty|penalt(?:y|ies)|"
+    r"commission|brokerage|emi|instal?ments?|cashback|refunds?|deposit|down\s+payment|token\s+amount|shulk)"
+)
+_LABEL_BEFORE = re.compile(
+    rf"\b(?P<label>{_NOT_A_FIELD})\s*(?:\([^)]*\)\s*)?(?:is|of|was|will\s+be|would\s+be|comes\s+to|works\s+out\s+to|:|=|,|hai|"
+    r"ka|ki|ke)?\s*(?:only\s+|just\s+|sirf\s+)?(?:₹|rs\.?\s*|inr\s*)?$", re.I,
+)
+_LABEL_AFTER = re.compile(
+    rf"\s*(?:\([^)]*\)\s*)?(?:as\s+(?:a\s+|an\s+|the\s+)?|in\s+|of\s+|for\s+(?:the\s+)?|ki\s+|ka\s+|ke\s+)?"
+    rf"(?P<label>{_NOT_A_FIELD})\b", re.I
+)
+# Figures that stand side by side: "₹14,948 against ₹15,508" (one each), "from ₹18,729 to ₹15,508" (one thing, twice)
+_RUN_VERSUS = re.compile(
+    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:vs\.?|versus|against|and|aur|ke\s+mukable(?:\s+mein)?|compared\s+(?:with|to))\s+", re.I
+)
+_RUN_MOVES = re.compile(
+    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:to|se|in\s+place\s+of|instead\s+of|ki\s+jagah|se\s+badhkar|se\s+ghatkar|down\s+to|up\s+to)\s+", re.I
+)
+# "the lowest premium is ₹x", "lowest premium on this panel for the same cover: ₹x", "sabse kam premium ₹x hai"
+_LOWEST_IS = re.compile(
+    r"(?:\s+(?:premium|price|quote|here|overall|today|on\s+(?:this|the)\s+panel|for\s+(?:the\s+same|this|that)\s+cover|"
+    r"without\s+it|is|was|comes\s+to|of|at|hai|ka|wala))*\s*[:,=\-–]?\s*(?:only\s+|just\s+|sirf\s+)?", re.I,
+)
+# "₹x more than the lowest premium", and "sabse kam premium se ₹x zyada"
+_THAN_LOWEST = re.compile(
+    rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE}|{_LESS})\s+(?:than|compared\s+(?:to|with)|vs\.?|versus|against)\s+(?:the\s+)?"
+    r"(?:cheapest|lowest|least\s+expensive)\b", re.I,
+)
+_LOWEST_SE = re.compile(r"\bsabse\s+(?:sast[ai]|kam)(?:\s+(?:premium|price))?\s+se\s+(?:sirf\s+|bas\s+)?$", re.I)
+# One insurer set against another with no figure: "A is cheaper than B", "A has more garages than B", "A B se sasta hai"
+_THAN_B = r"\s+than\s+(?:with\s+|the\s+|your\s+|current\s+|insurer,?\s+)*"
+_COMPARES_AS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    ("price", "less", re.compile(
+        r"[^.;:₹\d]{0,40}?\b(?:cheaper|costs?\s+less|less\s+expensive|priced\s+lower|lower\s+(?:premium|price)|"
+        r"(?:premium|price)\s+is\s+lower|more\s+affordable)" + _THAN_B, re.I)),
+    ("price", "more", re.compile(
+        r"[^.;:₹\d]{0,40}?\b(?:costlier|costs?\s+more|more\s+expensive|priced\s+higher|higher\s+(?:premium|price)|"
+        r"(?:premium|price)\s+is\s+higher|pricier|dearer)" + _THAN_B, re.I)),
+    ("garages", "more", re.compile(
+        r"[^.;:₹\d]{0,40}?\b(?:more\s+garages|(?:larger|bigger|wider)\s+(?:garage\s+|cashless\s+)?network)" + _THAN_B, re.I)),
+    ("garages", "less", re.compile(
+        r"[^.;:₹\d]{0,40}?\b(?:fewer\s+garages|smaller\s+(?:garage\s+|cashless\s+)?network)" + _THAN_B, re.I)),
+    ("claims", "more", re.compile(
+        r"[^.;:₹\d]{0,40}?\b(?:(?:pays|paid|settles|settled)\s+more\s+claims|higher\s+(?:share\s+of\s+claims(?:\s+paid)?|"
+        r"claims?[\s-]paid(?:\s+share)?))" + _THAN_B, re.I)),
+    ("claims", "less", re.compile(
+        r"[^.;:₹\d]{0,40}?\b(?:(?:pays|paid|settles|settled)\s+fewer\s+claims|lower\s+(?:share\s+of\s+claims(?:\s+paid)?|"
+        r"claims?[\s-]paid(?:\s+share)?))" + _THAN_B, re.I)),
+)
+_SE_CHEAPER = re.compile(r"\s+se\s+(?:kaafi\s+|thoda\s+|bahut\s+)?(?P<less>sast[ai]|kam)\b|\s+se\s+(?:kaafi\s+|thoda\s+|bahut\s+)?"
+                         r"(?P<more>meh(?:e)?ng[ai]|zyada)\b", re.I)
+_BOTH = _rx(r"\bboth\b", r"\beach\b", r"\bdono\b", r"\balike\b")
+_VERSUS_BEFORE = re.compile(r"\b(?:vs\.?|versus|against|compared\s+(?:with|to)|ke\s+mukable(?:\s+mein)?|and|aur)\s+$", re.I)
+_WITHOUT = _rx(r"\bwithout\b", r"\bw/o\b", r"\bminus\b", r"\bexcluding\b", r"\bdrop(?:s|ping|ped)?\b", r"\bremov\w+",
+               r"\btak(?:e|es|ing|en)\s+(?:it\s+)?out\b", r"\bleav(?:e|es|ing)\s+(?:it\s+)?out\b", r"\bskip\w*", r"\bbina\b",
+               r"\bhata\w*", r"\bchhod\w*", r"\bnikal\w*", r"\bno\s+longer\b", r"\bonly\b", r"\bsirf\b", r"\bjust\b")
+_YOUR_PREMIUM = _rx(r"\byour\s+(?:own\s+|current\s+|renewal\s+|existing\s+)*(?:premium|price|quote|policy|renewal)\b",
+                    r"\baapk[aei]\s+(?:current\s+|renewal\s+)*(?:premium|price|quote|policy)\b", r"\byou\s+(?:now\s+)?pay\b")
+_FROM_TO = re.compile(r"\bfrom\s+$", re.I)
+_TO = re.compile(r"\s+to\s+(?:the\s+)?$", re.I)
 
 
 # --------------------------------------------------------------------------
@@ -532,6 +752,34 @@ class _Sentence:
         return found[0] if found else None
 
 
+@dataclass
+class _Reply:
+    """What the rules know about the whole reply while they read one sentence of it."""
+
+    ledger: Ledger
+    panel: Panel
+    bound: dict[int, Bound]                                 # position in the reply's figures -> what a reference named
+    context: list[str] = field(default_factory=list)        # insurers named by the nearest earlier sentence that names any
+    so_far: str = ""                                        # the reply up to the end of the sentence being read
+
+    def held(self, position: int, figure: Figure, kind: str | None = None) -> list[Source]:
+        """The fields the figure can stand on: the one its reference names, or every field of its
+        kind that holds its value when it was written out by hand. A figure worked out from two
+        fields stands on none."""
+        exact = self.bound.get(position)
+        if exact is None:
+            return self.ledger.sources_for(figure.value, kind)
+        if exact.how:
+            return []
+        return [source for source in exact.sources if kind is None or source.kind == kind]
+
+    def is_amount(self, position: int, figure: Figure) -> bool:
+        exact = self.bound.get(position)
+        if exact is not None:
+            return all(source.kind == "amount" for source in exact.sources)
+        return _is_amount(figure, self.ledger)
+
+
 def _is_amount(figure: Figure, ledger: Ledger) -> bool:
     """A rupee amount, or a plain number that only money fields hold."""
     if figure.kind == "amount":
@@ -549,6 +797,20 @@ def _is_gap(sentence: _Sentence, figure: Figure) -> bool:
 
 def _stated(sentence: _Sentence, value: float) -> bool:
     return any(f.kind in ("amount", "number") and round(float(f.value), 2) == round(value, 2) for _, f, _ in sentence.items)
+
+
+def _is_total(source: Source) -> bool:
+    """A premium an insurer quotes (or the lowest of them), not one of its lines."""
+    return bool(source.premium_set) or source.field == "lowest_premium"
+
+
+def _in_quote_list(source: Source) -> bool:
+    """A figure of one insurer's row in a list of quotes (or the lowest premium of that list): one insurer's
+    among several. The figures of the owner's own policy (the price change, the payment, the chosen quote)
+    are not: there is only one policy they can be about."""
+    if source.tool not in ("get_quotes", "compare_quotes"):
+        return False
+    return bool(source.insurer) or source.field == "lowest_premium"
 
 
 def _beside(sentence: _Sentence, figure: Figure) -> tuple[str, str]:
@@ -574,15 +836,90 @@ def _beside(sentence: _Sentence, figure: Figure) -> tuple[str, str]:
     return "", ""
 
 
-def _whose(sentence: _Sentence, figure: Figure, ledger: Ledger) -> Problem | None:
-    """An amount beside one insurer's name that the tools returned for other insurers only, and an amount
-    called that insurer's premium that is not one of its premiums."""
-    owner, link = _beside(sentence, figure)
-    direct = ledger.sources_for(figure.value, "amount")
-    if not owner or _is_gap(sentence, figure):
+def _run(sentence: _Sentence, figure: Figure) -> tuple[list[Figure], str]:
+    """The amounts that stand side by side with this one, in order, and how they are joined: ``versus``
+    ("₹14,948 against ₹15,508": one figure each) or ``moves`` ("from ₹18,729 to ₹15,508": one thing at two
+    times). A figure on its own is a run of one."""
+    amounts = sorted((item for _, item, _ in sentence.items if item.kind == "amount"), key=lambda item: item.start)
+    if figure not in amounts:
+        return [figure], ""
+    at = amounts.index(figure)
+    low = high = at
+    kind = ""
+
+    def joined(first: Figure, second: Figure) -> str:
+        between = sentence.text[first.end - sentence.start:second.start - sentence.start]
+        if any(first.end - sentence.start <= start and end <= second.start - sentence.start for _, start, end in sentence.named):
+            return ""
+        if _RUN_VERSUS.fullmatch(between):
+            return "versus"
+        return "moves" if _RUN_MOVES.fullmatch(between) else ""
+
+    while low > 0:
+        how = joined(amounts[low - 1], amounts[low])
+        if not how or (kind and how != kind):
+            break
+        kind, low = how, low - 1
+    while high < len(amounts) - 1:
+        how = joined(amounts[high], amounts[high + 1])
+        if not how or (kind and how != kind):
+            break
+        kind, high = how, high + 1
+    return amounts[low:high + 1], kind
+
+
+def _assigned(sentence: _Sentence, figure: Figure) -> str | None:
+    """The insurer a sentence gives a figure to by where the figure stands: the name it follows (or, with
+    no name before it, the one that follows it); in "A and B: ₹x against ₹y", the names in order. ``""``
+    when the place says nothing (the second figure of "with A, ₹x against ₹y" is the other one's); None
+    when the sentence names no insurer."""
+    if not sentence.named:
         return None
+    run, kind = _run(sentence, figure)
+    at = run.index(figure)
+    first, last = run[0].start - sentence.start, run[-1].end - sentence.start
+    before = [item for item in sentence.named if item[2] <= first]
+    after = [item for item in sentence.named if item[1] >= last]
+    if len(run) == 1:
+        return before[-1][0] if before else (after[0][0] if after else "")
+    if kind == "versus" and len(before) >= len(run):
+        return before[len(before) - len(run) + at][0]
+    if before:
+        return before[-1][0] if at == 0 else ""
+    return after[0][0] if at == len(run) - 1 else ""
+
+
+def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """Whose figure it is.
+
+    Where the figure stands right beside a name in a plain shape ("HDFC ERGO's premium is ₹x", "₹x with
+    SBI General"), the tools must have returned it for that insurer; an amount called an insurer's premium
+    must be one of its premiums. An insurer's premium in any other sentence is read by its place: it
+    belongs to the name it follows, to the names in order in "A and B: ₹x against ₹y", or, in a sentence
+    that names nobody, to the insurer the reply was last speaking of. A premium that belongs to one
+    insurer and is given to another, or to nobody at all, is sent back. A figure stated by reference is
+    held to the same rule, with the insurer of its own field.
+    """
+    exact = reply.bound.get(position)
+    if exact is not None:
+        if exact.how or exact.source is None or exact.source.topic in ("difference", "change"):
+            return None
+        if exact.source.kind != "amount" and not _in_quote_list(exact.source):
+            return None  # the owner's own bonus, the days left: they belong to the policy, not to one insurer of several
+    elif _is_gap(sentence, figure):
+        return None
+    owner, link = _beside(sentence, figure)
+    direct = reply.held(position, figure, None if exact is not None else "amount")
+    if exact is not None and exact.source.insurer:
+        # The same field holds the same value for other insurers of that result ("₹4,031 with every insurer"):
+        # the figure is as true of them.
+        direct = direct + [
+            other for other in reply.ledger.sources_for(figure.value, exact.source.kind)
+            if other is not exact.source and other.result == exact.source.result and other.keys == exact.source.keys
+        ]
     last_year = bool(_LAST_YEAR.search(sentence.text))
-    if _PREMIUM_WORD.search(link) and not _PRICE_PART.search(sentence.text) and not _IDV.search(sentence.text) and not last_year:
+    if (exact is None and owner and _PREMIUM_WORD.search(link) and not _PRICE_PART.search(sentence.text)
+            and not _IDV.search(sentence.text) and not last_year):
         # "SBI General's premium is ₹x": x must be a premium total the tools returned for SBI General.
         if not any(source.premium_set and _code(source.insurer) == owner for source in direct):
             return Problem(
@@ -594,72 +931,364 @@ def _whose(sentence: _Sentence, figure: Figure, ledger: Ledger) -> Problem | Non
     owners: set[str] = set()
     for source in direct:
         code = _code(source.insurer)
-        if source.from_text or not code or (last_year and source.tool == "explain_price_change"):
-            if source.field != "lowest_premium":
-                return None  # a figure that belongs to no insurer (the insured value, a note, last year's policy)
+        if source.field == "lowest_premium":
+            owners |= reply.panel.lowest
             continue
+        if source.from_text or not code or (last_year and source.tool == "explain_price_change"):
+            return None  # a figure that belongs to no insurer (the insured value, a note, last year's policy)
         owners.add(code)
-    if not owners or owner in owners:
+    if not owners:
         return None
+    who = _names(sorted(owners))
+    at = figure.start - sentence.start
+    earlier = [item for item in sentence.named if item[2] <= at]
+    if len(earlier) >= 2 and _BOTH.search(sentence.text[:at]) and _CHAIN.fullmatch(sentence.text[earlier[-2][2]:earlier[-1][1]]) \
+            and earlier[-1][0] in owners and earlier[-2][0] not in owners and len(owners) <= 2:
+        # "Both HDFC ERGO and SBI General cost ₹14,948": said of two, true of one
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is the figure the tools returned for {who}, and the sentence says it of '
+            f"{catalog.insurer_name(earlier[-2][0])} as well.",
+        )
+    if owner:
+        if owner in owners:
+            return None
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is the figure the tools returned for {who}, not for {catalog.insurer_name(owner)}.',
+        )
+    # No name stands beside the figure in a shape that reads plainly. A figure stated by reference, and a
+    # premium an insurer quotes, are read by their place in the sentence. Anything else is left as it was.
+    strict = exact is not None or all(_is_total(source) or _in_quote_list(source) for source in direct)
+    if not strict or len(owners) > 2:
+        return None  # a figure of the owner's own policy, or one that is the same for most of the panel
+    lowest = bool(_LOWEST.search(sentence.text)) and round(float(figure.value)) in reply.panel.lowest_premiums
+    given = _assigned(sentence, figure)
+    if given is not None:
+        if not given or given in owners or lowest:
+            return None
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is the figure the tools returned for {who}, and the sentence gives it to '
+            f"{catalog.insurer_name(given)}. Write each insurer's figure right after that insurer's name.",
+        )
+    if lowest:
+        return None  # "The lowest premium is ₹14,948"
+    if not all(_in_quote_list(source) for source in direct):
+        return None  # the amount of the payment, the chosen quote, last year's premium: one policy, not one of several
+    if reply.context:
+        if owners & set(reply.context):
+            return None
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is the figure the tools returned for {who}, and the sentence does not say so: the reply '
+            f"was speaking of {_names(reply.context)}. Name the insurer beside its figure.",
+        )
+    if exact is None and not all(_is_total(source) for source in direct):
+        return None  # "The own-damage lines are ₹9,849 and ₹10,579": a line, with nobody spoken of yet
+    if _YOUR_PREMIUM.search(sentence.text) and reply.panel.current in owners:
+        return None  # "Your premium is ₹15,508", when that is the current insurer's
     return Problem(
         figure.text,
-        f'"{figure.text}" is the figure the tools returned for {_names(sorted(owners))}, '
-        f"not for {catalog.insurer_name(owner)}.",
+        f'"{figure.text}" is the premium the tools returned for {who}, and the sentence does not say whose it is. '
+        "Name the insurer beside its figure.",
     )
 
 
-def _pair(sentence: _Sentence, figure: Figure) -> tuple[str, str] | None:
-    """The two insurers a difference is said to lie between, or None when the sentence has another shape.
+def _called_lowest(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """"The lowest premium is ₹x": x must be the lowest premium of a quote set the tools returned."""
+    known = reply.panel.lowest_premiums
+    if not known or reply.bound.get(position) is not None and reply.bound[position].how:
+        return None
+    text = sentence.text
+    start, _ = sentence.span(figure)
+    label = None
+    for label in _LOWEST.finditer(text[:start]):
+        pass
+    if label is None or _is_gap(sentence, figure) or not _LOWEST_IS.fullmatch(text[label.end():start]):
+        return None
+    if _PLURAL_AFTER.match(text[label.end():]) or _PLURAL_BEFORE.search(text[:label.start()]):
+        return None
+    if round(float(figure.value)) in known:
+        return None
+    return Problem(
+        figure.text,
+        f'"{figure.text}" is not the lowest premium in the tool results. That is '
+        f"{' or '.join(_rupees(value) for value in sorted(known))}.",
+    )
 
-    "A is ₹x cheaper than B", "A aapke B se ₹x sasta hai", "the gap between A and B is ₹x",
-    "A aur B ke beech ₹x ka farak hai".
+
+def _against_lowest(sentence: _Sentence, figure: Figure, reply: _Reply) -> tuple[str, bool] | None:
+    """"A is ₹x more than the lowest premium", "A sabse kam premium se ₹x zyada hai": (A, whether x is what
+    lies between A's premium and the lowest one). A is the name before the figure, or the one insurer the
+    reply was speaking of; None when the sentence is not of this shape or names nobody."""
+    text = sentence.text
+    start, end = sentence.span(figure)
+    if _THAN_LOWEST.match(text[end:]):
+        subject = sentence.last_before(start)
+    elif _LOWEST_SE.search(text[:start]):
+        subject = sentence.last_before(_LOWEST_SE.search(text[:start]).start())
+    else:
+        return None
+    code = subject[0] if subject is not None else (reply.context[0] if len(reply.context) == 1 and not sentence.named else "")
+    if not code:
+        return None
+    value = round(float(figure.value))
+    held = [prices for prices in reply.panel.premiums.values() if code in prices]
+    if not held:
+        return None
+    return code, any(prices[code] - min(prices.values()) == value and value > 0 for prices in held)
+
+
+def _service_figure(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """A share of claims paid or a garage count written out by hand: every field that holds the number is in
+    an insurer's row, so it must not follow another insurer's name ("SBI General paid 99.5% of claims", when
+    that is HDFC ERGO's share). The second figure of "16,000 against 6,800" is the other insurer's, and a
+    figure with no name before it is left alone."""
+    if position in reply.bound or figure.kind not in ("percent", "number"):
+        return None
+    held = reply.ledger.sources_for(figure.value)
+    if not held or any(item.from_text or item.field not in ("claims_paid", "garages") or not _code(item.insurer) for item in held):
+        return None
+    owners = {_code(item.insurer) for item in held}
+    owner, _ = _beside(sentence, figure)
+    start = figure.start - sentence.start
+    if not owner:
+        before = sentence.last_before(start)
+        if before is None or _VERSUS_BEFORE.search(sentence.text[before[2]:start]) or re.search(r"\d", sentence.text[before[2]:start]):
+            return None
+        owner = before[0]
+    if owner in owners or len(owners) > 2:
+        return None
+    what = "share of claims paid" if held[0].field == "claims_paid" else "garage count"
+    return Problem(
+        figure.text,
+        f'"{figure.text}" is the {what} the tools returned for {_names(sorted(owners))}, not for {catalog.insurer_name(owner)}.',
+    )
+
+
+def _set_against(sentence: _Sentence, panel: Panel) -> list[Problem]:
+    """One insurer set against another with no figure: "A is cheaper than B", "A costs more than B", "A has
+    more garages than B", "A pays more claims than B", "A B se sasta hai". The tool results must say so."""
+    text = sentence.text
+    if len(sentence.named) < 2 or sentence.is_question or _SUPPOSES.search(text):
+        return []
+    tables = {"price": None, "garages": panel.garages, "claims": panel.claims_paid}
+    for (first, _, end), (second, start, after) in zip(sentence.named, sentence.named[1:]):
+        if first == second:
+            continue
+        between = text[end:start]
+        said: tuple[str, str] | None = None
+        if not _DENIES.search(between):
+            said = next(((what, way) for what, way, pattern in _COMPARES_AS if pattern.fullmatch(between)), None)
+        if said is None and re.fullmatch(r"\s+(?:aapk[aei]\s+)?(?:current\s+insurer\s+)?", between):
+            hinglish = _SE_CHEAPER.match(text[after:])
+            if hinglish:
+                said = ("price", "less" if hinglish.group("less") else "more")
+        if said is None:
+            continue
+        what, way = said
+        if what == "price":
+            pairs = [(prices[first], prices[second]) for prices in panel.price_sets() if first in prices and second in prices]
+        else:
+            table = tables[what] or {}
+            pairs = [(table[first], table[second])] if first in table and second in table else []
+        if not pairs:
+            continue  # nothing to read it from
+        if all((a < b) if way == "less" else (a > b) for a, b in pairs):
+            continue
+        words = (catalog.insurer_name(first) + between + text[start:after]).strip()
+        return [Problem(
+            words, f'"{words}" is not what the tool results say: check the two insurers\' figures and state them as returned.',
+        )]
+    return []
+
+
+def _pair(sentence: _Sentence, figure: Figure) -> tuple[str, str, str] | None:
+    """The two insurers a difference is said to lie between, and the one the wording makes the cheaper
+    (``""`` when the wording does not say); None when the sentence has another shape.
+
+    "A is ₹x cheaper than B", "A aapke B se ₹x sasta hai", "the gap between A and B is ₹x", "A aur B ke
+    beech ₹x ka farak hai", "A saves you ₹x compared with B", "you save ₹x by moving from B to A".
     """
     text = sentence.text
     start, end = sentence.span(figure)
     before, after = sentence.last_before(start), sentence.first_after(end)
+    tail = text[end:]
+    way = "down" if _AFTER_DOWN.match(tail) else ("up" if _AFTER_UP.match(tail) else "")
     if before is not None and after is not None:
         lead, rest = text[before[2]:start], text[end:after[1]]
         if _LINK.fullmatch(lead) and _THAN.fullmatch(rest):
-            return before[0], after[0]
-        if (_SAVES.fullmatch(lead) or _LINK.fullmatch(lead)) and _COMPARED.fullmatch(rest):
-            return before[0], after[0]                   # "A saves you ₹x compared with B"
+            return before[0], after[0], {"down": before[0], "up": after[0]}.get(way, "")
+        if _SAVES.fullmatch(lead) and _COMPARED.fullmatch(rest):
+            return before[0], after[0], before[0]        # "A saves you ₹x compared with B"
+        if _LINK.fullmatch(lead) and _COMPARED.fullmatch(rest):
+            return before[0], after[0], ""
     if before is not None:
         earlier = sentence.last_before(before[1])
         if earlier is not None:
-            between, tail = text[earlier[2]:before[1]], text[before[2]:start]
+            between, link = text[earlier[2]:before[1]], text[before[2]:start]
             if _COMPARED_FIRST.search(text[:earlier[1]]) and re.fullmatch(r"\s*,?\s*", between) and (
-                    _SAVES.fullmatch(tail) or _LINK.fullmatch(tail)):
-                return before[0], earlier[0]             # "Compared with B, A saves you ₹x"
-            if _YOUR.fullmatch(between) and _SE.fullmatch(tail) and _AFTER_GAP.match(text[end:]):
-                return earlier[0], before[0]
-            if _BETWEEN_AND.fullmatch(between) and _BETWEEN_TAIL.fullmatch(tail):
-                if re.search(r"\bbetween\s*$", text[:earlier[1]], re.I) or re.search(r"\bke\s+beech\b", tail, re.I):
-                    return earlier[0], before[0]
+                    _SAVES.fullmatch(link) or _LINK.fullmatch(link)):
+                return before[0], earlier[0], before[0] if _SAVES.fullmatch(link) else ""  # "Compared with B, A saves you ₹x"
+            if _YOUR.fullmatch(between) and _SE.fullmatch(link) and _AFTER_GAP.match(text[end:]):
+                return earlier[0], before[0], {"down": earlier[0], "up": before[0]}.get(way, "")
+            if _BETWEEN_AND.fullmatch(between) and _BETWEEN_TAIL.fullmatch(link):
+                if re.search(r"\bbetween\s*$", text[:earlier[1]], re.I) or re.search(r"\bke\s+beech\b", link, re.I):
+                    return earlier[0], before[0], ""
+    if after is not None and _SAVING.search(text[:start] + " ₹"):
+        # "You save ₹x by moving from B to A": the saving is A's against B
+        later = sentence.first_after(after[2])
+        if later is not None and _FROM_TO.search(text[end:after[1]]) and _TO.fullmatch(text[after[2]:later[1]]):
+            return later[0], after[0], later[0]
     return None
 
 
-def _between(sentence: _Sentence, figure: Figure, ledger: Ledger, panel: Panel) -> Problem | None:
-    """A difference said to lie between two named insurers: it must be the gap between those two."""
+def _involves(value: float, code: str, ledger: Ledger) -> bool | None:
+    """Can a difference of ``value`` be one that has to do with this insurer? True when the tools returned
+    it for the insurer, or for nobody in particular, or when it can be worked out from the insurer's own
+    figures. None when the ledger holds no such difference at all (the figure check has its say)."""
+    known = False
+    for source in ledger.sources_for(value, "amount"):
+        known = True
+        if source.from_text or not _code(source.insurer) or _code(source.insurer) == code:
+            return True
+    for first, second, _ in ledger.derivations(value):
+        known = True
+        codes = {_code(first.insurer), _code(second.insurer)} - {""}
+        if not codes or code in codes:
+            return True
+    for _, first, _, second in ledger.line_differences(value):
+        known = True
+        if code in (_code(first.insurer), _code(second.insurer)):
+            return True
+    return False if known else None
+
+
+def _sides(exact: Bound, reply: _Reply) -> tuple[set[str], set[str]] | None:
+    """The two sides of a difference stated by reference, each a set of insurers: the row's insurer against
+    the lowest premium, against the current insurer, or against the other of two options. None when the
+    field does not lie between two insurers (one insurer's price for two covers, this year against last)."""
+    if exact.how:
+        if exact.how != "-" or len(exact.sources) != 2:
+            return None
+        first, second = (_code(source.insurer) for source in exact.sources)
+        return ({first}, {second}) if first and second and first != second else None
+    source = exact.source
+    if source is None or source.topic != "difference":
+        return None
+    row = _code(source.insurer)
+    if source.field == "difference_vs_lowest" and row:
+        return {row}, set(reply.panel.lowest)
+    if source.field == "difference_vs_current" and row and reply.panel.current:
+        return {row}, {reply.panel.current}
+    if 0 < source.result <= len(reply.ledger.results):
+        result = reply.ledger.results[source.result - 1][1]
+        options = result.get("options") if isinstance(result, dict) else None
+        if "difference_between_the_two" in source.path and isinstance(options, list) and len(options) == 2:
+            first, second = (_code(option.get("insurer_code") or option.get("insurer_name")) for option in options)
+            if first and second:
+                return {first}, {second}
+    return None
+
+
+def _between(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """A difference: it must be the gap between the insurers the sentence sets it between.
+
+    Read in the plain shapes of ``_pair``. In any other sentence that names exactly two insurers (the
+    owner's "current insurer" counts as a name) the difference must be the gap between those two, and in
+    a sentence that names one, a difference that has to do with that one. Where the wording says which
+    of the two is the cheaper, it must be the cheaper. A difference stated by reference lies between the
+    two insurers its own field names, and the sentence must name them.
+    """
+    exact = reply.bound.get(position)
+    ledger, panel = reply.ledger, reply.panel
+    if exact is not None:
+        sides = _sides(exact, reply)
+        if sides is None:
+            return None
+        first, second = sides
+        named = set(sentence.insurers)
+        said = _pair(sentence, figure)
+        against_lowest = second == set(panel.lowest) and bool(_LOWEST.search(sentence.text))
+
+        def one_of_each(a: str, b: str) -> bool:
+            return (a in first and b in second) or (a in second and b in first)
+
+        def spoken_of(side: set[str], by_phrase: bool = False) -> bool:
+            """Is this side of the difference named here, by the words "the lowest premium", or by the sentence before?"""
+            return bool(side & named) or by_phrase or bool(side & set(reply.context))
+
+        if said is not None and said[0] != said[1]:
+            ok = one_of_each(said[0], said[1])            # "A is ₹x cheaper than B": exactly the field's two insurers
+        elif len(named) == 2:
+            ok = one_of_each(*sorted(named)) or (against_lowest and bool(named & first))
+        else:
+            ok = spoken_of(first) and spoken_of(second, against_lowest) and (not named or bool(named & (first | second)))
+        if ok:
+            return None
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is the difference between {_names(sorted(first))} and {_names(sorted(second))} in the tool '
+            "results, and the sentence sets it between other insurers. Name those two beside it.",
+        )
     if not _is_gap(sentence, figure):
         return None
-    pair = _pair(sentence, figure)
-    if pair is None or pair[0] == pair[1]:
-        return None
     value = round(float(figure.value), 2)
-    real = panel.gaps(*pair)
-    if value in real:
+
+    def real(first: str, second: str) -> bool:
+        if value in panel.gaps(first, second):
+            return True
+        if _PRICE_PART.search(sentence.text):
+            for _, one, _, other in ledger.line_differences(value):
+                if {_code(one.insurer), _code(other.insurer)} == {first, second}:
+                    return True
+            if any(source.topic == "addon_price" for source in ledger.sources_for(value, "amount")):
+                return True  # the price of an add-on, stated beside the insurers
+        return False
+
+    def wrong(first: str, second: str) -> Problem:
+        gaps = {gap for gap in panel.gaps(first, second) if gap}
+        hint = f" In the tool results it is {' or '.join(_rupees(gap) for gap in sorted(gaps))}." if gaps else ""
+        return Problem(
+            figure.text, f'"{figure.text}" is not the difference between the premiums of {_names((first, second))}.{hint}',
+        )
+
+    lowest = _against_lowest(sentence, figure, reply)
+    if lowest is not None:
+        if lowest[1]:
+            return None
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is not what lies between the premium of {catalog.insurer_name(lowest[0])} and the lowest '
+            "premium in the tool results. Use the difference the compare tool returns for that insurer.",
+        )
+    pair = _pair(sentence, figure)
+    if pair is not None and pair[0] != pair[1]:
+        first, second, cheaper = pair
+        if not real(first, second):
+            return wrong(first, second)
+        other = second if cheaper == first else first
+        if cheaper and panel.cheaper(cheaper, other, value) is False:
+            return Problem(
+                figure.text,
+                f'"{figure.text}" is the difference the other way round: in the tool results {catalog.insurer_name(other)} '
+                f"is the cheaper of the two, not {catalog.insurer_name(cheaper)}.",
+            )
         return None
-    if _PRICE_PART.search(sentence.text):
-        for _, first, _, second in ledger.line_differences(value):
-            if {_code(first.insurer), _code(second.insurer)} == set(pair):
-                return None
-        if any(source.topic == "addon_price" for source in ledger.sources_for(value, "amount")):
-            return None  # the price of an add-on, stated beside the insurers
-    real = {gap for gap in real if gap}
-    hint = f" In the tool results it is {' or '.join(_rupees(gap) for gap in sorted(real))}." if real else ""
-    return Problem(
-        figure.text, f'"{figure.text}" is not the difference between the premiums of {_names(pair)}.{hint}',
-    )
+    named = list(dict.fromkeys(sentence.insurers))
+    if len(named) == 2 and not real(*named):
+        if panel.gaps(*named):
+            return wrong(*named)  # the tools returned both premiums, and this is not what lies between them
+        if all(_involves(value, code, ledger) is False for code in named):
+            return wrong(*named)
+    if len(named) == 1 and _involves(value, named[0], ledger) is False:
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is not a difference the tools returned for {catalog.insurer_name(named[0])}. '
+            "Say which two prices it lies between.",
+        )
+    return None
 
 
 def _rescue(sentence: _Sentence, figure: Figure, ledger: Ledger) -> dict[str, Any] | None:
@@ -686,32 +1315,45 @@ def _rescue(sentence: _Sentence, figure: Figure, ledger: Ledger) -> dict[str, An
     return None
 
 
-def _topic_and_time(sentence: _Sentence, ledger: Ledger) -> list[Problem]:
-    """A No Claim Bonus that is really a share of claims paid, and "at renewal" said of today's figure."""
+def _topic_and_time(sentence: _Sentence, reply: _Reply) -> list[Problem]:
+    """A No Claim Bonus that is really a share of claims paid; "at renewal" said of today's figure; and
+    "now" said of the renewal one. (Figures stated by reference are read by ``_moment``.)"""
     problems: list[Problem] = []
+    ledger = reply.ledger
     text = sentence.text
     for label, word, kind, topic in (("No Claim Bonus", _NCB, "percent", "ncb"), ("insured value", _IDV, "amount", "idv")):
         if not word.search(text):
             continue
         about: list[tuple[Figure, list[Source]]] = []
-        for _, figure, source in sentence.items:
-            if source is None or (figure.kind != kind and not (kind == "amount" and _is_amount(figure, ledger))):
+        for position, figure, source in sentence.items:
+            if source is None or (figure.kind != kind and not (kind == "amount" and reply.is_amount(position, figure))):
                 continue
-            held = ledger.sources_for(figure.value, kind)
+            held = reply.held(position, figure, kind)
             if not held or any(item.from_text for item in held):
                 continue
             on_topic = [item for item in held if item.topic == topic]
             if on_topic and (topic == "ncb" or len(on_topic) == len(held)):
-                about.append((figure, on_topic))
+                if position not in reply.bound:
+                    about.append((figure, on_topic))
             elif topic == "ncb" and all(item.topic == "claims_paid" for item in held) and not _CLAIMS_PAID.search(text):
                 problems.append(Problem(
                     figure.text, f'"{figure.text}" is a share of claims paid in the tool results, not a No Claim Bonus.',
                 ))
         if len(about) != 1 or _MOVES.search(text):
             continue
-        if not _AT_RENEWAL.search(text) or _NOW.search(text):
+        at_renewal, now = bool(_AT_RENEWAL.search(text)), bool(_NOW.search(text))
+        if at_renewal == now:
             continue
         figure, held = about[0]
+        if now:
+            # "Your bonus is 35% now", when 35% is what it becomes at renewal
+            if not any(item.when == "now" for item in held):
+                problems.append(Problem(
+                    figure.text,
+                    f'"{figure.text}" is the {label} at renewal in the tool results, not the one on the expiring policy. '
+                    'Say "at renewal" for the renewal figure, and state each with the time the tool gives it.',
+                ))
+            continue
         if not any(item.when == "renewal" for item in held):
             problems.append(Problem(
                 figure.text,
@@ -728,6 +1370,128 @@ def _topic_and_time(sentence: _Sentence, ledger: Ledger) -> list[Problem]:
                     f"That is {' or '.join(f'{value:g}%' for value in sorted(real))}.",
                 ))
     return problems
+
+
+def _moment(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """A bonus or an insured value stated by reference: its field says whether it is the one on the
+    expiring policy or the one at renewal, and the sentence must not say the other. The word that stands
+    nearest to the figure decides ("25% now and 35% at renewal"). With no word for its own moment in the
+    sentence, the figure passes only as the first of "from <now> to <at renewal>"."""
+    exact = reply.bound.get(position)
+    source = exact.source if exact is not None else None
+    if source is None or not source.when:
+        return None
+    text, own = sentence.text, source.when
+    start, end = sentence.span(figure)
+    marks = [(m.start(), m.end(), "renewal") for m in _AT_RENEWAL.finditer(text)]
+    marks += [(m.start(), m.end(), "now") for pattern in (_NOW, _EARLIER) for m in pattern.finditer(text)]
+    partner = None
+    for other_position, other, _ in sentence.items:
+        held = reply.bound.get(other_position)
+        if other is not figure and held is not None and held.source is not None and held.source.topic == source.topic \
+                and held.source.when and held.source.when != own:
+            partner = other
+    in_order = partner is not None and ((own == "now") == (figure.start < partner.start))
+    label = "No Claim Bonus" if source.topic == "ncb" else "insured value"
+    when = {"now": "on the expiring policy", "renewal": "at renewal"}
+    problem = Problem(
+        figure.text,
+        f'"{figure.text}" is the {label} {when[own]} in the tool results, and the sentence says it of another time. '
+        f'Write "{"now" if own == "now" else "at renewal"}" right beside it.',
+    )
+    if not marks:
+        return None if partner is None or in_order else problem
+    # The figure's own clause speaks first ("X at renewal (Y on the current policy)"); then the nearest word.
+    cuts = [0] + [m.end() for m in _CLAUSE.finditer(text) if m.end() <= start] + [len(text)]
+    low = max(cut for cut in cuts if cut <= start)
+    high = min([m.start() for m in _CLAUSE.finditer(text) if m.start() >= end] + [len(text)])
+    inside = {kind for a, b, kind in marks if low <= a and b <= high}
+    if own in inside:
+        return None
+    if inside:
+        return None if in_order and not any(kind == own for _, _, kind in marks) else problem
+    distance = lambda mark: (mark[0] - end) if mark[0] >= end else (start - mark[1])
+    nearest = min(marks, key=distance)
+    if nearest[2] == own:
+        return None
+    if any(kind == own for _, _, kind in marks):
+        return problem
+    return None if in_order else problem
+
+
+_COVER_WORDS = {
+    "third_party": _THIRD_PARTY,
+    "own_damage": _rx(r"\bown[\s-]damage\b"),
+    "comprehensive": _rx(r"\bcomprehensive\b"),
+    "zero_dep": _rx(r"\bzero[\s-]*dep\w*", r"\bnil[\s-]*dep\w*"),
+    "roadside_assistance": _rx(r"\broadside\b", r"\brsa\b"),
+    "engine_protect": _rx(r"\bengine\s+protect\w*"),
+    "consumables": _rx(r"\bconsumables?\b"),
+}
+
+
+def _cover_differs(quoted: str, today: str) -> tuple[str, list[str], list[str]]:
+    """How a quote set differs from today's cover: (another cover type or "", add-ons taken out, add-ons put in)."""
+    cover, _, addons = quoted.partition("|")
+    todays_cover, _, todays_addons = today.partition("|")
+    has, had = set(filter(None, addons.split(","))), set(filter(None, todays_addons.split(",")))
+    return (cover if cover != todays_cover else ""), sorted(had - has), sorted(has - had)
+
+
+def _cover_words(quoted: str, today: str) -> str:
+    cover, out, added = _cover_differs(quoted, today)
+    parts = [cover.replace("_", " ") + " only"] if cover else []
+    parts += [f"without {name.replace('_', ' ')}" for name in out] + [f"with {name.replace('_', ' ')}" for name in added]
+    return ", ".join(parts) or "another cover"
+
+
+def _cover_named(quoted: str, today: str, so_far: str) -> bool:
+    """Has the reply named this cover by now? Another cover type by its name ("third party"); an add-on taken
+    out by its name together with a word that takes it out ("without zero dep", "zero dep ke bina")."""
+    cover, out, added = _cover_differs(quoted, today)
+    if cover:
+        return bool(_COVER_WORDS[cover].search(so_far)) if cover in _COVER_WORDS else True
+    named = [name for name in out + added if name in _COVER_WORDS and _COVER_WORDS[name].search(so_far)]
+    if not named:
+        return not (out or added)
+    return bool(_WITHOUT.search(so_far)) if any(name in out for name in named) else True
+
+
+def _cover(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """A figure stated by reference that is for another cover than today's (third party only, or without an
+    add-on): the reply must have named that cover by the time it states the figure."""
+    exact = reply.bound.get(position)
+    today = reply.panel.todays_cover
+    if exact is None or not today:
+        return None
+    for source in exact.sources:
+        quoted = source.quote_set
+        if "|" not in quoted or quoted == today or _cover_named(quoted, today, reply.so_far):
+            continue
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is a figure for another cover than today\'s ({_cover_words(quoted, today)}), and the reply '
+            "does not say so. Name the cover beside the figure.",
+        )
+    return None
+
+
+def _flag(sentence: _Sentence, mark: tuple[int, int, str], reply: _Reply) -> Problem | None:
+    """"Cashless at your dealer's workshop" written by reference: it is the fact of one insurer's row, so the
+    sentence must say it of that insurer (the name it follows, or the insurer the reply was speaking of)."""
+    start, end, code = mark
+    before, after = sentence.last_before(start), sentence.first_after(end)
+    given = before[0] if before is not None else (after[0] if after is not None else "")
+    if not given and code in reply.context:
+        return None
+    if given == code:
+        return None
+    words = sentence.text[start:end]
+    said = f"the sentence says it of {catalog.insurer_name(given)}" if given else "the sentence does not say of whom"
+    return Problem(
+        words, f'"{words}" is what the tools say of {catalog.insurer_name(code)}, and {said}. Write it right after '
+               "that insurer's name.",
+    )
 
 
 def _renewal_bonus(ledger: Ledger) -> set[float]:
@@ -756,9 +1520,9 @@ def _renewal_bonus(ledger: Ledger) -> set[float]:
     return stated or quoted
 
 
-def _addon_saving(sentence: _Sentence, figure: Figure, ledger: Ledger) -> Problem | None:
+def _addon_saving(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
     """The price of an add-on before GST, stated as what the owner saves."""
-    held = ledger.sources_for(figure.value, "amount")
+    held = reply.held(position, figure, "amount")
     if not held or any(source.from_text or source.topic != "addon_price" for source in held):
         return None
     if _BEFORE_GST.search(sentence.text):
@@ -785,9 +1549,10 @@ def _line_key(ledger: Ledger, source: Source) -> str:
     return ""
 
 
-def _direction(sentence: _Sentence, figure: Figure, ledger: Ledger) -> Problem | None:
+def _direction(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
     """A change against last year, stated the wrong way round ("up ₹3,221" when the premium is down)."""
-    held = ledger.sources_for(figure.value, "amount")
+    ledger = reply.ledger
+    held = reply.held(position, figure, "amount")
     if not held or any(source.topic != "change" or source.sign == 0 for source in held):
         return None
     if any(_line_key(ledger, source) == "ncb_discount" for source in held):
@@ -805,6 +1570,20 @@ def _direction(sentence: _Sentence, figure: Figure, ledger: Ledger) -> Problem |
             figure.text, f'The tool result shows that this {way} by "{figure.text}" against last year, not the other way.',
         )
     return None
+
+
+def _not_a_field(sentence: _Sentence, figure: Figure) -> Problem | None:
+    """An amount called something no tool returns: "The processing fee is ₹14,948". The number may be one
+    a tool returned; a fee, a charge, a refund or a cashback is not."""
+    label = _LABEL_BEFORE.search(sentence.before(figure, 70)) or _LABEL_AFTER.match(sentence.after(figure, 50))
+    if label is None:
+        return None
+    words = " ".join(label.group("label").split())
+    return Problem(
+        figure.text,
+        f'"{figure.text}" is called a {words.lower()} in the draft, and no tool returns such an amount. State a figure as '
+        "what the tool returned it as (a premium, a line of its breakdown, an insured value), or leave it out.",
+    )
 
 
 def _start_or_end(sentence: _Sentence, ledger: Ledger) -> list[Problem]:
@@ -827,7 +1606,8 @@ def _start_or_end(sentence: _Sentence, ledger: Ledger) -> list[Problem]:
     return []
 
 
-def _length_of_time(sentence: _Sentence, figure: Figure, source: dict[str, Any] | None, ledger: Ledger) -> Problem | None:
+def _length_of_time(sentence: _Sentence, position: int, figure: Figure, source: dict[str, Any] | None,
+                    reply: _Reply) -> Problem | None:
     """"2 weeks", "10 days": the number must come from a field that holds that unit, or from a tool's own sentence."""
     if figure.kind != "number" or source is None or source.get("tool") == "allow-list":
         return None
@@ -835,7 +1615,7 @@ def _length_of_time(sentence: _Sentence, figure: Figure, source: dict[str, Any] 
     if unit is None:
         return None
     stem = unit.lastgroup or ""
-    held = ledger.sources_for(figure.value)
+    held = reply.held(position, figure)
     if any(item.from_text or stem in item.field for item in held):
         return None
     words = (figure.text + sentence.after(figure, 16)[:unit.end()]).strip()
@@ -845,7 +1625,13 @@ def _length_of_time(sentence: _Sentence, figure: Figure, source: dict[str, Any] 
 
 
 def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
-    """"A is the cheapest", "the highest share of claims paid: A": A must hold that place in the tool results."""
+    """"A is the cheapest", "the highest share of claims paid: A": A must hold that place in the tool results.
+
+    Read first in the plain shapes ("A is the", "The cheapest is A"). In any other sentence that names
+    insurers and none of them holds the place, the ranking is taken to be said of the name nearest to it
+    ("The cheapest of these, by a small margin, turns out to be HDFC ERGO") unless the words between set
+    the two apart ("₹560 more than the lowest premium", "the largest network, against 6,800 for HDFC ERGO").
+    """
     text = sentence.text
     ordinal = _ORDINAL_RANK.search(text)
     if ordinal:
@@ -859,24 +1645,39 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
     problems: list[Problem] = []
     for label, pattern in _RANKINGS:
         for found in pattern.finditer(text):
-            if _PLURAL_AFTER.match(text[found.end():]):
-                continue  # "the three lowest premiums" ranks no single insurer
+            if _PLURAL_AFTER.match(text[found.end():]) or _PLURAL_BEFORE.search(text[:found.start()]):
+                continue  # "the three lowest premiums", "teen sabse kam premium": no single insurer is ranked
             before, after = sentence.last_before(found.start()), sentence.first_after(found.end())
-            ranked = ""
-            if before is not None and found.start() - before[2] <= 60 and _RANK_BEFORE.fullmatch(text[before[2]:found.start()]):
-                ranked = before[0]
-            elif after is not None and after[1] - found.end() <= 50 and _RANK_AFTER.fullmatch(text[found.end():after[1]]):
-                ranked = after[0]
-            if not ranked:
-                continue
             holders = {
                 "lowest": panel.lowest | (panel.lowest_cashless if re.search(r"\bcashless\b", text, re.I) else set()),
                 "most expensive": panel.most_expensive,
                 "highest share of claims paid": panel.highest_claims,
                 "largest garage network": panel.largest_network,
             }[label]
-            if ranked in holders or not holders:
+            if not holders:
                 continue  # nothing to read the ranking from: not checked
+            ranked = ""
+            if before is not None and found.start() - before[2] <= 60 and _RANK_BEFORE.fullmatch(text[before[2]:found.start()]):
+                ranked = before[0]
+            elif after is not None and after[1] - found.end() <= 50 and _RANK_AFTER.fullmatch(text[found.end():after[1]]):
+                ranked = after[0]
+            if not ranked:
+                # Not a plain shape. A sentence that names a holder of the place may well be about it.
+                if holders & set(sentence.insurers):
+                    continue
+                lead = text[:found.start()]
+                if _RANK_AS_REFERENCE.search(lead) or _RANK_SE.match(text[found.end():]):
+                    continue  # "₹560 more than the lowest premium": the ranking is what the insurer is set against
+                if _DENIES.search(lead) or _SUPPOSES.search(text):
+                    continue  # "not the cheapest", "if you want the lowest premium"
+                nearest = min(sentence.named, key=lambda item: found.start() - item[2] if item[2] <= found.start()
+                              else item[1] - found.end())
+                between = text[nearest[2]:found.start()] if nearest[2] <= found.start() else text[found.end():nearest[1]]
+                if _SETS_APART.search(between):
+                    continue
+                ranked = nearest[0]
+            if ranked in holders:
+                continue
             problems.append(Problem(
                 found.group(),
                 f'"{found.group()}" is not true of {catalog.insurer_name(ranked)} in the tool results. '
@@ -887,7 +1688,8 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
 
 
 def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
-    """"A is cashless at your dealer's workshop", "A is not cashless", "Cashless at your dealer's workshop: A and B"."""
+    """"A is cashless at your dealer's workshop", "A is not cashless", "Cashless at your dealer's workshop: A and B",
+    "with A you lose cashless", "neither A nor B is cashless"."""
     text = sentence.text
     if not sentence.named or sentence.is_question:
         return []
@@ -898,17 +1700,24 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
         gap = text[before[2]:found.start()] if before is not None else ""
         if before is not None and _SUBJECT_GAP.fullmatch(gap) and not _JOINS.search(gap):
             # "A [and B] is/are (not) cashless ..."
-            denied = bool(_DENIES.search(gap) or _DENIED_TAIL.match(text[found.end():]))
-            if not denied and _NEGATIVE.search(text):
-                continue  # "with A you lose cashless", "neither A nor B is cashless": not a plain sentence
             subjects = [before[0]]
             item = before
             while True:
                 earlier = sentence.last_before(item[1])
-                if earlier is None or not _CHAIN.fullmatch(text[earlier[2]:item[1]]):
-                    break
+                if earlier is None or not _CHAIN.fullmatch(text[earlier[2]:item[1]]) or _SET_ASIDE.search(text[:earlier[1]]):
+                    break  # "Unlike B, A is cashless": B is not one of the insurers it is said of
                 subjects.append(earlier[0])
                 item = earlier
+            # "neither A nor B is cashless" and "with A you lose cashless" deny it of every name they hold
+            neither = bool(_NEITHER.search(text[:item[1]]))
+            loses = bool(_LOSES.search(gap)) and len(subjects) == 1
+            denied = bool(_DENIES.search(gap) or _DENIED_TAIL.match(text[found.end():])) or neither or loses
+            # Only the clause that holds the claim decides whether it is a plain one: "Unlike B, A is cashless"
+            # and "Only A is cashless" still say it of A; "A is cashless, though not for ..." does not say it plainly.
+            opens = max([m.end() for m in _CLAUSE_END.finditer(text) if m.end() <= item[1]] + [0])
+            closes = min([m.start() for m in _CLAUSE_END.finditer(text) if m.start() >= found.end()] + [len(text)])
+            if not denied and _NEGATIVE.search(_TURNS_ONLY.sub(" ", text[opens:closes])):
+                continue
         else:
             # "Cashless at your dealer's workshop: A, B and C."
             after = sentence.first_after(found.end())
@@ -967,16 +1776,22 @@ def _backed(code: str, others: list[str], on: str, panel: Panel) -> bool:
 
 
 def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
-    """Advice in three plain shapes: an instruction that opens the sentence ("Go with SBI General."), a
-    verdict ("SBI General is the better choice.") and the Hinglish instruction ("SBI General hi lijiye.").
+    """Advice about a named insurer: an instruction to take it, or a verdict on it.
 
-    A condition keeps the sentence information ("if you go with SBI General ...", "Go with SBI General if
-    you want the lowest premium", "Agar ... toh SBI General lijiye"). So does a sentence that says HOW to
-    do it: it names a tap, a button or the price card ("Switch to SBI General by tapping Choose SBI
-    General"), or it is a step of arithmetic ("Take HDFC ERGO's ₹15,508 and subtract ..."). "Choose SBI
-    General" is not read: it is what the button on the price card says. A comparison tied to one stated
-    thing ("the better one on price", "... for cashless at your dealer's workshop") is information, and
-    passes only when the tool results back it (``_backed``).
+    **An instruction** that opens the sentence ("Go with SBI General.", "Choose SBI General.", "Stay with
+    HDFC ERGO and you keep cashless", "Go with SBI General if you want the lowest premium") and the
+    Hinglish one ("SBI General hi lijiye", "Agar ... toh SBI General lijiye"). A reason or a condition
+    does not make it information. What does is a sentence that says HOW: "switch to", "stay with" or
+    "renew with" an insurer by a named tap ("Switch to SBI General by tapping Choose SBI General"), or a
+    run of steps that ends in one ("Pick SBI General on the price card, then tap Confirm and pay"). A
+    step of arithmetic ("Take HDFC ERGO's ₹15,508 and subtract ...") and a quoted button are not
+    instructions to take an insurer.
+
+    **A verdict**: "A is better", "A is a good option", "A is the right choice", "the better option is A",
+    "A makes the most sense", "A suits you", "A lena theek rahega". A comparison tied to one stated thing
+    ("the better one on price", "... for cashless at your dealer's workshop") is information, and passes
+    only when the tool results back it (``_backed``). A verdict that is only asked about or denied
+    ("whether A is the better choice", "I can't say A is better") is not one.
     """
     text = sentence.text
     if not sentence.named or sentence.is_question:
@@ -987,12 +1802,15 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
     for code, start, end in sentence.named:
         before, after = text[:start], text[end:]
         others = [other for other in sentence.insurers if other != code]
-        if (_IMPERATIVE.fullmatch(before) and not _CONDITION_AFTER.match(after) and not _HOW_TO.search(after)
-                and not (_TAKE.fullmatch(before) and _FIGURE_NEXT.match(after))):
-            words = text[:end].strip()
-            return [Problem(words, f'"{words}" {note}')]
+        order = _IMPERATIVE.fullmatch(before)
+        if order and not _QUOTED.match(text) and not _ITS_OWN.match(after) \
+                and not (_TAKE.fullmatch(before) and _FIGURE_NEXT.match(after)):
+            how = _TAPS.search(after) and (_TRANSACTS.fullmatch(" ".join(order.group("verb").split())) or _STEPS.search(after))
+            if not how:
+                words = text[:end].strip()
+                return [Problem(words, f'"{words}" {note}')]
         if not _DENIES.search(before) and not _WHETHER.search(before):
-            verdict = _IS_THE_BETTER.match(after)
+            verdict = _IS_GOOD.match(after)
             if verdict:
                 on = after[verdict.end():]
                 if _ON_PRICE.match(on) or _ON_CASHLESS.match(on):
@@ -1010,21 +1828,39 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
                         continue
                     return [Problem(words, f'"{words}" {unbacked}')]
                 return [Problem(words, f'"{words}" {note}')]
+            verdict = _MAKES_SENSE.match(after) or _SUITS.match(after) or _HI_VERDICT.match(after)
+            if verdict:
+                words = text[start:end + verdict.end()].strip()
+                return [Problem(words, f'"{words}" {note}')]
         taken = _HI_TAKE.match(after)
-        if taken and not _HI_CONDITION.search(text) and not _HOW_TO.search(text):
+        if taken and not (_TAPS.search(text) and _STEPS.search(text)):
             words = text[start:end + taken.end()].strip()
             return [Problem(words, f'"{words}" {note}')]
     return []
 
 
+def _pressure(sentence: _Sentence) -> list[Problem]:
+    """An instruction to act at once, with no insurer in it: "Renew today.", "Pay now.", "Aaj renew kar lijiye."
+    "Yes, you can renew today" and "To renew today, tap See renewal options" are not instructions to hurry."""
+    text = sentence.text
+    found = _ACT_NOW.match(text) or _ACT_NOW_HI.search(text)
+    if found is None or sentence.is_question or _TAPS.search(text):
+        return []
+    words = found.group().strip(" -•*\"“'(")
+    return [Problem(
+        words, f'"{words}" presses the owner to act. State the real end date of the policy if it matters, and leave the '
+               "timing to the owner.",
+    )]
+
+
 def _own_names(ledger: Ledger) -> list[str]:
-    """Names the tool results hold that are not panel insurers: the dealer, the car, and an insurer the owner asked for."""
+    """Names the tool results hold that are not panel insurers: the owner, the dealer, the car, and an insurer the owner asked for."""
     names: list[str] = []
 
     def walk(node: Any) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
-                if key in ("dealer_name", "make", "model", "variant") and isinstance(value, str):
+                if key in ("dealer_name", "make", "model", "variant", "owner_first_name") and isinstance(value, str):
                     names.append(value)
                 elif key in ("unknown_insurers", "not_answered") and isinstance(value, list):
                     names.extend(str(item) for item in value)  # a name the owner typed, given back by the tool
@@ -1051,14 +1887,15 @@ def _strangers(text: str, ledger: Ledger) -> list[Problem]:
         masked = masked[:start] + " " * (end - start) + masked[end:]
     problems: list[Problem] = []
     spans = sentences(text)
-    # A name in the insurer's place of a comparison: "Northstar has the lowest premium", "Kite is cheaper than SBI General".
+    # A name in the insurer's place of a comparison: "Northstar has the lowest premium", "Kite is cheaper than SBI
+    # General", "The cheapest is Northstar", "Northstar costs less than SBI General", "Northstar sabse sasta hai".
     known = text
     for name in [get_settings().partner_name, *_own_names(ledger)]:
         if name:
             known = re.sub(re.escape(name), lambda m: _MASK * len(m.group()), known, flags=re.I)
     for _, start, end in mentions(known):
         known = known[:start] + _MASK * (end - start) + known[end:]
-    for pattern in (_STRANGER_RANKED, _THAN_STRANGER):
+    for pattern in (_STRANGER_RANKED, _THAN_STRANGER, _RANK_IS_STRANGER, _STRANGER_COSTS, _STRANGER_SABSE):
         for found in pattern.finditer(known):
             words = found.group(1).split()
             while words and words[0].lower() in _NOT_A_NAME | _NOT_AN_INSURER:
@@ -1093,12 +1930,33 @@ def _strangers(text: str, ledger: Ledger) -> list[Problem]:
 # --------------------------------------------------------------------------
 
 
-def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, Any] | None]] | None = None) -> Outcome:
+def _aliases(text: str, named: list[tuple[str, int, int]], panel: Panel) -> list[tuple[str, int, int]]:
+    """"Your current insurer", where no name stands beside it, as a mention of the insurer on the record."""
+    if not panel.current:
+        return []
+    found = []
+    for phrase in _CURRENT_ALIAS.finditer(text):
+        beside = any(
+            (end <= phrase.start() and _CURRENT_BEFORE.fullmatch(text[end:phrase.start()]))
+            or (start >= phrase.end() and _CURRENT_AFTER.fullmatch(text[phrase.end():start]))
+            for _, start, end in named
+        )
+        if not beside:
+            found.append((panel.current, phrase.start(), phrase.end()))
+    return found
+
+
+def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, Any] | None]] | None = None, *,
+          bound: dict[int, Bound] | None = None, flags: list[tuple[int, int, str]] | None = None,
+          asked: str | None = None) -> Outcome:
     """Check what the figures and the claims of a draft are said to be. Never raises on odd text.
 
     ``pairs`` is ``figures.match_figures(text, ledger)`` when the caller has it already.
-    ``Outcome.rescued`` gives a source for a figure ``figures`` left unsupported and this module
-    can support (see ``_rescue``), by its position in ``pairs``.
+    ``bound`` says which of those figures the reply stated by reference, by position in ``pairs``,
+    with the field each was filled from; ``flags`` are the yes-or-no facts stated by reference, as
+    ``(start, end, insurer)`` in the text. ``asked`` is the owner's message: an insurer it names is
+    the one a reply that opens with "It is ₹x" speaks of. ``Outcome.rescued`` gives a source for a
+    figure ``figures`` left unsupported and this module can support (see ``_rescue``).
     """
     text = text or ""
     outcome = Outcome()
@@ -1108,6 +1966,8 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
         pairs = figures.match_figures(text, ledger)
     panel = Panel(ledger)
     named = mentions(text)
+    named = sorted(named + _aliases(text, named, panel), key=lambda item: item[1])
+    reply = _Reply(ledger, panel, dict(bound or {}), list(dict.fromkeys(code for code, _, _ in mentions(asked or ""))))
     seen: set[tuple[str, str]] = set()
 
     def report(problem: Problem | None) -> None:
@@ -1121,6 +1981,10 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
             named=[(code, a - start, b - start) for code, a, b in named if start <= a and b <= end],
             items=[(i, figure, source) for i, (figure, source) in enumerate(pairs) if start <= figure.start < end],
         )
+        reply.so_far = text[:end]
+        for a, b, code in flags or []:
+            if start <= a < end:
+                report(_flag(sentence, (a - start, b - start, code), reply))
         for position, figure, source in sentence.items:
             if source is None:
                 rescued = _rescue(sentence, figure, ledger)
@@ -1129,17 +1993,31 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 continue
             if source.get("tool") == "allow-list":
                 continue
-            if _is_amount(figure, ledger) or (figure.kind == "number" and figure.value >= figures.MONEY_CONTEXT_FROM):
-                report(_between(sentence, figure, ledger, panel))
-            if _is_amount(figure, ledger):
-                report(_whose(sentence, figure, ledger))
-                report(_addon_saving(sentence, figure, ledger))
-                report(_direction(sentence, figure, ledger))
-            report(_length_of_time(sentence, figure, source, ledger))
-        for found in (_topic_and_time(sentence, ledger), _start_or_end(sentence, ledger), _rankings(sentence, panel),
-                      _cashless(sentence, panel), _current_insurer(sentence, panel), _advice(sentence, panel)):
+            exact = position in reply.bound
+            amount = reply.is_amount(position, figure)
+            if exact or amount or (figure.kind == "number" and figure.value >= figures.MONEY_CONTEXT_FROM):
+                report(_between(sentence, position, figure, reply))
+            if amount:
+                report(_owner(sentence, position, figure, reply))
+                report(_called_lowest(sentence, position, figure, reply))
+                report(_addon_saving(sentence, position, figure, reply))
+                report(_direction(sentence, position, figure, reply))
+                report(_not_a_field(sentence, figure))
+            elif exact:
+                report(_owner(sentence, position, figure, reply))
+            else:
+                report(_service_figure(sentence, position, figure, reply))
+            if exact:
+                report(_moment(sentence, position, figure, reply))
+                report(_cover(sentence, position, figure, reply))
+            report(_length_of_time(sentence, position, figure, source, reply))
+        for found in (_topic_and_time(sentence, reply), _start_or_end(sentence, ledger), _rankings(sentence, panel),
+                      _cashless(sentence, panel), _current_insurer(sentence, panel), _advice(sentence, panel),
+                      _pressure(sentence), _set_against(sentence, panel)):
             for problem in found:
                 report(problem)
+        if sentence.named:
+            reply.context = list(dict.fromkeys(sentence.insurers))
     for problem in _strangers(text, ledger):
         report(problem)
     return outcome

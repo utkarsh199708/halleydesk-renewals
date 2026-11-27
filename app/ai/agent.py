@@ -13,9 +13,11 @@ One turn, in order:
    (those two tools return nothing it needs), the turn ends there: the results are stored with
    the history and no further model call is made.
 4. Check the draft with ``grounding.verify`` (figures, wording, and the language of the turn).
-   A failed draft gets one retry that names the offending text. A second failure is replaced by
-   the simulated assistant's reply; when the figures or the wording failed, a person is asked to
-   help as well (PRD 4.8).
+   The draft may state a figure by reference (``{{get_quotes[SBI General].premium}}``): code fills
+   it in from the tool results of this conversation, and what the owner is sent is the filled-in
+   text (``Verdict.text``), never the draft with its braces. A failed draft gets one retry that
+   names the offending text. A second failure is replaced by the simulated assistant's reply; when
+   the figures or the wording failed, a person is asked to help as well (PRD 4.8).
 5. A refusal, a cut-off reply, any SDK error or a timeout gives the simulated assistant's reply
    for the same message, labelled as such. Nothing is ever sent to the owner before the turn
    ends, so a fallback is always clean.
@@ -538,12 +540,16 @@ class ClaudeAssistant:
                                           handoff=tools.person_reason, opening=opening)
             return done("fallback", reason, reply, prior_calls + tools.calls)
 
-        async def settle(text: str, after_assistant: bool) -> AssistantReply | None:
+        async def settle(draft: str, after_assistant: bool) -> AssistantReply | None:
             """Check a draft. A reply when the turn is over (sent or replaced); None when the model gets its one retry."""
             nonlocal retried, earlier_text
-            stats.drafts.append(text)
+            stats.drafts.append(draft)
             ledger_calls = prior_calls + tools.calls
-            verdict = grounding.verify(text, grounding.build_ledger(ledger_calls, today=ctx.now), language=language)
+            verdict = grounding.verify(draft, grounding.build_ledger(ledger_calls, today=ctx.now), language=language,
+                                       asked=ctx.text)
+            # What the owner would read: code has written in every figure the draft stated by reference. The
+            # draft itself, braces and all, stays in the model's history and never reaches the owner.
+            text = verdict.text or draft
             missing = cashless_left_out(text, comparison) if verdict.ok else []
             # The owner only asked a question, and the draft asks for a person or says one was asked: the request
             # is withdrawn whatever else is wrong with the draft, and a draft that is otherwise fine is sent back.

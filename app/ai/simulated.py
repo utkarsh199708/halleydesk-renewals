@@ -3,8 +3,10 @@
 Used when there is no key, when ``RENEWALS_LLM=simulated``, when a Claude call fails before
 anything was sent, and always by the seeder. It reads the owner's message with keyword and
 pattern intents, calls the same ToolBox the model uses, and writes the reply from the templates
-in ``app.ai.render`` using only tool-result values. Every reply is checked with
-``app.ai.figures.match`` and carries its sources.
+in ``app.ai.render`` using only tool-result values. The templates state every figure by reference
+to its tool field, the same format the model is taught (``app.ai.claims``): code fills the values
+in, and the whole reply goes through ``app.ai.grounding.verify``, which checks what each figure is
+said to be against the field it came from. Every reply carries its sources.
 
 It never chooses, confirms or pays: naming an insurer brings the standard price card back
 (``show_options``), and a claim the record does not show, a change to the policy or a second
@@ -33,12 +35,16 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
+import logging
+
 from app import db
-from app.ai import figures, kb, render
+from app.ai import claims, grounding, kb, render
 from app.ai.tools import ToolBox, find_insurers
 from app.config import get_settings
 from app.engine import consent
 from app.models import AssistantReply, TurnContext
+
+log = logging.getLogger("renewals.assistant")
 
 HANDOFF_ASKED = "owner asked for a person"
 HANDOFF_CLAIM = "owner mentions a claim the record does not show"
@@ -363,6 +369,18 @@ def _last_assistant_text(conn: Any, renewal_id: int) -> str | None:
     return str(body.get("text", ""))
 
 
+class _Stated:
+    """The ToolBox as the templates see it: every result comes back tracked (``app.ai.claims.track``), so a
+    template that writes a figure writes the reference to its field, and code fills the value in."""
+
+    def __init__(self, tools: ToolBox) -> None:
+        self._tools = tools
+
+    def call(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        result = self._tools.call(name, args)
+        return claims.track(result, name, self._tools.calls[-1]["input"])
+
+
 class SimulatedAssistant:
     """Implements ``app.interfaces.Assistant`` with rules, the ToolBox and templates."""
 
@@ -386,20 +404,25 @@ class SimulatedAssistant:
     def _reply(self, conn: Any, ctx: TurnContext) -> AssistantReply:
         language = "hinglish" if ctx.language == "hinglish" else "en"
         tools = ToolBox(conn, ctx.renewal_id, language=language, actor="simulated_assistant")
+        stated = _Stated(tools)
         partner = get_settings().partner_name
-        renewal = tools.call("get_renewal")
+        renewal = stated.call("get_renewal")
         if "error" in renewal:
             text = render.safe_fallback(language)
             return AssistantReply(text=text, language=language, answered_by="simulated", tool_calls=tools.calls)
 
-        text = self._answer(ctx, conn, tools, renewal, partner, language)
-        ledger = figures.Ledger(tools.calls)
-        checked = figures.match(text, ledger)
-        if checked.unsupported:  # a template bug must never put an unsupported figure in front of the owner
-            text = render.safe_fallback(language)
-            checked = figures.match(text, ledger)
+        # The templates write every figure as a reference to its field. Code fills the values in from this
+        # turn's tool results and checks what each is said to be, as it does for the model's drafts.
+        draft = self._answer(ctx, conn, stated, renewal, partner, language)
+        ledger = grounding.build_ledger(tools.calls)
+        checked = grounding.verify(draft, ledger, asked=ctx.text)
+        if checked.unsupported or checked.misused:
+            # A template bug must never put a figure nothing supports, or a figure said of the wrong thing,
+            # in front of the owner.
+            log.warning("simulated reply replaced: renewal=%s reason=%s", ctx.renewal_id, checked.reason)
+            checked = grounding.verify(render.safe_fallback(language), ledger)
         return AssistantReply(
-            text=text,
+            text=checked.text,
             language=language,
             answered_by="simulated",
             tool_calls=tools.calls,
@@ -408,9 +431,9 @@ class SimulatedAssistant:
             handoff_reason=tools.person_reason,
         )
 
-    def _answer(self, ctx: TurnContext, conn: Any, tools: ToolBox, renewal: dict[str, Any], partner: str,
+    def _answer(self, ctx: TurnContext, conn: Any, tools: Any, renewal: dict[str, Any], partner: str,
                 language: str) -> str:
-        """Pick the intent, call the tools it needs and write the reply."""
+        """Pick the intent, call the tools it needs and write the reply. ``tools`` gives tracked results (``_Stated``)."""
         text = " ".join((ctx.text or "").split())
         named = find_insurers(text)
         term_key = kb.resolve(text) if TERM_CUE.search(text) else None
@@ -542,7 +565,7 @@ class SimulatedAssistant:
         self._misses[ctx.renewal_id] = misses + 1
         return render.not_understood(language)
 
-    def _price_answer(self, text: str, named: list[str], renewal: dict[str, Any], tools: ToolBox, partner: str,
+    def _price_answer(self, text: str, named: list[str], renewal: dict[str, Any], tools: Any, partner: str,
                       language: str, state: str = "") -> str | None:
         """Answers about prices, insurers and the price change; None when the message is about none of these.
 
@@ -611,7 +634,7 @@ class SimulatedAssistant:
         return None
 
     @staticmethod
-    def _closed_list(state: str, tools: ToolBox, language: str) -> str | None:
+    def _closed_list(state: str, tools: Any, language: str) -> str | None:
         """The reply to a choice or a request for the price card when the card is closed; None when it is open.
 
         With a payment link out, the reply says the card is closed and the engine's own card follows
@@ -626,7 +649,7 @@ class SimulatedAssistant:
         return None
 
     @staticmethod
-    def _go_ahead(state: str, tools: ToolBox, language: str) -> str | None:
+    def _go_ahead(state: str, tools: Any, language: str) -> str | None:
         """The answer to a bare "yes" or "confirm": which tap does it at this step. Nothing is chosen or confirmed."""
         if state == "insurer_chosen":
             return render.confirm_by_tap(tools.call("get_status"), language)

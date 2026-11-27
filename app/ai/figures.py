@@ -8,8 +8,8 @@
   identifier is a token that starts with a letter and mixes letters and digits (``DL3CAB1234``,
   ``DEMO-PAY-7F3A21``): it is not a figure, and neither is a list marker at the start of a line
   (``1.``) or a web address. A figure written in words ("fifteen thousand rupees", "do hazaar",
-  "ten percent", "half the premium") or as a multiple ("2x cheaper") is found too, as kind
-  ``words``.
+  "ten percent", "half the premium"), read out digit by digit ("twenty two fifty") or written as
+  a multiple ("2x cheaper") is found too, as kind ``words``.
 * ``Ledger`` collects every number, date and time from a list of tool results, and remembers
   what kind of field each number came from: money, a percentage or a count.
 * ``match(text, ledger)`` says, for each figure in the text, which tool result supports it, as
@@ -129,17 +129,28 @@ _COUNT_WORD = (
     r"saat|aath|nau|das|gyarah|baa?rah|pandrah|bees|pachees|tees|chalis|pachaa?s|saath|sattar|assi|nabbe)"
 )
 _LOOSE_WORD = r"(?:an?|few|several|couple of|many|half|kuch|kai|kayi|dedh|dhai|adhai|aadha|aadhe|sava|saade)"
-_MAGNITUDE = r"(?:hundreds?|thousands?|lakhs?|lacs?|crores?|millions?|hazaa?r|hajaa?r|sau)"
+_MAGNITUDE = r"(?:hundreds?|thousands?|lakhs?|lacs?|crores?|millions?|hazaa?r|hajaa?r|sau|grand)"
 _MONEY_WORD = r"(?:rupees|rupaye|rupay|rs)"
 _PRICE_WORD = r"(?:price|premium|cost|amount|rate|keemat|daam)"
 _PERCENT_WORD = r"(?:per\s?cent|pratishat|taka|feesadi?|fisadi?)"
+# English number words read out one after another, the way a price is said aloud with no "thousand" in it:
+# "twenty two fifty", "fourteen nine forty eight". At least one of them is ten or more, so "one or two" and
+# "the two three options" are not figures. (Hindi number words are left out: "do" and "saath" are everyday words.)
+_TENS_WORD = (
+    r"(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|"
+    r"sixty|seventy|eighty|ninety)"
+)
+_SPOKEN_WORD = rf"(?:{_TENS_WORD}|one|two|three|four|five|six|seven|eight|nine|oh|zero|nought)"
 _WORD_FIGURE = re.compile(
     rf"(?<![\w])(?:(?:{_COUNT_WORD}|{_LOOSE_WORD})[\s-]+(?:and[\s-]+)?(?:a[\s-]+)?)*{_MAGNITUDE}"
     rf"(?:\s+(?:{_MONEY_WORD}|{_PERCENT_WORD}))?(?![\w])"
     rf"|(?<![\w]){_COUNT_WORD}(?:[\s-]+{_COUNT_WORD})*\s+(?:{_PERCENT_WORD}|{_MONEY_WORD})(?![\w])"
     rf"|(?<![\w])(?:{_COUNT_WORD}|few|several|couple\s+of|kuch|kai|kayi)\s+(?:weeks?|haft[ae]|months?|mahin[ae])(?![\w])"
     rf"|(?<![\w])(?:half|double|twice|triple|aadha|aadhe|aadhi|dugna|dugni|dedh|dhai)\s+(?:of\s+)?"
-    rf"(?:the\s+|your\s+|that\s+|this\s+|a\s+)?{_PRICE_WORD}(?![\w])",
+    rf"(?:the\s+|your\s+|that\s+|this\s+|a\s+)?{_PRICE_WORD}(?![\w])"
+    rf"|(?<![\w])(?=(?:{_SPOKEN_WORD}[\s-]+)*{_TENS_WORD}(?![\w]))(?:{_SPOKEN_WORD})(?:[\s-]+{_SPOKEN_WORD})+(?![\w])"
+    # a number word with a hedge before it is a quantity too: "roughly fifteen", "about twenty"
+    rf"|(?<![\w])(?:about|around|roughly|nearly|almost|approximately|close\s+to|lagbhag|kareeb|karib)\s+{_TENS_WORD}(?![\w])",
     re.I,
 )
 # A plain number that is money by where it stands: "costs 4,000 more", "save 2,000", "2,000 ka discount".
@@ -482,7 +493,8 @@ class Ledger:
     or of bare result dicts; add more with ``add(tool, result)``. Numbers are kept without sign:
     a difference of -560 supports "560 less". Each number remembers the kind of field it came
     from (``Source.kind``), and a figure in a reply is matched only to a field of its own kind.
-    ``results`` keeps the tool results themselves, in order, as ``(tool, result)``.
+    ``results`` keeps the tool results themselves, in order, as ``(tool, result)``, and ``inputs`` the
+    input of each call. ``source_at(position, path)`` gives the one source a reference names.
     """
 
     def __init__(self, results: Iterable[Any] | None = None) -> None:
@@ -494,11 +506,12 @@ class Ledger:
         self.links: dict[str, list[tuple[str, str]]] = {}
         self.identifiers: set[str] = set()
         self.results: list[tuple[str, Any]] = []
+        self.inputs: list[Any] = []  # the input of each call, in step with ``results`` (None when not known)
         self._results = 0
         self._quote_set = ""
         for item in results or []:
             if isinstance(item, dict) and "result" in item:
-                self.add(str(item.get("name", "tool")), item["result"])
+                self.add(str(item.get("name", "tool")), item["result"], item.get("input"))
             elif isinstance(item, (tuple, list)) and len(item) == 2:
                 self.add(str(item[0]), item[1])
             else:
@@ -537,6 +550,14 @@ class Ledger:
         """The numbers that are neither money nor a percentage: days, garages, list lengths, years."""
         return self._of_kind("count")
 
+    def source_at(self, result: int, path: str) -> Source | None:
+        """The source of the number at ``path`` in the tool result at position ``result`` (counted from 1)."""
+        for sources in self.entries.values():
+            for source in sources:
+                if source.result == result and source.path == path and not source.from_text:
+                    return source
+        return None
+
     def sources_for(self, value: float, kind: str | None = None) -> list[Source]:
         """The ledger's sources for a number (of one kind, when a kind is given)."""
         sources = self.entries.get(round(abs(float(value)), 2)) or []
@@ -544,9 +565,10 @@ class Ledger:
 
     # ------------------------------------------------------------------ collecting
 
-    def add(self, tool: str, result: Any) -> None:
-        """Collect every figure in one tool result."""
+    def add(self, tool: str, result: Any, given: Any = None) -> None:
+        """Collect every figure in one tool result. ``given`` is the input the tool was called with."""
         self._results += 1
+        self.inputs.append(given)
         self._quote_set = f"result {self._results}"
         if isinstance(result, dict) and "cover_type" in result and isinstance(result.get("addons"), (list, tuple)):
             # Two results for the same cover and add-ons are views of one quote set.
