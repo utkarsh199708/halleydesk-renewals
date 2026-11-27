@@ -57,3 +57,16 @@ def test_the_phone_checks_the_fingerprint_on_every_poll() -> None:
     assert "reloadAfterReset" in fetch_new
     # The every-tenth-poll full re-read is no longer the only reset detector.
     assert "state.resetMark" in fetch_new
+
+
+def test_two_resets_in_the_same_second_still_differ(client, conn, make_renewal, monkeypatch) -> None:
+    from app import seed
+
+    renewal = make_renewal()
+    url = f"/api/sim/conversations/{renewal['id']}/messages"
+    moment = clock.now()
+    _record_reset(conn, moment)
+    first = client.get(url).headers.get(HEADER)
+    monkeypatch.setattr(seed, "_builds", seed.builds() + 1)  # what one more reset in this process does
+    _record_reset(conn, moment)  # same id, same second
+    assert client.get(url).headers.get(HEADER) != first

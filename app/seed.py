@@ -38,6 +38,7 @@ from app.models import InboundMessage
 log = logging.getLogger("renewals.seed")
 
 _lock = threading.Lock()
+_builds = 0  # demo builds in this process; part of the phone's reset mark (two resets can share a second)
 
 DEFAULT_FIRST_REMINDER = "10:30"
 OPEN_WINDOW_HOURS = 21
@@ -407,8 +408,14 @@ def _check_states(conn: Any) -> None:
 # --------------------------------------------------------------------------
 
 
+def builds() -> int:
+    """How many times this process has built the demo (a reset or the first seeding)."""
+    return _builds
+
+
 def _build(*, empty_first: bool) -> dict[str, Any]:
     """Empty (when asked), import, write the background, drive the cast, restore the clock, audit the reset."""
+    global _builds
     from app import ai
     from app.v2.importer import import_due
 
@@ -446,6 +453,7 @@ def _build(*, empty_first: bool) -> dict[str, Any]:
                 conn, None, "system", "demo_reset", {"renewals": background + cast, "cast": cast, "background": background},
                 at=moment,
             )
+        _builds += 1
         return {"renewals": background + cast, "cast": cast, "background": background, "reset_at": clock.iso(reset_at)}
     finally:
         conn.close()
