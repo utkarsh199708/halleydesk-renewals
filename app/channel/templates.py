@@ -39,6 +39,43 @@ REMINDER_BUTTONS = (
     ("not_my_car", "Not my car"),
 )
 
+
+# Intended WhatsApp category per template, and the per-message list rate in rupees, as data.
+# The category is what we aim for and write the copy to fit; Meta assigns the real one when the
+# template is submitted. Rates are Meta's India list prices from 1 Oct 2026 per delivered
+# message, before any BSP mark-up: an estimate, not a bill.
+CATEGORY_RATE_INR: dict[str, float] = {"utility": 0.115, "marketing": 0.8631, "service": 0.0}
+
+TEMPLATE_META: dict[str, dict[str, Any]] = {
+    name: {"category": category, "rate_inr": CATEGORY_RATE_INR[category]}
+    for name, category in (
+        ("renewal_first", "utility"),
+        ("renewal_followup", "utility"),
+        ("renewal_last_week", "utility"),
+        ("renewal_lapsed", "utility"),
+        ("payment_received", "utility"),
+        ("policy_issued", "utility"),
+        ("payment_failed", "utility"),
+        ("person_followup", "utility"),
+    )
+}
+"""Reminders are written as utility notices. With RENEWALS_REMINDER_STYLE=marketing they are
+marketing (see ``category_for``). ``person_followup`` goes out after the 24-hour window, so it is a template too."""
+
+_MARKETING_REMINDERS = ("renewal_first", "renewal_followup", "renewal_last_week", "renewal_lapsed")
+
+
+def category_for(name: str) -> str:
+    """The intended category of a template under the current RENEWALS_REMINDER_STYLE."""
+    if name in _MARKETING_REMINDERS and get_settings().reminder_style == "marketing":
+        return "marketing"
+    return TEMPLATE_META[name]["category"]
+
+
+def rate_for(name: str) -> float:
+    """The estimated list rate in rupees per delivered message for a template under the current style."""
+    return CATEGORY_RATE_INR[category_for(name)]
+
 STOP_LINE = "Reply STOP at any time to stop these messages."
 SAMPLE_PROVIDER_REF = "DEMO-PAY-000000"
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -149,11 +186,12 @@ def _ends_phrase(facts: _Facts, days_left: int) -> str:
 
 
 # --------------------------------------------------------------------------
-# The four reminders
+# The four reminders: the marketing variant (the earlier, promotional wording, behind
+# RENEWALS_REMINDER_STYLE=marketing). The utility wording is further down.
 # --------------------------------------------------------------------------
 
 
-def _renewal_first(facts: _Facts, **params: Any) -> OutboundMessage:
+def _renewal_first_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
     days_left = int(params.get("days_left", facts.days_left))
     text = "\n".join(
         [
@@ -168,7 +206,7 @@ def _renewal_first(facts: _Facts, **params: Any) -> OutboundMessage:
     return _reminder("renewal_first", text)
 
 
-def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
+def _renewal_followup_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
     days_left = int(params.get("days_left", facts.days_left))
     text = "\n".join(
         [
@@ -181,7 +219,7 @@ def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
     return _reminder("renewal_followup", text)
 
 
-def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
+def _renewal_last_week_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
     days_left = int(params.get("days_left", facts.days_left))
     grace = get_settings().ncb_grace_days
     text = "\n".join(
@@ -196,7 +234,7 @@ def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
     return _reminder("renewal_last_week", text)
 
 
-def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
+def _renewal_lapsed_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
     grace = int(params.get("grace_days", get_settings().ncb_grace_days))
     ncb = int(params.get("ncb_percent", facts.ncb_percent))
     lines = [
@@ -213,6 +251,78 @@ def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
     elif ncb > 0:
         lines.append(f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept.")
     lines.append("I can help you with the next step.")
+    lines.append(STOP_LINE)
+    return _reminder("renewal_lapsed", "\n".join(lines))
+
+
+# --------------------------------------------------------------------------
+# The four reminders, utility wording (the default): a factual notice about the
+# owner's existing policy. No prices, no offers, no urgency, no ask to renew.
+# --------------------------------------------------------------------------
+
+
+def _renewal_first(facts: _Facts, **params: Any) -> OutboundMessage:
+    days_left = int(params.get("days_left", facts.days_left))
+    text = "\n".join(
+        [
+            _intro(facts, "this is Ria"),
+            f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+            "After the end date the car is not insured, and a claim for damage after that date would not be paid.",
+            f"You bought this policy through {facts.dealer_name}.",
+            STOP_LINE,
+        ]
+    )
+    return _reminder("renewal_first", text)
+
+
+def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
+    days_left = int(params.get("days_left", facts.days_left))
+    text = "\n".join(
+        [
+            _intro(facts, "this is Ria again"),
+            f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+            "After the end date the car is not insured. The buttons below show your renewal options, "
+            "or you can ask to be reminded later.",
+            STOP_LINE,
+        ]
+    )
+    return _reminder("renewal_followup", text)
+
+
+def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
+    days_left = int(params.get("days_left", facts.days_left))
+    grace = get_settings().ncb_grace_days
+    text = "\n".join(
+        [
+            _intro(facts, "this is Ria"),
+            f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+            "If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid, "
+            f"and the No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')}.",
+            STOP_LINE,
+        ]
+    )
+    return _reminder("renewal_last_week", text)
+
+
+def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
+    grace = int(params.get("grace_days", get_settings().ncb_grace_days))
+    ncb = int(params.get("ncb_percent", facts.ncb_percent))
+    lines = [
+        _intro(facts, "this is Ria"),
+        f"The insurance policy on your {facts.vehicle_masked} ended on {format_date(facts.expiry)}, "
+        "so the car is not insured now.",
+        "Third-party cover is required by law to drive.",
+    ]
+    days_left = params.get("days_left_for_bonus")
+    if ncb > 0 and days_left is not None:
+        # The days still left, worked out in code by the caller (FR-6).
+        when = f"in the next {_plural(int(days_left), 'day')}" if int(days_left) > 0 else "today"
+        lines.append(f"If you renew {when}, your {ncb}% No Claim Bonus is kept.")
+    elif ncb > 0:
+        lines.append(
+            f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept."
+        )
+    lines.append("The buttons below show your renewal options.")
     lines.append(STOP_LINE)
     return _reminder("renewal_lapsed", "\n".join(lines))
 
@@ -272,6 +382,13 @@ def _person_followup(facts: _Facts, **params: Any) -> OutboundMessage:
     return _message("person_followup", text)
 
 
+_MARKETING_REGISTRY: dict[str, Callable[..., OutboundMessage]] = {
+    "renewal_first": _renewal_first_marketing,
+    "renewal_followup": _renewal_followup_marketing,
+    "renewal_last_week": _renewal_last_week_marketing,
+    "renewal_lapsed": _renewal_lapsed_marketing,
+}
+
 _REGISTRY: dict[str, Callable[..., OutboundMessage]] = {
     "renewal_first": _renewal_first,
     "renewal_followup": _renewal_followup,
@@ -299,4 +416,6 @@ def render(name: str, renewal_row: Mapping[str, Any], **params: Any) -> Outbound
         builder = _REGISTRY[name]
     except KeyError:
         raise UnknownTemplate(f"There is no template called '{name}'.") from None
+    if name in _MARKETING_REGISTRY and get_settings().reminder_style == "marketing":
+        builder = _MARKETING_REGISTRY[name]
     return builder(_Facts(renewal_row), **params)
