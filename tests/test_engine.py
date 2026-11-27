@@ -669,6 +669,35 @@ async def test_a_payment_during_a_handoff_is_recorded_and_the_policy_waits_for_t
     assert count(conn, "policies") == 1 and [m["template_name"] for m in out_messages(conn, renewal_id)] == names
 
 
+async def test_a_held_policy_that_cannot_be_issued_at_the_hand_back_brings_the_person_back(
+    conn, journey, monkeypatch
+) -> None:
+    import app.policy.issue
+
+    renewal = await journey("payment_pending")
+    takeover(renewal["id"])
+    assert (await handle_payment_event(paid_event(conn, renewal["id"])))["outcome"] == "held for a person"
+
+    real, down = app.policy.issue.issue_policy, [True]
+
+    def flaky(conn, payment_id):
+        if down[0]:
+            raise app.policy.issue.PolicyRefused("the insurer is down")
+        return real(conn, payment_id)
+
+    monkeypatch.setattr(app.policy.issue, "issue_policy", flaky)
+    released = release(renewal["id"])
+    assert released["policy"] == "needs a person" and released["handled_by"] == "operator"
+    after = row(conn, renewal["id"])
+    assert after["state"] == "paid" and after["handled_by"] == "operator" and count(conn, "policies") == 0
+    assert after["handoff_reason"] == conversation.REASON_PAID_NOT_ISSUED
+    assert dict(conn.execute("SELECT status FROM payments WHERE renewal_id = ?", (renewal["id"],)).fetchone())["status"] == "paid"
+
+    down[0] = False
+    assert release(renewal["id"])["policy"] == "issued" and row(conn, renewal["id"])["state"] == "issued"
+    assert count(conn, "policies") == 1
+
+
 async def test_the_pay_page_after_a_held_payment_says_a_person_has_it(conn, journey, client) -> None:
     from urllib.parse import urlparse
 

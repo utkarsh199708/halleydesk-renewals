@@ -18,7 +18,9 @@ Two more things are decided in code and never reach the assistant. While a perso
 conversation, typed text is stored and a tap gets one fixed line (the buttons are paused, a
 person will reply), so a button never looks dead; an open payment link is paused too (the pay
 page holds it until the hand-back), so neither a tap nor the link carries the owner past the
-person to a payment. On a closed renewal typed text gets one fixed line with no policy details,
+person to a payment. A signed payment event that still arrives then is recorded and the receipt
+is sent, but the policy waits for the hand-back (``release``), so it is never issued on a record
+the person is still looking at. On a closed renewal typed text gets one fixed line with no policy details,
 and so does an opt-out: after "Not my car" the number may belong to someone else.
 """
 
@@ -486,8 +488,14 @@ def _send_receipt(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, 
     _guarded(conn, renewal_id, "payment_received", receipt)
 
 
-def _announce_issue(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any], policy: dict[str, Any]) -> None:
-    """After the payment and the policy are committed: the two templates, the statuses, the renewed policy."""
+def _announce_issue(
+    conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any], policy: dict[str, Any], *, held: bool = False
+) -> None:
+    """After the payment and the policy are committed: the two templates, the statuses, the renewed policy.
+
+    ``held`` is for a policy issued at the hand-back: the receipt and the status ``paid`` went out
+    when the payment was confirmed, so only the policy message and what follows it are sent.
+    """
 
     def policy_message() -> None:
         renewal = _require(conn, renewal_id)
@@ -500,9 +508,11 @@ def _announce_issue(conn: sqlite3.Connection, renewal_id: int, payment: dict[str
 
     paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
     issued_detail = {"policy_number": policy["policy_number"], "insurer_code": policy["insurer_code"]}
-    _send_receipt(conn, renewal_id, payment)
+    if not held:
+        _send_receipt(conn, renewal_id, payment)
     _guarded(conn, renewal_id, "policy_issued", policy_message)
-    _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
+    if not held:
+        _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
     _guarded(conn, renewal_id, "status issued", lambda: outbound.push_status(conn, renewal_id, "issued", issued_detail))
     _guarded(conn, renewal_id, "renewed policy", lambda: outbound.push_renewed_policy(conn, renewal_id))
 
@@ -516,12 +526,25 @@ def _already_told_of_failure(conn: sqlite3.Connection, renewal_id: int, provider
     return False
 
 
+def _has_policy(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM policies WHERE renewal_id = ?", (renewal_id,)).fetchone() is not None
+
+
 def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any]) -> str:
-    """Move a renewal with a confirmed payment to ``issued``. Returns what was done."""
+    """Move a renewal with a confirmed payment to ``issued``. Returns what was done.
+
+    While a person holds the conversation the renewal stops at ``paid``: the payment is final
+    (R-13) and the receipt goes out, but the policy waits for the hand-back (``release``). A
+    handoff may be about the record itself (PRD 4.8), which is why the pay page is on hold; a
+    signed event that still arrives must not issue a policy on that record either.
+    """
     from app.policy.issue import issue_policy
 
     policy: dict[str, Any] | None = None
+    held = False
     current = state.get_state(conn, renewal_id)
+    if current == "paid" and not _has_policy(conn, renewal_id):
+        return "held for a person"  # a second event for a held payment changes nothing
     if current in ("paid", "issued"):
         return "already issued"  # a second event for the same payment changes nothing
     if not state.can(current, "paid"):
@@ -538,15 +561,60 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     try:
         with db.transaction(conn):
             # One transaction: paid, the policy, issued. Committed before any message goes out (R-13).
+            # Who holds the conversation is read in the same transaction, so a hand-back either
+            # comes before it (and the policy is issued here) or after it (and ``release`` issues it).
             state.transition(conn, renewal_id, "paid", "payment_provider")
-            policy = issue_policy(conn, payment["id"])
-            state.transition(conn, renewal_id, "issued", "system")
+            renewal = _require(conn, renewal_id)
+            if renewal["handled_by"] == "operator":
+                held = True
+                audit.record(
+                    conn, renewal_id, "system", "policy_issue_held",
+                    {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"],
+                     "reason": renewal["handoff_reason"]},
+                )
+            else:
+                policy = issue_policy(conn, payment["id"])
+                state.transition(conn, renewal_id, "issued", "system")
     except Exception:
         log.exception("The policy could not be issued for renewal %s. The payment stands.", renewal_id)
         with db.transaction(conn):
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_ISSUED)
         return "needs a person"
+    if held:
+        paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
+        _send_receipt(conn, renewal_id, payment)
+        _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
+        return "held for a person"
     _announce_issue(conn, renewal_id, payment, policy)
+    return "issued"
+
+
+def _issue_held_policy(conn: sqlite3.Connection, renewal_id: int) -> str | None:
+    """At the hand-back, issue the policy of a payment that was confirmed while a person held the conversation.
+
+    Returns None when there is nothing held (the renewal is not at ``paid``, or has its policy), else
+    what was done. A failure brings the person back in; the payment stands.
+    """
+    from app.policy.issue import issue_policy
+
+    try:
+        with db.transaction(conn):
+            if state.get_state(conn, renewal_id) != "paid" or _has_policy(conn, renewal_id):
+                return None
+            found = conn.execute(
+                "SELECT * FROM payments WHERE renewal_id = ? AND status = 'paid' ORDER BY id DESC LIMIT 1", (renewal_id,)
+            ).fetchone()
+            if found is None:
+                return None
+            payment = dict(found)
+            policy = issue_policy(conn, payment["id"])
+            state.transition(conn, renewal_id, "issued", "system")
+    except Exception:
+        log.exception("The held policy could not be issued for renewal %s. The payment stands.", renewal_id)
+        with db.transaction(conn):
+            _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_ISSUED)
+        return "needs a person"
+    _announce_issue(conn, renewal_id, payment, policy, held=True)
     return "issued"
 
 
@@ -589,7 +657,9 @@ async def handle_payment_event(event: PaymentEvent) -> dict[str, Any]:
     the payment route has applied it already, and rejects a wrong amount or an unknown payment).
     On ``paid``: one transaction moves the renewal to ``paid``, issues the policy and moves it to
     ``issued``; only after the commit are the receipt and the policy sent and the statuses and
-    the renewed policy pushed. A send or push that fails is audited and changes nothing. A second
+    the renewed policy pushed. While a person holds the conversation the renewal stops at ``paid``
+    and only the receipt goes out; ``release`` issues the policy. A send or push that fails is
+    audited and changes nothing. A second
     event for a payment already handled does nothing. On ``failed`` the payment_failed template
     is sent. Returns ``{"outcome", "renewal_id"}``.
     """
@@ -649,7 +719,12 @@ def takeover(renewal_id: int, operator: str = "operator") -> dict[str, Any]:
 
 
 def release(renewal_id: int) -> dict[str, Any]:
-    """The person hands the conversation back: the assistant answers again."""
+    """The person hands the conversation back: the assistant answers again.
+
+    A payment confirmed while the person held the conversation left the renewal at ``paid`` with
+    no policy; the hand-back issues it now and sends the policy message. The result then carries
+    ``policy`` ("issued", or "needs a person" when it could not be issued).
+    """
     conn = db.connect()
     try:
         with db.transaction(conn):
@@ -662,7 +737,13 @@ def release(renewal_id: int) -> dict[str, Any]:
                 (renewal_id,),
             )
             audit.record(conn, renewal_id, "operator", "operator_release", {"reason": renewal["handoff_reason"]})
-            return {"ok": True, "renewal_id": renewal_id, "handled_by": "assistant"}
+        result: dict[str, Any] = {"ok": True, "renewal_id": renewal_id, "handled_by": "assistant"}
+        issued = _issue_held_policy(conn, renewal_id)
+        if issued is not None:
+            result["policy"] = issued
+            if issued != "issued":
+                result["handled_by"] = "operator"
+        return result
     finally:
         conn.close()
 
