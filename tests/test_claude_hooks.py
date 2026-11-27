@@ -338,9 +338,12 @@ def test_commit_in_another_repository_is_ignored(tmp_path, wt):
     assert decision(result) == "allow"
 
 
-def test_commit_blocked_when_hygiene_cannot_run(wt):
-    result = run_hook("guard_commit.py", bash("git commit -m x"), cwd=wt, extra_env={"RENEWALS_HOOK_PYTHON": "/nonexistent/python"})
+def test_commit_blocked_when_hygiene_does_not_finish(tmp_path):
+    slow = make_checkout(tmp_path / "renewals-slow")
+    (slow / "tests" / "test_hygiene.py").write_text("import time\n\n\ndef test_slow():\n    time.sleep(30)\n", encoding="utf-8")
+    result = run_hook("guard_commit.py", bash("git commit -m x"), cwd=slow, extra_env={"RENEWALS_HOOK_HYGIENE_TIMEOUT": "2"})
     assert decision(result) == "deny"
+    assert "did not finish" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
 
 
 def test_demo_script_commit_needs_known_issues_staged(wt):
