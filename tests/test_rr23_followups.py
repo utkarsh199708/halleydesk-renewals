@@ -559,6 +559,11 @@ HOW_TO = [
     "Renew with SBI General by tapping Choose SBI General, then Confirm and pay.",
     "Pick SBI General on the price card, then tap Confirm and pay.",
     "Pick SBI General on the price card, then tap Confirm and pay, and the payment link comes next.",
+    # a clause about the tap or the step is no reason to take the insurer
+    "Pick SBI General on the price card, then tap Confirm and pay: that creates the payment link.",
+    "Renew with SBI General by tapping Choose SBI General, which opens the summary.",
+    "Switch to SBI General by tapping Choose SBI General, then Confirm and pay, and you get the payment link.",
+    "Stay with HDFC ERGO by tapping Choose HDFC ERGO, that brings up the summary.",
     "SBI General chun lijiye price card par, phir Confirm and pay dabaiye.",
     "SBI General chuniye aur Confirm and pay dabaiye.",
     "Tap Choose SBI General, then Confirm and pay.",
