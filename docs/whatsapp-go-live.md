@@ -108,7 +108,7 @@ The rule that a confirmed payment is never undone by a refused message (R-13) ho
 
 - STOP, and the other words in PRD 4.8, are matched in our code before the assistant. The pilot channel does not rely on any opt-out feature of the service.
 - Meta may also let an owner block the number. A block shows up as failed sends. **To confirm:** how it is reported, and that the channel then marks the owner as opted out.
-- Opting back in by replying START is not in the first build.
+- Opting back in by replying START is matched in our code too (PRD 4.8): it clears the opt-out, writes the consent record anew and is audited. A message that is unclear about stopping gets a confirm card, which is a list message with two rows.
 
 ## 8. Data and privacy
 

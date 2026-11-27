@@ -405,6 +405,23 @@ def something_wrong(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> N
     conversation.raise_handoff(conn, renewal_id, REASON_WRONG, actor="owner")
 
 
+@on_tap(conversation.CONFIRM_YES_TAP_ID)
+@on_tap(conversation.CONFIRM_NO_TAP_ID)
+def opt_out_confirm(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
+    """A tap on a row of the confirm card (PRD 4.8): "Yes, stop all messages" or "No, keep them".
+
+    The engine answers these before anything else while the card is open, so this handler normally
+    sees only the taps that must not act: a row of a card that is already answered, or an id this
+    conversation was never offered. Those change nothing and are audited as ``unknown_tap``.
+    """
+    if conversation.answer_opt_out_confirm(conn, renewal_id, tap_id):
+        return
+    renewal = _renewal(conn, renewal_id)
+    audit.record(conn, renewal_id, "owner", "unknown_tap", {"tap_id": tap_id, "reason": "no confirm card is open"})
+    offer = renewal["state"] not in state.FINISHED_STATES
+    outbound.send(conn, renewal_id, cards.unknown_option(cards.language_of(renewal), offer_options=offer))
+
+
 def _close(conn: sqlite3.Connection, renewal_id: int, reason: str) -> None:
     if not conversation.close_renewal(conn, renewal_id, reason, "owner"):
         _not_available(conn, _renewal(conn, renewal_id))

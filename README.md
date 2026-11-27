@@ -237,7 +237,6 @@ Each of these is another path that can break live, so it is built only after thr
 - The WhatsApp Cloud API mapping (`docs/whatsapp-go-live.md` says what it is).
 - CSV export of the book and the audit trail.
 - Sending a reminder to a selection of rows (it is one row at a time).
-- Opting back in with START.
 - More than one snooze choice (there is one: 3 days).
 - Re-pricing when a price hold ends (the hold is 7 days; after that a tap gets a fixed line).
 - "Help me choose" asking a question and re-sorting (there is one fixed card).
