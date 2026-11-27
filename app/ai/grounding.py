@@ -95,11 +95,22 @@ ADVICE_AND_PRESSURE = (
     "you should switch", "you should opt", "better off with", "lean towards", "leaning towards", "would be my choice",
     "be happy with", "most people take", "most people choose", "most owners take", "most owners choose",
     "the one to take", "the one to choose", "the one to go with", "the one to pick", "won't regret", "will not regret",
-    "tops the list", "comes out on top",
+    "tops the list", "comes out on top", "you must take", "you must choose", "you ought to", "you need to take",
+    "you need to switch", "you may want to go", "you may want to take", "you may want to choose", "you may want to switch",
+    "you may want to stay", "you might want to go", "you might want to take", "you might want to choose",
+    "you might want to switch", "you might want to stay", "you'd do well", "you would do well", "why not take",
+    "why not go", "why not choose", "let's go with", "do take", "i'd say", "i would say", "my vote", "if it were my",
+    "the way to go", "can't beat", "cannot beat", "not worth", "too small a saving", "wiser to", "smarter to",
+    "better to stay", "better to switch", "better to go", "better to take", "better to keep", "you should keep",
+    "you should drop", "don't drop", "do not drop", "don't switch", "do not switch", "stay away from", "is a bad idea",
+    "is risky", "main hoti toh", "main hota toh", "mere hisaab se", "zaroor lijiye",
     # pushing the owner (no urgency beyond the real end date)
     "renew right away", "renew immediately", "renew as soon as possible", "renew asap", "act now", "act fast",
     "don't wait", "do not wait", "don't delay", "do not delay", "before it's too late", "before it is too late",
-    "makes sense to renew", "better to renew", "don't miss", "do not miss",
+    "makes sense to renew", "better to renew", "don't miss", "do not miss", "lock in", "lock it in", "grab this",
+    "will not last", "won't last", "going up next", "could rise", "may rise", "no time to lose", "out of time",
+    "decide fast", "decide quickly", "at the earliest", "today itself", "right away", "so renew today",
+    "to avoid a lapse", "jald se jald", "fauran", "deri mat", "waqt kam", "mauka mat", "abhi le lijiye", "abhi le lo",
     "running out of time", "time is running out", "prices go up", "prices will go up", "price will go up",
     "prices may go up", "prices will rise", "prices will increase", "limited time", "offer ends", "before it's gone",
     # the same in Roman-script Hindi
@@ -286,8 +297,9 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None, ask
     A draft may state a figure by reference (``{{get_quotes[SBI General].premium}}``): code fills
     it in first (``app.ai.claims``), and ``Verdict.text`` is the reply as the owner would read it.
     Everything else is checked on that text. A reference that cannot be filled is a failed claim.
-    ``asked`` is the owner's message, when the caller has it: the insurer it names is the one a
-    reply speaks of before it names any itself.
+    ``asked`` is what the conversation was last speaking of, when the caller has it (the owner's
+    message, and the reply before it): an insurer named there is the one a reply speaks of before
+    it names any itself.
 
     Never raises on odd text.
     """
@@ -307,8 +319,8 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None, ask
         for position, (figure, _) in enumerate(pairs):
             if claim.start <= figure.start and figure.end <= claim.end and claim.kind not in ("text", "names", "flag"):
                 pairs[position] = (figure, claim.source)   # the field the reference names, not a field that holds the value
-                if claim.sources:
-                    bound[position] = binding.Bound(claim.sources, claim.how)
+                if claim.sources or claim.kind in ("date", "month"):
+                    bound[position] = binding.Bound(claim.sources, claim.how, claim.field)
     try:
         found = binding.check(text, ledger, pairs, bound=bound, flags=flags, asked=asked)
     except Exception:

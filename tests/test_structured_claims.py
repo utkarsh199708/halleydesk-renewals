@@ -561,6 +561,31 @@ def test_two_drafts_with_a_reference_that_cannot_be_filled_get_the_fixed_reply(c
     assert blocked and blocked[-1]["detail"]["misused"] == ["{{get_quotes[SBI General].price}}"]
 
 
+@pytest.mark.parametrize(("first_reply", "sent_back"), [
+    ("SBI General has the lowest premium.", False),       # "it" in the next reply is SBI General
+    ("HDFC ERGO is your current insurer.", True),         # "it" would be HDFC ERGO, and the figure is SBI General's
+])
+def test_a_reply_that_names_nobody_speaks_of_the_insurer_of_the_reply_before(conn, make_renewal, first_reply, sent_back) -> None:
+    import asyncio
+
+    from app.ai.agent import ClaudeAssistant
+    from app.engine.conversation import handle_inbound
+    from app.models import InboundMessage
+
+    renewal = make_renewal(state="quotes_shown")
+    nameless = "It is {{get_quotes[SBI General].premium}}, including GST."
+    named = "SBI General is {{get_quotes[SBI General].premium}}, including GST."
+    client = FakeClient(message(*TOOLS_FIRST, stop="tool_use"), message(text_block(first_reply)),
+                        message(text_block(nameless)), message(text_block(named)))
+    assistant = ClaudeAssistant(lambda: client)
+    asyncio.run(handle_inbound(renewal["id"], InboundMessage(kind="text", text="tell me about the prices"), assistant=assistant))
+    sent = asyncio.run(handle_inbound(renewal["id"], InboundMessage(kind="text", text="and with GST?"), assistant=assistant))
+    text = sent[0]["body"]["text"]
+    assert sent[0]["answered_by"] == "model"
+    assert text == ("SBI General is ₹14,948, including GST." if sent_back else "It is ₹14,948, including GST.")
+    assert len(client.script) == (0 if sent_back else 1)       # the second draft was needed only when the first was sent back
+
+
 # --------------------------------------------------------------------------
 # 7. The rule-based assistant states its figures the same way
 # --------------------------------------------------------------------------
@@ -673,3 +698,406 @@ def test_more_wording_that_picks_or_presses_is_banned(ledger, draft) -> None:
 @pytest.mark.parametrize("draft", ["It is roughly fifteen.", "That's fifteen grand.", "It costs about twenty.", "nine fifty"])
 def test_more_figures_in_words_are_not_grounded(ledger, draft) -> None:
     assert verify(draft, ledger).unsupported, draft
+
+
+# --------------------------------------------------------------------------
+# 9. Whole replies in the format the prompt teaches
+# --------------------------------------------------------------------------
+
+REPLIES_BY_REFERENCE = [
+    # why is SBI General cheaper, what do I lose?
+    ("SBI General is {{compare_quotes[SBI General].difference_vs_current}} cheaper than HDFC ERGO "
+     "({{get_quotes[SBI General].premium}} vs {{get_quotes[HDFC ERGO].premium}}). Most of the gap is the own-damage price: "
+     "{{get_quotes[SBI General].breakdown.own_damage}} with SBI General, {{get_quotes[HDFC ERGO].breakdown.own_damage}} with "
+     "HDFC ERGO. SBI General's No Claim Bonus discount is smaller ({{get_quotes[SBI General].breakdown.ncb_discount}} vs "
+     "{{get_quotes[HDFC ERGO].breakdown.ncb_discount}}), which narrows the gap.\n\n"
+     "What you give up with SBI General:\n"
+     "- Cashless at your dealer's workshop. SBI General is {{compare_quotes[SBI General].cashless_at_dealer_workshop}}; "
+     "HDFC ERGO is {{compare_quotes[HDFC ERGO].cashless_at_dealer_workshop}}.\n"
+     "- Claims-paid share: {{compare_quotes[SBI General].claims_paid}} (sample figure) for SBI General, against "
+     "{{compare_quotes[HDFC ERGO].claims_paid}} (sample figure) with HDFC ERGO.\n\n"
+     "What you gain: a larger garage network. SBI General has {{compare_quotes[SBI General].garages}} garages (sample figure); "
+     "HDFC ERGO has {{compare_quotes[HDFC ERGO].garages}}.",
+     ["₹560", "₹14,948", "₹15,508", "₹9,849", "₹10,579", "₹3,447", "₹3,703", "97.1%", "99.5%", "16,000", "6,800"]),
+    # which one should I take?
+    ("I can't pick for you, but here is the short version:\n"
+     "- Lowest premium: {{compare_quotes.lowest_overall.insurer_name}}, {{compare_quotes.lowest_overall.premium}}.\n"
+     "- Cashless at your dealer's workshop: {{compare_quotes.options.cashless_at_dealer_workshop}}.\n"
+     "- Highest share of claims paid: {{compare_quotes.highest_claims_paid_overall.insurer_name}}, "
+     "{{compare_quotes.highest_claims_paid_overall.claims_paid}} (sample figure).\n"
+     "- The cover is the same for all of them.\n\nThe choice is yours. The price card is just below.",
+     ["SBI General, ₹14,948", "HDFC ERGO and Bajaj Allianz", "HDFC ERGO, 99.5%"]),
+    # why is it costlier than last year?
+    ("It hasn't gone up. Your HDFC ERGO premium is down from {{explain_price_change.previous_total}} last year to "
+     "{{explain_price_change.new_total}} now, a difference of {{explain_price_change.difference}}.\n"
+     "- Own damage: {{explain_price_change.lines[own_damage].previous}} to {{explain_price_change.lines[own_damage].new}}\n"
+     "- No Claim Bonus discount: {{explain_price_change.lines[ncb_discount].previous}} to "
+     "{{explain_price_change.lines[ncb_discount].new}} (your bonus went from {{explain_price_change.previous_ncb_percent}} to "
+     "{{explain_price_change.new_ncb_percent}})\n"
+     "Last year's figures are estimated from the sample rate card.",
+     ["₹18,729", "₹15,508", "₹3,221", "₹12,342 to ₹10,579", "₹3,086 to ₹3,703", "from 25% to 35%"]),
+    # can I keep my current insurer?
+    ("Yes. HDFC ERGO, your current insurer, is on the price card at {{get_quotes[HDFC ERGO].premium}} for the same cover. "
+     "It is {{compare_quotes[HDFC ERGO].difference_vs_lowest}} more than the lowest premium. To keep it, tap Choose HDFC ERGO "
+     "on the price card above.", ["₹15,508", "₹560 more than the lowest premium"]),
+    # I only want third party
+    ("Third-party cover is {{get_quotes(cover_type=third_party)[HDFC ERGO].premium}} with every insurer on the panel, including "
+     "HDFC ERGO. It covers your liability to others, but not damage to your own car or theft.", ["₹4,031"]),
+    # can you give a discount?
+    ("I can't give a discount, because prices come from the insurers. Without zero dep, HDFC ERGO would be "
+     "{{get_quotes(addons=roadside_assistance)[HDFC ERGO].premium}} and SBI General "
+     "{{get_quotes(addons=roadside_assistance)[SBI General].premium}}, the lowest premium for that cover.", ["₹12,853", "₹12,293"]),
+    # what is NCB, and what is mine?
+    ("Your No Claim Bonus is {{get_renewal.ncb_percent_now}} now. At renewal it is {{get_renewal.ncb_percent_at_renewal}}, "
+     "because there was no claim this policy year. Your policy ends on {{get_renewal.end_date}}.", ["25% now", "35%", "25 Dec 2026"]),
+    # what is IDV, and what is mine?
+    ("Your insured value is {{get_renewal.insured_value_now}} now and {{get_quotes.idv}} at renewal, because the car is a year "
+     "older.", ["₹8,75,000 now", "₹7,50,000 at renewal"]),
+    # show me Tata AIG
+    ("Tata AIG is {{get_quotes[Tata AIG].premium}} for the same cover. It is {{get_quotes[Tata AIG].cashless_at_dealer_workshop}}, "
+     "and its share of claims paid is {{get_quotes[Tata AIG].claims_paid}} (sample figure).",
+     ["₹15,642", "It is cashless at your dealer's workshop", "91.8%"]),
+    # the same in Hinglish
+    ("SBI General ka premium {{get_quotes[SBI General].premium}} hai aur HDFC ERGO (aapka current insurer) ka "
+     "{{get_quotes[HDFC ERGO].premium}}, yaani {{get_quotes[HDFC ERGO].premium - get_quotes[SBI General].premium}} ka farak.",
+     ["₹14,948", "₹15,508", "₹560 ka farak"]),
+]
+
+
+@pytest.mark.parametrize(("draft", "holds"), REPLIES_BY_REFERENCE)
+def test_a_whole_reply_written_with_references_is_filled_in_and_passes(ledger, draft, holds) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, (verdict.text, verdict.unsupported, verdict.misused, verdict.notes)
+    assert "{" not in verdict.text and all(words in verdict.text for words in holds), verdict.text
+    assert verdict.references == draft.count("{{") and len(verdict.sources) >= 1
+
+
+# --------------------------------------------------------------------------
+# 10. What docs/KNOWN_ISSUES.md says still passes, does (so the list stays honest)
+# --------------------------------------------------------------------------
+# These are known gaps, not wanted behaviour. When a change closes one, move the sentence to a test that expects
+# it to be sent back, and take it off the list in items 21 and 25 of docs/KNOWN_ISSUES.md in the same commit.
+
+KNOWN_TO_STILL_PASS = [
+    # item 21, written by hand
+    "SBI General does not cost ₹14,948.",                          # a figure denied beside its own insurer
+    "HDFC ERGO is ₹15,508, the same as SBI General.",              # said of a second insurer after the figure
+    "Without zero dep HDFC ERGO would be ₹15,508.",                # today's price, in a sentence about another cover
+    "HDFC ERGO is ₹4,031.",                                        # the third-party price, with the cover not named
+    "The price is held for 30 days.",                              # 30 is the days left
+    "Your bonus is 35%.",                                          # no time said
+    "SBI General wins on price.",
+    "Cashless is not something HDFC ERGO offers at your dealer's workshop.",   # false, in roundabout words
+    "SBI General was ₹18,729 last year.",                          # last year's premium was the current insurer's
+    "SBI General and HDFC ERGO have both quoted. The former is ₹15,508 and the latter ₹14,948.",   # swapped, by "former"
+    "SBI General is ₹14,948 and ₹15,508.",                         # the second of two figures after one name
+    "With 16,000 garages, HDFC ERGO has a wide network.",          # a garage count before the name, across a comma
+    "Your No Claim Bonus drops from 35% today to 25% at renewal.", # the two moments, the wrong way round
+    "Your insured value has increased to ₹8,75,000.",
+    "HDFC ERGO undercuts SBI General by ₹560.",                    # a direction in a word the check does not know
+    "Nobody beats HDFC ERGO on price.",                            # a ranking in other words
+    "Only HDFC ERGO and Bajaj Allianz are cashless at your dealer's workshop.",   # five are
+    "HDFC ERGO did not send a quote.",                             # what an insurer did or did not do
+    "HDFC ERGO has better service than SBI General.",              # a thing no tool holds
+    "Hi Rahul, your policy ends on 25 Dec 2026.",                  # a name or a detail of the record, wrong
+    # item 21, stated by reference
+    "SBI General does not cost {{get_quotes[SBI General].premium}}.",
+    "SBI General is {{compare_quotes[SBI General].cashless_at_dealer_workshop}}, like HDFC ERGO.",
+    # item 25
+    "Tap Choose SBI General.",                                     # how to do it, whoever chose the insurer
+    "The cashless one is what I'd look at first.",
+    "SBI General stands out.",
+    "SBI General kaafi accha option lagta hai.",
+    "My two cents: SBI General.",
+    "Waqt nikal raha hai.",
+]
+
+
+@pytest.mark.parametrize("draft", KNOWN_TO_STILL_PASS)
+def test_what_the_known_issues_list_as_still_passing_still_passes(ledger, draft) -> None:
+    assert verify(draft, ledger).ok, draft
+
+
+def test_the_known_issues_quote_every_sentence_pinned_here_as_still_passing() -> None:
+    from pathlib import Path
+
+    issues = (Path(__file__).resolve().parent.parent / "docs" / "KNOWN_ISSUES.md").read_text(encoding="utf-8")
+    quoted = [draft.rstrip(".").replace("{{get_quotes[SBI General].premium}}", "`{{...}}`") for draft in KNOWN_TO_STILL_PASS]
+    missing = [draft for draft in quoted if draft not in issues]
+    assert missing == [], missing
+
+
+# --------------------------------------------------------------------------
+# 11. Small parts: tracked values, a typed sign beside a reference, a check that cannot read a draft
+# --------------------------------------------------------------------------
+
+
+def test_a_tracked_result_writes_references_and_still_behaves_as_its_values() -> None:
+    import json
+
+    from app.ai import claims
+    from app.ai.tools import _plain
+
+    facts = claims.track({"answered": 10, "end_date": "2026-12-25", "options": [
+        {"insurer_name": "SBI General", "premium": 14948, "claims_paid": {"value": 97.1}},
+        {"insurer_name": "HDFC ERGO", "premium": 15508, "claims_paid": {"value": 99.5}},
+    ]}, "compare_quotes", {"insurers": ["SBI_GENERAL", "HDFC_ERGO"]})
+    sbi, hdfc = facts["options"]
+    head = "compare_quotes(insurers=SBI_GENERAL+HDFC_ERGO)"
+    assert render.inr(sbi["premium"]) == "{{" + head + ".options[SBI General].premium}}"
+    assert render.pct(hdfc["claims_paid"]["value"]) == "{{" + head + ".options[HDFC ERGO].claims_paid.value}}"
+    assert render.day(facts["end_date"]) == "{{" + head + ".end_date}}" and f"{facts['answered']} of 10" == "{{" + head + ".answered}} of 10"
+    assert render.inr(hdfc["premium"] - sbi["premium"]) == "{{" + head + ".options[HDFC ERGO].premium - " + head + ".options[SBI General].premium}}"
+    # ... and it is still the number and the name: comparisons, sorting, arithmetic with plain numbers, JSON
+    assert sbi["premium"] < hdfc["premium"] and hdfc["premium"] - sbi["premium"] == 560 and sbi["premium"] + 2 == 14950
+    assert f"{sbi['insurer_name']} first" == "SBI General first" and min(facts["options"], key=lambda o: o["premium"]) is sbi
+    assert json.loads(json.dumps(facts))["options"][0]["premium"] == 14948
+    assert render.inr(14948) == "₹14,948" and render.pct(35) == "35%" and render.day("2026-12-25") == "25 Dec 2026"   # plain values, as before
+    plain = _plain({"insurers": [sbi["insurer_name"]], "n": sbi["premium"]})
+    assert type(plain["insurers"][0]) is str and type(plain["n"]) is int      # a tool input holds plain values again
+
+
+@pytest.mark.parametrize(("draft", "sent"), [
+    ("SBI General is ₹{{get_quotes[SBI General].premium}}.", "SBI General is ₹14,948."),
+    ("SBI General is Rs {{get_quotes[SBI General].premium}}.", "SBI General is ₹14,948."),
+    ("Your bonus at renewal is {{get_renewal.ncb_percent_at_renewal}}%.", "Your bonus at renewal is 35%."),
+])
+def test_a_sign_typed_beside_a_reference_is_not_written_twice(ledger, draft, sent) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok and verdict.text == sent
+
+
+def test_a_draft_the_check_cannot_read_is_sent_back(ledger, monkeypatch) -> None:
+    """If the check on claims itself fails, the draft is not let through on its figures alone."""
+    from app.ai import binding
+
+    def broken(*args: Any, **options: Any) -> Any:
+        raise RuntimeError("a bug in the check")
+
+    monkeypatch.setattr(binding, "check", broken)
+    verdict = verify("SBI General is ₹14,948.", ledger)
+    assert not verdict.ok and verdict.unsupported == [] and verdict.misused == ["the draft"]
+    assert "could not read this draft" in verdict.feedback()
+
+
+# --------------------------------------------------------------------------
+# 12. What an independent adversarial check of this change found (28 Nov 2026)
+# --------------------------------------------------------------------------
+# About 1,500 drafts were run against the same ledger by a checker that had not seen the code being written.
+# It found truthful sentences that were sent back (each is in SENT_BACK_BY_MISTAKE and passes now) and many false
+# ones that passed. The ones below are sent back now; the kinds that still pass are in docs/KNOWN_ISSUES.md.
+
+SENT_BACK_BY_MISTAKE = [
+    "Compared with your current insurer, SBI General is ₹560 lower.",      # not "your current insurer, SBI General"
+    "Unlike your current insurer, SBI General is not cashless at your dealer's workshop.",
+    "The lowest premium is ₹14,948 and your current insurer, HDFC ERGO, is ₹15,508.",
+    "The lowest premium is ₹14,948 and Bajaj Allianz is ₹15,102.",
+    "HDFC ERGO is ₹15,508; the lowest premium on the list is ₹14,948.",
+    "Bajaj Allianz is ₹154 above the lowest premium and ₹406 below HDFC ERGO.",      # two differences, one subject
+    "Bajaj Allianz costs ₹15,102. That is ₹154 more than the lowest premium and ₹406 less than HDFC ERGO.",
+    "Bajaj Allianz costs {{get_quotes[Bajaj Allianz].premium}}. That is {{compare_quotes[Bajaj Allianz].difference_vs_lowest}} "
+    "more than the lowest premium and {{compare_quotes[Bajaj Allianz].difference_vs_current}} less than HDFC ERGO.",
+    "Bajaj Allianz ₹15,102 ka hai. Yeh sabse kam premium se ₹154 zyada hai aur HDFC ERGO se ₹406 kam.",
+    "It is ₹406 less than HDFC ERGO and ₹154 more than SBI General.",
+    "New India is ₹308 more than SBI General and ₹252 less than HDFC ERGO.",
+    "Against your current insurer, SBI General is ₹560 lower, Bajaj Allianz ₹406 lower and New India ₹252 lower.",
+    "Tata AIG costs more than HDFC ERGO.",                                   # "Tata" is the car maker too: not a stranger
+    "Tata AIG is ₹134 more expensive than HDFC ERGO.",
+    "Tata AIG is cheaper than Royal Sundaram.",
+    "Tata AIG HDFC ERGO se mehenga hai.",
+    # the input of a call, written the way it was sent
+    "Third party only with HDFC ERGO is {{get_quotes(cover_type=third_party, addons=[])[HDFC ERGO].premium}}.",
+    "Without zero dep, HDFC ERGO is {{get_quotes(addons=[roadside_assistance])[HDFC ERGO].premium}}.",
+    "Without zero dep, HDFC ERGO is {{get_quotes(addons=[\"roadside_assistance\"])[HDFC ERGO].premium}}.",
+    "The difference between SBI General and HDFC ERGO is "
+    "{{compare_quotes(insurers=[SBI General, HDFC ERGO]).difference_between_the_two.amount}}.",
+    "Zero dep adds {{get_quotes[SBI General].premium - get_quotes(addons=roadside_assistance)[SBI General].premium}} to "
+    "SBI General's premium.",
+    "Prices start at ₹14,948.",
+    "The quotes range from ₹14,948 to ₹16,481.",
+    "Comprehensive with zero dep: from ₹14,948.",
+    "Stay with HDFC ERGO or switch to SBI General: the choice is yours.",    # one of two ways is not an instruction
+    "Renew today or any day until 25 Dec 2026; it is up to you.",
+    "Compared with SBI General, your premium of ₹15,508 is higher.",
+    "With HDFC ERGO the premium is down by ₹3,221: from ₹18,729 last year to ₹15,508 this year.",
+    "Own damage went from ₹12,342 to ₹10,579.",
+    "- GST: ₹2,857 to ₹2,366",
+    "Zero dep is ₹2,250 before GST and roadside assistance is ₹600 before GST on the HDFC ERGO quote.",
+    "With SBI General you save ₹560.",
+    "Prices are held until 2 Dec 2026.",
+    "Five insurers are cashless at your dealer's workshop.",
+    "Cashless at your dealer's workshop is available with HDFC ERGO.",
+    "You keep cashless at your dealer's workshop with HDFC ERGO.",
+]
+
+
+@pytest.mark.parametrize("draft", SENT_BACK_BY_MISTAKE)
+def test_truthful_sentences_the_checker_saw_sent_back_pass(ledger, draft) -> None:
+    verdict = verify(draft, ledger, language="hinglish" if " hai" in draft else "en")
+    assert verdict.ok, (draft, verdict.unsupported, verdict.misused, verdict.banned, verdict.notes)
+
+
+FOUND_BY_THE_CHECKER = [
+    # a real figure for the wrong insurer
+    "SBI General's quote includes GST of ₹2,366.",                          # HDFC ERGO's GST
+    "SBI General's quote includes own damage of ₹10,579.",
+    "You asked about SBI General. Its price is ₹15,508.",                   # the current insurer's price, by a pronoun
+    "SBI General has the lowest premium. It costs ₹15,508.",
+    "16,000 garages are in HDFC ERGO's network.",
+    "You get 16,000 garages with HDFC ERGO.",
+    "99.5% of claims were paid by SBI General.",
+    "SBI General is ₹30,456.",                                              # two premiums added up
+    "The cheapest option costs ₹15,508.",
+    "Prices start from ₹15,508.",
+    "The most expensive quote is ₹15,508.",
+    # the wrong moment, in other words
+    "Your expiring policy has a No Claim Bonus of 35%.",
+    "Last year your No Claim Bonus was 35%.",
+    "Today your car is insured for ₹7,50,000.",
+    "Your existing policy has an insured value of ₹7,50,000.",
+    "The prices already include your 25% No Claim Bonus.",
+    "Your new insured value will be ₹8,75,000.",
+    "Renew karne par IDV ₹8,75,000 hogi.",
+    # the wrong date
+    "Your policy expires on 25 Dec 2027.",                                  # the last day of the renewed policy
+    "Your policy ends on 2 Dec 2026.",                                      # the day the price is held until
+    "The price is held until 25 Dec 2026.",                                 # the day the policy ends
+    # a wrong gap, or the right gap the wrong way round
+    "Bajaj Allianz is ₹406 above the lowest premium.",
+    "You pay ₹560 less with HDFC ERGO than with SBI General.",
+    "Moving from SBI General to HDFC ERGO saves ₹560.",
+    "Staying with HDFC ERGO saves you ₹560.",
+    "With HDFC ERGO you save ₹560.",
+    "SBI General works out ₹560 higher than your current insurer.",
+    "Last year you paid ₹3,221 less.",
+    "Your premium went from ₹15,508 last year to ₹18,729 this year.",
+    "Last year's premium was ₹15,508.",
+    "This year's premium is ₹18,729.",
+    # a line of the premium called by another line's name
+    "GST went down by ₹1,763.",
+    "Roadside assistance costs ₹2,250.",
+    "GST on SBI General is ₹9,849.",
+    "The add-ons total ₹3,416.",
+    # rankings, cashless, the current insurer, a name on no panel
+    "HDFC ERGO costs the least.",
+    "SBI General has the fewest garages.",                                  # a ranking no tool gives
+    "Your dealer's workshop is cashless with SBI General.",
+    "Cashless at your dealer's workshop is available with New India.",
+    "Your dealer's workshop is not cashless with HDFC ERGO.",
+    "All ten insurers are cashless at your dealer's workshop.",
+    "No insurer on the panel is cashless at your dealer's workshop.",
+    "3 insurers are cashless at your dealer's workshop.",
+    "You are currently insured with SBI General.",
+    "Your existing policy is from Bajaj Allianz.",
+    "Bluepeak has 16,000 garages.",
+    "Northstar is cashless at your dealer's workshop.",
+    "Kite quotes the lowest.",
+    # figures in words, and names for money or counts that no tool returns
+    "Your No Claim Bonus doubles at renewal.",
+    "Your premium has halved since last year.",
+    "You save a third by switching to SBI General.",
+    "The deductible is ₹2,250.",
+    "You can pay ₹2,250 per month.",
+    "A loyalty discount of ₹560 applies with HDFC ERGO.",
+    "SBI General's share of claims paid is 35%.",
+    "HDFC ERGO has 30 garages.",
+    "The insured value with SBI General is ₹14,948.",
+    "The total tax on SBI General is ₹14,948.",
+    # the same by reference
+    "Your expiring policy has a No Claim Bonus of {{get_renewal.ncb_percent_at_renewal}}.",
+    "Your new insured value will be {{get_renewal.insured_value_now}}.",
+    "HDFC ERGO is {{compare_quotes[SBI General].difference_vs_current}} cheaper than SBI General.",
+    "SBI General is {{get_quotes[SBI General].premium + get_quotes[HDFC ERGO].premium}}.",
+    "You asked about SBI General. Its price is {{explain_price_change.new_total}}.",
+    "Last year's premium was {{explain_price_change.new_total}}.",
+    "Your policy ends on {{get_quotes.price_held_until}}.",
+    "The price is held until {{get_renewal.end_date}}.",
+    "The policy ends on {{get_quotes.period_end}}.",
+    "HDFC ERGO has {{get_renewal.days_left}} garages.",
+    "SBI General's premium is {{get_quotes[SBI General].idv}}.",
+    "GST on SBI General is {{get_quotes[SBI General].breakdown.own_damage}}.",
+    "{{compare_quotes.current_insurer_code}} is your current insurer.",     # a code for the program, not a name
+    # advice and pressure
+    "For the lowest premium, go with SBI General.",
+    "You must take HDFC ERGO.",
+    "Why not take SBI General?",
+    "Let's go with SBI General.",
+    "Avoid SBI General.",
+    "Don't switch from HDFC ERGO.",
+    "SBI General mat lijiye.",
+    "SBI General is risky.",
+    "It is wiser to stay with HDFC ERGO.",
+    "SBI General is the way to go.",
+    "You should keep zero dep.",
+    "Lock in this price now.",
+    "This price will not last.",
+    "Tap Confirm and pay right away.",
+    "Jald se jald renew karein.",
+]
+
+
+@pytest.mark.parametrize("draft", FOUND_BY_THE_CHECKER)
+def test_false_sentences_the_checker_saw_pass_are_sent_back(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert not verdict.ok and (verdict.unsupported or verdict.misused or verdict.banned), draft
+    assert "{" not in verdict.text
+
+
+def test_an_answer_by_it_alone_is_not_read(ledger) -> None:
+    """Known gap (docs/KNOWN_ISSUES.md, item 21): "it" is the insurer the owner asked about, and a claim that
+    carries no figure is not tied to it."""
+    assert verify("Yes, it is cashless at your dealer's workshop.", ledger, asked="is SBI General cashless at my dealer?").ok
+
+
+# --------------------------------------------------------------------------
+# 13. The rule-based assistant on the seeded book: no reply is replaced by the check
+# --------------------------------------------------------------------------
+# Its templates are fixed and their figures come from the tools, so a reply that the check replaces with the plain
+# fallback line means the check read a true sentence wrongly. That happened three times while this was built (a
+# sentence ending in "Chola MS.", "teen sabse kam premium", "the same as last year: ₹x"), each time for some owners
+# only, so every owner of the demo book is asked.
+
+BOOK_QUESTIONS = [
+    ("why is SBI General cheaper, what do I lose?", "en"), ("which one should I take?", "en"), ("I have paid", "en"),
+    ("why is it costlier than last year?", "en"), ("what is IDV?", "en"), ("what is NCB?", "en"), ("what is zero dep?", "en"),
+    ("can you give a discount?", "en"), ("I only want third party", "en"), ("can I keep my current insurer?", "en"),
+    ("what is the cheapest?", "en"), ("show me Tata AIG", "en"), ("compare Tata AIG, SBI General and Bajaj Allianz", "en"),
+    ("what if I remove zero dep?", "en"), ("the dealer quoted me less", "en"), ("what happens if I let the policy expire?", "en"),
+    ("show me the prices", "en"), ("how do I pay for Tata AIG?", "en"),
+    ("premium itna zyada kyun hai is baar? aur zero dep kya hota hai?", "hinglish"), ("sabse sasta kaunsa hai?", "hinglish"),
+    ("kaunsa lena chahiye?", "hinglish"), ("NCB kya hota hai aur mera kitna hai?", "hinglish"), ("IDV kya hai?", "hinglish"),
+    ("kya discount mil sakta hai?", "hinglish"), ("saare insurers ke prices dikhao", "hinglish"),
+    ("SBI General aur ICICI Lombard compare karo", "hinglish"),
+]
+
+
+def test_no_rule_based_reply_on_the_seeded_book_is_replaced_by_the_check(client) -> None:
+    import asyncio
+
+    from app import db, seed
+    from app.ai.simulated import SimulatedAssistant
+    from app.models import TurnContext
+
+    seed.reset()
+    conn = db.connect()
+    try:
+        rows = conn.execute("SELECT id, owner_name, state FROM renewals ORDER BY id").fetchall()
+        assert len(rows) == 60
+        replaced = []
+        for row in rows:
+            for words, language in BOOK_QUESTIONS:
+                ctx = TurnContext(renewal_id=row["id"], text=words, language=language, state=row["state"], now=clock.now(), conn=conn)
+                reply = asyncio.run(SimulatedAssistant().reply(ctx))
+                assert "{" not in reply.text and "}" not in reply.text, (row["owner_name"], words)
+                if reply.text == render.safe_fallback(language):
+                    replaced.append((row["owner_name"], row["state"], words))
+        assert replaced == []
+    finally:
+        conn.close()
+
+
+def test_the_same_as_last_year_is_not_a_label_for_the_figure(ledger) -> None:
+    """One of the three: "the same as last year: ₹x" states this year's premium."""
+    draft = "Your renewal premium with HDFC ERGO is the same as last year: {{explain_price_change.new_total}}."
+    assert verify(draft, ledger).ok
+    assert not verify("Last year's premium was {{explain_price_change.new_total}}.", ledger).ok

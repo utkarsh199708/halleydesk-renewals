@@ -150,7 +150,11 @@ _WORD_FIGURE = re.compile(
     rf"(?:the\s+|your\s+|that\s+|this\s+|a\s+)?{_PRICE_WORD}(?![\w])"
     rf"|(?<![\w])(?=(?:{_SPOKEN_WORD}[\s-]+)*{_TENS_WORD}(?![\w]))(?:{_SPOKEN_WORD})(?:[\s-]+{_SPOKEN_WORD})+(?![\w])"
     # a number word with a hedge before it is a quantity too: "roughly fifteen", "about twenty"
-    rf"|(?<![\w])(?:about|around|roughly|nearly|almost|approximately|close\s+to|lagbhag|kareeb|karib)\s+{_TENS_WORD}(?![\w])",
+    rf"|(?<![\w])(?:about|around|roughly|nearly|almost|approximately|close\s+to|lagbhag|kareeb|karib)\s+{_TENS_WORD}(?![\w])"
+    # a share or a multiple the model worked out: "doubles", "has halved", "a third", "a quarter"
+    r"|(?<![\w])(?:doubles?|doubled|doubling|halves|halved|halving|triples?|tripled|quadruples?|quadrupled)(?![\w])"
+    r"|(?<![\w])(?:a|one|two|three)[\s-]+(?:thirds?|quarters?|fifths?|tenths?)(?![\w])"
+    r"(?!\s+(?:party|option|insurer|one|time|reason|way|person|quote|choice|thing|point|of\s+the\s+(?:year|way)))",
     re.I,
 )
 # A plain number that is money by where it stands: "costs 4,000 more", "save 2,000", "2,000 ka discount".

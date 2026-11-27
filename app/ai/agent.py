@@ -512,7 +512,11 @@ class ClaudeAssistant:
             return done("fallback", f"{MAX_TURNS} turns", reply, [])
 
         tools = ToolBox(conn, renewal_id, language=language, actor=AUDIT_ACTOR)
-        from app.ai.simulated import asks_which_to_take, only_asks_about_a_change, policy_change_reason
+        from app.ai.simulated import _last_assistant_text, asks_which_to_take, only_asks_about_a_change, policy_change_reason
+
+        # What the conversation was last speaking of: the assistant's last reply and the owner's message. An
+        # insurer named there is the one a reply means when it opens with "It is ₹x" and names nobody.
+        spoken_of = "\n".join(part for part in (_last_assistant_text(conn, renewal_id), ctx.text) if part)
 
         # What code reads for the model before it starts (see the module notes). Both are tool calls of this turn.
         chosen = tools.call("get_status") if ctx.state in ("insurer_chosen", "payment_pending") else None
@@ -546,7 +550,7 @@ class ClaudeAssistant:
             stats.drafts.append(draft)
             ledger_calls = prior_calls + tools.calls
             verdict = grounding.verify(draft, grounding.build_ledger(ledger_calls, today=ctx.now), language=language,
-                                       asked=ctx.text)
+                                       asked=spoken_of)
             # What the owner would read: code has written in every figure the draft stated by reference. The
             # draft itself, braces and all, stays in the model's history and never reaches the owner.
             text = verdict.text or draft

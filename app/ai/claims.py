@@ -72,6 +72,9 @@ FLAG_WORDS = {
     },
 }
 """The yes-or-no fields a reference may state, as the words code writes for yes and for no."""
+INTERNAL_FIELDS = frozenset({"code", "insurer_code", "current_insurer_code", "state", "selection", "handled_by", "closed_reason",
+                             "status", "key", "term", "addon", "quote_id", "scenario"})
+"""Text fields that hold a code or a state for the program. A reference to one is not filled."""
 EXAMPLE = "{{get_quotes[SBI General].premium}}"
 FORMAT_NOTE = (
     "A reference is written in double braces and names a tool and a field of its result, for example "
@@ -85,6 +88,7 @@ _ISO_MONTH = re.compile(r"\d{4}-\d{2}")
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _RUPEE_SIGN = re.compile(r"(?:₹|\brs\.?|\binr)\s*$", re.I)
 _OPERAND = re.compile(r"^(?:tool\s*:\s*)?(?P<tool>[A-Za-z_]+)\s*(?:\((?P<input>[^()]*)\))?\s*(?P<path>[.\[].*)$", re.S)
+"""``tool(input).path``. The input may hold square brackets and quotes (``addons=[]``), never round ones."""
 
 
 @dataclass(frozen=True)
@@ -230,29 +234,61 @@ def _walk(node: Any, segments: list[tuple[str, str]], path: str) -> list[tuple[A
     raise _Unfilled(f'nothing there is called "{name}"')
 
 
+def _stated_input(wanted: str) -> list[tuple[str, list[str] | None]]:
+    """What a reference says of a call's input, as (key, values): ``cover_type=third_party, addons=[]``,
+    ``addons=roadside_assistance``, ``insurers=[SBI General, HDFC ERGO]``, ``insurers=SBI General+HDFC ERGO``.
+    A word with no key comes back as ``("", [word])``. Brackets and quotes are dropped."""
+    parts: list[str] = []
+    depth, start = 0, 0
+    for at, char in enumerate(wanted):
+        if char in "[{(":
+            depth += 1
+        elif char in "]})":
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            parts.append(wanted[start:at])
+            start = at + 1
+    parts.append(wanted[start:])
+    found: list[tuple[str, list[str] | None]] = []
+    for part in (item.strip() for item in parts):
+        if not part:
+            continue
+        key, mark, value = part.partition("=")
+        if not mark or not _NAME.fullmatch(key.strip()):
+            word = part.strip("\"' ")
+            if found and found[-1][0] and found[-1][1] is not None and word.lower() not in ("default", "today"):
+                found[-1][1].append(word)        # "insurers=SBI General, HDFC ERGO": the list goes on
+            else:
+                found.append(("", [word]))
+            continue
+        value = value.strip().strip("[]{}()").strip()
+        items = [item.strip().strip("\"'") for item in re.split(r"\s*(?:,|\+|\||&|;)\s*", value)] if value else []
+        found.append((key.strip(), [item for item in items if item]))
+    return found
+
+
 def _input_matches(wanted: str, given: Any) -> bool:
     """Does a call's input fit what the reference says of it (``cover_type=third_party, addons=roadside_assistance``)?"""
     given = given if isinstance(given, dict) else {}
-    for part in [item.strip() for item in wanted.split(",") if item.strip()]:
-        key, mark, value = part.partition("=")
-        key, value = key.strip(), value.strip()
-        if not mark:
-            if key.lower() in ("default", "today", "same cover", "no input"):
+    for key, values in _stated_input(wanted):
+        values = values or []
+        if not key:
+            word = values[0] if values else ""
+            if word.lower() in ("default", "today", "same cover", "no input"):
                 if given:
                     return False
                 continue
             held = [item for stated in given.values() for item in (stated if isinstance(stated, list) else [stated])]
-            if not any(_same(key, item) for item in held):
+            if not any(_same(word, item) for item in held):
                 return False
             continue
         if key not in given:
             return False
         stated = given[key]
         if isinstance(stated, list):
-            items = [item.strip() for item in re.split(r"\s*(?:\+|\||&|;)\s*", value) if item.strip()]
-            if len(items) != len(stated) or not all(any(_same(item, other) for other in stated) for item in items):
+            if len(values) != len(stated) or not all(any(_same(item, other) for other in stated) for item in values):
                 return False
-        elif not _same(value, stated):
+        elif len(values) != 1 or not _same(values[0], stated):
             return False
     return True
 
@@ -406,6 +442,8 @@ def _write(found: _Found, ledger: Ledger, language: str) -> tuple[str, str, Any,
             return render.month(text), "month", text, ()
         if "{" in text or "}" in text:
             raise _Unfilled("that field cannot be shown")
+        if leaf in INTERNAL_FIELDS or "_" in text:
+            raise _Unfilled("that field is a code for the program, not something to show the owner: use the name instead")
         return text, "text", text, ()
     if value is None or value == "":
         raise _Unfilled("the tool returned no value there")
@@ -584,12 +622,6 @@ class StatedText(str):
         made = str.__new__(cls, value)
         made.ref = ref
         return made
-
-
-def reference_of(value: Any) -> str | None:
-    """``{{tool.field}}`` for a value that came out of ``track``; None for any other value."""
-    ref = getattr(value, "ref", None)
-    return _reference(ref) if isinstance(ref, str) and ref else None
 
 
 def _input_words(given: Any) -> str:
