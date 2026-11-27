@@ -1,0 +1,447 @@
+"""Script-level tests for the Claude Code guardrail hooks in .claude/hooks (RR-48 to RR-57, spec section 7).
+
+Each guard is driven with fixture hook JSON on stdin. Run with ANTHROPIC_API_KEY unset. Nothing here writes or prints a real
+key: key-shaped and non-synthetic strings are assembled from pieces at run time and live only in a temp directory.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+HOOKS = ROOT / ".claude" / "hooks"
+SETTINGS = ROOT / ".claude" / "settings.json"
+OWNERSHIP = ROOT / ".claude" / "ownership.json"
+
+KEY_FILE = "/workspace/halleydesk/secrets/" + "anthropic" + ".env"
+KEY_SHAPED = "sk" + "-ant-" + "a1B2c3D4e5F6g7H8i9J0kLmN"
+BAD_EMAIL = "someone" + "@" + "realcorp" + ".org"
+BAD_PHONE = "+91" + "98765" + "43210"
+
+
+def run_hook(script: str, payload: dict, cwd: Path | None = None, extra_env: dict | None = None):
+    """Run one hook script with a JSON document on stdin. Returns (exit code, parsed stdout or None, raw stdout, stderr)."""
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    env["CLAUDE_PROJECT_DIR"] = str(cwd or ROOT)
+    env["RENEWALS_HOOK_PYTHON"] = sys.executable
+    env.update(extra_env or {})
+    doc = {"hook_event_name": "PreToolUse", "cwd": str(cwd or ROOT), **payload}
+    proc = subprocess.run([sys.executable, str(HOOKS / script)], input=json.dumps(doc), capture_output=True, text=True,
+                          env=env, cwd=str(cwd or ROOT), timeout=200)
+    parsed = json.loads(proc.stdout) if proc.stdout.strip() else None
+    return proc.returncode, parsed, proc.stdout, proc.stderr
+
+
+def bash(command: str) -> dict:
+    return {"tool_name": "Bash", "tool_input": {"command": command}}
+
+
+def edit(path, tool="Write", **fields) -> dict:
+    return {"tool_name": tool, "tool_input": {"file_path": str(path), **fields}}
+
+
+def decision(result):
+    code, parsed, _, _ = result
+    assert code == 0
+    if parsed is None:
+        return "allow"
+    return (parsed.get("hookSpecificOutput") or {}).get("permissionDecision") or ("warn" if parsed.get("systemMessage") else "?")
+
+
+def git(cwd: Path, *args: str):
+    subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True,
+                   capture_output=True, text=True)
+
+
+def make_checkout(path: Path, branch: str = "rr-99-sample", hygiene_ok: bool = True) -> Path:
+    """A small stand-in for a Renewals checkout: the markers the hooks look for, an own hygiene test, a git repository."""
+    (path / "app").mkdir(parents=True)
+    (path / "tests").mkdir()
+    (path / "docs").mkdir()
+    (path / "run.py").write_text("print('x')\n", encoding="utf-8")
+    body = "def test_hygiene():\n    assert " + ("True" if hygiene_ok else "False") + "\n"
+    (path / "tests" / "test_hygiene.py").write_text(body, encoding="utf-8")
+    (path / "docs" / "demo-script.md").write_text("script\n", encoding="utf-8")
+    (path / "docs" / "KNOWN_ISSUES.md").write_text("issues\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "-b", branch, str(path)], check=True)
+    return path
+
+
+@pytest.fixture()
+def wt(tmp_path):
+    return make_checkout(tmp_path / "renewals-rr-sample")
+
+
+# ---------------------------------------------------------------------------------------------------- settings and manifest
+
+def test_settings_is_valid_json_and_registers_every_guard():
+    doc = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    entries = doc["hooks"]["PreToolUse"]
+    commands = json.dumps(entries)
+    for script in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):
+        assert script in commands
+        assert (HOOKS / script).is_file()
+    for entry in entries:
+        for hook in entry["hooks"]:
+            assert hook["type"] == "command"
+            assert hook["onFailure"] == "block"
+            assert "CLAUDE_PROJECT_DIR" in json.dumps(hook)
+            if "guard_commit.py" in json.dumps(hook):
+                assert hook["timeout"] >= 120
+
+
+def test_ownership_manifest_lists_each_task_branch_separately():
+    doc = json.loads(OWNERSHIP.read_text(encoding="utf-8"))
+    branches = {t["branch"]: t for t in doc["tasks"]}
+    for name in ("rr-20b-live-check", "rr-21-linux-docker", "rr-22-structured-claims", "rr-23-opt-out", "rr-24-reset-chat",
+                 "rr-24-timing-strip", "rr-24-payment-handoff", "rr-76-ui-smoke", "rr-hooks-guardrails"):
+        assert name in branches
+    assert "app/ai/**" in branches["rr-22-structured-claims"]["owns"]
+    assert "web/js/console.js" in branches["rr-24-timing-strip"]["owns"]
+    assert set(doc["shared_docs"]) == {"README.md", "docs/KNOWN_ISSUES.md", "docs/PRD.md"}
+
+
+# ---------------------------------------------------------------------------------------------------- H-01 key
+
+@pytest.mark.parametrize("command", [
+    "cat " + KEY_FILE,
+    "source " + KEY_FILE,
+    "set -a; . ./secrets/some.txt",
+    "head -c 20 ../x/anthropic" + ".env",
+    "cat .env",
+    "cat prod.env",
+    "grep KEY .env.local",
+    "echo $ANTHROPIC_API_KEY",
+    'echo "${ANTHROPIC_API_KEY}"',
+    "printenv ANTHROPIC_API_KEY",
+    "printenv",
+    "env",
+    "export -p",
+    "python3 -c 'import os; print(os.environ[\"ANTHROPIC_API_KEY\"])'",
+    "echo " + KEY_SHAPED,
+    "git add .env",
+    "git add -f " + KEY_FILE,
+    "bash -c 'cat " + KEY_FILE + "'",
+    "cat /proc/self/environ",
+])
+def test_key_guard_blocks(command):
+    result = run_hook("guard_key.py", bash(command))
+    assert decision(result) == "deny"
+    assert "Anthropic key" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "unset ANTHROPIC_API_KEY",
+    "unset ANTHROPIC_API_KEY && python run.py --check",
+    "env -u ANTHROPIC_API_KEY python -m pytest -q",
+    "cat .env.example",
+    "git add .env.example",
+    "git status",
+    "python -c \"import os; print(os.environ.get('HOME') is not None)\"",
+    "git commit -m 'keep the key in the environment' --dry-run",
+])
+def test_key_guard_allows(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "allow"
+
+
+@pytest.mark.parametrize("tool", ["Read", "Edit", "Write"])
+@pytest.mark.parametrize("path", [KEY_FILE, "/some/where/anthropic" + ".env", "/repo/.env", "/repo/.env.local", "/x/secrets/key.txt"])
+def test_key_guard_blocks_file_tools(tool, path):
+    assert decision(run_hook("guard_key.py", edit(path, tool))) == "deny"
+
+
+def test_key_guard_allows_env_example_and_normal_files(wt):
+    assert decision(run_hook("guard_key.py", edit(wt / ".env.example", "Read"))) == "allow"
+    assert decision(run_hook("guard_key.py", edit(wt / "run.py", "Read"))) == "allow"
+
+
+def test_deny_reasons_never_echo_input():
+    command = "cat " + KEY_FILE + " # marker-zq9"
+    code, parsed, raw, err = run_hook("guard_key.py", bash(command))
+    assert code == 0
+    for secret in (KEY_FILE, "marker-zq9", "secrets"):
+        assert secret not in raw and secret not in err
+
+
+# ---------------------------------------------------------------------------------------------------- H-02 port 4300
+
+@pytest.mark.parametrize("command", [
+    "python run.py",
+    "python3 run.py --dev",
+    "scripts/start.sh",
+    "bash scripts/start.sh",
+    "RENEWALS_PORT=4300 python run.py",
+    "PORT=4300 python run.py",
+    "export RENEWALS_PORT=4300 && python run.py",
+    "uvicorn app.main:app --port 4300",
+    "python -m uvicorn app.main:app --host 0.0.0.0 --port 4300",
+    "docker run -p 4300:4300 renewals",
+    "docker run --publish 127.0.0.1:4300:8080 renewals",
+    "python -m http.server 4300",
+    "socat TCP-LISTEN:4300,fork TCP:127.0.0.1:9000",
+    "kill $(lsof -t -i :4300)",
+    "fuser -k 4300/tcp",
+    "lsof -ti:4300 | xargs kill -9",
+    "python3 -c \"import socket; s=socket.socket(); s.bind(('127.0.0.1', 4300)); s.listen()\"",
+])
+def test_port_guard_blocks(command):
+    result = run_hook("guard_port.py", bash(command))
+    assert decision(result) == "deny"
+    assert "4300" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "python run.py --check",
+    "scripts/start.sh --check",
+    "RENEWALS_PORT=4601 python run.py",
+    "RENEWALS_PORT=4601 RENEWALS_DB_PATH=/tmp/x/r.db python3 run.py --dev",
+    "uvicorn app.main:app --host 127.0.0.1 --port 4601",
+    "docker run -p 4601:4300 renewals",
+    "curl -s http://127.0.0.1:4300/healthz",
+    "curl http://localhost:4300/healthz",
+    "grep -rn 4300 docs tests",
+    "git commit -m 'document port 4300'",
+    "python -m pytest -q tests/test_launcher.py",
+    "kill 1234",
+])
+def test_port_guard_allows(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- H-03 / H-04 git
+
+@pytest.mark.parametrize("command", [
+    "git push origin main",
+    "git push origin HEAD:main",
+    "git push origin rr-23-opt-out:main",
+    "git push origin :main",
+    "git push -u origin main",
+    "git push --all origin",
+    "git push --mirror",
+    "git -C . push origin refs/heads/main",
+    "git status && git push origin main",
+    "gh pr merge 12 --squash",
+    "gh pr merge",
+    "bash -c 'git push origin main'",
+])
+def test_git_guard_blocks_pushes_to_main_anywhere(command, wt):
+    result = run_hook("guard_git.py", bash(command), cwd=wt)
+    assert decision(result) == "deny"
+    assert "main" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "git push --force origin rr-99-sample",
+    "git push -f origin rr-99-sample",
+    "git push --force-with-lease origin rr-99-sample",
+    "git push --force-with-lease=rr-99-sample origin rr-99-sample",
+    "git push --force-if-includes origin rr-99-sample",
+    "git push origin +rr-99-sample",
+    "git push origin +HEAD:rr-99-sample",
+    "git push -fu origin rr-99-sample",
+])
+def test_git_guard_blocks_force_pushes_on_feature_branches(command, wt):
+    result = run_hook("guard_git.py", bash(command), cwd=wt)
+    assert decision(result) == "deny"
+    assert "force-push" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin rr-99-sample",
+    "git push -u origin rr-99-sample",
+    "git push origin HEAD",
+    "git push",
+    "git fetch origin",
+    "git fetch origin main",
+    "git merge main",
+    "git merge origin/main",
+    "git rebase main",
+    "git status",
+    "git checkout -b rr-100-other",
+    "git commit --dry-run -m x",
+    "git log --oneline main..HEAD",
+])
+def test_git_guard_allows_feature_branch_work(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "git push",
+    "git push origin",
+    "git push origin HEAD",
+    "git commit -m x",
+    "git commit --amend --no-edit",
+    "git merge rr-99-sample",
+    "git rebase rr-99-sample",
+    "git reset --hard origin/main",
+    "git pull",
+    "git cherry-pick abc123",
+    "git checkout -B main",
+    "git switch -C main",
+    "git checkout rr-99-sample",
+])
+def test_git_guard_blocks_writes_while_head_is_main(command, tmp_path):
+    main_wt = make_checkout(tmp_path / "renewals-main", branch="main")
+    result = run_hook("guard_git.py", bash(command), cwd=main_wt)
+    if command == "git checkout rr-99-sample":
+        assert decision(result) == "allow"
+    else:
+        assert decision(result) == "deny"
+
+
+def test_git_guard_follows_cd_and_checkout_inside_one_command(tmp_path, wt):
+    main_wt = make_checkout(tmp_path / "renewals-main", branch="main")
+    assert decision(run_hook("guard_git.py", bash(f"cd {main_wt} && git commit -m x"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_git.py", bash("git checkout main && git commit -m x"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_git.py", bash("git switch -c rr-100-x && git commit -m x"), cwd=main_wt)) == "allow"
+
+
+def test_git_guard_is_a_noop_outside_renewals(tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    env = {"CLAUDE_PROJECT_DIR": str(other)}
+    for hook, command in (("guard_git.py", "git push origin main"), ("guard_port.py", "python run.py"),
+                          ("guard_commit.py", "git commit -m x"), ("guard_key.py", "cat .env")):
+        assert decision(run_hook(hook, bash(command), cwd=other, extra_env=env)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- H-05 / H-06 commit
+
+def test_commit_runs_hygiene_and_blocks_a_failing_run(tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad", hygiene_ok=False)
+    result = run_hook("guard_commit.py", bash("git commit -m x"), cwd=bad)
+    assert decision(result) == "deny"
+    assert "test_hygiene.py must pass" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_commit_is_allowed_after_a_passing_hygiene_run(wt):
+    assert decision(run_hook("guard_commit.py", bash("git commit -m x"), cwd=wt)) == "allow"
+    assert decision(run_hook("guard_commit.py", bash("git add -A && git commit -am 'x y'"), cwd=wt)) == "allow"
+
+
+def test_commit_dry_run_and_other_git_commands_skip_hygiene(tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad", hygiene_ok=False)
+    for command in ("git commit --dry-run -m x", "git status", "git commit-tree HEAD^{tree}", "git log"):
+        assert decision(run_hook("guard_commit.py", bash(command), cwd=bad)) == "allow"
+
+
+def test_commit_in_another_repository_is_ignored(tmp_path, wt):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    result = run_hook("guard_commit.py", bash(f"git -C {other} commit -m x"), cwd=wt)
+    assert decision(result) == "allow"
+
+
+def test_commit_blocked_when_hygiene_cannot_run(wt):
+    result = run_hook("guard_commit.py", bash("git commit -m x"), cwd=wt, extra_env={"RENEWALS_HOOK_PYTHON": "/nonexistent/python"})
+    assert decision(result) == "deny"
+
+
+def test_demo_script_commit_needs_known_issues_staged(wt):
+    git(wt, "add", "docs/demo-script.md")
+    result = run_hook("guard_commit.py", bash("git commit -m x"), cwd=wt)
+    assert decision(result) == "deny"
+    assert "docs/KNOWN_ISSUES.md" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+    git(wt, "add", "docs/KNOWN_ISSUES.md")
+    assert decision(run_hook("guard_commit.py", bash("git commit -m x"), cwd=wt)) == "allow"
+
+
+def test_demo_script_staged_in_the_same_command_is_seen(wt):
+    assert decision(run_hook("guard_commit.py", bash("git add docs/demo-script.md && git commit -m x"), cwd=wt)) == "deny"
+    both = "git add docs/demo-script.md docs/KNOWN_ISSUES.md && git commit -m x"
+    assert decision(run_hook("guard_commit.py", bash(both), cwd=wt)) == "allow"
+
+
+def test_hygiene_files_cannot_be_edited_on_any_branch(wt):
+    for tool in ("Edit", "Write"):
+        for name in ("test_hygiene.py", "hygiene_hashes.json"):
+            result = run_hook("guard_files.py", edit(wt / "tests" / name, tool, content="x", new_string="x"), cwd=wt)
+            assert decision(result) == "deny"
+            assert "hygiene" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+    main_wt = wt.parent / "renewals-main"
+    make_checkout(main_wt, branch="main")
+    assert decision(run_hook("guard_files.py", edit(main_wt / "tests" / "test_hygiene.py"), cwd=main_wt)) == "deny"
+
+
+def test_demo_script_edit_warns_and_does_not_block(wt):
+    result = run_hook("guard_files.py", edit(wt / "docs" / "demo-script.md", content="new\n"), cwd=wt)
+    assert decision(result) == "warn"
+    assert "contract" in result[1]["systemMessage"]
+
+
+# ---------------------------------------------------------------------------------------------------- H-07 ownership
+
+def test_write_in_another_worktree_is_blocked(tmp_path, wt):
+    other = make_checkout(tmp_path / "renewals-rr-other", branch="rr-22-structured-claims")
+    result = run_hook("guard_files.py", edit(other / "app" / "x.py", content="x = 1\n"), cwd=wt)
+    assert decision(result) == "deny"
+    assert "another Renewals worktree" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+    for command in (f"cp run.py {other}/app/x.py", f"echo hi > {other}/app/x.py", f"tee {other}/app/x.py", f"sed -i s/a/b/ {other}/run.py"):
+        assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_files.py", bash(f"cat {other}/run.py"), cwd=wt)) == "allow"
+
+
+def test_owned_file_is_allowed_unowned_file_warns_and_shared_docs_warn(tmp_path):
+    branch_wt = make_checkout(tmp_path / "renewals-rr22", branch="rr-22-structured-claims")
+    owned = run_hook("guard_files.py", edit(branch_wt / "app" / "ai" / "claims.py", content="x = 1\n"), cwd=branch_wt)
+    assert decision(owned) == "allow"
+    unowned = run_hook("guard_files.py", edit(branch_wt / "web" / "js" / "phone.js", content="x\n"), cwd=branch_wt)
+    assert decision(unowned) == "warn"
+    assert "rr-22-structured-claims" in unowned[1]["systemMessage"]
+    shared = run_hook("guard_files.py", edit(branch_wt / "docs" / "KNOWN_ISSUES.md", content="x\n"), cwd=branch_wt)
+    assert decision(shared) == "warn"
+    assert "shared" in shared[1]["systemMessage"].lower()
+
+
+def test_split_rr24_branches_own_different_files(tmp_path):
+    reset = make_checkout(tmp_path / "renewals-reset", branch="rr-24-reset-chat")
+    strip = make_checkout(tmp_path / "renewals-strip", branch="rr-24-timing-strip")
+    assert decision(run_hook("guard_files.py", edit(reset / "web" / "js" / "phone.js", content="x\n"), cwd=reset)) == "allow"
+    assert decision(run_hook("guard_files.py", edit(strip / "web" / "js" / "phone.js", content="x\n"), cwd=strip)) == "warn"
+    assert decision(run_hook("guard_files.py", edit(strip / "web" / "css" / "console.css", content="x\n"), cwd=strip)) == "allow"
+
+
+def test_unknown_branch_writes_inside_the_worktree_are_allowed(wt):
+    assert decision(run_hook("guard_files.py", edit(wt / "app" / "x.py", content="x = 1\n"), cwd=wt)) == "allow"
+
+
+def test_writes_outside_any_checkout_are_allowed(wt, tmp_path):
+    assert decision(run_hook("guard_files.py", edit(tmp_path / "scratch.txt", content="x\n"), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- H-08 synthetic data
+
+def test_synthetic_scan_blocks_key_shaped_strings_real_emails_and_other_phones(wt):
+    for text in (f"token = '{KEY_SHAPED}'\n", f"contact {BAD_EMAIL}\n", f"call {BAD_PHONE}\n", "call +91 98765 43210\n"):
+        result = run_hook("guard_files.py", edit(wt / "app" / "x.py", content=text), cwd=wt)
+        assert decision(result) == "deny"
+        assert "synthetic" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+        assert KEY_SHAPED not in result[2] and BAD_EMAIL not in result[2]
+
+
+def test_synthetic_scan_blocks_edits_too(wt):
+    result = run_hook("guard_files.py", edit(wt / "app" / "x.py", "Edit", old_string="a", new_string=f"x {BAD_EMAIL}"), cwd=wt)
+    assert decision(result) == "deny"
+
+
+def test_synthetic_scan_allows_seed_shapes(wt):
+    text = "email rohan.mehta@example.com phone +910000000101 http://x.test/a@1.2.3 git@github.com:o/r.git\n"
+    assert decision(run_hook("guard_files.py", edit(wt / "app" / "x.py", content=text), cwd=wt)) == "allow"
+
+
+def test_synthetic_scan_ignores_files_outside_renewals(tmp_path, wt):
+    assert decision(run_hook("guard_files.py", edit(tmp_path / "n.txt", content=BAD_EMAIL), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- shape of the hooks
+
+def test_hooks_survive_garbage_input_without_crashing(wt):
+    for script in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):
+        proc = subprocess.run([sys.executable, str(HOOKS / script)], input="not json", capture_output=True, text=True, cwd=str(wt))
+        assert proc.returncode == 0 and proc.stdout.strip() == ""

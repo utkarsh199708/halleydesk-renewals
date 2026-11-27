@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""H-02: port 4300 is the founder's demo. Block start, stop, bind or reuse of it; read-only probes stay allowed."""
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hooklib as h  # noqa: E402
+
+MESSAGE = ("Blocked: port 4300 is the founder's running demo. Start test servers on 127.0.0.1 with another port and a temp "
+           "RENEWALS_DB_PATH outside the repository. Do not stop or reuse 4300.")
+DEFAULT_PORT = "4300"
+SERVERS = {"uvicorn", "gunicorn", "hypercorn", "daphne", "docker", "docker-compose", "podman", "socat", "nginx", "caddy",
+           "nc", "ncat", "netcat", "flask", "fastapi", "npx", "node", "serve", "ssh"}
+PORT_FLAG = re.compile(r"^(?:--port|--bind|--publish|--listen|-p|-b|-L|--host-port)(?:[= ]?(.*))?$")
+BIND_4300 = re.compile(r"(?<![\d.])(?:[\w.\[\]:*-]*:)?4300(?![\d])")
+KILL_WORD = re.compile(r"(?:^|[;&|(\n`]|\$\(|\bxargs\s+(?:-\S+\s+)*|\bsudo\s+)\s*(?:kill|pkill|killall|fuser|docker\s+(?:stop|kill|rm|restart))\b")
+
+
+def runs_server(cmd: h.Cmd) -> bool:
+    if cmd.name in SERVERS:
+        return True
+    if cmd.name.startswith("python"):
+        joined = " ".join(cmd.args)
+        if "pytest" in joined:
+            return False
+        return bool(re.search(r"(?:^|[\s/])(?:run\.py|start\.sh)\b|-m\s+(?:uvicorn|http\.server|flask|gunicorn)|\bbind\b|HTTPServer|listen\(", joined))
+    return cmd.name.endswith(("run.py", "start.sh", "start.ps1")) or any(a.endswith(("run.py", "start.sh")) for a in cmd.args[:2])
+
+
+def effective_port(command_assigns: dict, cmd: h.Cmd) -> str:
+    port = None
+    for key in ("RENEWALS_PORT", "PORT"):
+        if key in command_assigns:
+            port = command_assigns[key]
+    for i, a in enumerate(cmd.args):
+        if a == "--port" and i + 1 < len(cmd.args):
+            port = cmd.args[i + 1]
+        elif a.startswith("--port="):
+            port = a.split("=", 1)[1]
+    return port or DEFAULT_PORT
+
+
+def docker_publishes_4300(args: list) -> bool:
+    """True when a docker or podman -p / --publish maps host port 4300 (the container side may be 4300 freely)."""
+    values = []
+    for i, a in enumerate(args):
+        if a in ("-p", "--publish") and i + 1 < len(args):
+            values.append(args[i + 1])
+        elif a.startswith(("--publish=", "-p=")):
+            values.append(a.split("=", 1)[1])
+        elif a.startswith("-p") and len(a) > 2 and a[2].isdigit():
+            values.append(a[2:])
+    for v in values:
+        parts = v.split(":")
+        if len(parts) >= 2 and parts[-2].split("-")[0] == DEFAULT_PORT:
+            return True
+    return False
+
+
+def blocked(command: str) -> bool:
+    exported: dict = {}
+    for cmd in h.iter_commands(command):
+        if cmd.name == "export":
+            for a in cmd.args:
+                if h.ASSIGN.match(a):
+                    k, v = a.split("=", 1)
+                    exported[k] = v
+        assigns = {**exported, **cmd.assigns}
+        if not runs_server(cmd):
+            continue
+        if any(a in ("--check", "-h", "--help") for a in cmd.args):
+            continue
+        is_launcher = cmd.name.endswith(("run.py", "start.sh", "start.ps1")) or any(
+            a.endswith(("run.py", "start.sh", "start.ps1")) for a in cmd.args[:3])
+        if is_launcher:
+            if effective_port(assigns, cmd).strip("\"'") == DEFAULT_PORT:
+                return True
+            continue
+        text = " ".join(cmd.args)
+        if assigns.get("RENEWALS_PORT") == DEFAULT_PORT or assigns.get("PORT") == DEFAULT_PORT:
+            return True
+        if cmd.name in ("docker", "podman", "docker-compose"):
+            if docker_publishes_4300(cmd.args):
+                return True
+            continue
+        if BIND_4300.search(text) and cmd.name != "ssh":
+            return True
+        if re.search(r"TCP(?:4)?-LISTEN:4300|LISTEN:4300", text):
+            return True
+    if "4300" in command and KILL_WORD.search(command):
+        return True
+    return False
+
+
+def main(data: dict) -> None:
+    if h.session_root(data) is None:
+        return
+    inp = data.get("tool_input") or {}
+    if data.get("tool_name") in ("Bash", "Monitor") and blocked(str(inp.get("command") or "")):
+        h.deny(MESSAGE)
+
+
+if __name__ == "__main__":
+    h.run_guard(main)
