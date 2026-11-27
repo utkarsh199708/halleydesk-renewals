@@ -51,8 +51,13 @@ Claims without a figure:
 * **Advice in three plain shapes** (PRD 4.1 rule 3): an instruction that opens the sentence ("Go
   with SBI General."), a verdict ("SBI General is the better choice.") and the Hinglish
   instruction ("SBI General hi lijiye."). A condition keeps a sentence information ("if you go
-  with SBI General", "Go with SBI General if you want the lowest premium"). The wider list of
-  banned wording is in ``app.ai.grounding``.
+  with SBI General", "Go with SBI General if you want the lowest premium"). So does a sentence
+  that says HOW to do it: it names a tap, a button or the price card ("Switch to SBI General by
+  tapping Choose SBI General"), or it is a step of arithmetic ("Take HDFC ERGO's ₹15,508 and
+  subtract SBI General's ₹14,948"). A comparison tied to one stated thing ("the better one on
+  price", "the better one for cashless at your dealer's workshop") passes only when the tool
+  results back it; tied to anything else, it is sent back. The wider list of banned wording is
+  in ``app.ai.grounding``.
 
 Shapes added after the re-check of 26 Nov 2026: the insurer's own figure after "you pay", "would
 cost you", "comes in at", "charges" and "is priced at"; "A saves you ₹x compared with (over,
@@ -460,14 +465,31 @@ _IS_THE_BETTER = re.compile(
     rf"(?:'s|’s)?\s+(?:is|would\s+be|will\s+be|looks\s+like|seems(?:\s+like)?|remains)\s+(?:clearly\s+|probably\s+|"
     rf"definitely\s+|certainly\s+|simply\s+|overall\s+|still\s+)*(?:the|a|your)\s+{_VERDICT}\b", re.I,
 )
+_ON = r"(?:on|for|in\s+terms\s+of|when\s+it\s+comes\s+to)"
 _THE_BETTER_IS = re.compile(
-    rf"\b(?:the|a|your)\s+{_VERDICT}\s+(?:here\s+|overall\s+|for\s+you\s+)?(?:is|would\s+be|will\s+be)?\s*:?\s*$", re.I
+    rf"\b(?:the|a|your)\s+{_VERDICT}\s+(?:here\s+|overall\s+|for\s+you\s+)?(?:is|would\s+be|will\s+be)?\s*:?\s*$"
+    # "The better one on price is ...": the same, tied to one thing
+    rf"|\b(?:the|a|your)\s+{_VERDICT}(?P<on>\s+{_ON}\s+[^,;:.]{{1,60}}?)\s+(?:is|would\s+be|will\s+be)\s*:?\s*$", re.I
 )
+# A comparison tied to one stated thing is information when the tool results back it: "the better one on price",
+# "the better one for cashless at your dealer's workshop". Anything else it is tied to cannot be checked here.
+_ON_PRICE = re.compile(rf"\s+{_ON}\s+(?:the\s+)?(?:price|premium|cost)\b(?!\s+(?:and|or|plus)\b)", re.I)
+_ON_CASHLESS = re.compile(rf"\s+{_ON}\s+(?:a\s+)?cashless\b(?![^.;]*\b(?:and|or|plus)\b)", re.I)
+_WHETHER = _rx(r"\bwhether\b", r"\bif\b")
+# A sentence that says HOW to do something names a tap, a button or the price card ("Pick SBI General on the price
+# card, then tap Confirm and pay", "Switch to SBI General by tapping Choose SBI General"): an instruction for the
+# chat, not advice.
+_HOW_TO = _rx(r"\btap(?:s|ping|ped)?\b", r"\bpress(?:es|ing|ed)?\b", r"\bbuttons?\b", r"\bprice\s+card\b",
+              r"\bconfirm\s+(?:and|aur)\s+pay\b", r"\bdaba\w*")
+# "Take HDFC ERGO's ₹15,508 and subtract SBI General's ₹14,948", "Take SBI General: ₹14,948 including GST": a step
+# of arithmetic, or an example. The thing taken is the figure, not the insurer.
+_TAKE = re.compile(rf"{_OPENS}take\s+(?:the\s+)?$", re.I)
+_FIGURE_NEXT = re.compile(r"(?:'s|’s)?\s*:?\s*(?:₹|rs\.?\s*|inr\s*)\d", re.I)
 _HI_TAKE = re.compile(
     r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|le\s+lein|chun\s+lijiye|chuniye|chun\s+lo|chun\s+lein|"
     r"rakh\s+lijiye|rakhiye)\b", re.I,
 )
-_HI_CONDITION = _rx(r"\bagar\b", r"\bchah(?:ein|en|e|te|ti|iye)\b", r"\btoh\b", r"\bto\b", r"\btap\b", r"\bbutton\b")
+_HI_CONDITION = _rx(r"\bagar\b", r"\bchah(?:ein|en|e|te|ti|iye)\b", r"\btoh\b", r"\bto\b")
 
 
 # --------------------------------------------------------------------------
@@ -927,34 +949,69 @@ def _current_insurer(sentence: _Sentence, panel: Panel) -> list[Problem]:
     return []
 
 
-def _advice(sentence: _Sentence) -> list[Problem]:
+def _backed(code: str, others: list[str], on: str, panel: Panel) -> bool:
+    """Do the tool results back "<insurer> is the better one <on ...>"? Only two things can be read: the
+    price (the insurer's premium is below that of every other insurer the sentence names, or it is the
+    lowest on the panel when none is named) and cashless at the dealer's workshop (the insurer has the
+    tie-up and no other insurer the sentence names has it). Anything else is not backed."""
+    if _ON_PRICE.match(on):
+        sets = [prices for prices in panel.price_sets() if code in prices]
+        if not sets:
+            return False
+        if not others:
+            return code in panel.lowest
+        return all(other in prices and prices[code] < prices[other] for prices in sets for other in others)
+    if _ON_CASHLESS.match(on):
+        return panel.cashless.get(code) is True and all(panel.cashless.get(other) is False for other in others)
+    return False
+
+
+def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
     """Advice in three plain shapes: an instruction that opens the sentence ("Go with SBI General."), a
     verdict ("SBI General is the better choice.") and the Hinglish instruction ("SBI General hi lijiye.").
 
     A condition keeps the sentence information ("if you go with SBI General ...", "Go with SBI General if
-    you want the lowest premium", "Agar ... toh SBI General lijiye"). "Choose SBI General" is not read: it
-    is what the button on the price card says.
+    you want the lowest premium", "Agar ... toh SBI General lijiye"). So does a sentence that says HOW to
+    do it: it names a tap, a button or the price card ("Switch to SBI General by tapping Choose SBI
+    General"), or it is a step of arithmetic ("Take HDFC ERGO's ₹15,508 and subtract ..."). "Choose SBI
+    General" is not read: it is what the button on the price card says. A comparison tied to one stated
+    thing ("the better one on price", "... for cashless at your dealer's workshop") is information, and
+    passes only when the tool results back it (``_backed``).
     """
     text = sentence.text
     if not sentence.named or sentence.is_question:
         return []
     note = "picks an insurer for the owner. Give information, not advice: state the facts and leave the choice to the owner."
-    for _, start, end in sentence.named:
+    unbacked = ("is a comparison the tool results do not back, or cannot show. Say what the tools return (the premiums, which "
+                "insurers are cashless at the dealer's workshop) and leave the choice to the owner.")
+    for code, start, end in sentence.named:
         before, after = text[:start], text[end:]
-        if _IMPERATIVE.fullmatch(before) and not _CONDITION_AFTER.match(after):
+        others = [other for other in sentence.insurers if other != code]
+        if (_IMPERATIVE.fullmatch(before) and not _CONDITION_AFTER.match(after) and not _HOW_TO.search(after)
+                and not (_TAKE.fullmatch(before) and _FIGURE_NEXT.match(after))):
             words = text[:end].strip()
             return [Problem(words, f'"{words}" {note}')]
-        if not _DENIES.search(before):
+        if not _DENIES.search(before) and not _WHETHER.search(before):
             verdict = _IS_THE_BETTER.match(after)
             if verdict:
+                on = after[verdict.end():]
+                if _ON_PRICE.match(on) or _ON_CASHLESS.match(on):
+                    if _backed(code, others, on, panel):
+                        continue
+                    words = text[start:].strip().rstrip(".!")
+                    return [Problem(words, f'"{words}" {unbacked}')]
                 words = text[start:end + verdict.end()].strip()
                 return [Problem(words, f'"{words}" {note}')]
             verdict = _THE_BETTER_IS.search(before)
             if verdict:
                 words = text[verdict.start():end].strip()
+                if verdict.group("on"):
+                    if _backed(code, others, verdict.group("on"), panel):
+                        continue
+                    return [Problem(words, f'"{words}" {unbacked}')]
                 return [Problem(words, f'"{words}" {note}')]
         taken = _HI_TAKE.match(after)
-        if taken and not _HI_CONDITION.search(text):
+        if taken and not _HI_CONDITION.search(text) and not _HOW_TO.search(text):
             words = text[start:end + taken.end()].strip()
             return [Problem(words, f'"{words}" {note}')]
     return []
@@ -1080,7 +1137,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 report(_direction(sentence, figure, ledger))
             report(_length_of_time(sentence, figure, source, ledger))
         for found in (_topic_and_time(sentence, ledger), _start_or_end(sentence, ledger), _rankings(sentence, panel),
-                      _cashless(sentence, panel), _current_insurer(sentence, panel), _advice(sentence)):
+                      _cashless(sentence, panel), _current_insurer(sentence, panel), _advice(sentence, panel)):
             for problem in found:
                 report(problem)
     for problem in _strangers(text, ledger):

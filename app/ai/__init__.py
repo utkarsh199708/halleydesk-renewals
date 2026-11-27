@@ -8,6 +8,8 @@
   assistants: ``ok``, ``fallback`` (with a short reason such as ``timeout``) or ``blocked``.
 * ``assistant_status()`` is what ``/healthz`` and the console header show:
   ``{mode, last, reason, replies, fallbacks}``.
+* ``forget_conversations()`` drops what the assistants keep in memory per renewal. The seeder
+  calls it, so **Reset demo** starts every conversation with no remembered miss.
 * ``enable_warm_up()`` and ``request_warm_up()`` get the Claude assistant ready before an owner
   is waiting: the SDK is loaded and the prompt cache is written in the background. Only the
   server process turns this on; tests and scripts never do, so they make no network call.
@@ -118,6 +120,24 @@ def reset_status() -> None:
     """Forget the recorded outcomes (tests and a demo reset)."""
     with _lock:
         _status.update({"last": None, "reason": None, "replies": 0, "fallbacks": 0})
+
+
+def forget_conversations() -> None:
+    """Forget what the assistants keep in memory per renewal (a demo reset, which reuses the renewal ids).
+
+    The rule-based assistant counts a first 'did not understand' per renewal id. There are two of them: the
+    one that answers in simulated mode, and the one that stands in when a Claude turn falls back. Without
+    this, a miss in a rehearsal made the owner's first unclear message after Reset demo a second miss, and
+    the conversation was handed to a person.
+    """
+    import sys
+
+    global _simulated
+    with _lock:
+        _simulated = None
+        agent = sys.modules.get("app.ai.agent")  # not imported here: this works with no SDK installed
+        if agent is not None:
+            agent._fallback_assistant = None
 
 
 def enable_warm_up() -> None:

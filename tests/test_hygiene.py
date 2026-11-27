@@ -362,6 +362,28 @@ def test_the_key_scan_finds_planted_keys():
     assert key_hits("ANTHROPIC_API_KEY is read from the environment") == []
 
 
+# A folder on somebody's own machine: a drive letter and a Users folder, or the same as a POSIX shell writes it.
+OWN_MACHINE_PATH = re.compile(r"\b[A-Za-z]:[\\/]+Users[\\/]|(?<![\w.])/[a-z]/Users/")
+
+
+def test_no_path_on_somebodys_own_machine_anywhere():
+    """The build plan named five files by their path under one developer's Users folder until 27 Nov 2026."""
+    hits = []
+    for path in iter_files():
+        text = read_text(path)
+        if text is not None and OWN_MACHINE_PATH.search(text):
+            hits.append(path.relative_to(ROOT).as_posix())
+    assert not hits, "a path on somebody's own machine in: " + ", ".join(hits)
+
+
+def test_the_own_machine_scan_finds_planted_paths():
+    drive, folder = "C:", "Users"
+    assert OWN_MACHINE_PATH.search(f"read {drive}/{folder}/someone/project/file.py first")
+    assert OWN_MACHINE_PATH.search(f"read {drive}\\{folder}\\someone\\project first")
+    assert OWN_MACHINE_PATH.search(f"cd /c/{folder}/someone/project")
+    assert not OWN_MACHINE_PATH.search("Users of the console: the operations team. See docs/PRD.md and hdpr/ria/src.")
+
+
 def test_the_excluded_insurer_is_not_in_app_data():
     hits = []
     for path in iter_files(DATA):

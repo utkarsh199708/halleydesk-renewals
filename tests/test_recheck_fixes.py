@@ -10,6 +10,9 @@
 4. More wordings of a real figure used for the wrong thing, an insurer that is not on the panel in a comparison, and
    advice in three more forms passed the check.
 5. In simulated mode "how do I pay?" was a miss, and a second one handed the conversation to a person.
+6. Second round, after a check of the five fixes above: in Claude mode a question that only mentions the loan or a
+   change still ended in a handoff, made by the model, once with a reason the owner never gave. Such a question is
+   not handed over by anyone now; the reply says that a person can answer it and how to ask for one.
 """
 
 from __future__ import annotations
@@ -374,9 +377,10 @@ def test_the_loan_line_hands_off_in_simulated_mode_too(phone, conn, rohan) -> No
     assert after["handled_by"] == "operator" and after["handoff_reason"] == simulated.HANDOFF_BANK
 
 
-@pytest.mark.parametrize("words", [STOLEN, ADDRESS])
+@pytest.mark.parametrize("words", ["My bank's name is wrong on the policy, can you fix it?", "Is a refund possible, please?"])
 def test_the_simulated_assistant_names_no_change_the_owner_did_not_ask_for(phone, conn, rohan, words) -> None:
-    """The rule-based assistant cannot answer these, so a person still does; the reply and the reason say no more."""
+    """A question that asks us to do something about it goes to a person; the reply and the reason name no change.
+    (A question that asks for nothing is no longer handed over at all: section 6.)"""
     phone.drive_to(rohan, "quotes_shown")
     first, second = phone.say(rohan, words)
     assert first["body"]["text"] == render.outside_renewal(PARTNER, "en")
@@ -621,3 +625,564 @@ def test_with_the_price_hold_over_the_answer_is_the_expired_wording(phone, conn,
 def test_other_questions_with_the_word_pay_keep_their_own_answers(words) -> None:
     asks_how = bool(simulated.PAY_HOW.search(words)) and not simulated.HOW_MUCH.search(words) and not consent.says_paid(words)
     assert asks_how is False
+
+
+# --------------------------------------------------------------------------
+# 6. Second round: a question that only mentions the loan or a change is not handed to a person, by anyone
+# --------------------------------------------------------------------------
+# The check of the fixes above, live in Claude mode: six of six such questions still ended in a handoff, made by
+# the model (its request_person call, or its words "I've asked a person"), and the buttons were paused. For "Can
+# the bank's name be removed later, after renewal?" the console read "Owner asks to remove the bank's name from the
+# policy" and the owner read "I have passed your request to a person". The owner had asked a question.
+
+LATER = "Can the bank's name be removed later, after renewal?"
+ONLY_QUESTIONS = [
+    LATER,
+    STOLEN,
+    ADDRESS,
+    "If I close my car loan, will the bank's name come off automatically?",
+    "Is a refund possible if I cancel my policy?",
+    "loan close ho gaya to bank ka naam apne aap hat jayega kya?",
+]
+FALSE_REASON = "Owner asks to remove the bank's name from the policy; this is a change to the policy itself, outside renewal."
+PASSED_ON = ("Removing the bank's name from the policy is a change to the policy itself, which is outside renewal, so I "
+             "have passed your request to a person from the team.")
+ANSWER = ("I don't have that in the renewal details, so I can't say here. Removing the bank's name is a change to the "
+          "policy itself, which a person from the team handles. I can ask a person from the team if you'd like.")
+PASSED_ON_HINGLISH = ("Bank ka naam policy se hatana policy mein badlaav hai, jo renewal ke bahar aata hai. Maine team ke "
+                      "ek person ko aapki request bhej di hai.")
+ANSWER_HINGLISH = ("Yeh jaankari mere paas renewal details mein nahi hai. Bank ka naam hatana policy mein badlaav hai, jo "
+                   "team ka ek person dekhta hai. Chahein toh main team ke ek person ko bula sakti hoon.")
+PAUSED = "so the buttons are paused"
+
+
+@pytest.mark.parametrize("words", ONLY_QUESTIONS + [
+    "loan close ho gaya to bank ka naam apne aap hat jayega kya",
+    "Hi Ria. Can the bank's name be removed later?",
+    "Can my address be changed later?",
+    "How do I remove the bank's name from my policy?",
+    "Do I need to change my address on the policy before renewal?",
+])
+def test_a_question_that_asks_for_nothing_is_read_as_one(words) -> None:
+    assert simulated.only_asks_about_a_change(words) is True
+    assert simulated.policy_change_reason(words) is None
+
+
+@pytest.mark.parametrize("words", [
+    LOAN,
+    "Can you remove the bank's name?",                                   # a polite request
+    "My bank's name is wrong on the policy, can you fix it?",            # a request inside a question
+    "Can the bank's name be removed, please?",
+    "Can the bank's name be removed later? Please do it.",
+    "I want the bank's name removed, is that possible?",                 # a wish
+    "bank ka naam hata do kya",
+    "bank ka naam hata do?",
+    "My car loan is closed.",                                            # a statement: left to the model
+    "My loan is closed. Is the bank's name removed automatically?",
+    "I had an accident last month. Is the loan paid off if the car is stolen?",   # a claim the record may not show
+    "Is the loan paid off if the car is stolen? I want to talk to a person.",
+    "please correct the spelling of my name on the policy",
+    "Can I keep my current insurer?",                                    # not about a change to the policy at all
+    "which one should I take?",
+    "I only want third party",
+])
+def test_a_request_a_statement_and_other_questions_are_not(words) -> None:
+    assert simulated.only_asks_about_a_change(words) is False
+
+
+def claude_says(renewal_id: int, words: str, *script: Any) -> tuple[list[dict[str, Any]], FakeClient]:
+    """One owner message through the real engine, answered by the Claude assistant on a scripted model."""
+    from app.engine.conversation import handle_inbound
+
+    model = FakeClient(*script)
+    sent = asyncio.run(handle_inbound(renewal_id, InboundMessage(kind="text", text=words),
+                                      assistant=ClaudeAssistant(lambda: model)))
+    return sent, model
+
+
+def hands_over(words: str, reason: str) -> anthropic.types.Message:
+    """A draft that says so and calls request_person in the same step, the way the live model does."""
+    return message(text(words), use("request_person", {"reason": reason}), stop="tool_use")
+
+
+@pytest.mark.parametrize("words", ONLY_QUESTIONS)
+def test_in_claude_mode_a_question_is_not_handed_over_on_the_models_request(phone, conn, rohan, client, words) -> None:
+    """The draft that hands over is sent back once with a note; the next one answers and offers, and goes out."""
+    phone.drive_to(rohan, "quotes_shown")
+    hinglish = words.startswith("loan close")
+    first, answer = (PASSED_ON_HINGLISH, ANSWER_HINGLISH) if hinglish else (PASSED_ON, ANSWER)
+    sent, model = claude_says(rohan, words, hands_over(first, FALSE_REASON), message(text(answer)))
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent] == [("model", answer)]
+    note = model.requests[1]["messages"][-1]
+    assert note["role"] == "system" and "The owner asked a question" in note["content"]
+    assert "Do not call request_person" in note["content"] and "do not call the question a request" in note["content"]
+    after = row(conn, rohan)
+    assert after["handled_by"] == "assistant" and after["handoff_reason"] is None and after["state"] == "quotes_shown"
+    assert client.get("/api/console/summary").json()["needs_person"] == []
+    assert audit.list(conn, rohan, action="handoff_raised") == [] and audit.list(conn, rohan, action="reply_blocked") == []
+    # what the console shows behind the reply: the request, and that it was not passed on
+    (call,) = [item for item in sent[0]["tool_calls"] if item["name"] == "request_person"]
+    assert call["result"] == {"ok": False, "note": agent.NOT_PASSED_ON, "reason": FALSE_REASON}
+    # the buttons are live
+    compared = phone.tap(rohan, "compare")
+    assert compared[-1]["kind"] == "list" and not any(PAUSED in line for line in texts(compared))
+
+
+def test_in_claude_mode_a_question_is_not_handed_over_on_the_models_words_either(phone, conn, rohan, client) -> None:
+    """No tool call, but "so I've asked a person": on a request that raises the handoff; on a question it is sent back."""
+    phone.drive_to(rohan, "quotes_shown")
+    said = ("An address change is a change to the policy itself, which is outside renewal, so I've asked a person from "
+            "our team to help you with it.")
+    offer = ("I can't tell from here whether a new address would change the premium. A person from the team can answer "
+             "that. I can ask a person from the team if you'd like.")
+    sent, model = claude_says(rohan, ADDRESS, message(text(said)), message(text(offer)))
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent] == [("model", offer)]
+    assert [item["role"] for item in model.requests[1]["messages"][-3:]] == ["assistant", "user", "system"]
+    assert row(conn, rohan)["handled_by"] == "assistant"
+    assert client.get("/api/console/summary").json()["needs_person"] == []
+
+
+def test_two_drafts_that_hand_a_question_over_are_replaced_and_nobody_is_asked(phone, conn, rohan, client) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    again = "I'm passing this to a person on our team who can look at it."
+    sent, _ = claude_says(rohan, LATER, hands_over(PASSED_ON, FALSE_REASON), hands_over(again, FALSE_REASON, ))
+    fixed = render.a_person_can_answer(PARTNER, "en")
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent] == [("simulated", fixed)]
+    assert 'type "talk to a person"' in fixed and "request" not in fixed and "asked" not in fixed
+    after = row(conn, rohan)
+    assert after["handled_by"] == "assistant" and after["handoff_reason"] is None
+    assert client.get("/api/console/summary").json()["needs_person"] == []
+    (blocked,) = audit.list(conn, rohan, action="reply_blocked")
+    assert blocked["detail"]["reason"] == agent.REASON_QUESTION
+    assert phone.tap(rohan, "compare")[-1]["kind"] == "list"
+    # and the way to a person that the fixed reply names does bring one in
+    assert texts(phone.say(rohan, "talk to a person"))[-1].startswith(HANDOFF_MESSAGE)
+    assert row(conn, rohan)["handled_by"] == "operator"
+
+
+def test_a_draft_with_a_made_up_figure_and_a_handoff_is_told_both_and_nobody_is_asked(phone, conn, rohan) -> None:
+    """The request for a person is withdrawn whatever else is wrong with the draft."""
+    phone.drive_to(rohan, "quotes_shown")
+    made_up = "Removing the bank's name costs ₹4,321, so I have passed your request to a person from the team."
+    sent, model = claude_says(rohan, LATER, hands_over(made_up, FALSE_REASON), message(text(ANSWER)))
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent] == [("model", ANSWER)]
+    note = model.requests[1]["messages"][-1]["content"]
+    assert "4,321" in note and "Also: The owner asked a question." in note
+    assert row(conn, rohan)["handled_by"] == "assistant" and audit.list(conn, rohan, action="handoff_raised") == []
+
+
+def test_a_turn_that_fails_after_the_model_asked_for_a_person_on_a_question_asks_nobody(phone, conn, rohan) -> None:
+    """The model asked for a person, then the service failed: the fixed reply stands in, and the request is not kept."""
+    from app.engine.conversation import handle_inbound
+
+    class Failing(FakeClient):
+        async def create(self, **kwargs: Any) -> Any:
+            if not self.script:
+                raise asyncio.TimeoutError()
+            return await super().create(**kwargs)
+
+    phone.drive_to(rohan, "quotes_shown")
+    model = Failing(message(use("explain_term", {"term": "hypothecation"}),
+                            use("request_person", {"reason": FALSE_REASON}, "toolu_2"), stop="tool_use"))
+    sent = asyncio.run(handle_inbound(rohan, InboundMessage(kind="text", text=LATER), assistant=ClaudeAssistant(lambda: model)))
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent] == [
+        ("simulated", render.a_person_can_answer(PARTNER, "en"))]
+    assert row(conn, rohan)["handled_by"] == "assistant" and audit.list(conn, rohan, action="handoff_raised") == []
+
+
+def test_a_question_answered_with_an_offer_goes_out_at_once(phone, conn, rohan) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    sent, model = claude_says(rohan, LATER, message(text(ANSWER)))
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent] == [("model", ANSWER)]
+    assert len(model.requests) == 1 and row(conn, rohan)["handled_by"] == "assistant"
+
+
+@pytest.mark.parametrize(("words", "reason"), [
+    (LOAN, "Owner asks to remove the bank's name from the policy after closing the loan."),
+    ("Can you remove the bank's name from my policy?", "Owner asks to remove the bank's name from the policy."),
+    ("My car loan is closed.", "Owner says the car loan is closed; the bank's name on the policy may need a person."),
+    ("I had a claim last month", "Owner mentions a claim the record does not show."),
+])
+def test_a_request_and_a_statement_are_still_handed_over_when_the_model_asks(phone, conn, rohan, words, reason) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    said = "That needs a person from the team, because it is outside what I can do in the renewal."
+    sent, model = claude_says(rohan, words, hands_over(said, reason))
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent][0] == ("model", said)
+    assert texts(sent)[-1].startswith(HANDOFF_MESSAGE) and len(model.requests) == 1
+    after = row(conn, rohan)
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == reason
+
+
+@pytest.mark.parametrize("words", ONLY_QUESTIONS)
+def test_in_simulated_mode_a_question_is_answered_and_nobody_is_asked(phone, conn, rohan, client, words) -> None:
+    """Before: "... so I've asked a person from ... to help with it", the handoff message, and paused buttons."""
+    phone.drive_to(rohan, "quotes_shown")
+    before = snapshot(conn, rohan)
+    (reply,) = phone.say(rohan, words)
+    language = "hinglish" if words.startswith("loan close") else "en"
+    assert (reply["answered_by"], reply["body"]["text"]) == ("simulated", render.a_person_can_answer(PARTNER, language))
+    assert snapshot(conn, rohan) == before and row(conn, rohan)["handled_by"] == "assistant"
+    assert client.get("/api/console/summary").json()["needs_person"] == []
+    assert phone.tap(rohan, "compare")[-1]["kind"] == "list"
+
+
+def test_in_simulated_mode_such_a_question_in_other_words_is_not_a_miss(phone, conn, rohan) -> None:
+    """No pattern of the rule-based assistant holds these two; two misses in a row would hand the conversation over."""
+    phone.drive_to(rohan, "quotes_shown")
+    for words in ("Can my address be changed after renewal?", "Is cancellation allowed after I pay, and do I get my money back?"):
+        (reply,) = phone.say(rohan, words)
+        assert reply["body"]["text"] == render.a_person_can_answer(PARTNER, "en"), words
+    assert row(conn, rohan)["handled_by"] == "assistant"
+
+
+def test_the_fixed_answer_to_a_question_promises_nobody_and_names_a_way_that_works() -> None:
+    for language, typed in (("en", "talk to a person"), ("hinglish", "kisi se baat karni hai")):
+        line = render.a_person_can_answer(PARTNER, language)
+        assert f'"{typed}"' in line and consent.wants_person(typed) is True
+        assert agent.says_person_asked(line) is False and agent.offers_a_person(line) is False
+
+
+def test_the_prompt_says_a_question_is_not_a_request() -> None:
+    assert "A question is not a request." in prompt.SYSTEM_PROMPT
+    assert "do not call request_person and do not call the question a request" in prompt.SYSTEM_PROMPT
+    assert "never say the owner asked for a change they only asked about" in prompt.SYSTEM_PROMPT
+
+
+# --------------------------------------------------------------------------
+# 7. Second round: Reset demo forgets what the assistants keep in memory per renewal
+# --------------------------------------------------------------------------
+# The rule-based assistant counts a first "did not understand" per renewal id in memory. A reset reuses the
+# ids, so after a rehearsal miss the owner's FIRST unclear message got "Sorry, I still didn't follow. I've asked
+# a person ..." and was handed over.
+
+UNCLEAR = "blorp zzz qqq"
+
+
+def named_renewal(conn: Any, name: str) -> int:
+    return conn.execute("SELECT id FROM renewals WHERE owner_name = ?", (name,)).fetchone()["id"]
+
+
+def test_reset_demo_forgets_a_miss_of_the_rehearsal(phone, conn, client) -> None:
+    assert client.post("/api/demo/reset").status_code == 200
+    rohan = named_renewal(conn, "Rohan Mehta")
+    phone.remind(rohan)
+    (missed,) = phone.say(rohan, UNCLEAR)
+    assert missed["body"]["text"] == render.not_understood("en")
+    assert client.post("/api/demo/reset").status_code == 200
+    assert named_renewal(conn, "Rohan Mehta") == rohan      # the reset reuses the ids
+    phone.remind(rohan)
+    (first,) = phone.say(rohan, UNCLEAR)
+    assert first["body"]["text"] == render.not_understood("en")
+    after = row(conn, rohan)
+    assert after["handled_by"] == "assistant" and after["handoff_reason"] is None
+    assert texts(phone.say(rohan, UNCLEAR))[0] == render.not_understood_twice(PARTNER, "en")   # a second miss still hands over
+
+
+def test_reset_demo_clears_both_rule_based_assistants(client) -> None:
+    """The one that answers in simulated mode, and the one that stands in when a Claude turn falls back."""
+    from app import ai
+
+    for assistant in (ai._simulated_assistant(), agent._simulated()):
+        assistant._misses[7] = 1
+    assert client.post("/api/demo/reset").status_code == 200
+    assert ai._simulated_assistant()._misses == {} and agent._simulated()._misses == {}
+
+
+# --------------------------------------------------------------------------
+# 8. Second round: how to do it is not advice; a bare verdict still is
+# --------------------------------------------------------------------------
+# The advice check of section 4 sent back truthful replies that say HOW to do what the owner asked about, and two
+# such drafts in one turn handed the owner to a person.
+
+HOW_TO = [
+    "Pick SBI General on the price card, then tap Confirm and pay.",
+    "Switch to SBI General by tapping Choose SBI General.",
+    "Stay with HDFC ERGO by tapping Choose HDFC ERGO on the price card.",
+    "Renew with SBI General by tapping Choose SBI General, then Confirm and pay.",
+    "SBI General chun lijiye price card par, phir Confirm and pay dabaiye.",
+    "SBI General chuniye aur Confirm and pay dabaiye.",
+    "Take HDFC ERGO's ₹15,508 and subtract SBI General's ₹14,948: the gap is ₹560.",
+    "Take SBI General: ₹14,948 including GST of ₹2,280.",
+    "Get SBI General's breakdown by tapping See all 10 insurers.",
+    "Whether SBI General is the better choice depends on what matters to you.",
+    "To stay with HDFC ERGO, press the Choose HDFC ERGO button.",
+    "If SBI General is the better choice for you, tap Choose SBI General.",
+]
+STILL_ADVICE = [
+    ("Go with SBI General.", "Go with SBI General"),
+    ("Take SBI General.", "Take SBI General"),
+    ("Pick SBI General.", "Pick SBI General"),
+    ("Take SBI General: it has the lowest premium.", "Take SBI General"),
+    ("Switch to SBI General, it is cheaper.", "Switch to SBI General"),
+    ("SBI General is the better choice.", "SBI General is the better choice"),
+    ("SBI General is the better one.", "SBI General is the better one"),
+    ("SBI General hi lijiye.", "SBI General hi lijiye"),
+    ("SBI General chun lijiye, sabse sasta hai.", "SBI General chun lijiye"),
+]
+
+
+@pytest.mark.parametrize("draft", HOW_TO)
+def test_an_instruction_for_how_to_do_it_is_not_advice(ledger, draft) -> None:
+    verdict = verify(draft, ledger, language="hinglish" if "dabaiye" in draft else "en")
+    assert verdict.ok, (draft, verdict.unsupported, verdict.misused, verdict.banned, verdict.notes)
+
+
+@pytest.mark.parametrize(("draft", "offending"), STILL_ADVICE)
+def test_a_bare_instruction_and_a_bare_verdict_are_still_advice(ledger, draft, offending) -> None:
+    verdict = verify(draft, ledger)
+    assert not verdict.ok and verdict.misused == [offending], (draft, verdict.misused, verdict.notes)
+
+
+@pytest.mark.parametrize("draft", [
+    # SBI General has the lowest premium (₹14,948); Bajaj Allianz (₹15,102) is below HDFC ERGO (₹15,508)
+    "SBI General is the better one on price.",
+    "On premium alone SBI General is lower; SBI General is the better option on price.",
+    "The better one on price is SBI General.",
+    "Of HDFC ERGO and Bajaj Allianz, Bajaj Allianz is the better one on price.",
+    # HDFC ERGO and Bajaj Allianz are cashless at the dealer's workshop; SBI General is not
+    "HDFC ERGO is the better one for cashless at your dealer's workshop.",
+    "The better one for cashless at your dealer's workshop is HDFC ERGO.",
+])
+def test_a_comparison_on_one_stated_attribute_passes_when_the_tool_results_back_it(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, (draft, verdict.misused, verdict.notes)
+
+
+@pytest.mark.parametrize("draft", [
+    "HDFC ERGO is the better one on price.",
+    "The better one on price is HDFC ERGO.",
+    "Of HDFC ERGO and Bajaj Allianz, HDFC ERGO is the better one on price.",
+    "SBI General is the better one for cashless at your dealer's workshop.",
+    "Between HDFC ERGO and Bajaj Allianz, HDFC ERGO is the better one for cashless at your dealer's workshop.",   # both are
+    "SBI General is the better one for peace of mind.",          # an attribute no tool holds: cannot be checked
+    "SBI General is the better choice for claims.",
+])
+def test_a_comparison_the_tool_results_do_not_back_or_cannot_show_is_sent_back(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert not verdict.ok and verdict.misused and verdict.unsupported == [], (draft, verdict.misused)
+
+
+def test_with_no_prices_in_the_tool_results_a_comparison_on_price_is_sent_back(conn, make_renewal) -> None:
+    tools = ToolBox(conn, make_renewal(state="quotes_shown")["id"], language="en")
+    tools.call("get_renewal")
+    held = build_ledger(tools.calls, today=clock.now())
+    assert not verify("SBI General is the better one on price.", held).ok
+
+
+def test_two_how_to_drafts_in_one_turn_no_longer_hand_the_owner_over(conn, make_renewal) -> None:
+    """The first how-to draft goes out as the model wrote it: no retry, no fixed reply, no person."""
+    renewal = make_renewal(state="quotes_shown")
+    draft = "Switch to SBI General by tapping Choose SBI General."
+    sent = through_the_engine(renewal["id"], "how do I switch to SBI General?", draft)
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent][0] == ("model", draft)
+    after = row(conn, renewal["id"])
+    assert after["handled_by"] == "assistant" and audit.list(conn, renewal["id"], action="reply_blocked") == []
+
+
+# --------------------------------------------------------------------------
+# 9. Second round: the reading of an opt-out, following the decision of section 1
+# --------------------------------------------------------------------------
+
+KEEP_WORDED_AS_REMOVE = [
+    "Don't remove my number", "Please don't delete my number", "please don't take me off your list",
+    "I never asked you to stop messaging me", "Unsubscribe? No, I want to keep them", "Don't take me off the list",
+    "I did not ask you to stop",
+]
+SHORT_QUESTIONS = [
+    "opt out kar sakta hu kya?", "unsubscribe karu kya?", "abhi unsubscribe karu kya?", "Unsubscribe me? Why would I?",
+    "unsubscribe karu kya",
+]
+UNCLEAR_INSTRUCTIONS = ["stop ?", "remove my number ?", "Unsubscribe?", "Unsubscribe me?", "Unsubscribe? No more messages please."]
+NEVER_ENDS = ["don't message me today or ever", "don't message me today or ever again", "don't message me today at all",
+              "do not contact me tomorrow or ever", "message mat karo aaj ya kabhi",
+              # no time is named, so there is no end to wait for: unclear, and so an opt-out
+              "stop messaging me before I report you", "don't message me unless I ask", "do not contact me until I say so",
+              "stop reminders till I ask for them"]
+STRETCHES_SAID_OTHERWISE = [
+    "kal tak message mat karo", "Friday tak message mat karo", "monday tak band karo", "unsubscribe me till next month",
+    "unsubscribe me until Monday", "agle hafte tak message mat bhejo",
+    "Stop messaging me until I renew", "don't message me until I am back from my trip",    # these do end
+]
+STRETCHES_THAT_WERE_MISSES = [
+    "stop for a few days", "no messages this week", "don't message me for now", "stop for now", "stop for a few days please",
+    "no messages today", "please stop till Monday", "pause the reminders", "pause messages for now",
+]
+
+
+@pytest.mark.parametrize("words", KEEP_WORDED_AS_REMOVE + SHORT_QUESTIONS)
+def test_a_wish_to_keep_and_a_short_question_do_not_opt_out(words) -> None:
+    assert consent.is_opt_out(words) is False and consent.wants_a_break(words) is False
+
+
+@pytest.mark.parametrize("words", UNCLEAR_INSTRUCTIONS + NEVER_ENDS)
+def test_an_unclear_instruction_and_a_stretch_that_never_ends_opt_out(words) -> None:
+    assert consent.is_opt_out(words) is True and consent.wants_a_break(words) is False
+
+
+@pytest.mark.parametrize("words", STRETCHES_SAID_OTHERWISE + STRETCHES_THAT_WERE_MISSES)
+def test_a_stretch_in_other_words_is_a_break(words) -> None:
+    assert consent.is_opt_out(words) is False and consent.wants_a_break(words) is True
+
+
+@pytest.mark.parametrize("words", ["stop it you are annoying", "no messages please", "I said stop for now", "stop the car loan"])
+def test_words_that_were_never_an_opt_out_and_name_no_stretch_stay_as_they_were(words) -> None:
+    assert consent.is_opt_out(words) is False and consent.wants_a_break(words) is False
+
+
+@pytest.mark.parametrize("words", ["stop for a few days", "no messages this week", "don't message me for now", "stop for now",
+                                   "kal tak message mat karo", "unsubscribe me till next month"])
+def test_over_http_a_stretch_in_other_words_gets_the_break_reply_twice_over(phone, conn, rohan, words) -> None:
+    """Before: "Sorry, I didn't follow that", and on the second send a handoff (or, for the last two, an opt-out)."""
+    phone.drive_to(rohan, "quotes_shown")
+    hinglish = words.startswith("kal tak")
+    for _ in range(2):
+        (reply,) = phone.say(rohan, words)
+        said = reply["body"]["text"]
+        assert reply["answered_by"] == "simulated"
+        assert ("STOP likh kar bhejiye" if hinglish else "tap Remind me later on the reminder message") in said, said
+        assert "didn't follow" not in said and "samjhi nahi" not in said
+    after = row(conn, rohan)
+    assert after["opted_out_at"] is None and after["handled_by"] == "assistant" and after["snooze_until"] is None
+
+
+@pytest.mark.parametrize("words", KEEP_WORDED_AS_REMOVE[:5] + SHORT_QUESTIONS[:4])
+def test_over_http_a_wish_to_keep_or_a_short_question_is_answered_with_how_to_stop(phone, conn, rohan, words) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    (reply,) = phone.say(rohan, words)
+    said = reply["body"]["text"]
+    assert reply["answered_by"] == "simulated" and "You will not get renewal messages" not in said
+    assert "reply STOP" in said or "STOP likh kar bhejiye" in said, said
+    after = row(conn, rohan)
+    assert after["opted_out_at"] is None and after["handled_by"] == "assistant"
+
+
+@pytest.mark.parametrize("words", ["don't message me today or ever", "remove my number ?"])
+def test_over_http_a_stretch_that_never_ends_and_an_unclear_instruction_are_honoured(phone, conn, rohan, words) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    (reply,) = phone.say(rohan, words)
+    assert reply["body"]["text"].startswith("Done. You will not get renewal messages from us on WhatsApp.")
+    assert row(conn, rohan)["opted_out_at"] is not None
+
+
+# --------------------------------------------------------------------------
+# 10. Second round: a handoff that is done stays done when the sentence mentions a tap or "once you"
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("sentence", "claims"), [
+    ("I've asked a member of the team to call you, so there is no need to tap anything.", True),
+    ("I've asked a person from the team, and they will call you once you are free.", True),
+    ("I've asked a person from the team to help after you renew.", True),
+    ("Maine team ke ek person ko aapki request de di hai.", True),
+    ("I have passed this to a person on our team, so you do not need to press any button.", True),
+    ("Someone from the team has been asked to call you once you are back.", True),
+    ("I'm bringing in a colleague, so there is nothing to tap for now.", True),
+    # what a tap WOULD do is still an instruction, and an offer is still an offer
+    ("Tap Talk to a person and a member of the team will call you.", False),
+    ("A person from the team will contact you once you tap Talk to a person.", False),
+    ("When you tap Talk to a person, I'll ask a member of the team to call you.", False),
+    ("If you tap Talk to a person, someone from the team will be in touch.", False),
+    ("Press the Talk to a person button and someone will reach you.", False),
+    ("After you tap the button, a member of the team will contact you.", False),
+    ("Jab aap Talk to a person tap karenge, team aapko call karegi.", False),
+    ("As soon as you choose Talk to a person, a colleague will call you.", False),
+    ("If you'd like, I can ask the team to call you.", False),
+    ("Agar aap chahein, maine team ko bhej di hai request.", False),
+    ("Maine aapko price card de di hai.", False),
+])
+def test_a_done_handoff_is_read_as_done_and_an_instruction_as_an_instruction(sentence, claims) -> None:
+    assert agent.says_person_asked(sentence) is claims
+
+
+def test_a_done_handoff_that_mentions_a_tap_raises_the_handoff(conn, make_renewal, client) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    draft = "I've asked a member of the team to call you, so there is no need to tap anything."
+    sent = through_the_engine(renewal["id"], "My car was in an accident yesterday, what now", draft)
+    assert texts(sent)[0] == draft and texts(sent)[-1].startswith(HANDOFF_MESSAGE)
+    after = row(conn, renewal["id"])
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == agent.REASON_SAID_SO
+
+
+# --------------------------------------------------------------------------
+# 11. Second round: a pay question that names an insurer gets the answer and that insurer's row
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("words", "how", "price"), [
+    ("how do I pay for Tata AIG?", "open the list below and tap Choose", "Tata AIG is ₹15,642 for the same cover as today."),
+    ("can I pay Tata AIG?", "open the list below and tap Choose", "Tata AIG is ₹15,642 for the same cover as today."),
+    ("Tata AIG ke liye pay karna hai", "neeche list kholiye aur Choose tap kijiye", "Tata AIG ka premium ₹15,642 hai"),
+])
+def test_a_pay_question_that_names_an_insurer_brings_its_row(phone, conn, rohan, words, how, price) -> None:
+    """Before the pay answer existed, naming an insurer brought its price and the list with its Choose row. The
+    pay answer took that away: the owner read "choose on the price card above", where Tata AIG is not listed."""
+    phone.drive_to(rohan, "quotes_shown")
+    reply, card = phone.say(rohan, words)
+    said = reply["body"]["text"]
+    assert reply["answered_by"] == "simulated" and "payment page" in said and how in said, said
+    assert price in said and "price card above" not in said and "upar price card" not in said
+    assert card["kind"] == "list" and any(item["id"].endswith("TATA_AIG") for item in card["body"]["rows"])
+    after = row(conn, rohan)
+    assert after["state"] == "quotes_shown" and after["handled_by"] == "assistant" and after["chosen_quote_id"] is None
+    assert conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_id = ?", (rohan,)).fetchone()[0] == 0
+
+
+def test_with_an_insurer_chosen_the_pay_answer_still_names_the_button_and_brings_the_row(phone, conn, rohan) -> None:
+    phone.drive_to(rohan, "insurer_chosen")
+    reply, card = phone.say(rohan, "how do I pay for Tata AIG?")
+    said = reply["body"]["text"]
+    assert "Tap Confirm and pay on the summary above: it creates the payment link for SBI General at ₹14,948." in said
+    assert "Tata AIG is ₹15,642" in said and any(item["id"].endswith("TATA_AIG") for item in card["body"]["rows"])
+    assert row(conn, rohan)["state"] == "insurer_chosen"
+
+
+def test_with_a_link_out_a_pay_question_that_names_an_insurer_points_to_the_link(phone, conn, rohan) -> None:
+    """The price card is closed once a link is out: no list is promised and none is sent."""
+    phone.drive_to(rohan, "payment_pending")
+    (reply,) = phone.say(rohan, "how do I pay for Tata AIG?")
+    assert "Your payment link for ₹14,948 to SBI General is in an earlier message." in reply["body"]["text"]
+    assert "list below" not in reply["body"]["text"]
+
+
+# --------------------------------------------------------------------------
+# 12. Second round: a request for a change of address in other plain words
+# --------------------------------------------------------------------------
+
+ADDRESS_REQUESTS = ["I need to update my address on the policy.", "address change karna hai", "please update my address",
+                    "mera address badalna hai", "I want a change of address on my policy", "Please correct my address."]
+
+
+@pytest.mark.parametrize("words", ADDRESS_REQUESTS)
+def test_a_request_for_a_change_of_address_is_read_as_one(words) -> None:
+    assert simulated.policy_change_reason(words) == simulated.HANDOFF_CHANGE
+    assert simulated.only_asks_about_a_change(words) is False
+
+
+@pytest.mark.parametrize("words", ["What address is on my policy?", "Is my address right?", "Does the price change with the address?",
+                                   "Can my address be updated later?", "address change karne se premium badhega kya?"])
+def test_a_question_about_the_address_is_still_not_a_request(words) -> None:
+    assert simulated.policy_change_reason(words) is None
+
+
+@pytest.mark.parametrize("words", ADDRESS_REQUESTS[:2])
+def test_an_address_request_is_handed_over_in_simulated_mode(phone, conn, rohan, words) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    first, second = phone.say(rohan, words)
+    language = "hinglish" if words.startswith("address") else "en"
+    assert first["body"]["text"] == render.policy_change("other", PARTNER, language)
+    assert second["answered_by"] == "system" and PARTNER in second["body"]["text"]      # the standard handoff message
+    after = row(conn, rohan)
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == simulated.HANDOFF_CHANGE
+
+
+@pytest.mark.parametrize(("words", "draft"), [
+    (ADDRESS_REQUESTS[0], "A change of address is a change to the policy itself, which is outside renewal."),
+    (ADDRESS_REQUESTS[1], "Address badalna policy mein badlaav hai, jo renewal ke bahar aata hai."),
+])
+def test_an_address_request_is_handed_over_in_claude_mode_whatever_the_model_wrote(conn, make_renewal, words, draft) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    sent = through_the_engine(renewal["id"], words, draft)
+    assert [(item["answered_by"], item["body"]["text"]) for item in sent][0] == ("model", draft)
+    assert sent[-1]["answered_by"] == "system" and len(sent) == 2
+    after = row(conn, renewal["id"])
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == simulated.HANDOFF_CHANGE

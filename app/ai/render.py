@@ -418,9 +418,21 @@ def a_break(renewal: dict[str, Any], language: str, *, can_snooze: bool = False)
     return text + f" To stop these messages for good, reply STOP: that only stops the renewal messages; {policy}."
 
 
-def how_to_pay(state: str, status: dict[str, Any], language: str) -> str:
+def how_to_pay(state: str, status: dict[str, Any], language: str, *, list_follows: bool = False) -> str:
     """"How do I pay?", "where do I pay?", "pay kaise karu?": what the next step towards the payment is at this
-    point of the journey. Typed words never pay, and nothing is chosen, created or changed by this reply."""
+    point of the journey. Typed words never pay, and nothing is chosen, created or changed by this reply.
+
+    ``list_follows``: the owner named an insurer, so the price card with its row is sent right after this
+    reply; before a choice the reply then points to the list below, not to the card above.
+    """
+    if list_follows and state not in ("insurer_chosen", "payment_pending", "paid", "issued") and not status.get("policy"):
+        return _pick(language,
+                     "You pay on a payment page, through a link in this chat. First choose an insurer: open the list "
+                     "below and tap Choose. Then Confirm and pay on the summary creates the payment link. I can't take a "
+                     "payment from a typed message.",
+                     "Payment is chat ke link se, payment page par hota hai. Pehle insurer chuniye: neeche list kholiye aur "
+                     "Choose tap kijiye. Phir summary par \"Confirm aur pay\" tap karne se payment link banta hai. Likhe hue "
+                     "message se main payment nahi le sakti.")
     if status.get("policy") or state in ("paid", "issued"):
         done = globals()["status"](status, language)
         return _pick(language, f"There is nothing more to pay. {done}", f"Ab kuch pay nahi karna hai. {done}")
@@ -860,13 +872,23 @@ def policy_change(kind: str, partner: str, language: str) -> str:
 
 
 def outside_renewal(partner: str, language: str) -> str:
-    """A question that only mentions the loan, the bank's name or a change to the policy: no change is named,
-    because the owner asked for none."""
+    """A question that mentions the loan, the bank's name or a change to the policy and asks us to do something
+    about it ("..., can you fix it?"): a person is asked, and no change is named, because the owner named none."""
     return _pick(language,
                  f"That is outside what I can answer in this renewal chat, so I've asked a person from {partner} to help "
                  f"with it; the renewal prices stay as they are.",
                  f"Yeh is renewal chat mein mere jawab se bahar hai, isliye maine {partner} ke ek person ko madad ke liye "
                  f"bola hai; renewal prices waise hi rahenge.")
+
+
+def a_person_can_answer(partner: str, language: str) -> str:
+    """A question that only mentions the loan, the bank's name or a change to the policy, with nothing asked
+    for: nobody is brought in and nothing is called a request. The reply says who can answer and how to ask."""
+    return _pick(language,
+                 f"That is outside what I can answer in this renewal chat, and nothing has been changed. A person from "
+                 f"{partner} can answer it: to ask for one, type \"talk to a person\".",
+                 f"Yeh is renewal chat mein mere jawab se bahar hai, aur kuch badla nahi hai. {partner} ka ek person "
+                 f"iska jawab de sakta hai: unse baat karne ke liye \"kisi se baat karni hai\" likhiye.")
 
 
 def status(st: dict[str, Any], language: str) -> str:

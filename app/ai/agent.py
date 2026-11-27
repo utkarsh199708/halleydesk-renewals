@@ -29,14 +29,27 @@ The same holds for a person. A reply that tells the owner a person has been aske
 request for one, whether or not the model called ``request_person``: the owner must never be told
 that somebody is coming when nobody was asked (a live check of 26 Nov 2026 produced such a reply
 on the demo's loan message, one time in five). A sentence that says what a tap would do ("Tap Talk
-to a person and a member of the team will call you") is an instruction, not such a reply. And a
+to a person and a member of the team will call you") is an instruction, not such a reply; a
+handoff that is said to be done stays one when the sentence goes on about a tap or a later time
+("I've asked a member of the team to call you, so there is no need to tap anything", "... they
+will call you once you are free"). And a
 message that ASKS FOR a change to the policy itself (the bank's name, an endorsement, a refund: an
 instruction or a wish, read by ``simulated.policy_change_reason``) hands the conversation to a
-person whoever answered, as PRD 4.8 lists it; the model's own sentence explains why. A question
-that only mentions such a thing is left to the model. When code makes that handoff and the draft
-offers a person or asks whether the owner wants one, the draft is not sent: the owner would read
-an offer and, right after it, "I've asked a member of the team". The fixed reply that says why
-this needs a person goes out instead (``_replace_offer``).
+person whoever answered, as PRD 4.8 lists it; the model's own sentence explains why. When code
+makes that handoff and the draft offers a person or asks whether the owner wants one, the draft is
+not sent: the owner would read an offer and, right after it, "I've asked a member of the team".
+The fixed reply that says why this needs a person goes out instead (``_replace_offer``).
+
+A question that only mentions such a thing ("Can the bank's name be removed later, after
+renewal?", "Is a refund possible if I cancel my policy?"; read by
+``simulated.only_asks_about_a_change``) asks for nothing, so nothing is handed over on it, by
+code or by the model: the owner made no request, and a handoff pauses the buttons and the pay
+link. A draft that asks for a person there, or says that one was asked, is sent back once like
+any failed draft, with a note that says so, and the request is withdrawn (the recorded tool call
+then reads "not passed on"). A second such draft is replaced by the fixed reply that says a person
+can answer and how to ask for one (``_answer_without_handoff``). A live check of 26 Nov 2026 saw
+the model hand over five of six such questions, one of them with the reason "Owner asks to remove
+the bank's name".
 
 Before the first request code reads two things for the model, as ordinary tool calls of the
 turn, and states them in the turn context: once an insurer is chosen, ``get_status`` (the chosen
@@ -118,7 +131,8 @@ PERSON_ASKED = re.compile(
     # (the sentence must name the team or a person: "maine aapko price card bhej di hai" is no handoff)
     r"|\bmaine\b(?=[^.?!\n]{0,90}\b(?:team|person|member|colleague|executive|agent|staff|insaan|vyakti)\b)[^.?!\n]{0,90}"
     r"\b(?:bola\s+hai|kaha\s+hai|bula\s+liya|bulaya\s+hai|request\s+ki\s+hai|madad\s+maang\w*|"
-    r"(?:bol|keh|bata|bhej|pahuncha|forward\s+kar|inform\s+kar|request\s+kar)\s+(?:de\s+)?(?:di|" + _GAVE + r")\b)"
+    r"(?:bol|keh|bata|bhej|pahuncha|forward\s+kar|inform\s+kar|request\s+kar)\s+(?:de\s+)?(?:di|" + _GAVE + r")\b|"
+    r"(?:request|baat|sawaal|sawal|message|jaankari)\s+de\s+(?:di|" + _GAVE + r")\b)"  # "... ko aapki request de di hai"
     # "team ka koi member aapse baat karega", "team aapko call karegi"
     r"|\b(?:person|team|member|vyakti)\b[^.?!\n]{0,40}\b(?:(?:sampark|contact|call|phone|message|madad|baat|reply)\s+"
     r"kar(?:enge|egi|ega|engi)|(?:jawab|reply)\s+d(?:enge|egi|ega|engi))\b",
@@ -134,6 +148,17 @@ ONLY_AN_OFFER = re.compile(
 )
 """Words that make such a sentence an offer ("If you'd like, I'll ask a person"), a question, or an
 instruction that says what a tap would do ("Tap Talk to a person and a member of the team will call you")."""
+NOT_AN_INSTRUCTION = re.compile(
+    # "so there is no need to tap anything", "you do not need to press any button", "nothing to tap for now"
+    r"\b(?:no\s+need|nothing|not\s+need|n't\s+need|n’t\s+need|need\s+not|not\s+have|n't\s+have|n’t\s+have|without)\b"
+    r"[^.?!\n,;:]{0,25}\b(?:tap\w*|press\w*|buttons?)\b(?:\s+(?:any|a|the)\s+buttons?\b)?"
+    # "once you are free", "after you renew": a later time, not something the owner has to do in the chat
+    r"|\b(?:when|once|after|as\s+soon\s+as)\s+you\s+(?!(?:tap|press|click|choose|select|type|reply|say|ask|send|use|hit)\b)",
+    re.I,
+)
+"""Words that only look like such an instruction. A handoff that is said to be done stays one when the sentence
+goes on with them: "I've asked a member of the team to call you, so there is no need to tap anything", "I've
+asked a person from the team, and they will call you once you are free"."""
 _BRING_IN = r"(?:ask|request|get|bring\s+in|connect|loop\s+in|arrange|contact|call|have)"
 OFFER_OF_A_PERSON = re.compile(
     r"^(?=.*\b(?:person|someone|somebody|team|member|colleague|agent|executive|human|staff|them|they)\b)(?:.*\b(?:"
@@ -157,6 +182,23 @@ RETRY_NOTE = "(Automatic check: the draft above was not sent to the owner.)"
 REASON_BLOCKED = "the assistant's answer failed the figure check twice"
 REASON_SAID_SO = "the assistant told the owner that a person has been asked"
 REASON_OFFER = "the draft offered a person where the owner's request already goes to one"
+REASON_QUESTION = "the draft handed a question to a person, and the owner had asked for nothing"
+QUESTION_WHY = (
+    "The owner asked a question. They did not ask for a change to the policy and did not ask for a person, so the "
+    "conversation is not handed over: no person has been asked, and a request_person call in this turn was not passed on."
+)
+QUESTION_HOW = (
+    "Answer with what your tools hold. Say plainly what you cannot answer here and that a person from the team can "
+    'answer it, and offer one ("I can ask a person from the team if you\'d like"). Do not call request_person. Do not '
+    "write that a person has been asked or will be in touch, or that anything was passed on, and do not call the "
+    "question a request."
+)
+QUESTION_FEEDBACK = "\n".join([
+    "Your draft was not sent to the owner, because it did not pass the automatic check.",
+    QUESTION_WHY,
+    "Write the reply again as one chat message, in the language the turn context names. " + QUESTION_HOW,
+])
+NOT_PASSED_ON = "Not passed on: the owner asked a question and asked for no change and no person."
 FINISHED_STATES = ("paid", "issued", "closed")
 REASON_TOO_LONG = f"the conversation reached {MAX_TURNS} assistant turns"
 PERSON_OFFER = {
@@ -284,7 +326,7 @@ def says_person_asked(text: str | None) -> bool:
     text = text or ""
     for start, end in sentences(text):
         sentence = text[start:end]
-        if PERSON_ASKED.search(sentence) and not ONLY_AN_OFFER.search(sentence):
+        if PERSON_ASKED.search(sentence) and not ONLY_AN_OFFER.search(NOT_AN_INSTRUCTION.sub(" ", sentence)):
             return True
     return False
 
@@ -468,7 +510,7 @@ class ClaudeAssistant:
             return done("fallback", f"{MAX_TURNS} turns", reply, [])
 
         tools = ToolBox(conn, renewal_id, language=language, actor=AUDIT_ACTOR)
-        from app.ai.simulated import asks_which_to_take, policy_change_reason
+        from app.ai.simulated import asks_which_to_take, only_asks_about_a_change, policy_change_reason
 
         # What code reads for the model before it starts (see the module notes). Both are tool calls of this turn.
         chosen = tools.call("get_status") if ctx.state in ("insurer_chosen", "payment_pending") else None
@@ -486,8 +528,12 @@ class ClaudeAssistant:
         deadline = started + self._turn_timeout
         retried = False
         earlier_text = ""  # what the model wrote next to its tool calls in this turn
+        # A question that only mentions the loan or a change to the policy: nothing is handed over on it.
+        only_a_question = only_asks_about_a_change(ctx.text)
 
         async def fall_back(reason: str, keep_turn: bool) -> AssistantReply:
+            if only_a_question and tools.person_reason is not None:
+                tools.withdraw_person(NOT_PASSED_ON)
             reply = await self._fall_back(conn, ctx, reason, history, key, keep_turn=keep_turn,
                                           handoff=tools.person_reason, opening=opening)
             return done("fallback", reason, reply, prior_calls + tools.calls)
@@ -499,7 +545,13 @@ class ClaudeAssistant:
             ledger_calls = prior_calls + tools.calls
             verdict = grounding.verify(text, grounding.build_ledger(ledger_calls, today=ctx.now), language=language)
             missing = cashless_left_out(text, comparison) if verdict.ok else []
-            if verdict.ok and not missing:
+            # The owner only asked a question, and the draft asks for a person or says one was asked: the request
+            # is withdrawn whatever else is wrong with the draft, and a draft that is otherwise fine is sent back.
+            handed_over = only_a_question and (tools.person_reason is not None or says_person_asked(text))
+            if handed_over:
+                tools.withdraw_person(NOT_PASSED_ON)
+            unasked = verdict.ok and not missing and handed_over
+            if verdict.ok and not missing and not unasked:
                 # The owner's message asks for a change to the policy itself: code hands over whatever the model wrote.
                 forced = policy_change_reason(ctx.text)
                 if forced and offers_a_person(text):
@@ -522,13 +574,21 @@ class ClaudeAssistant:
                 )
                 return done("ok", None, reply, ledger_calls)
             if retried:
+                if unasked:
+                    reply = await self._answer_without_handoff(conn, ctx, history, key, opening, tools.calls)
+                    return done("blocked", REASON_QUESTION, reply, ledger_calls)
                 reply = await self._block(conn, ctx, verdict, history, key, opening, tools.person_reason, missing=missing)
                 return done("blocked", verdict.reason if not verdict.ok else "incomplete", reply, ledger_calls)
             retried = stats.draft_retried = True
             earlier_text = ""
             if after_assistant:  # a system message must follow a user message
                 messages.append({"role": "user", "content": RETRY_NOTE})
-            feedback = verdict.feedback() if not verdict.ok else _incomplete_feedback(missing, comparison or {})
+            if unasked:
+                feedback = QUESTION_FEEDBACK
+            else:
+                feedback = verdict.feedback() if not verdict.ok else _incomplete_feedback(missing, comparison or {})
+                if handed_over:
+                    feedback = f"{feedback}\nAlso: {QUESTION_WHY} {QUESTION_HOW}"
             messages.append({"role": "system", "content": feedback})
             return None
 
@@ -699,6 +759,26 @@ class ClaudeAssistant:
         return AssistantReply(
             text=sim.text, language=sim.language, answered_by="simulated", tool_calls=sim.tool_calls,
             sources=sim.sources, show_options=False, handoff_reason=forced,
+        )
+
+    async def _answer_without_handoff(self, conn: Any, ctx: TurnContext, history: list[dict[str, Any]], key: str,
+                                      opening: list[dict[str, Any]], calls: list[dict[str, Any]]) -> AssistantReply:
+        """The owner only asked a question that mentions the loan or a change to the policy, and two drafts
+        handed it to a person or said one was asked. Neither draft is sent and nobody is asked: the fixed
+        reply goes out, labelled as the simulated assistant's. It says that a person can answer the question
+        and how to ask for one. The buttons stay live."""
+        from app.ai import render
+
+        language = "hinglish" if ctx.language == "hinglish" else "en"
+        text = render.a_person_can_answer(get_settings().partner_name, language)
+        with db.transaction(conn):
+            audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "reply_blocked", {"reason": REASON_QUESTION})
+        ai.record_outcome("blocked", "handoff on a question")
+        with db.transaction(conn):
+            self._note_turn(conn, int(ctx.renewal_id), history, key, opening, text)
+        return AssistantReply(
+            text=text, language=language, answered_by="simulated", tool_calls=calls, sources=[],
+            show_options=False, handoff_reason=None,
         )
 
     # ------------------------------------------------------------------ the end of every turn

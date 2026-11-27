@@ -8,13 +8,20 @@ in ``app.ai.render`` using only tool-result values. Every reply is checked with
 
 It never chooses, confirms or pays: naming an insurer brings the standard price card back
 (``show_options``), and a claim the record does not show, a change to the policy or a second
-failure to understand ask for a person (``handoff_reason``). It does not call
+failure to understand ask for a person (``handoff_reason``). A question that only mentions the
+loan, the bank's name or a change to the policy asks for nothing, so nothing is handed over on
+it: the reply says that a person can answer it and how to ask for one. It does not call
 ``app.ai.record_outcome``; the caller that decides between assistants does.
 
 Some questions are never a miss, at any step of the journey: a go-ahead ("yes", "pay"), how the
 payment is made ("how do I pay?", "pay kaise karu"), a wish for a break from the messages ("not
-today") and a question about stopping them. Each is answered with what the owner can tap next,
-and nothing is chosen, created, paused or stopped by the answer.
+today", "stop for a few days") and a question about stopping them. Each is answered with what the
+owner can tap next, and nothing is chosen, created, paused or stopped by the answer. A pay
+question that names an insurer ("how do I pay for Tata AIG?") gets the same answer and, like any
+message that names an insurer, that insurer's price and the price card with its Choose row.
+
+The count of misses is kept in memory per renewal id. A demo reset reuses the ids, so the seeder
+drops both rule-based assistants (``app.ai.forget_conversations``).
 
 A reply never points to something that is not there. While a payment link is out, or after the
 policy is issued, the price card and its list are closed, so the replies that would say "in the
@@ -99,7 +106,12 @@ IDV_CHANGE = _rx(r"\b(higher|increase|more|raise|bigger|change|lower|reduce|decr
                  r"decrease|different|badha\w*|kam\s+kar\w*)\b")
 OTHER_CHANGE = _rx(r"\bendorsement\b", r"\bchange\s+(my\s+|the\s+)?(address|name|owner|ownership|nominee|registration|"
                    r"engine|chassis|colou?r)\b", r"\btransfer\b.*\b(policy|ownership)\b", r"\badd\s+(a\s+)?(cng|lpg|"
-                   r"accessor\w*)\b", r"\brefund\b", r"\bcancel\s+(my\s+|the\s+)?policy\b")
+                   r"accessor\w*)\b", r"\brefund\b", r"\bcancel\s+(my\s+|the\s+)?policy\b",
+                   # a change of address or name in other plain words: "update my address", "please correct my address",
+                   # "a change of address", "address change karna hai", "mera address badalna hai"
+                   r"\b(update|correct)\s+(my|the|our)\s+(address|name|nominee)\b",
+                   r"\bchange\s+(of|in)\s+(my\s+|the\s+)?(address|name|owner|ownership|nominee)\b",
+                   r"\b(address|naam|nominee)\s+(change|update|badal\w*)\b")
 CLAIM_PAST = _rx(r"\b(i|we)\s+(had|have\s+had|made|filed|raised|lodged|took|claimed|got)\s+(a\s+|one\s+|an\s+)?"
                  r"(insurance\s+)?claim", r"\bclaim\s+(last|this|in)\s+(month|year|week)\b",
                  r"\bthere\s+was\s+a\s+claim\b", r"\b(had|was\s+in|met\s+with)\s+an?\s+accident\b",
@@ -141,7 +153,12 @@ ABOUT_STOPPING = _rx(r"\bopt(ing|ed)?\s+(me\s+)?out\b", r"\bunsubscrib\w*",
                      r"\bstop\w*\b[^.?!]*\b(messages?|msgs?|reminders?|texts?|notifications?|updates?|messaging|texting|"
                      r"reminding|sending)\b", r"\b(messages?|msgs?|reminders?)\b[^.?!]*\b(stop|band)\b",
                      r"\b(do\s+not|don'?t|dont)\s+(message|text|msg|contact|remind)\s+(me|us)\b(?!\s+(the|a|an|my|your|about)\b)",
-                     r"\bband\s+(mat\s+|na\s+)?kar\w*")
+                     r"\bband\s+(mat\s+|na\s+)?kar\w*",
+                     # "Don't remove my number", "please don't take me off your list": a wish to keep the messages
+                     r"\b(remove|delete)\s+(my|this)\s+(number|contact|mobile|phone)\b",
+                     r"\b(remove|take)\s+me\s+(off|from|out\s+of)\s+(your\s+|the\s+|this\s+)?(list|messages|whatsapp|database|group)\b")
+# "can I pay Tata AIG?": with an insurer named, this too asks how the payment is made.
+CAN_PAY = _rx(r"\bcan\s+(i|we)\s+pay\b")
 # "How do I pay?", "where do I pay?", "pay kaise karu?", "pay karna hai": the owner asks how the payment is made.
 PAY_HOW = _rx(
     r"\b(how|where|when)\s+(do|can|should|shall|will|would|could|must|to)\s+(i\s+|we\s+|one\s+|you\s+)?"
@@ -215,6 +232,7 @@ _QUESTION_START = re.compile(
     _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|do|did|will|would|can|could|should|shall|may|"
     r"kya|kaise|kyun|kyon|kyu)\b", re.I,
 )
+_QUESTION_END = re.compile(r"\bkya\W*$", re.I)  # "... apne aap hat jayega kya"
 # What makes a sentence ask for something: a polite word, a wish, or an instruction that opens the sentence or a clause.
 _ASKS_FOR = _rx(
     r"\b(please|pls|plz|kindly|kripya)\b",
@@ -231,11 +249,34 @@ _CHANGE_VERB = _rx(r"\b(remov\w+|delet\w+|chang\w+|updat\w+|correct\w*|cancel\w*
                    r"refund\w*|hata\w*|hatwa\w*|badal\w*|nikal\w*|nikaal\w*)\b")
 
 
+# What a question can be about without asking for it: the loan, the bank's name or another change to the policy.
+# Wider than BANK and OTHER_CHANGE on purpose: it only ever keeps a question from being handed to a person.
+CHANGE_TOPIC = _rx(
+    r"\b(loan|hypothecation|financier|lender|noc|endorsement)\b", r"\bbank\b[^.?!]*\b(name|naam|policy)\b",
+    r"\brefund\w*", r"\bcancel\w*",
+    r"\b(address|name|naam|nominee|owner|ownership)\b[^.?!]*\b(chang\w+|updat\w+|correct\w*|transfer\w*|badal\w*)\b",
+    r"\b(chang\w+|updat\w+|correct\w*|transfer\w*|badal\w*)\b[^.?!]*\b(address|name|naam|nominee|owner|ownership)\b",
+)
+# Inside a question, the words that make it a request to us all the same: "..., can you fix it?", "... please?",
+# "I want the bank's name removed, is that possible?", "bank ka naam hata do?".
+_REQUEST_OF_US = _rx(
+    r"\b(can|could|will|would)\s+(you|u)\b", r"\bkya\s+aap\b", r"\bsakte\s+(ho|hain|hai|h)\b",
+    r"\b(please|pls|plz|kindly|kripya)\b",
+    r"\b(i|we)\s+(want|wish|would\s+like|wanna)\b", r"\b(i|we)['’]d\s+like\b",
+    r"(?<!\bdo\s)(?<!\bshould\s)(?<!\bwill\s)(?<!\bwould\s)(?<!\bdid\s)(?<!\bif\s)\b(i|we)\s+need\b",
+    r"\b(kar|karwa|hata|hatwa|badal|badalwa|nikal|nikaal)\s*(do|dijiye|dena|dein|den)\b",
+    r"\b(karna|karwana|hatana|hatwana|badalna|badalwana|nikalna|nikalwana)\s+(hai|h|chahta|chahti|chahte|chahiye)\b",
+    r"\b(hatao|hataiye|badlo|badliye|nikalo|nikaliye)\b",
+)
+
+
 def _is_a_question(sentence: str) -> bool:
     """A question that is not a polite request: "Is the loan paid off if the car is stolen?"."""
     if _POLITE_ASK.search(sentence):
         return False
-    return sentence.rstrip().endswith("?") or bool(_QUESTION_START.search(sentence))
+    if sentence.rstrip().endswith("?") or _QUESTION_START.search(sentence):
+        return True
+    return bool(_QUESTION_END.search(sentence)) and not _ASKS_FOR.search(sentence)  # "hata do kya" still asks for it
 
 
 def policy_change_reason(text: str | None) -> str | None:
@@ -274,6 +315,34 @@ def only_mentions_a_change(text: str | None, pattern: re.Pattern[str]) -> bool:
     """Does ``pattern`` (the loan, the bank's name, another change) appear only inside questions?"""
     sentences = [sentence for sentence in _CHANGE_SENTENCE.findall(text or "") if pattern.search(sentence)]
     return bool(sentences) and all(_is_a_question(sentence) for sentence in sentences)
+
+
+def only_a_question(text: str | None, pattern: re.Pattern[str]) -> bool:
+    """Is ``pattern`` (the loan, the bank's name, another change) only asked about, with nothing asked of us?
+
+    Every sentence that holds it is a question, none of those asks us to do something ("..., can you fix
+    it?", "... be removed, please?"), and no other sentence of the message makes a request ("Please do it.").
+    """
+    sentences = [sentence for sentence in _CHANGE_SENTENCE.findall(text or "") if sentence.strip()]
+    about = [sentence for sentence in sentences if pattern.search(sentence)]
+    if not about or not all(_is_a_question(sentence) and not _REQUEST_OF_US.search(sentence) for sentence in about):
+        return False
+    return not any(_ASKS_FOR.search(sentence) or _POLITE_ASK.search(sentence)
+                   for sentence in sentences if not _is_a_question(sentence))
+
+
+def only_asks_about_a_change(text: str | None) -> bool:
+    """Does the owner's message only ASK ABOUT the loan, the bank's name or a change to the policy ("Can the
+    bank's name be removed later, after renewal?", "Is a refund possible if I cancel my policy?"), and ask
+    for no change, for no person, and report no claim?
+
+    Nothing is handed to a person on such a message, whoever answers: the owner asked a question and made
+    no request. The reply says that a person can answer it and how to ask for one.
+    """
+    words = " ".join((text or "").split())
+    if policy_change_reason(text) or consent.wants_person(words) or PERSON.search(words) or CLAIM_PAST.search(words):
+        return False
+    return only_a_question(text, CHANGE_TOPIC)
 
 
 def asks_which_to_take(text: str | None) -> bool:
@@ -366,7 +435,10 @@ class SimulatedAssistant:
             return understood(render.about_stopping(renewal, language, can_snooze=can_snooze))
         if BANK.search(text):
             if only_mentions_a_change(ctx.text, BANK):
-                # "Is the loan paid off if the car is stolen?": a person answers, and no change is named.
+                if only_a_question(ctx.text, BANK) and not CLAIM_PAST.search(text):
+                    # "Is the loan paid off if the car is stolen?": asked about, not asked for. Nothing is handed over.
+                    return understood(render.a_person_can_answer(partner, language))
+                # "My bank's name is wrong on the policy, can you fix it?": a person answers, and no change is named.
                 handoff(HANDOFF_MENTION)
                 return understood(render.outside_renewal(partner, language))
             removal = bool(BANK_REMOVAL.search(text))
@@ -377,6 +449,8 @@ class SimulatedAssistant:
             return understood(render.policy_change("insured_value", partner, language))
         if OTHER_CHANGE.search(text):
             if only_mentions_a_change(ctx.text, OTHER_CHANGE):
+                if only_a_question(ctx.text, OTHER_CHANGE) and not CLAIM_PAST.search(text):
+                    return understood(render.a_person_can_answer(partner, language))
                 handoff(HANDOFF_MENTION)
                 return understood(render.outside_renewal(partner, language))
             handoff(HANDOFF_CHANGE)
@@ -395,9 +469,19 @@ class SimulatedAssistant:
         if COMMISSION.search(text):
             return understood(render.commission(language))
 
-        if PAY_HOW.search(text) and not HOW_MUCH.search(text) and not consent.says_paid(text):
+        if ((PAY_HOW.search(text) or (named and CAN_PAY.search(text))) and not HOW_MUCH.search(text)
+                and not consent.says_paid(text)):
             # Never a miss, at any step: the reply names the next tap towards the payment. Nothing is created.
-            return understood(render.how_to_pay(ctx.state, tools.call("get_status"), language))
+            listed = bool(named) and ctx.state not in CLOSED_LIST_STATES
+            reply = render.how_to_pay(ctx.state, tools.call("get_status"), language, list_follows=listed)
+            if listed:
+                # "how do I pay for Tata AIG?": the insurer the owner named comes with the answer, as for any
+                # named insurer: its price, and the price card with its Choose row.
+                facts = tools.call("compare_quotes", {"insurers": named})
+                tools.call("show_options")
+                if len(facts.get("options", [])) == 1:
+                    reply += "\n" + render.insurer_price(facts, facts["options"][0]["insurer_code"], language)
+            return understood(reply)
 
         said = go_ahead(text)
         if said and ctx.state == "payment_pending" and re.search(r"\bdone\b", text, re.I):
@@ -445,6 +529,9 @@ class SimulatedAssistant:
             return understood(render.thanks(renewal, language))
         if GREETING.search(text):
             return understood(render.greeting(renewal, partner, language))
+        if only_asks_about_a_change(ctx.text):
+            # "Can my address be changed after renewal?": no pattern above holds it, but it is such a question, not a miss.
+            return understood(render.a_person_can_answer(partner, language))
         last = _last_assistant_text(conn, ctx.renewal_id)
         misses = self._misses.get(ctx.renewal_id, 0)
         second = (last in render.NOT_UNDERSTOOD.values()) if last is not None else misses >= 1

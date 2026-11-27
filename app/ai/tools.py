@@ -532,6 +532,14 @@ class ToolBox:
         self.person_reason = reason
         return {"ok": True, "note": "A person from the team will be asked to help.", "reason": reason}
 
+    def withdraw_person(self, note: str) -> None:
+        """Code decided that nobody is asked after all (the owner only asked a question): drop the request,
+        and make the recorded ``request_person`` calls say so, because the console shows them with the reply."""
+        self.person_reason = None
+        for call in self.calls:
+            if call["name"] == "request_person" and call["result"].get("ok") is True:
+                call["result"] = {"ok": False, "note": note, "reason": call["result"].get("reason")}
+
 
 def _plain(value: Any) -> Any:
     """A JSON-ready copy: dates and other objects become text."""

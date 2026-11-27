@@ -432,6 +432,7 @@ def _build(*, empty_first: bool) -> dict[str, Any]:
         _check_states(conn)
         try:
             ai.reset_status()  # the seeding turns are not live replies
+            ai.forget_conversations()  # the renewal ids are reused: no miss of an earlier run is remembered
         except Exception:
             log.exception("The assistant counts could not be cleared.")
 
