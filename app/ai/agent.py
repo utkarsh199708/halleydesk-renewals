@@ -146,19 +146,24 @@ ONLY_AN_OFFER = re.compile(
     r"\bjust\s+(?:say|ask|type)\b|\bchah(?:ein|en|e|te|ti)\b|\bagar\b|\?|"
     # an instruction to the owner: "Tap Talk to a person and ...", "... once you tap ...", "When you tap ..., I'll ask ..."
     r"\btap\b|\bpress\b|\bbutton\b|\b(?:when|once|after|as\s+soon\s+as)\s+you\b|\bjab\s+aap\b|"
-    # the same in Roman-script Hindi. A condition: "agr", "yadi", and a clause that ends in "toh" ("aap chaho toh",
-    # "zaroorat ho toh", "baat karni hai toh", "person likhiye toh", "aap kahein toh"). Only after a word that states
-    # a wish or a condition: "..., toh maine team ko bol di hai" says "so", and that handoff is done.
-    r"\bagr\b|\byadi\b|"
-    r"\b(?:chah(?:ein|en|e|te|ti|o|iye)|ho|hon|kahein|kahen|kahenge|bolein|bolen|bolenge|boliye|bataiye|batayiye|batayein|"
-    r"likhiye|likhein|likhenge|bhejiye|bhejein|bhejenge|karn[ia]\s+hai)\s+toh?\b(?!\s+maine\b)|"
-    # ... and an instruction to the owner: "Talk to a person dabaiye aur ...", "... dabane par ...", "person likhiye"
-    r"\bdaba\w*|\blikh(?:iye|ein|\s+kar\s+bhej\w*)\b",
+    # the same in Roman-script Hindi: "agr", "yadi", and an instruction to the owner ("Talk to a person dabaiye aur
+    # ...", "... dabane par ...", "person likhiye")
+    r"\bagr\b|\byadi\b|\bdaba\w*|\blikh(?:iye|ein|\s+kar\s+bhej\w*)\b",
     re.I,
 )
 """Words that make such a sentence an offer ("If you'd like, I'll ask a person"), a question, or an
 instruction that says what a tap would do ("Tap Talk to a person and a member of the team will call you",
-"Talk to a person dabaiye toh team ka ek person aapse sampark karega")."""
+"Talk to a person dabaiye aur team ka ek member aapko call karega")."""
+ONLY_IF_HINGLISH = re.compile(
+    r"\b(?:chah(?:ein|en|e|te|ti|o|iye)|ho|hon|kahein|kahen|kahenge|bolein|bolen|bolenge|boliye|bataiye|batayiye|batayein|"
+    r"likhiye|likhein|likhenge|bhejiye|bhejein|bhejenge|karn[ia]\s+hai)\s+toh?\b(?!\s+maine\b)",
+    re.I,
+)
+"""A condition in Roman-script Hindi with no "agar": a clause that ends in "toh" after a word that states a
+wish or a condition ("aap chaho toh", "zaroorat ho toh", "baat karni hai toh", "aap kahein toh"). It makes an
+offer of what comes after it: "Aap chaho toh team ka ek person aapko call karega". After the handoff it is about
+something else ("Team ka ek person aapko call karega, kuch aur ho toh bataiye"), and "..., toh maine team ko bol
+di hai" says "so": both of those handoffs are done."""
 NOT_AN_INSTRUCTION = re.compile(
     # "so there is no need to tap anything", "you do not need to press any button", "nothing to tap for now"
     r"\b(?:no\s+need|nothing|not\s+need|n't\s+need|n’t\s+need|need\s+not|not\s+have|n't\s+have|n’t\s+have|without)\b"
@@ -339,8 +344,12 @@ def says_person_asked(text: str | None) -> bool:
     text = text or ""
     for start, end in sentences(text):
         sentence = text[start:end]
-        if PERSON_ASKED.search(sentence) and not ONLY_AN_OFFER.search(NOT_AN_INSTRUCTION.sub(" ", sentence)):
-            return True
+        asked = PERSON_ASKED.search(sentence)
+        if asked is None or ONLY_AN_OFFER.search(NOT_AN_INSTRUCTION.sub(" ", sentence)):
+            continue
+        if ONLY_IF_HINGLISH.search(sentence[:asked.end()]):
+            continue  # the condition stands before what it offers
+        return True
     return False
 
 
