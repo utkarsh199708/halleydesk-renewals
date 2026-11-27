@@ -163,6 +163,33 @@ ABOUT_STOPPING = _rx(r"\bopt(ing|ed)?\s+(me\s+)?out\b", r"\bunsubscrib\w*",
                      # "Don't remove my number", "please don't take me off your list": a wish to keep the messages
                      r"\b(remove|delete)\s+(my|this)\s+(number|contact|mobile|phone)\b",
                      r"\b(remove|take)\s+me\s+(off|from|out\s+of)\s+(your\s+|the\s+|this\s+)?(list|messages|whatsapp|database|group)\b")
+# The same in words that pattern does not hold (RR-61, RR-62). Kept apart from it on purpose: ``policy_change_reason``
+# reads ABOUT_STOPPING to tell a question about the messages from a request for a change, and these must take
+# nothing away from what code hands over.
+#   a question about the word STOP: "What does STOP do?", "stop karu kya?", "stop kaise karu", "STOP likhne se kya hoga?"
+#   a wish to keep the messages: "I did not ask you to stop", "don't stop", "band mat kro", "stop mat karo"
+_STOP_ENDS = r"(?=\s*(?:it|them|this|these|those|please|pls|plz|now|yaar)?[\s.!?,]*$)"
+ABOUT_THE_WORD_STOP = _rx(
+    r"\bwhat\s+(does|will|would|did)\s+(the\s+word\s+|typing\s+|replying\s+|sending\s+|writing\s+)?stop\s+(do|mean)\b",
+    r"\bwhat\s+happens\s+(if|when|after)\s+(i|we)\s+(reply|type|send|say|write|text)\s+stop\b",
+    r"\bstop\s+(karu|karun|karoon|kru|krun|likhu|likhun|likhoon|bheju|bhejun|bhejoon)\b",
+    r"\bstop\s+kaise\b",
+    r"\bstop\s+(likhne|bhejne|karne|likh\s+kar\s+bhejne)\s+(se|par|pe)\b",
+    r"\b(do\s+not|don'?t|dont|never|did\s+not|didn'?t|didnt)\s+((ask|tell|want)\s+(you\s+)?to\s+|say\s+|mean\s+(to\s+)?)?stop\b"
+    + _STOP_ENDS,
+    r"\bstop\s+(mat|na|nahi|nahin)\s+k(a)?r\w*",
+    r"\bband\s+(mat|na)\s+k(a)?r\w*",
+)
+# A wish about one thing (RR-60): "don't text me the price", "stop messaging me about offers", "do not send me the
+# policy by post". Not an opt-out and not a break: the engine reads those first. The owner does not want one kind
+# of thing, so the reply says what can and cannot be left out, and brings no card.
+ONE_THING = _rx(
+    r"\b(do\s+not|don'?t|dont|never|no\s+need\s+to)\s+(message|text|msg|send|share|show|tell|whatsapp|ping|email|mail|post|"
+    r"forward|give)\s+(me\s+|us\s+)?(the|a|an|my|your|any|about|these|those|that|this|me\s+about)\b",
+    r"\bstop\s+(messaging|texting|sending|sharing|showing|telling|whatsapping|pinging|emailing|mailing|forwarding)\s+"
+    r"(me\s+|us\s+)?(the|a|an|my|your|any|about|these|those|that|this)\b"
+    r"(?!\s+(messages?|msgs?|reminders?|texts?|notifications?|updates?)\b)",
+)
 # "can I pay Tata AIG?": with an insurer named, this too asks how the payment is made.
 CAN_PAY = _rx(r"\bcan\s+(i|we)\s+pay\b")
 # "How do I pay?", "where do I pay?", "pay kaise karu?", "pay karna hai": the owner asks how the payment is made.
@@ -244,6 +271,10 @@ _ASKS_FOR = _rx(
     r"\b(please|pls|plz|kindly|kripya)\b",
     r"\b(i|we)\s+(want|need|wish|would\s+like|have\s+to|wanna|must)\b", r"\b(i|we)['’]d\s+like\b",
     r"\b(want|need|wish|like)\s+(you\s+)?to\b",
+    # the same wish with no "I" before it, where a sentence or a clause opens: "Need an address change on my policy",
+    # "Hi, want the bank's name removed", "Requesting an address change", "Looking for a refund" (RR-70)
+    _OPENING_WORDS + r"(?:need|want|wanna|require|requesting|request\s+for|looking\s+for)\b",
+    r"[,;:]\s*(?:need|want|wanna|require|requesting|request\s+for|looking\s+for)\b",
     r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|modify|"
     r"edit|drop|endorse|take\s+off)\b",
     r"\b(required|needed|zaroori)\b",
@@ -369,6 +400,19 @@ def _last_assistant_text(conn: Any, renewal_id: int) -> str | None:
     return str(body.get("text", ""))
 
 
+def _last_reply(conn: Any, renewal_id: int) -> tuple[int, str, str] | None:
+    """The last message sent to the owner in this conversation, whoever sent it: its id, who answered
+    (``system`` for the engine, ``model``, ``simulated``, ``operator``) and its text. None when there is none."""
+    row = conn.execute(
+        "SELECT id, answered_by, body FROM messages WHERE renewal_id = ? AND direction = 'out' ORDER BY id DESC LIMIT 1",
+        (renewal_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    body = db.from_json(row["body"], {}) or {}
+    return int(row["id"]), str(row["answered_by"]), str(body.get("text", ""))
+
+
 class _Stated:
     """The ToolBox as the templates see it: every result comes back tracked (``app.ai.claims.track``), so a
     template that writes a figure writes the reference to its field, and code fills the value in."""
@@ -387,7 +431,9 @@ class SimulatedAssistant:
     answered_by = "simulated"
 
     def __init__(self) -> None:
-        self._misses: dict[int, int] = {}  # consecutive 'did not understand' replies, per renewal
+        # Per renewal with a miss as its last answer: the id of the last message the owner had been sent when
+        # that miss was given (0 when there was none). Forgotten on the next reply that is understood.
+        self._misses: dict[int, int] = {}
 
     async def reply(self, ctx: TurnContext) -> AssistantReply:
         """One reply to one owner message."""
@@ -453,7 +499,10 @@ class SimulatedAssistant:
         if consent.wants_a_break(ctx.text):
             # "don't message me today", "stop reminders till Monday", "not today": a pause, not an opt-out.
             return understood(render.a_break(renewal, language, can_snooze=can_snooze))
-        if ABOUT_STOPPING.search(text):
+        if ONE_THING.search(text) and not text.rstrip().endswith("?"):
+            # "don't text me the price": a wish about one thing. Nothing is stopped, and no card is sent.
+            return understood(render.one_thing(renewal, language, can_snooze=can_snooze))
+        if ABOUT_STOPPING.search(text) or ABOUT_THE_WORD_STOP.search(text):
             # "Will opting out cancel my policy?" is about the messages, not a change to the policy.
             return understood(render.about_stopping(renewal, language, can_snooze=can_snooze))
         if BANK.search(text):
@@ -555,14 +604,21 @@ class SimulatedAssistant:
         if only_asks_about_a_change(ctx.text):
             # "Can my address be changed after renewal?": no pattern above holds it, but it is such a question, not a miss.
             return understood(render.a_person_can_answer(partner, language))
-        last = _last_assistant_text(conn, ctx.renewal_id)
-        misses = self._misses.get(ctx.renewal_id, 0)
-        second = (last in render.NOT_UNDERSTOOD.values()) if last is not None else misses >= 1
+        # A second miss in a row hands over. "In a row" means that the last thing the owner was sent is this
+        # assistant's "I didn't follow": a reply from the engine in between (a card after a tap, the break reply,
+        # the confirm card, the reply to START) or from a person ends the run. Where the replies are not stored
+        # (the assistant used on its own), nothing new has been sent since the miss this object remembers.
+        last = _last_reply(conn, ctx.renewal_id)
+        last_id = last[0] if last else 0
+        if last is not None and last[1] in ("model", "simulated") and last[2] in render.NOT_UNDERSTOOD.values():
+            second = True
+        else:
+            second = self._misses.get(ctx.renewal_id) == last_id
         if second:
             self._misses.pop(ctx.renewal_id, None)
             handoff(HANDOFF_NOT_UNDERSTOOD)
             return render.not_understood_twice(partner, language)
-        self._misses[ctx.renewal_id] = misses + 1
+        self._misses[ctx.renewal_id] = last_id
         return render.not_understood(language)
 
     def _price_answer(self, text: str, named: list[str], renewal: dict[str, Any], tools: Any, partner: str,

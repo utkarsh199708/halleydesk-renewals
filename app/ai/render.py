@@ -426,6 +426,30 @@ def about_stopping(renewal: dict[str, Any], language: str, *, can_snooze: bool =
     return text
 
 
+def one_thing(renewal: dict[str, Any], language: str, *, can_snooze: bool = False) -> str:
+    """A wish about one thing ("don't text me the price", "stop messaging me about offers"): what can and what
+    cannot be left out of the messages. Nothing is stopped by this reply, and no card comes with it."""
+    end = day(renewal["end_date"])
+    if _hi(language):
+        policy = (f"aapki policy {end} ko khatam ho chuki hai" if renewal.get("lapsed")
+                  else f"aapki policy waise hi rahegi aur {end} ko khatam hogi")
+        text = ("Maine kuch band nahi kiya hai. In messages mein se koi ek cheez main hata nahi sakti: reminders fixed "
+                "messages hain, aur unka text main badal nahi sakti. Price card aur payment link tabhi aate hain jab aap "
+                "maangte hain ya tap karte hain. Saare renewal messages kabhi bhi band karne ke liye STOP likh kar bhejiye. "
+                f"Isse sirf renewal messages band hote hain; {policy}.")
+        if can_snooze:
+            text += " Agar sirf kuch din ka break chahiye, toh reminder message par \"Remind me later\" tap kijiye."
+        return text
+    policy = (f"your policy ended on {end}" if renewal.get("lapsed")
+              else f"your policy stays as it is and still ends on {end}")
+    text = ("I have not stopped anything. I can't leave one thing out of these messages: the reminders are fixed messages, "
+            "and I can't change what is in them. The price card and the payment link are sent only when you ask or tap for "
+            f"them. To stop all renewal messages at any time, reply STOP. That only stops the renewal messages; {policy}.")
+    if can_snooze:
+        text += " If you only want a break, tap Remind me later on the reminder message."
+    return text
+
+
 def a_break(renewal: dict[str, Any], language: str, *, can_snooze: bool = False) -> str:
     """The owner asks for a pause that ends ("don't message me today", "stop reminders till Monday", "not today").
     Nothing is stopped or paused by this reply: it says what gives a break and how to stop for good."""
