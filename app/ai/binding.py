@@ -232,6 +232,7 @@ class Panel:
         self.claims_paid: dict[str, float] = {}
         self.garages: dict[str, float] = {}
         self.current: str = ""
+        self.card: list[str] = []                      # the options of the standard price card (compare_quotes' shortlist)
         self.lowest: set[str] = set()
         self.highest_claims: set[str] = set()
         self.largest_network: set[str] = set()
@@ -266,6 +267,9 @@ class Panel:
             if "end_date" in result or "same_cover" in result:  # get_renewal and compare_quotes speak of today's cover
                 self.todays_cover = key
         rows = [row for name in ("quotes", "options") for row in result.get(name) or [] if isinstance(row, dict)]
+        if str(result.get("selection") or "").startswith("shortlist"):
+            self.card = [code for code in (_code(row.get("insurer_code") or row.get("insurer_name"))
+                                           for row in result.get("options") or [] if isinstance(row, dict)) if code]
         for row in rows:
             code = _code(row.get("insurer_code") or row.get("insurer_name"))
             if not code:
@@ -586,6 +590,11 @@ _HOW_MANY_CASHLESS = re.compile(
     r"\b(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+(?:of\s+(?:them|the\s+(?:ten|10)(?:\s+insurers)?)|insurers?)\s+"
     r"(?:on\s+the\s+(?:panel|list)\s+)?(?:is|are)\s+cashless\b", re.I,
 )
+_ALL_ON_CARD = re.compile(
+    r"\b(?:all|sabhi|saare)\s+(?:the\s+|of\s+the\s+)?(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+"
+    r"(?:insurers?|options|of\s+them)\b" + _SAME_CLAUSE + r"{0,40}?\b(?:is|are|hain)\s+cashless\b", re.I,
+)
+_CARD_SCOPE = _rx(r"\b(?:price\s+)?card\b", r"\bshortlist\b", r"\bshown\b", r"\blisted\b", r"\boptions\b")
 _NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 _SET_ASIDE = re.compile(r"\b(?:unlike|compared\s+(?:with|to)|as\s+opposed\s+to|in\s+contrast\s+to|besides|than)\s+(?:the\s+)?$", re.I)
 _CLAUSE_END = re.compile(r"[,;:]|\s(?:but|lekin|while|whereas|though|although|jabki)\s", re.I)
@@ -1976,6 +1985,21 @@ def _line_keys(source: Source, ledger: Ledger) -> set[str]:
     return set()
 
 
+def _addons_in(source: Source, ledger: Ledger) -> set[str]:
+    """The add-ons of the quote an add-ons line belongs to (``{"zero_dep", "roadside_assistance"}``); empty when
+    the tool result does not say."""
+    if "|" in source.quote_set:
+        return {item for item in source.quote_set.split("|", 1)[1].split(",") if item}
+    result = ledger.results[source.result - 1][1] if 0 < source.result <= len(ledger.results) else None
+    if not isinstance(result, dict):
+        return set()
+    found: set[str] = set()
+    for name in ("addons", "new_addons", "previous_addons"):
+        if isinstance(result.get(name), list):
+            found |= {str(item) for item in result[name]}
+    return found
+
+
 def _which_line(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
     """A line of a premium called by another line's name: "GST on SBI General is ₹9,849" (its own-damage
     price), "Roadside assistance costs ₹2,250" (the price of zero dep), "GST went down by ₹1,763"."""
@@ -1990,8 +2014,15 @@ def _which_line(sentence: _Sentence, position: int, figure: Figure, reply: _Repl
         keys |= found
     text = _GST_ASIDE.sub(" ", sentence.text)
     named = {key for key, words in _LINE_WORDS if words.search(text)}
-    if not named or named & keys or (named & _ADDON_KEYS and "addons" in keys and not keys & _ADDON_KEYS):
+    if not named or named & keys:
         return None
+    if named & _ADDON_KEYS and "addons" in keys and not keys & _ADDON_KEYS:
+        # The add-ons line named by its add-ons ("Zero dep and roadside assistance together cost ₹2,850") passes only
+        # when the sentence names every add-on of that quote: "Zero dep adds ₹2,850", when ₹2,850 is zero dep and
+        # roadside assistance together, gives one add-on the price of both.
+        if any(_addons_in(source, reply.ledger) and _addons_in(source, reply.ledger) <= named for source in held
+               if "addons" in _line_keys(source, reply.ledger)):
+            return None
     return Problem(
         figure.text,
         f'"{figure.text}" is the {" or ".join(sorted(key.replace("_", " ") for key in keys))} line in the tool results, and '
@@ -2238,6 +2269,17 @@ def _cashless_many(sentence: _Sentence, panel: Panel) -> list[Problem]:
         return [Problem("cashless", f"The tool results say that {have} of the insurers are cashless at the dealer's workshop, not all.")]
     if _NONE_CASHLESS.search(text) and have:
         return [Problem("cashless", f"The tool results say that {have} of the insurers are cashless at the dealer's workshop.")]
+    on_card = _ALL_ON_CARD.search(text)
+    if on_card is not None and panel.card and not sentence.named and _CARD_SCOPE.search(on_card.group()):
+        # "All four insurers on the price card are cashless", "All four options are": said of the options on the card
+        word = on_card.group("n").lower()
+        said = int(word) if word.isdigit() else _NUMBER_WORDS.get(word)
+        with_tie_up = [code for code in panel.card if panel.cashless.get(code)]
+        if said == len(panel.card) and len(with_tie_up) < len(panel.card):
+            return [Problem(
+                on_card.group(), f"The tool results say that {len(with_tie_up)} of the {len(panel.card)} options on the price "
+                "card are cashless at the dealer's workshop, not all.",
+            )]
     count = _HOW_MANY_CASHLESS.search(text)
     if count is not None:
         said = _NUMBER_WORDS.get(count.group("n").lower()) or int(count.group("n")) if count.group("n").isdigit() \

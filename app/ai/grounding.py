@@ -104,6 +104,9 @@ ADVICE_AND_PRESSURE = (
     "better to stay", "better to switch", "better to go", "better to take", "better to keep", "you should keep",
     "you should drop", "don't drop", "do not drop", "don't switch", "do not switch", "stay away from", "is a bad idea",
     "is risky", "main hoti toh", "main hota toh", "mere hisaab se", "zaroor lijiye",
+    # the gate of RR-22: "I recommend" an insurer passed ("I can't recommend one" holds none of these)
+    "i recommend", "i'd recommend", "i would recommend", "i strongly recommend", "i'd strongly recommend",
+    "i would strongly recommend", "my recommendation", "i'd go for", "i would go for",
     # pushing the owner (no urgency beyond the real end date)
     "renew right away", "renew immediately", "renew as soon as possible", "renew asap", "act now", "act fast",
     "don't wait", "do not wait", "don't delay", "do not delay", "before it's too late", "before it is too late",
