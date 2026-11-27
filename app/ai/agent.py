@@ -146,24 +146,31 @@ ONLY_AN_OFFER = re.compile(
     r"\bjust\s+(?:say|ask|type)\b|\bchah(?:ein|en|e|te|ti)\b|\bagar\b|\?|"
     # an instruction to the owner: "Tap Talk to a person and ...", "... once you tap ...", "When you tap ..., I'll ask ..."
     r"\btap\b|\bpress\b|\bbutton\b|\b(?:when|once|after|as\s+soon\s+as)\s+you\b|\bjab\s+aap\b|"
-    # the same in Roman-script Hindi: "agr", "yadi", and an instruction to the owner ("Talk to a person dabaiye aur
-    # ...", "... dabane par ...", "person likhiye")
-    r"\bagr\b|\byadi\b|\bdaba\w*|\blikh(?:iye|ein|\s+kar\s+bhej\w*)\b",
+    # the same in Roman-script Hindi
+    r"\bagr\b|\byadi\b",
     re.I,
 )
 """Words that make such a sentence an offer ("If you'd like, I'll ask a person"), a question, or an
-instruction that says what a tap would do ("Tap Talk to a person and a member of the team will call you",
-"Talk to a person dabaiye aur team ka ek member aapko call karega")."""
+instruction that says what a tap would do ("Tap Talk to a person and a member of the team will call you")."""
 ONLY_IF_HINGLISH = re.compile(
-    r"\b(?:chah(?:ein|en|e|te|ti|o|iye)|ho|hon|kahein|kahen|kahenge|bolein|bolen|bolenge|boliye|bataiye|batayiye|batayein|"
-    r"likhiye|likhein|likhenge|bhejiye|bhejein|bhejenge|karn[ia]\s+hai)\s+toh?\b(?!\s+maine\b)",
+    # a clause that ends in "toh" after a word that states a wish or a condition: "aap chaho toh", "zaroorat ho toh",
+    # "aap kahein toh", "zaroorat pade toh" (not "kaam ho to jayega", and not "..., toh maine team ko bol di hai")
+    r"\b(?:chah(?:ein|en|e|te|ti|o|iye|enge|oge)|ho|hon|pade|kah(?:ein|en|enge|o|iye)|bol(?:ein|en|enge|o|iye)|"
+    r"bata(?:iye|yiye|yein)|likh(?:iye|ein|enge)|bhej(?:iye|ein|enge))\s+toh?\b"
+    r"(?!\s+(?:maine|ja\w*|gay\w*|chuk\w*|rah\w*|sakt\w*)\b)"
+    # an instruction to the owner: "Talk to a person dabaiye aur ...", "... dabane par ...", "person likhiye",
+    # "likh kar bhejiye", "bataiye" (not "dabaya hai", "dabaav", "likh kar bhej di hai")
+    r"|\bdaba(?:iye|yein|ein|o|yenge|enge|ne\s+par|ne\s+se|kar)\b"
+    r"|\blikh(?:iye|ein|\s+kar\s+bhej(?:iye|ein|o|na))\b|\bbata(?:iye|yiye|yein)\b|\bboliye\b|\bkahiye\b",
     re.I,
 )
-"""A condition in Roman-script Hindi with no "agar": a clause that ends in "toh" after a word that states a
-wish or a condition ("aap chaho toh", "zaroorat ho toh", "baat karni hai toh", "aap kahein toh"). It makes an
-offer of what comes after it: "Aap chaho toh team ka ek person aapko call karega". After the handoff it is about
-something else ("Team ka ek person aapko call karega, kuch aur ho toh bataiye"), and "..., toh maine team ko bol
-di hai" says "so": both of those handoffs are done."""
+"""A condition or an instruction in Roman-script Hindi with no "agar". It makes an offer of what comes AFTER it:
+"Aap chaho toh team ka ek person aapko call karega", "Talk to a person dabaiye aur team ka ek member aapko
+call karega". So it is read only up to the end of the words that say a person is coming: after them it is about
+something else ("Team ka ek person aapko call karega, kuch aur ho toh bataiye")."""
+THEREFORE_HINGLISH = re.compile(r"\b(?:isliye|isiliye|is\s+liye|is\s+wajah\s+se|maine)\b", re.I)
+"""After the condition, a word that states the handoff as a fact: "Claim ka sawaal ho toh team hi bata sakti hai,
+isliye team ka ek person aapko call karega", "..., maine team ke ek person ko bol di hai"."""
 NOT_AN_INSTRUCTION = re.compile(
     # "so there is no need to tap anything", "you do not need to press any button", "nothing to tap for now"
     r"\b(?:no\s+need|nothing|not\s+need|n't\s+need|n’t\s+need|need\s+not|not\s+have|n't\s+have|n’t\s+have|without)\b"
@@ -347,8 +354,10 @@ def says_person_asked(text: str | None) -> bool:
         asked = PERSON_ASKED.search(sentence)
         if asked is None or ONLY_AN_OFFER.search(NOT_AN_INSTRUCTION.sub(" ", sentence)):
             continue
-        if ONLY_IF_HINGLISH.search(sentence[:asked.end()]):
-            continue  # the condition stands before what it offers
+        lead = NOT_AN_INSTRUCTION.sub(" ", sentence[:asked.end()])
+        found = list(ONLY_IF_HINGLISH.finditer(lead))
+        if found and not THEREFORE_HINGLISH.search(lead[found[-1].end():]):
+            continue  # the condition or the instruction stands before what it offers
         return True
     return False
 

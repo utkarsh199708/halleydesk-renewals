@@ -168,27 +168,37 @@ ABOUT_STOPPING = _rx(r"\bopt(ing|ed)?\s+(me\s+)?out\b", r"\bunsubscrib\w*",
 # nothing away from what code hands over.
 #   a question about the word STOP: "What does STOP do?", "stop karu kya?", "stop kaise karu", "STOP likhne se kya hoga?"
 #   a wish to keep the messages: "I did not ask you to stop", "don't stop", "band mat kro", "stop mat karo"
+# The word must be the thing asked about: it opens the message or follows a word such as "main", "kya" or "please".
+# After a noun it is that noun which stops ("policy stop karu kya?", "EMI stop kaise karu", "my wipers don't stop").
 _STOP_ENDS = r"(?=\s*(?:it|them|this|these|those|please|pls|plz|now|yaar)?[\s.!?,]*$)"
+_BEFORE_STOP = (r"(?:^\W*|\b(?:kya|main|mai|mein|hum|ab|abhi|agar|to|toh|yeh|ye|ise|isko|inhe|inko|please|pls|plz|reply|type|"
+                r"word|messages?|msgs?|reminders?|ok|okay|no|nahi|hey|ria|and|but)\W+)")
+_BEFORE_WISH = r"(?:^\W*|\b(?:i|we|please|pls|plz|no|nahi|hey|ok|okay|but|and|ria)\W+)"
 ABOUT_THE_WORD_STOP = _rx(
     r"\bwhat\s+(does|will|would|did)\s+(the\s+word\s+|typing\s+|replying\s+|sending\s+|writing\s+)?stop\s+(do|mean)\b",
     r"\bwhat\s+happens\s+(if|when|after)\s+(i|we)\s+(reply|type|send|say|write|text)\s+stop\b",
-    r"\bstop\s+(karu|karun|karoon|kru|krun|likhu|likhun|likhoon|bheju|bhejun|bhejoon)\b",
-    r"\bstop\s+kaise\b",
-    r"\bstop\s+(likhne|bhejne|karne|likh\s+kar\s+bhejne)\s+(se|par|pe)\b",
-    r"\b(do\s+not|don'?t|dont|never|did\s+not|didn'?t|didnt)\s+((ask|tell|want)\s+(you\s+)?to\s+|say\s+|mean\s+(to\s+)?)?stop\b"
-    + _STOP_ENDS,
-    r"\bstop\s+(mat|na|nahi|nahin)\s+k(a)?r\w*",
-    r"\bband\s+(mat|na)\s+k(a)?r\w*",
+    _BEFORE_STOP + r"stop\s+(karu|karun|karoon|kru|krun|likhu|likhun|likhoon|bheju|bhejun|bhejoon)\b",
+    _BEFORE_STOP + r"stop\s+kaise\s+(karu|karun|karoon|kru|krun|kare|karein|karna|karte|likhu|likhun|bheju|bhejun)\b",
+    _BEFORE_STOP + r"stop\s+(likhne|bhejne|likh\s+kar\s+bhejne)\s+(se|par|pe)\b",
+    _BEFORE_WISH + r"(do\s+not|don'?t|dont|never|did\s+not|didn'?t|didnt)\s+((ask|tell|want)\s+(you\s+)?to\s+|say\s+|"
+    r"mean\s+(to\s+)?)?stop\b" + _STOP_ENDS,
+    _BEFORE_STOP + r"stop\s+(mat|na|nahi|nahin)\s+k(a)?r\w*",
+    _BEFORE_STOP + r"band\s+(mat|na)\s+k(a)?r\w*",
 )
-# A wish about one thing (RR-60): "don't text me the price", "stop messaging me about offers", "do not send me the
-# policy by post". Not an opt-out and not a break: the engine reads those first. The owner does not want one kind
-# of thing, so the reply says what can and cannot be left out, and brings no card.
-ONE_THING = _rx(
-    r"\b(do\s+not|don'?t|dont|never|no\s+need\s+to)\s+(message|text|msg|send|share|show|tell|whatsapp|ping|email|mail|post|"
-    r"forward|give)\s+(me\s+|us\s+)?(the|a|an|my|your|any|about|these|those|that|this|me\s+about)\b",
-    r"\bstop\s+(messaging|texting|sending|sharing|showing|telling|whatsapping|pinging|emailing|mailing|forwarding)\s+"
-    r"(me\s+|us\s+)?(the|a|an|my|your|any|about|these|those|that|this)\b"
-    r"(?!\s+(messages?|msgs?|reminders?|texts?|notifications?|updates?)\b)",
+# A wish about one thing, typed on its own (RR-60): "don't text me the price", "stop messaging me about offers", "do
+# not send me the policy by post". Not an opt-out and not a break: the engine reads those first. The owner does not
+# want one kind of message, so the reply says what can and cannot be left out, and brings no card. It is the whole
+# message, in one clause, and it is about what is sent: "don't tell me the price went up", "don't show the bank's
+# name on my policy, please remove it" and "do not share my number" are other things.
+ONE_THING = re.compile(
+    r"^\W*(?:(?:please|pls|plz|kindly|hi|hello|hey|ok|okay|ria|and|but|so)\W+)*(?:"
+    r"(?:do\s+not|don'?t|dont|never|no\s+need\s+to)\s+(?:message|text|msg|send|whatsapp|ping|email|mail|post|forward)\s+"
+    r"(?:me\s+|us\s+)?(?:the|a|an|my|your|any|about|these|those|that|this)\b"
+    r"|stop\s+(?:messaging|texting|sending|whatsapping|pinging|emailing|mailing|forwarding)\s+"
+    r"(?:me\s+|us\s+)?(?:the|a|an|my|your|any|about|these|those|that|this)\b"
+    r"(?!\s+(?:messages?|msgs?|reminders?|texts?|notifications?|updates?)\b)"
+    r")[^,;:?.!]*[.!\s]*$",
+    re.I,
 )
 # "can I pay Tata AIG?": with an insurer named, this too asks how the payment is made.
 CAN_PAY = _rx(r"\bcan\s+(i|we)\s+pay\b")
@@ -262,10 +272,17 @@ _POLITE_ASK = re.compile(
     _OPENING_WORDS + r"(?:(?:can|could)\s+(?:you|u)\b|(?:will|would)\s+(?:you|u)\s+(?:please|pls|plz|kindly)\b|kya\s+aap\b)", re.I
 )
 _QUESTION_START = re.compile(
-    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|do|did|will|would|can|could|should|shall|may|"
-    r"kya|kaise|kyun|kyon|kyu)\b", re.I,
+    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|do|did|will|"
+    r"would(?!\s+(?:like|love|prefer)\b)|can|could|should|shall|may|kya|kaise|kyun|kyon|kyu)\b", re.I,
 )
 _QUESTION_END = re.compile(r"\bkya\W*$", re.I)  # "... apne aap hat jayega kya"
+# A wish with no "I" before it: "Need an address change", "Would like ...", "Have to change ...", "Asking for ...".
+# A wish for information is not one ("Need details on how ...", "Looking for information on ...").
+_BARE_WISH = (r"(?:need|want|wanna|require|requesting|request\s+for|looking\s+for|asking\s+for|seeking|would\s+like|"
+              r"have\s+to|got\s+to)\b"
+              r"(?!\s+(?:(?:some|more|a\s+bit\s+of|a\s+little|any)\s+)?(?:info|information|clarity|clarification|details?|"
+              r"guidance|advice|an\s+answer|answers|to\s+know|to\s+understand|to\s+check|to\s+ask|to\s+find\s+out|"
+              r"to\s+see\s+(?:if|whether|how))\b)")
 # What makes a sentence ask for something: a polite word, a wish, or an instruction that opens the sentence or a clause.
 _ASKS_FOR = _rx(
     r"\b(please|pls|plz|kindly|kripya)\b",
@@ -273,8 +290,7 @@ _ASKS_FOR = _rx(
     r"\b(want|need|wish|like)\s+(you\s+)?to\b",
     # the same wish with no "I" before it, where a sentence or a clause opens: "Need an address change on my policy",
     # "Hi, want the bank's name removed", "Requesting an address change", "Looking for a refund" (RR-70)
-    _OPENING_WORDS + r"(?:need|want|wanna|require|requesting|request\s+for|looking\s+for)\b",
-    r"[,;:]\s*(?:need|want|wanna|require|requesting|request\s+for|looking\s+for)\b",
+    _OPENING_WORDS + _BARE_WISH, r"[,;:]\s*" + _BARE_WISH,
     r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|modify|"
     r"edit|drop|endorse|take\s+off)\b",
     r"\b(required|needed|zaroori)\b",
@@ -499,7 +515,7 @@ class SimulatedAssistant:
         if consent.wants_a_break(ctx.text):
             # "don't message me today", "stop reminders till Monday", "not today": a pause, not an opt-out.
             return understood(render.a_break(renewal, language, can_snooze=can_snooze))
-        if ONE_THING.search(text) and not text.rstrip().endswith("?"):
+        if ONE_THING.search(text) and not (BANK.search(text) or IDV_CHANGE.search(text) or OTHER_CHANGE.search(text)):
             # "don't text me the price": a wish about one thing. Nothing is stopped, and no card is sent.
             return understood(render.one_thing(renewal, language, can_snooze=can_snooze))
         if ABOUT_STOPPING.search(text) or ABOUT_THE_WORD_STOP.search(text):

@@ -687,18 +687,28 @@ _NOT_AN_INSURER = {
 # Advice in the shape of an instruction or a verdict (PRD 4.1 rule 3: information, not advice).
 # Two kinds of verb. To "go with", "take", "pick" or "choose" an insurer is to prefer it; to "switch to", "stay
 # with" or "renew with" one is something the owner does in the chat.
-_SELECT = (r"(?:go\s+(?:with|for|ahead\s+with|in\s+for)|take|pick|opt\s+for|buy|book|get|choose|select|stick\s+with|"
-           r"settle\s+(?:on|for)|sign\s+up\s+(?:with|for)|finali[sz]e|prefer|consider|try|avoid|skip|"
+_SELECT = (r"(?:go\s+(?:with|for|in\s+for)|take|pick|opt\s+for|buy|get|choose|select|stick\s+with|settle\s+(?:on|for)|"
+           r"prefer|consider|try|avoid|skip|"
            r"forget|leave|(?:don['’]?t|do\s+not|never)\s+(?:take|pick|choose|buy|go\s+(?:with|for)|switch\s+(?:to|from)|leave|drop))")
-_TRANSACT = r"(?:switch\s+to|move\s+to|stay\s+with|renew\s+with|continue\s+with|keep)"
+_TRANSACT = (r"(?:switch\s+to|move\s+to|stay\s+with|renew\s+with|continue\s+with|keep|go\s+ahead\s+with|book|finali[sz]e|"
+             r"sign\s+up\s+(?:with|for))")
 _PICK = rf"(?:{_SELECT}|{_TRANSACT})"
-# What may stand before the instruction and leaves it one: "So, go with ...", "You should go for ...", "Better go for ...".
-_OPENS = (r"^[\s\-•*\"“'(]*(?:(?:so|then|just|simply|please|definitely|honestly|ok|okay|yes|well|and|now|do|better(?:\s+to)?|"
-          r"you\s+should|you\s+ought\s+to|you(?:'d|’d|\s+had)\s+better)[\s,]+)*")
+_OPENS = r"^[\s\-•*\"“'(]*(?:(?:so|then|just|simply|please|definitely|honestly|ok|okay|yes|well|and|now)[\s,]+)*"
 # The name may stand in emphasis or quote marks: "Go for *SBI General*, ...".
 _IMPERATIVE = re.compile(rf"{_OPENS}(?P<verb>{_PICK})\s+(?:the\s+|your\s+)?[*_\"“‘']*$", re.I)
-# "Go for the cheapest one, SBI General, ...": the name says which one.
-_IMPERATIVE_NAMED = re.compile(rf"{_OPENS}(?P<verb>{_PICK})\s+(?:the|your)\s+[\w\s-]{{1,40}}?,\s+[*_\"“‘']*$", re.I)
+# "Go for the cheapest one, SBI General, ...": the name says which one. Only after a word for the thing chosen:
+# "Take your time, SBI General is ..." and "Keep your policy number handy, HDFC ERGO ..." name nothing to take.
+_IMPERATIVE_NAMED = re.compile(
+    rf"{_OPENS}(?P<verb>{_PICK})\s+(?:the|your)\s+(?:[\w-]+\s+){{0,3}}(?:one|option|plan|insurer|policy|choice|deal),\s+"
+    rf"[*_\"“‘']*$", re.I,
+)
+# The same instruction after "you should", "better" or "do": "You should go for SBI General, ...". Only with a verb
+# that takes an insurer: "You should get SBI General at ₹14,948 on the card" says what the owner will see.
+_URGED = re.compile(
+    rf"{_OPENS}(?:you\s+should|you\s+ought\s+to|you(?:'d|’d|\s+had)\s+better|better(?:\s+to)?|do)\s+"
+    r"(?P<verb>go\s+(?:with|for|in\s+for)|take|pick|opt\s+for|buy|choose|select|stick\s+with|settle\s+(?:on|for)|"
+    rf"{_TRANSACT})\s+(?:the\s+|your\s+)?[*_\"“‘']*$", re.I,
+)
 _TRANSACTS = re.compile(_TRANSACT, re.I)
 _OR_ELSE = re.compile(r"\s*,?\s*or\b", re.I)  # "Stay with HDFC ERGO or switch to SBI General: the choice is yours"
 _QUOTED = re.compile(r"^[\s\-•*(]*[\"“'‘]")
@@ -744,7 +754,7 @@ _LEADS_ON = re.compile(
     rf"{_OPENS}{_LEAD_PAIR}?(?:(?P<price>{_ON}\s+(?:the\s+)?(?:price|premium|cost)(?:\s+alone)?|price-?wise)"
     rf"|(?P<cashless>{_ON}\s+(?:a\s+)?cashless\b[^,;:]*?))\s*,?\s*{_LEAD_PAIR}?$", re.I,
 )
-_CLAUSE_ENDS = re.compile(rf"\s*(?:[.!]?\s*$|[,;:]\s*(?!{_ON}\b))", re.I)
+_SENTENCE_ENDS = re.compile(r"\s*[.!;]?\s*$")
 # "Whether A is the better choice depends ...", "I can't say if A is better": the verdict is only asked about. The
 # clause must still be open at the name: after "If you ask me, ..." the verdict stands on its own.
 _WHETHER = re.compile(r"\b(?:whether|if)\b[^,;:]*$", re.I)
@@ -757,39 +767,57 @@ _STEPS = _rx(r"\bthen\b", r"\bphir\b", r"\buske\s+baad\b", r"\bafter\s+that\b", 
 # "Take HDFC ERGO's ₹15,508 and subtract SBI General's ₹14,948", "Take SBI General: ₹14,948 including GST": a step
 # of arithmetic, or an example. The thing taken is the figure, not the insurer.
 _TAKE = re.compile(rf"{_OPENS}take\s+(?:the\s+)?$", re.I)
-# The figure is the insurer's own ("...'s ₹15,508") or follows a colon ("...: ₹14,948 including GST"). A figure
-# that merely stands after the name ("Take SBI General ₹14,948, it is the lowest") makes no example of it.
-_FIGURE_NEXT = re.compile(r"(?:(?:'s|’s)\s*|\s*:\s*)(?:₹|rs\.?\s*|inr\s*)\d", re.I)
+_FIGURE_NEXT = re.compile(r"(?:'s|’s)?\s*:?\s*(?:₹|rs\.?\s*|inr\s*)\d", re.I)
+# The figure is the insurer's own ("...'s ₹15,508") or follows a colon ("...: ₹14,948 including GST"). A figure that
+# merely stands after the name is an example or a step of arithmetic too ("Take SBI General ₹14,948 and subtract
+# ..."), unless a reason to take the insurer follows it ("Take SBI General ₹14,948, it is the lowest").
+_FIGURE_MARKED = re.compile(r"(?:(?:'s|’s)\s*|\s*:\s*)(?:₹|rs\.?\s*|inr\s*)\d", re.I)
 _ITS_OWN = re.compile(r"(?:'s|’s)\s+\w")  # "Get SBI General's breakdown": the thing asked for is not the insurer
-# ... unless it is the insurer's plan or policy, which is the insurer: "Go for SBI General's plan".
-_ITS_PRODUCT = re.compile(r"(?:'s|’s)\s+(?:own\s+)?(?:plan|policy|quote|offer|option|cover|deal|package|one)\b", re.I)
-# A reason given for the instruction: "..., it has the lowest premium", "..., you keep cashless", "... because ...",
-# "..., sabse sasta hai". With one, the sentence says why to take the insurer, whatever tap it names after that.
-# What follows the pronoun must say something of the insurer ("it has", "it is", "which costs"): "..., which opens
-# the summary" and "...: that creates the payment link" are about the tap.
+# ... unless it is the insurer's plan or policy, which is the insurer: "Go for SBI General's plan". Its policy number,
+# its policy document and "its quote of ₹14,948" are things of their own.
+_ITS_PRODUCT = re.compile(
+    r"(?:'s|’s)\s+(?:own\s+)?(?:(?:plan|policy|offer|option|cover|deal|package|one)\b"
+    r"(?!\s+(?:number|document|copy|pdf|papers?|certificate|wording|details?|terms|schedule|of)\b)|quote\b(?=\s*(?:[,.!]|$)))",
+    re.I,
+)
+# A reason given for the instruction: "..., it has the lowest premium", "..., it is cheaper", "..., you keep
+# cashless", "... because it costs less", "..., sabse sasta hai". With one, the sentence says why to take the
+# insurer, whatever tap it names after that. The clause must say what is good about the insurer: "..., which opens
+# the summary", "..., it is the first row" and "...: its premium is ₹14,948" are about the tap, the row and the price.
+_VALUE = (r"(?:lowest|cheapest|cheaper|cheap|lower|least|less|best|better|cashless|saves?|saving|savings|affordable|"
+          r"safest|safer|reliable|trusted|popular)")
 _REASON = _rx(
-    r"[,;:(–—-]\s*(?:and\s+|as\s+)?(?:(?:it|that|which|this\s+one|they)\s+(?:is|are|was|has|have|had|gives?|offers?|costs?|"
-    r"comes?\s+(?:out|in|with)|saves?|keeps?|covers?|includes?|will|would|should|can|could|may|might)\b|"
-    r"(?:it|that)(?:'s|’s)|its\s+\w|the\s+(?:lowest|cheapest|lower|cheaper|best|only)\b)",
-    r"\b(?:because|since|as\s+it|as\s+its|kyunki|kyonki|isliye)\b",
+    rf"[,;:(–—-]\s*(?:and\s+|as\s+|because\s+|since\s+)?(?:it|that|which|this\s+one|they|it(?:'s|’s)|that(?:'s|’s)|its)\b"
+    rf"[^,;:.()]{{0,40}}?\b{_VALUE}\b",
+    rf"\b(?:because|since|as)\s+(?:it|its|it(?:'s|’s)|they|that|you)\b[^,;:.()]{{0,40}}?\b{_VALUE}\b",
     r"[,;:(–—-]\s*you\s+(?:keep|save|get\s+(?:cashless|the\s+lowest)|pay\s+(?:less|the\s+least|only))\b",
-    r"\b(?:sabse\s+(?:kam|sasta|sasti|accha|achha|acha|behtar|badhiya)|sasta|sasti)\b",
-    r"[,;:]\s*(?:iska|iski|isme|ismein)\b",
+    rf"[,;:(–—-]\s*(?:the\s+)?(?:lowest|cheapest|cheaper|lower|best)\b",
+    r"\b(?:sabse\s+(?:kam|sasta|sasti|accha|achha|acha|behtar|badhiya)|sasta|sasti|(?:premium|price|daam)\s+kam)\b",
 )
 # An explicit example: "Take SBI General as an example: ...", "For example, take SBI General: its premium is ...".
-# The verb is "take" or "consider", the sentence says "example", and what follows is the end of the sentence or
-# a colon and the facts. The figures are checked like any others.
+# The verb is "take" or "consider", the sentence says "example", and what follows is the end of the sentence, or a
+# colon and a figure with no word of praise and no instruction. The figures are checked like any others.
 _EXAMPLE_MARK = r"(?:for\s+example|for\s+instance|as\s+an\s+example|as\s+one\s+example|by\s+way\s+of\s+example)"
 _EXAMPLE_LEADS = re.compile(rf"{_OPENS}{_EXAMPLE_MARK}\s*[,:]?\s+(?:take|consider)\s+(?:the\s+)?$", re.I)
 _EXAMPLE_VERB = re.compile(rf"{_OPENS}(?:take|consider)\s+(?:the\s+)?$", re.I)
 _EXAMPLE_FOLLOWS = re.compile(rf"\s*,?\s*{_EXAMPLE_MARK}\b", re.I)
-_EXAMPLE_REST = re.compile(r"\s*(?:[.!]?\s*$|:\s*\S)")
+_EXAMPLE_ENDS = re.compile(r"\s*[.!]?\s*$")
+_EXAMPLE_FACTS = re.compile(r"\s*:\s*\S")
+_A_FIGURE = re.compile(r"(?:₹|\brs\.?\s*|\binr\s*)\d|\d\s*%", re.I)
+_TAKE_IT = _rx(r"\b(?:go\s+(?:with|for)|take|pick|choose|select|buy|get|book)\s+(?:it|this|that|them|this\s+one)\b",
+               r"\bthe\s+one\s+to\b", r"\b(?:cheaper|safer|better|best|wiser|smarter)\b")
+# The Hinglish instruction. "ke saath rahiye" (stay with) is something the owner does in the chat, like "stay with".
+_HI_STAYS = r"ke\s+saath\s+(?:rahiye|raho|bane\s+rahiye)"
 _HI_TAKE = re.compile(
-    r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|le\s+lein|le\s+lena|lena\s+chahiye|chun\s+lijiye|"
+    r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|le\s+lein|le\s+lena|chun\s+lijiye|"
     r"chuniye|chun\s+lo|chun\s+lein|rakh\s+lijiye|rakhiye|mat\s+(?:lijiye|lo|chuniye|chhodiye|chhodo|badliye)|"
     r"(?:select|choose|pick|book|final)\s+(?:kar\s+)?(?:kijiye|karein|karo|lijiye|lo|lein|dijiye)|"
-    r"ke\s+saath\s+(?:jaiye|jaaiye|jayein|jaayein|jao|chaliye|rahiye|raho|bane\s+rahiye))\b", re.I,
+    rf"ke\s+saath\s+(?:jaiye|jaaiye|jayein|jaayein|jao|chaliye)|(?P<stays>{_HI_STAYS}))\b", re.I,
 )
+# "Agar aap SBI General select karein, toh premium ₹14,948 hoga": the verb stands inside the condition, which is
+# still open at the name. "Agar sabse kam premium chahiye toh SBI General lijiye" closed it with "toh".
+_HI_IF_OPEN = re.compile(r"\b(?:agar|agr|yadi|jab)\b(?![^.]*\btoh?\b)", re.I)
+_HI_OR_ELSE = re.compile(r"\s*,?\s*ya\b", re.I)  # "HDFC ERGO ke saath rahiye ya SBI General par jaiye: faisla aapka hai"
 # "A lena theek rahega", "A theek hai", "A sahi option hai"
 _HI_VERDICT = re.compile(
     r"\s+(?:hi\s+|ko\s+|wala\s+|waala\s+)?(?:(?:le\s+)?lena|chunna|rakhna)?\s*(?:hi\s+)?(?:theek|thik|sahi|accha|achha|acha|"
@@ -2278,7 +2306,8 @@ def _leads_on(before: str) -> str | None:
 
 def _is_example(before: str, after: str) -> bool:
     """Is the insurer named as an explicit example ("Take SBI General as an example: ...", "For example,
-    take SBI General: its premium is ...") and not as the one to take? No verdict may follow."""
+    take SBI General: its premium is ...") and not as the one to take? What follows is the end of the
+    sentence, or a colon and a figure: no praise and no instruction ("...: it is better", "...: go with it")."""
     if _EXAMPLE_LEADS.fullmatch(before):
         rest = after
     else:
@@ -2286,7 +2315,28 @@ def _is_example(before: str, after: str) -> bool:
         if marked is None:
             return False
         rest = after[marked.end():]
-    return bool(_EXAMPLE_REST.match(rest)) and not re.search(rf"\b{_VERDICT}\b", rest, re.I)
+    if _EXAMPLE_ENDS.match(rest):
+        return True
+    return bool(_EXAMPLE_FACTS.match(rest) and _A_FIGURE.search(rest)) and not _TAKE_IT.search(rest) \
+        and not re.search(rf"\b{_VERDICT}\b", rest, re.I)
+
+
+def _taken_back(before: str, rest: str) -> bool:
+    """Is a verdict on the insurer named after ``before`` denied or only asked about ("I can't say A is the
+    better choice", "whether A is better depends ...")? ``rest`` is what follows the verdict.
+
+    The denial or the question stands in the clause that holds the name, or an earlier clause holds it and
+    the name stands in what it governs ("I can't say, Rohan, that A is ...", "Whether, for you, A is the
+    better choice is yours to decide"). After "Not to push you, but ..." or "If you ask me, ..." the
+    verdict stands on its own."""
+    clause = re.split(r"[,;:]", before)[-1]
+    if _DENIES.search(clause) or _WHETHER.search(before):
+        return True
+    denial = _DENIES.search(before[:len(before) - len(clause)])
+    if denial and re.search(r"\b(?:that|whether|if)\b", before[denial.end():], re.I):
+        return True
+    asked = re.search(r"\bwhether\b", before, re.I)
+    return bool(asked and re.match(r"\s+(?:is|are|depends|remains|comes\s+down|will\s+depend)\b", rest, re.I))
 
 
 def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
@@ -2297,15 +2347,18 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
     Hinglish one ("SBI General hi lijiye", "Agar ... toh SBI General lijiye"). A reason or a condition
     does not make it information. What does is a sentence that says HOW: "switch to", "stay with" or
     "renew with" an insurer by a named tap ("Switch to SBI General by tapping Choose SBI General"), or a
-    run of steps that ends in one ("Pick SBI General on the price card, then tap Confirm and pay"). A
-    step of arithmetic ("Take HDFC ERGO's ₹15,508 and subtract ...") and a quoted button are not
-    instructions to take an insurer.
+    run of steps that ends in one ("Pick SBI General on the price card, then tap Confirm and pay"), with
+    no reason to take the insurer in it ("Pick SBI General, it has the lowest premium, then tap ..." is
+    advice). A step of arithmetic ("Take HDFC ERGO's ₹15,508 and subtract ..."), an explicit example
+    ("Take SBI General as an example: ₹14,948 ...") and a quoted button are not instructions to take an
+    insurer.
 
     **A verdict**: "A is better", "A is a good option", "A is the right choice", "the better option is A",
     "A makes the most sense", "A suits you", "A lena theek rahega". A comparison tied to one stated thing
-    ("the better one on price", "... for cashless at your dealer's workshop") is information, and passes
-    only when the tool results back it (``_backed``). A verdict that is only asked about or denied
-    ("whether A is the better choice", "I can't say A is better") is not one.
+    ("the better one on price", "On price, A is the better one", "... for cashless at your dealer's
+    workshop") is information, and passes only when the tool results back it (``_backed``). A verdict
+    that is only asked about or denied ("whether A is the better choice", "I can't say A is better") is
+    not one (``_taken_back``).
     """
     text = sentence.text
     if not sentence.named or sentence.is_question:
@@ -2313,42 +2366,51 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
     note = "picks an insurer for the owner. Give information, not advice: state the facts and leave the choice to the owner."
     unbacked = ("is a comparison the tool results do not back, or cannot show. Say what the tools return (the premiums, which "
                 "insurers are cashless at the dealer's workshop) and leave the choice to the owner.")
+
+    def ends_or_moves_on(position: int) -> bool:
+        """Does the sentence end at ``position``, or go straight on to another insurer ("..., and HDFC ERGO is ...")?"""
+        if _SENTENCE_ENDS.match(text[position:]):
+            return True
+        later = [begin for _, begin, _ in sentence.named if begin >= position]
+        return bool(later) and bool(re.fullmatch(r"\s*[,;]\s*(?:(?:and|while|but|whereas)\s+)?", text[position:min(later)], re.I))
+
     for code, start, end in sentence.named:
         before, after = text[:start], text[end:]
         others = [other for other in sentence.insurers if other != code]
-        order = _IMPERATIVE.fullmatch(before) or _IMPERATIVE.fullmatch(re.split(r"[,;:]\s", before)[-1])
+        order = (_IMPERATIVE.fullmatch(before) or _IMPERATIVE.fullmatch(re.split(r"[,;:]\s", before)[-1])
+                 or _URGED.fullmatch(before))
         if order is None and not _FIGURE_NEXT.match(after):
             order = _IMPERATIVE_NAMED.fullmatch(before)
         reason = _REASON.search(after)
         # "Get SBI General's breakdown" asks for the breakdown. "Go for SBI General's plan" takes the insurer,
         # unless the sentence says how and gives no reason.
         its_own = _ITS_OWN.match(after) and not (_ITS_PRODUCT.match(after) and (reason or not _TAPS.search(after)))
-        if order and not _QUOTED.match(text) and not its_own and not _OR_ELSE.match(after) \
-                and not (_TAKE.fullmatch(before) and _FIGURE_NEXT.match(after)) and not _is_example(before, after):
+        # "Take SBI General: ₹14,948 including GST", "Take HDFC ERGO's ₹15,508 and subtract ...": the figure is taken.
+        figure = _TAKE.fullmatch(before) and (_FIGURE_MARKED.match(after) or (_FIGURE_NEXT.match(after) and not reason))
+        if order and not _QUOTED.match(text) and not its_own and not _OR_ELSE.match(after) and not figure \
+                and not _is_example(before, after):
             how = _TAPS.search(after) and (_TRANSACTS.fullmatch(" ".join(order.group("verb").split())) or _STEPS.search(after))
             if not how or reason:
                 words = text[:end].strip()
                 return [Problem(words, f'"{words}" {note}')]
-        # A verdict that is denied or only asked about is none: "I can't say A is the better choice", "whether A
-        # is better depends ...". The denial or the question must stand in the clause that holds the name: after
-        # "Not to push you, but ..." or "If you ask me, ..." the verdict stands on its own.
-        clause = re.split(r"[,;:]", before)[-1]
-        if not _DENIES.search(clause) and not _WHETHER.search(before):
-            verdict = _IS_GOOD.match(after)
-            if verdict:
-                on = after[verdict.end():]
+        good = _IS_GOOD.match(after)
+        if not _taken_back(before, after[good.end():] if good else after):
+            if good:
+                on = after[good.end():]
                 if _ON_PRICE.match(on) or _ON_CASHLESS.match(on):
                     if _backed(code, others, on, panel):
                         continue
                     words = text[start:].strip().rstrip(".!")
                     return [Problem(words, f'"{words}" {unbacked}')]
-                lead = _leads_on(before) if _CLAUSE_ENDS.match(on) else None
-                if lead:  # "On price, SBI General is the better one"
+                # "On price, SBI General is the better one": a comparison ("better"), and nothing more is said of it
+                compares = re.search(r"\bbetter\b", good.group(), re.I) and ends_or_moves_on(end + good.end())
+                lead = _leads_on(before) if compares else None
+                if lead:
                     if _backed(code, others, lead, panel):
                         continue
-                    words = text[:end + verdict.end()].strip()
+                    words = text[:end + good.end()].strip()
                     return [Problem(words, f'"{words}" {unbacked}')]
-                words = text[start:end + verdict.end()].strip()
+                words = text[start:end + good.end()].strip()
                 return [Problem(words, f'"{words}" {note}')]
             verdict = _THE_BETTER_IS.search(before)
             if verdict:
@@ -2357,7 +2419,8 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
                     if _backed(code, others, verdict.group("on"), panel):
                         continue
                     return [Problem(words, f'"{words}" {unbacked}')]
-                lead = _leads_on(before[:verdict.start()]) if _CLAUSE_ENDS.match(after) else None
+                compares = re.search(r"\bbetter\b", verdict.group(), re.I) and ends_or_moves_on(end)
+                lead = _leads_on(before[:verdict.start()]) if compares else None
                 if lead:  # "On price, the better one is SBI General"
                     if _backed(code, others, lead, panel):
                         continue
@@ -2369,9 +2432,12 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
                 words = text[start:end + verdict.end()].strip()
                 return [Problem(words, f'"{words}" {note}')]
         taken = _HI_TAKE.match(after)
-        if taken and not (_TAPS.search(text) and _STEPS.search(text) and not _REASON.search(after)):
-            words = text[start:end + taken.end()].strip()
-            return [Problem(words, f'"{words}" {note}')]
+        if taken and not _HI_IF_OPEN.search(before) and not _HI_OR_ELSE.match(after[taken.end():]):
+            # "... ke saath rahiye" by a named tap, or a run of steps that ends in one, with no reason in it
+            how = _TAPS.search(text) and (taken.group("stays") or _STEPS.search(text)) and not _REASON.search(after)
+            if not how:
+                words = text[start:end + taken.end()].strip()
+                return [Problem(words, f'"{words}" {note}')]
     return []
 
 
