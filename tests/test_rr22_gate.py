@@ -114,3 +114,33 @@ def test_cashless_said_of_every_option_on_the_card_is_sent_back(ledger, draft) -
 @pytest.mark.parametrize("draft", ON_THE_CARD_RIGHTLY)
 def test_cashless_on_the_card_said_rightly_still_passes(ledger, draft) -> None:
     assert verify(draft, ledger).ok, draft
+
+
+# 4. Found in the gate's live run: a true first draft sent back. The lowest premium of the third-party quotes
+#    (₹4,031, the same with all ten insurers) was read as SBI General's, the lowest insurer of today's cover.
+
+LOWEST_OF_ANOTHER_COVER = [
+    "The lowest premium for third-party cover is {{get_quotes(cover_type=third_party).lowest_premium}}.",
+    "Third-party cover is {{get_quotes(cover_type=third_party)[HDFC ERGO].premium}} with HDFC ERGO, your current insurer, "
+    "and the same for every insurer on this panel. The lowest premium for third-party cover is "
+    "{{get_quotes(cover_type=third_party).lowest_premium}}.",
+]
+
+LOWEST_STILL_SENT_BACK = [
+    "HDFC ERGO is {{get_quotes.lowest_premium}}.",                                        # SBI General's
+    "The lowest premium for third-party cover is {{get_quotes.lowest_premium}}.",          # today's cover, not third party
+    "It costs {{get_quotes(addons=roadside_assistance).lowest_premium}} without zero dep.", # SBI General's, nobody named
+    "The lowest premium for third-party cover is ₹14,948.",
+]
+
+
+@pytest.mark.parametrize("draft", LOWEST_OF_ANOTHER_COVER)
+def test_the_lowest_premium_of_another_cover_by_reference_passes(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, (draft, verdict.notes)
+
+
+@pytest.mark.parametrize("draft", LOWEST_STILL_SENT_BACK)
+def test_the_lowest_premium_given_to_the_wrong_thing_is_still_sent_back(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert not verdict.ok and verdict.misused, draft
