@@ -629,6 +629,10 @@ HINGLISH_DONE = [
     "Aapko policy mein badlaav chahiye, isliye maine team ke ek person ko aapki request de di hai.",
     # nothing to press: still done, as "so there is no need to tap anything" is in English
     "Maine team ke ek person ko aapki request de di hai, aapko kuch dabane ki zaroorat nahi hai.",
+    # a condition that comes after the handoff and is about something else ("... if there is anything else, tell me")
+    "Team ka ek person aapko call karega, kuch aur ho toh bataiye.",
+    "Maine team ke ek person ko aapki request de di hai, kuch aur chahiye toh bataiye.",
+    "Team ka ek member aapse sampark karega, tab tak koi sawaal ho toh pooch lijiye.",
 ]
 ENGLISH_DONE = [
     "I've asked a member of the team to call you.",
@@ -793,3 +797,64 @@ def test_a_verdict_after_a_condition_is_a_verdict(ledger, words) -> None:
 def test_still_a_verdict_that_is_only_asked_about_or_denied_passes(ledger, words) -> None:
     verdict = verify(words, ledger)
     assert verdict.ok, verdict.feedback()
+
+
+# --------------------------------------------------------------------------
+# What docs/KNOWN_ISSUES.md says of these follow-ups is so (the lists stay honest)
+# --------------------------------------------------------------------------
+# When a rule starts to read one of the sentences in STILL_PASSES, move it to the test that expects it to be
+# sent back, and take it off the list in item 25 of docs/KNOWN_ISSUES.md in the same commit.
+
+STILL_PASSES = [
+    "You can go for SBI General, it has the lowest premium.",
+    "Go for it, SBI General has the lowest premium.",
+    "SBI General, go for it, it has the lowest premium.",
+    "Renew SBI General, it has the lowest premium.",
+    "Use SBI General, it has the lowest premium.",
+    "\"Go for SBI General\", it has the lowest premium.",
+    "Take SBI General: ₹14,948 is the lowest premium.",
+]
+SENT_BACK_THOUGH_TRUE = [
+    "For the lowest premium, SBI General is the better one.",
+    "If price is what matters, SBI General is the better one.",
+]
+QUOTED_IN_THE_KNOWN_ISSUES = STILL_PASSES + SENT_BACK_THOUGH_TRUE + [
+    # item 12
+    "don't text me the price", "What does STOP do?", "stop karu kya?", "stop kaise karu", "STOP likhne se kya hoga?",
+    "stop likhu kya?", "I did not ask you to stop", "don't stop", "band mat kro", "stop mat karo",
+    # item 24
+    "Need an address change on my policy",
+    # item 25
+    "On price, SBI General is the better one", "Take SBI General as an example: ₹14,948 including GST of ₹2,280.",
+    "Pick SBI General, it has the lowest premium, then tap Confirm and pay.",
+    "If you ask me, SBI General is the better choice.",
+    # the section on these follow-ups
+    "Talk to a person dabaiye, toh team ka ek person aapse sampark karega.",
+    "Maine team ke ek person ko aapki request de di hai.",
+]
+
+
+@pytest.mark.parametrize("words", STILL_PASSES)
+def test_the_sentences_the_known_issues_list_as_still_passing_do_pass(ledger, words) -> None:
+    assert verify(words, ledger).ok, words
+
+
+@pytest.mark.parametrize("words", SENT_BACK_THOUGH_TRUE)
+def test_the_true_sentences_the_known_issues_list_as_sent_back_are(ledger, words) -> None:
+    assert not verify(words, ledger).ok, words
+
+
+def test_the_known_issues_say_what_was_covered_and_what_was_not() -> None:
+    from pathlib import Path
+
+    issues = (Path(__file__).resolve().parent.parent / "docs" / "KNOWN_ISSUES.md").read_text(encoding="utf-8")
+    for words in QUOTED_IN_THE_KNOWN_ISSUES:
+        assert words in issues, words
+    section = issues.split("## Follow-ups of the opt-out confirm card in the assistant files")[1]
+    for key in ("RR-60", "RR-61", "RR-62", "RR-63", "RR-64", "RR-65", "RR-66", "RR-67", "RR-68", "RR-69", "RR-70"):
+        assert key in section, key
+    # RR-64 is written down as not done, with the reason; so are the two leftovers of the live check (RR-20b).
+    assert "render.a_break" in section and "not removed" in section
+    rows = {line.split("|")[1].strip(): line for line in issues.splitlines() if line.startswith("| ")}
+    assert "hypothecation" in rows["27"] and "found: False" in rows["27"]
+    assert "request_person" in rows["28"] and "policy change: remove the bank's name (endorsement)" in rows["28"]
