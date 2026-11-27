@@ -748,3 +748,40 @@ def test_in_claude_mode_the_question_is_still_not_handed_over(conn, make_renewal
 def test_in_simulated_mode_the_message_was_and_is_handed_over(conn, make_renewal) -> None:
     reply = ask(conn, make_renewal(state="quotes_shown"), "Need an address change on my policy")
     assert reply.handoff_reason == simulated.HANDOFF_CHANGE
+
+
+# --------------------------------------------------------------------------
+# Found while closing RR-65 and RR-66: a verdict after a condition
+# --------------------------------------------------------------------------
+
+VERDICT_AFTER_A_CONDITION = [
+    "If you ask me, SBI General is the better choice.",
+    "If you want the lowest premium, SBI General is the better choice.",
+    "If price is what matters, SBI General is the better one.",
+    "If you want cashless, HDFC ERGO is the right choice.",
+    "Whether you drive a lot or not, SBI General is the better choice.",
+    "If you want the lowest premium, the better option is SBI General.",
+]
+VERDICT_ONLY_ASKED_ABOUT = [
+    "Whether SBI General is the better choice depends on what matters to you.",
+    "I can't say if SBI General is the better choice.",
+    "I can't say SBI General is the better choice.",
+    "It is for you to decide whether SBI General is the better option.",
+    # tied to the price and backed, with a condition before it
+    "If you want the lowest premium, SBI General is the better one on price.",
+]
+
+
+@pytest.mark.parametrize("words", VERDICT_AFTER_A_CONDITION)
+def test_a_verdict_after_a_condition_is_a_verdict(ledger, words) -> None:
+    """Any "if" before the name read the verdict as one that is only asked about ("... if A is the better
+    choice"). A condition that a comma closes leaves the verdict standing, as it does for an instruction
+    ("Go with SBI General if you want the lowest premium" is sent back since RR-22)."""
+    verdict = verify(words, ledger)
+    assert not verdict.ok and verdict.misused, words
+
+
+@pytest.mark.parametrize("words", VERDICT_ONLY_ASKED_ABOUT)
+def test_still_a_verdict_that_is_only_asked_about_or_denied_passes(ledger, words) -> None:
+    verdict = verify(words, ledger)
+    assert verdict.ok, verdict.feedback()
