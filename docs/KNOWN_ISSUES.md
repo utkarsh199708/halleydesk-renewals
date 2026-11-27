@@ -155,6 +155,7 @@ On 28 November 2026 (RR-23). Each has tests that fail on the code before it (`te
 4. START restores the messages after an opt-out (item 22). It was pilot work before.
 5. The "messages are stopped" line names START. The send gate allows one confirmation for each opt-out, so an owner who came back and opts out again is told so again.
 6. The status `opted_in` joins the events that go to v2.0 (`docs/v2-adapter-contract.md`).
+7. Found by the independent gate on the same day (`tests/test_rr23_gate.py`). These opted the owner out unasked, and do not now: Roman-script Hindi questions in spellings the matcher did not know ("opt out kar lu kya", "opt out kar doon", "opt out karne ka option", "unsubscribe karne ka process kya hai", "unsubscribe ho sakta hai", "opt out possible hai"); questions about how or whether ("tell me how to unsubscribe", "not sure if I should opt out"); a wish about one thing after "of" or "from" ("opt out of zero dep", "unsubscribe from email", "remove my number from the policy"); a pause at night ("please don't send messages after 9pm", now a break). A hedge, a threat, a report of the past or about someone else gets the card instead ("maybe I should unsubscribe", "I will unsubscribe if you keep messaging", "I'll opt out now", "my friend unsubscribed", "I've opted out"). "stop for a little while" and "stop temporarily" are breaks, and "optout" typed as one word reads as "opt out".
 
 ## Follow-ups that wait for the assistant files
 

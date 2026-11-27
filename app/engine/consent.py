@@ -12,7 +12,9 @@ Everything here reads the owner's typed text and changes nothing.
                    question mark ("remove my number ?", "band karo kya?"), "leave me alone today", a stretch
                    that does not end ("don't message me today or ever") or names no time ("stop messaging me
                    before I report you"), and everyday wordings that are not on the list above ("I don't
-                   want these messages anymore", "not interested, stop", "band kr do"). Nothing is stopped:
+                   want these messages anymore", "not interested, stop", "band kr do"), a hedge or a threat
+                   ("maybe I should unsubscribe", "I will opt out if ..."), and a report of the past or about
+                   someone else ("my friend unsubscribed", "I've opted out"). Nothing is stopped:
                    the engine sends one fixed card with two choices, and only the tap acts;
 * ``"break"``    a stretch of time that ends ("do not message me before Friday", "stop reminders till
                    Monday", "stop for a while", "don't message me today", "kal tak message mat karo", "not
@@ -21,7 +23,8 @@ Everything here reads the owner's typed text and changes nothing.
 * ``None``       everything else. A question about stopping ("Will opting out cancel my policy?", "How do I
                    stop these messages?", "can I opt out", "unsubscribe karu kya?", "opt out kaise kare"), a
                    wish to keep the messages ("I do not want to opt out", "don't stop the messages", "don't
-                   remove my number") and a wish about one thing ("don't text me the price") are never an
+                   remove my number") and a wish about one thing ("don't text me the price", "opt out of zero
+                   dep", "unsubscribe from email") are never an
                    opt-out and never bring the card. They go to the assistant, which says how to stop.
 
 ``is_opt_out`` (a clear instruction), ``needs_opt_out_confirm`` and ``wants_a_break`` are the three
@@ -45,6 +48,7 @@ from __future__ import annotations
 import re
 
 _NOT_WORDS = re.compile(r"[^a-z0-9]+")
+_OPTOUT = re.compile(r"\b(opt)(out)\b")  # "optout" typed as one word
 
 STOP = "stop"
 CONFIRM = "confirm"
@@ -53,7 +57,7 @@ BREAK = "break"
 
 def normalise(text: str | None) -> str:
     """Lower case, with everything that is not a letter or a digit turned into one space."""
-    return _NOT_WORDS.sub(" ", (text or "").lower()).strip()
+    return _OPTOUT.sub(r"\1 \2", _NOT_WORDS.sub(" ", (text or "").lower()).strip())
 
 
 # --------------------------------------------------------------------------
@@ -109,7 +113,8 @@ _LOOSE_PHRASES = re.compile(
     r"(?:do not|don t|dont|never) (?:want|need|like)(?: to (?:get|receive|see|have|be sent))? "
     r"(?:these |the |your |any |more |further |such |ur |all |this |that )*" + _MESSAGES + r"(?! (?:to )?(?:stop|end|band)\b)"
     r"|not interested in (?:these |the |your |any |more |such )*" + _MESSAGES +
-    r"|(?:band|bnd|bandh) (?!karu\b|karun\b|karoon\b|kar du\b|kar dun\b|kardu\b|kr du\b|krdu\b)(?:kar|kr)\w*"
+    r"|(?:band|bnd|bandh) (?!karu\b|karun\b|karoon\b|kar du\b|kar dun\b|kar doon\b|kardu\b|kr du\b|krdu\b|kar lu\b|kar lun\b"
+    r"|kar loon\b|kr lu\b)(?:kar|kr)\w*"
     r"|(?:messages?|msgs?|sms|whatsapp|reminders?) (?:mat|mt) (?:kar|kr|bhej|bhj)\w*"
     r"|(?:mat|mt) (?:bhej|bhj)\w*"
     r"|bas (?:kar(?:o|iye| do| dijiye)|kr(?:o| do)|kijiye)"       # "bas karo"; not "bas karna hai", where bas is "only"
@@ -149,11 +154,46 @@ _WHAT_THEN = re.compile(r"\bkya (?:hoga|hota|hogi|hoti)\b|\bho jaa?ye?g[ai] kya\
 # "unsubscribe karu kya", "opt out kar sakta hu kya", "opt out kar du?", "unsubscribe karu": the owner asks
 # whether to, in the first person, with or without the "kya" and the question mark.
 _SHALL_I = re.compile(
-    r"\b(?:karu|karun|karoon|kar du|kar dun|kardu|kr du|krdu|likhu|likhun|bheju|bhejun|sakt[ai] (?:hu|hun|hoon))(?: kya)?$"
+    r"\b(?:karu|karun|karoon|kar du|kar dun|kar doon|kardu|kardoon|kr du|krdu|kr doon|kar lu|kar lun|kar loon|karlu|kr lu|"
+    r"kr lun|likhu|likhun|bheju|bhejun|sakt[ai] (?:hu|hun|hoon))(?: kya)?$"
 )
 # "opt out karna hai kya", "unsubscribe kar sakte hain kya", "opt out ka option hai kya": asked, not asked for.
 # ("band karo kya?" is an instruction with a mark: unclear, so it gets the confirm card.)
 _IS_IT = re.compile(r"\b(?:hai|hain|hoga|hogi|hota|hoti|chahiye|kare|karein|karen|jaye|jaaye|padega|padegi) kya$")
+# "opt out karne ka option", "band karne ka tarika": the doing named as a noun is asked about, not asked for.
+_NAMED = re.compile(r"\b(?:karne|krne|karane|hone)(?: ka| ki| ke| se| par| pe| mein| me| wala| wali| wale)\b")
+# "unsubscribe ho sakta hai", "opt out possible hai": whether it can be done, without the "kya".
+_CAN_IT = re.compile(
+    r"^(?:(?:karna|krna|kar|kr|karne) )?(?:ho (?:sakta|sakti|sakte|skta|skte)(?: hai| hain| h| he)?|(?:possible|mumkin) "
+    r"(?:hai|hain|h|he))(?: kya)? $"
+)
+# "opt out kar sakte hai": "can one", or "can you"? Unclear, as it is with its question mark.
+_CAN_ONE = re.compile(r"^(?:kar|kr) (?:sakte|sakti|sakta|skte) (?:hai|hain|h|he) ")
+# "tell me how to unsubscribe", "not sure if I should opt out", "a question about opting out": asked about.
+_HOW_TO = re.compile(
+    r"\b(?:(?:how|whether)(?: (?:to|i|we|you|u|one|can|could|should|would|shall|may|might|do|does|did|have|has|need|"
+    r"must|will|ll|am|is|are))*|if (?:i|we)(?: (?:can|could|should|would|shall|may|might|do|have to|need to|must|will|ll))*"
+    r"|about|regarding) $"
+)
+# "maybe I should unsubscribe", "I might opt out", "next time I will unsubscribe", "my wife said to unsubscribe":
+# a hedge, a threat or someone else. The owner may mean it: unclear.
+_HEDGED = re.compile(
+    r"\b(?:maybe|perhaps|probably|possibly|might|may|thinking|planning|considering|wondering"
+    r"|(?:i|we) (?:will|ll|shall|should|am going to|m going to|are going to|re going to|gonna)"
+    r"|(?:my|our|his|her|their) (?:friends?|wife|husband|son|daughter|father|mother|dad|mom|mum|papa|mummy|brother|"
+    r"sister|family|colleague|boss|neighbou?r|relative|uncle|aunt)|he|she|they|someone|somebody)\b"
+)
+# "my friend unsubscribed", "I opted out last year": done before, or by someone else. Unclear.
+_DONE_BEFORE = re.compile(r"^(?:unsubscribed|opted)\b")
+# "opt out of zero dep", "unsubscribe from email", "remove my number from the policy": one thing. With one of
+# these words after the "of" or "from" it is the messages: "opt out of these", "unsubscribe from whatsapp".
+_OF_WHAT = re.compile(r"^(?:of|from) (?P<what>.*)$")
+_THE_MESSAGES = re.compile(
+    r"\b(?:messages?|msgs?|reminders?|texts?|notifications?|updates?|whatsapp|list|everything|all|this|these|that|it|"
+    r"you|your|here|chat|number|database|group|now|today|tonight|tomorrow|kal|aaj|onwards?|company|dealer|dealership|"
+    r"broker|service|services|motors|sender|mailing|renewals?)\b"
+)
+_ANOTHER = re.compile(r"\b(?:other|another|different)\b")  # "unsubscribed from the other company"
 # "unsubscribe kaise karu", "kyun band karu": a how or a why is a question wherever it stands.
 _HOW_OR_WHY = re.compile(r"\b(?:kaise|kese|kaisey|kyun|kyon|kyu|kab|kahan|kidhar)\b")
 # "Unsubscribe me? Why would I?", "Unsubscribe? No, I want to keep them": what follows an instruction with a
@@ -169,7 +209,8 @@ _TAKEN_BACK = re.compile(
 # stretch of time that ends. The owner wants a pause, not an opt-out.
 _STRETCH = re.compile(
     r"(?:before|until|till|unless|while|during|"
-    r"for (?:now|today|tonight|tomorrow|a (?:few|while|week|day|month|bit|couple)|the (?:next|time being|moment|week|day|"
+    r"after (?:\d+(?: ?(?:pm|am|baje))?|dark|sunset|office|work|hours|evening|night)|temporarily|"
+    r"for (?:now|today|tonight|tomorrow|a (?:few|while|week|day|month|bit|couple|little)|the (?:next|time being|moment|week|day|"
     r"month|weekend)|next|some time|some days|sometime|few|one|two|three|\d)|"
     r"this (?:week|month|evening|morning|afternoon|weekend)|next (?:week|month|few)|over the weekend|at (?:night|work)|"
     r"in the (?:morning|evening|night|afternoon)|on (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekends?)|"
@@ -267,6 +308,13 @@ def _after_the_instruction(tail: str, asks_not_to: bool, weak: bool = False) -> 
         rest = rest[skipped.end():]
     if _ONE_THING.match(rest):
         return "one"
+    of_what = _OF_WHAT.match(rest.strip())
+    if of_what is not None and (_ANOTHER.search(of_what.group("what")) or not _THE_MESSAGES.search(of_what.group("what"))):
+        return "one"                                       # "opt out of zero dep", "unsubscribe from email"
+    if _CAN_IT.match(rest):
+        return "about"                                     # "unsubscribe ho sakta hai": asked about
+    if _CAN_ONE.match(rest):
+        return "ask"
     if (weak and day_said) or _LATER_DAY.match(rest) or _ASKED.match(rest):
         return "ask"
     return "all"
@@ -279,7 +327,13 @@ def _phrase_reads(part: str, phrase: re.Match[str]) -> str:
     before = part[:phrase.start()].strip() + " "
     if (asks_not_to and _DAY_FIRST.search(before)) or _TILL_FIRST.search(before):
         return "while"
-    return _after_the_instruction(part[phrase.end():], asks_not_to, bool(_WEAK.search(words)))
+    asked_about = _HOW_TO.search(before)
+    if asked_about is not None and not _HEDGED.search(before[:asked_about.start()]):
+        return "about"                                     # "tell me how to unsubscribe": adds nothing
+    reads = _after_the_instruction(part[phrase.end():], asks_not_to, bool(_WEAK.search(words)))
+    if reads == "all" and (_HEDGED.search(before) or _DONE_BEFORE.match(words)):
+        return "ask"                                       # "I might opt out", "my friend unsubscribed"
+    return reads
 
 
 def _bare_stop_reads(part: str) -> str | None:
@@ -347,8 +401,8 @@ def _instructions_to_stop(text: str | None) -> set[str]:
             # messages" the second part is a request.
             parts = parts[1:]
         for part in parts:
-            if _HOW_OR_WHY.search(part) and not asked_for:
-                continue  # "unsubscribe kaise karu"
+            if (_HOW_OR_WHY.search(part) or _NAMED.search(part)) and not asked_for:
+                continue  # "unsubscribe kaise karu", "opt out karne ka option"
             reads = _part_reads(part)
             if marked and not asked_for:
                 reads = {"ask" if read == "all" else read for read in reads}  # "remove my number ?"
