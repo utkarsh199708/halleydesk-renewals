@@ -1772,8 +1772,22 @@ def _moment(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -
         f'"{figure.text}" is the {label} {when[own]} in the tool results, and the sentence says it of another time. '
         f'Write "{"now" if own == "now" else "at renewal"}" right beside it.',
     )
+    contrast = False
+    if partner is not None:
+        # "₹7,50,000 against ₹8,75,000 last year": a word for a time right after the other figure is that figure's.
+        # When it is the other figure's own time, this figure is, by contrast, the other moment; when it is this
+        # figure's time, the two are swapped ("25% against 35% last year").
+        def after(at: int) -> list[tuple[int, int, str]]:
+            gap = re.match(r"\s*(?:\([^)]*\)\s*)?", text[at:])
+            return [mark for mark in marks if mark[0] == at + (gap.end() if gap else 0)]
+        right_after = after(partner.end - sentence.start)
+        if right_after and partner.start > figure.start and not after(end):  # a word right after this figure is its own
+            if any(kind == own for _, _, kind in right_after):
+                return problem
+            marks = [mark for mark in marks if mark not in right_after]
+            contrast = True
     if not marks:
-        return None if partner is None or in_order else problem
+        return None if partner is None or in_order or contrast else problem
     # The figure's own clause speaks first ("X at renewal (Y on the current policy)"); then the nearest word.
     cuts = [0] + [m.end() for m in _CLAUSE.finditer(text) if m.end() <= start] + [len(text)]
     low = max(cut for cut in cuts if cut <= start)
@@ -1964,6 +1978,10 @@ def _which_year(sentence: _Sentence, position: int, figure: Figure, reply: _Repl
     if said_last and not earlier:
         return Problem(figure.text, f'"{figure.text}" is this year\'s figure in the tool results, not last year\'s.')
     if said_this and len(earlier) == len(held):
+        this_year = (_THIS_YEAR_BEFORE.search(before) or _THIS_YEAR_AFTER.match(after)).group()
+        if re.fullmatch(r"\s*(?:\([^)]*\)\s*)?(?:(?:is|are)\s+)?now\s*", this_year, re.I) \
+                and all(source.when == "now" for source in earlier):
+            return None  # the expiring policy's insured value is today's: "₹8,75,000 now" (the rule on moments reads it)
         return Problem(figure.text, f'"{figure.text}" is last year\'s figure in the tool results, not this year\'s.')
     return None
 
