@@ -818,11 +818,34 @@ STILL_PASSES = [
     "Use SBI General, it has the lowest premium.",
     "\"Go for SBI General\", it has the lowest premium.",
     "Take SBI General: ₹14,948 is the lowest premium.",
+    # kinds the independent check of these follow-ups found, one sentence of each
+    "If you ask me SBI General is the better choice.",                      # the condition with no comma after it
+    "No doubt SBI General is the better choice.",                           # a "no" that denies nothing
+    "Switch to SBI General by tapping Choose SBI General; it is cheaper.",  # the reason behind a semicolon
+    "Since it is cheaper, switch to SBI General by tapping Choose SBI General.",   # the reason before the instruction
+    "Tap Choose SBI General, it has the lowest premium.",                   # the tap as the instruction
+    "You must go with SBI General, it has the lowest premium.",
+    "SBI General is the clear winner.",
+    "SBI General chuno, sabse sasta hai.",
+    "On price, SBI General is the better one; overall too.",                # the second clause names no insurer
 ]
 SENT_BACK_THOUGH_TRUE = [
     "For the lowest premium, SBI General is the better one.",
     "If price is what matters, SBI General is the better one.",
+    "If the question is which costs least, SBI General is the right answer: ₹14,948.",
 ]
+# Handoff reading (item 24): an offer that is still read as a handoff that is done ...
+OFFERS_STILL_READ_AS_DONE = [
+    "Type person and a member of the team will call you.",
+    "Person type kijiye, team ka ek member aapko call karega.",
+    "Zaroorat padne par team ka ek person aapko call karega.",
+]
+# ... and two sentences that can mean "if" or "so": the first is read as done, the second as an offer.
+READ_AS_DONE_THOUGH_IT_MAY_BE_AN_OFFER = "Aapko address change karna hai toh team ka ek person aapse sampark karega."
+READ_AS_AN_OFFER_THOUGH_IT_MAY_BE_DONE = "Aapko policy mein badlaav chahiye toh team ka ek person aapse sampark karega."
+# Requests with no verb of asking (item 24): the simulated assistant hands the first three over, code reads none.
+NOT_READ_AS_A_REQUEST = ["Address change on my policy", "Address change request", "Nominee change",
+                         "Need to get my address changed", "Name correction on policy", "policy cancel karni hai"]
 QUOTED_IN_THE_KNOWN_ISSUES = STILL_PASSES + SENT_BACK_THOUGH_TRUE + [
     # item 12
     "don't text me the price", "What does STOP do?", "stop karu kya?", "stop kaise karu", "STOP likhne se kya hoga?",
@@ -836,7 +859,7 @@ QUOTED_IN_THE_KNOWN_ISSUES = STILL_PASSES + SENT_BACK_THOUGH_TRUE + [
     # the section on these follow-ups
     "Talk to a person dabaiye, toh team ka ek person aapse sampark karega.",
     "Maine team ke ek person ko aapki request de di hai.",
-]
+] + OFFERS_STILL_READ_AS_DONE + [READ_AS_DONE_THOUGH_IT_MAY_BE_AN_OFFER, READ_AS_AN_OFFER_THOUGH_IT_MAY_BE_DONE] + NOT_READ_AS_A_REQUEST
 
 
 @pytest.mark.parametrize("words", STILL_PASSES)
@@ -847,6 +870,19 @@ def test_the_sentences_the_known_issues_list_as_still_passing_do_pass(ledger, wo
 @pytest.mark.parametrize("words", SENT_BACK_THOUGH_TRUE)
 def test_the_true_sentences_the_known_issues_list_as_sent_back_are(ledger, words) -> None:
     assert not verify(words, ledger).ok, words
+
+
+def test_the_handoff_and_request_leftovers_the_known_issues_list_are_so(conn, make_renewal) -> None:
+    for words in OFFERS_STILL_READ_AS_DONE + [READ_AS_DONE_THOUGH_IT_MAY_BE_AN_OFFER]:
+        assert agent.says_person_asked(words) is True, words
+    assert agent.says_person_asked(READ_AS_AN_OFFER_THOUGH_IT_MAY_BE_DONE) is False
+    renewal = make_renewal(state="quotes_shown")
+    for words in NOT_READ_AS_A_REQUEST:
+        assert simulated.policy_change_reason(words) is None, words
+    handed_over = [words for words in NOT_READ_AS_A_REQUEST if ask(conn, renewal, words).handoff_reason]
+    assert handed_over == NOT_READ_AS_A_REQUEST[:3]
+    # a wish about one thing with a second clause is not "typed on its own": a miss, as before
+    assert ask(conn, renewal, "don't text me the price, I know it already").text == render.not_understood("en")
 
 
 def test_the_known_issues_say_what_was_covered_and_what_was_not() -> None:
