@@ -1178,7 +1178,11 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
     for source in direct:
         code = _code(source.insurer)
         if source.field == "lowest_premium":
-            owners |= reply.panel.lowest
+            # the insurers with the lowest premium of that field's own quote set: ₹4,031, the lowest third-party
+            # premium, is all ten insurers', not the insurer with the lowest premium for today's cover
+            prices = reply.panel.premiums.get(source.quote_set) or {}
+            low = min(prices.values()) if prices else None
+            owners |= {code for code, premium in prices.items() if premium == low} if prices else reply.panel.lowest
             continue
         if source.from_text or not code or (last_year and exact is None and source.tool == "explain_price_change"):
             return None  # a figure that belongs to no insurer (the insured value, a note, last year's policy)
