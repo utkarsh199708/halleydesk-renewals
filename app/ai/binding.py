@@ -745,7 +745,9 @@ _LEADS_ON = re.compile(
     rf"|(?P<cashless>{_ON}\s+(?:a\s+)?cashless\b[^,;:]*?))\s*,?\s*{_LEAD_PAIR}?$", re.I,
 )
 _CLAUSE_ENDS = re.compile(rf"\s*(?:[.!]?\s*$|[,;:]\s*(?!{_ON}\b))", re.I)
-_WHETHER = _rx(r"\bwhether\b", r"\bif\b")
+# "Whether A is the better choice depends ...", "I can't say if A is better": the verdict is only asked about. The
+# clause must still be open at the name: after "If you ask me, ..." the verdict stands on its own.
+_WHETHER = re.compile(r"\b(?:whether|if)\b[^,;:]*$", re.I)
 # A sentence that says HOW to do something names the tap that does it ("Switch to SBI General by tapping Choose
 # SBI General"), or it is a run of steps that ends in one ("Pick SBI General on the price card, then tap Confirm and
 # pay"): an instruction for the chat, not advice.
@@ -2264,7 +2266,8 @@ def _backed(code: str, others: list[str], on: str, panel: Panel) -> bool:
 def _leads_on(before: str) -> str | None:
     """The one thing a comparison is tied to when it stands before the name ("On price, ..."), in the form
     ``_backed`` reads, else None."""
-    lead = _LEADS_ON.fullmatch(before)
+    # ... also after an earlier clause: "I can't pick one for you, but on price, SBI General is the better one".
+    lead = _LEADS_ON.fullmatch(before) or _LEADS_ON.fullmatch(re.split(r"[,;:]\s+(?:but|and|so|yet|still)\s+", before)[-1])
     if lead is None:
         return None
     return " on price" if lead.group("price") else " " + lead.group("cashless").strip()
@@ -2323,7 +2326,11 @@ def _advice(sentence: _Sentence, panel: Panel) -> list[Problem]:
             if not how or reason:
                 words = text[:end].strip()
                 return [Problem(words, f'"{words}" {note}')]
-        if not _DENIES.search(before) and not _WHETHER.search(before):
+        # A verdict that is denied or only asked about is none: "I can't say A is the better choice", "whether A
+        # is better depends ...". The denial or the question must stand in the clause that holds the name: after
+        # "Not to push you, but ..." or "If you ask me, ..." the verdict stands on its own.
+        clause = re.split(r"[,;:]", before)[-1]
+        if not _DENIES.search(clause) and not _WHETHER.search(before):
             verdict = _IS_GOOD.match(after)
             if verdict:
                 on = after[verdict.end():]
