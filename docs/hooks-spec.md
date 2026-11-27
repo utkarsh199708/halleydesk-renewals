@@ -1,0 +1,221 @@
+> **Status (28 Nov 2026, IST):** accepted for implementation on branch `rr-hooks-guardrails` with the recommended default for every open decision in section 11 (the first option listed in each of D1 to D10). The user-settings bridge in section 6 / H-10 is a local orchestrator step and is not part of this branch.
+
+# Ria Renewals: Claude Code guardrail hooks — requirements spec
+
+Status: requirements only. Do not implement until this spec is accepted.
+Written 28 November 2026 (Asia/Calcutta) against Claude Code 2.1.330 and the hooks/settings docs at code.claude.com. Repo: `/workspace/halleydesk/renewals` (GitHub `utkarsh199708/halleydesk-renewals`, private). Brief: `/workspace/halleydesk/logs/renewals/ORCHESTRATION-BRIEF.md`, section 4.
+
+## 1. Goal and non-goals
+
+Goal: add deterministic Claude Code hooks so a session cannot, by tool call, break the brief's safety rules, even when it is running headless with `--permission-mode bypassPermissions`. Hooks are the enforcement layer; permission deny-rules alone are not enough, because every Renewals session is launched in bypass mode.
+
+Non-goals:
+
+- Building or landing the hooks in this pass (spec only).
+- Enforcing product rules the model cannot reliably see from a tool call: "rules decide, the AI explains", honest reporting, "the repository stays private / do not paste into outside services", and "no deploys without the founder's word".
+- Replacing the independent gate (brief rule 9). Hygiene-before-commit is the hook slice of rule 3; the rest of the gate stays a separate session.
+- Restarting, killing, or rebasing any already-running writer or gate session.
+- Putting the Anthropic key into a hook, a log, a deny message, or a test fixture. Hooks must never print, echo, or write the key. A deny reason may name a path or a class of command, never the command's contents or a file's contents.
+- Weakening `tests/test_hygiene.py` or `tests/hygiene_hashes.json`.
+- Applying these guards to the other demo apps on this machine, except where a temporary user-settings bridge is used and then immediately scoped to Renewals paths (see rollout).
+
+## 2. What is already true
+
+- There is no `.claude/` directory, `CLAUDE.md`, or project hook in the main checkout or in any worktree (`renewals-rr20b`, `rr21`, `rr22`, `rr23`, `rr24-payment-handoff`, `rr24-reset-chat`, `rr24-timing-strip`).
+- `~/.claude/settings.json` contains only `{"theme": "dark"}`. No user hooks. Do not overwrite that file blindly.
+- Sessions start inside the worktree, not via the desktop app's `--worktree` flow: `cd /workspace/halleydesk/renewals-rrNN && unset ANTHROPIC_API_KEY && claude -p --permission-mode bypassPermissions --output-format stream-json --verbose --model … --effort …`. Some also pass `--session-id` and `--name`. None pass `--settings`. RR-23 was the same pattern (fable / high, cwd `renewals-rr23`).
+- Because Claude is started in the worktree, project settings and hooks load from that worktree's `.claude/settings.json`, not automatically from the main checkout. (Desktop-app worktree sessions are different: they read hooks from the main checkout. Ours are CLI sessions.)
+- Claude Code watches settings files and reloads `hooks` mid-session without a restart, including a `.claude/` folder created after the session started. If the watcher misses a change, a restart would be needed — we will not restart running sessions; we will have a fallback (section 6).
+- Hook entries merge across user, project, and local settings; they do not replace each other. Precedence for other keys is: managed, `--settings`, project local, shared project, user. Cloud sessions do not read `~/.claude/settings.json`.
+- `tests/test_hygiene.py` already scans the tree (not `.venv` / `.git` / `var`) for key-shaped strings, hashed banned names, real-looking emails and phones, and local paths. It must pass on every commit. The key file itself lives outside the repo at `/workspace/halleydesk/secrets/anthropic.env`. The repo already gitignores `.env`, `*.env` (except `.env.example`), and `secrets/`.
+- Default demo port is 4300 (`run.py`). Founder's demo is bound there; test servers must use another port and a temp `RENEWALS_DB_PATH`.
+- Git is used through the Bash tool (and Monitor, which a `Bash` matcher also sees). There is no separate Git tool to hook.
+
+## 3. Guardrails
+
+Hard guards exit 0 and print JSON with `hookSpecificOutput.permissionDecision: "deny"` and a short `permissionDecisionReason` (preferred), or exit 2 with the reason on stderr and nothing else on stdout. Set `"onFailure": "block"` and a generous `timeout` so a missing script or a hang cannot silently allow the call.
+
+Warn guards exit 0 and print JSON with a `systemMessage` (and, for PostToolUse, may exit 2 so Claude sees stderr). They do not block the call.
+
+Every deny/warn message is a fixed string plus, at most, a path or a branch name. Never include command text, file contents, environment values, or hook stdin.
+
+### 3.1 Key never read, printed, or committed — brief rule 2 (also rule 3)
+
+Block.
+
+- Trigger: `PreToolUse` matcher `Read|Edit|Write` for paths, and `PreToolUse` matcher `Bash` for commands (Monitor included).
+- Paths to block for Read/Edit/Write, and for Bash file operands: `/workspace/halleydesk/secrets/anthropic.env`, any path ending in `anthropic.env`, any `secrets/` directory used for keys, any `.env` except `.env.example`, and any hook-detected attempt to open the API key file by another name if the path is under `secrets/`.
+- Bash patterns to block (including through `python -c`, `printenv`, `env`, `set`, `declare`, `source`, `grep`, `jq`, `head`, `tail`, `less`, `cat`, process substitution, and `xargs`): reading or sourcing those files; printing or writing `$ANTHROPIC_API_KEY` or a key-shaped `sk-ant-` value; `git add` / `git commit` of those files. Allow `unset ANTHROPIC_API_KEY`, which the launch scripts already run.
+- `git commit` is also covered by 3.5: hygiene must be green first, and hygiene already fails on a key-shaped string in the tree.
+- Message: `Blocked: the Anthropic key may only reach a process through the ANTHROPIC_API_KEY environment variable, set by the founder. Do not read, print, write or commit the key file or the variable.`
+
+### 3.2 Port 4300 is the founder's demo — brief rule 10
+
+Block start, stop, bind, or reuse of port 4300. Allow a read-only probe (for example `curl` of `/healthz`) so a session can confirm the demo is still up.
+
+- Trigger: `PreToolUse` matcher `Bash`.
+- Block: `python run.py` or `scripts/start.sh` without a non-4300 `RENEWALS_PORT` / `PORT`; any command that sets `RENEWALS_PORT=4300` or `--port 4300` / `-p 4300` in a bind/publish sense (uvicorn, docker run/publish, socat, nginx); `kill`/`fuser`/`lsof -t -i :4300` used to free the port; binding `0.0.0.0:4300` or `[::]:4300` as well as `127.0.0.1:4300`.
+- Message: `Blocked: port 4300 is the founder's running demo. Start test servers on 127.0.0.1 with another port and a temp RENEWALS_DB_PATH outside the repository. Do not stop or reuse 4300.`
+
+### 3.3 No push or merge to main — brief rule 8
+
+Block updates that move `main`. Allow updating a feature branch from `main`.
+
+- Trigger: `PreToolUse` matcher `Bash`.
+- Block: `git push` whose refspec targets `main` (including `HEAD:main`, `+main`, and a push made while `HEAD` is `main`); `git commit` / `git merge` / `git rebase` / `git reset --hard` / `git checkout -B` / `git switch -C` that would write commits onto `main`; `gh pr merge` and equivalent GitHub merge commands. Do not block `git fetch`, `git merge main` or `git rebase main` while the current branch is not `main`, or `git push origin rr-NN-…`.
+- Message: `Blocked: nobody commits to, pushes to, or merges into main. Open a pull request from the task branch. Merging main into a feature branch is allowed.`
+
+### 3.4 No force-push — standing orchestration rule
+
+Block.
+
+- Trigger: `PreToolUse` matcher `Bash`.
+- Block: `git push --force`, `--force-with-lease`, `--force-if-includes`, and the `+` forced refspec, on any branch including feature branches.
+- Message: `Blocked: force-push is not allowed, including --force-with-lease. Recover without rewriting a remote branch, or ask the orchestrator.`
+
+### 3.5 `test_hygiene.py` before every commit — brief rule 3
+
+Block the commit if hygiene fails. Do not weaken the test.
+
+- Trigger: `PreToolUse` matcher `Bash`, when the command is a real `git commit` (not `--dry-run`, not `git commit-tree` documentation, not a commit in some other repository).
+- Action: from the worktree root, with `ANTHROPIC_API_KEY` unset, run `.venv/bin/python -m pytest -q -p no:cacheprovider tests/test_hygiene.py` (fall back to the worktree's venv or a known Python 3.11). Timeout long enough for a cold run (start at 120 seconds, adjust after timing). If the suite fails or the hook cannot run the test, deny the commit.
+- Also block `Read` is not needed; block `Edit|Write` of `tests/test_hygiene.py` and `tests/hygiene_hashes.json` on every branch (see 3.9).
+- Message on failure: `Blocked: tests/test_hygiene.py must pass before every commit. Fix the findings; do not weaken the test.`
+- Message on a direct edit of the hygiene files: `Blocked: tests/test_hygiene.py and tests/hygiene_hashes.json may not be edited in a normal task. Open a dedicated change if a skip path is truly required, and have a gate session review it.`
+
+### 3.6 `docs/demo-script.md` is a contract — brief rule 7
+
+Warn on edit; block a commit that changes the script without also staging `docs/KNOWN_ISSUES.md`.
+
+- Trigger: `PreToolUse` matcher `Edit|Write` for a warn; `PreToolUse` matcher `Bash` on `git commit` for the block.
+- Warn message: `Reminder: docs/demo-script.md is a contract. If this change alters what the founder sees or says, update the script and docs/KNOWN_ISSUES.md in the same commit.`
+- Block message: `Blocked: a commit that changes docs/demo-script.md must also stage docs/KNOWN_ISSUES.md in the same commit.`
+
+### 3.7 One writer per set of files — brief rule 8
+
+Warn when a session edits a file the current task does not own. Block writes whose path sits inside a different Renewals worktree.
+
+- Trigger: `PreToolUse` matcher `Edit|Write`, and `Bash` redirections / `cp` / `mv` / `sed -i` / `tee` that write files.
+- Ownership comes from a small manifest in `.claude/ownership.json` (task id, branch prefix, owned paths), derived from the brief's "Owns" column. Detect the task from the branch name (`rr-21-linux-docker` → RR-21). Gate sessions and RR-25 (read-only) should not need to write product files; warn if they do.
+- Cross-worktree writes (for example a session in `renewals-rr21` editing `/workspace/halleydesk/renewals-rr22/app/…`) are always blocked.
+- Shared docs (`README.md`, `docs/KNOWN_ISSUES.md`, `docs/PRD.md`) are a warn, not a block, because several tasks are expected to update them.
+- Warn message: `This file is owned by <task>. This session's branch is <branch>. Two sessions must not edit the same file at the same time.`
+- Block message: `Blocked: that path is in another Renewals worktree. Edit only files in this session's worktree.`
+
+### 3.8 Synthetic data only — brief rule 4
+
+Block obvious real PII or a key-shaped string being written into the tree; leave the full banned-name scan to hygiene on commit (the names are stored only as hashes).
+
+- Trigger: `PreToolUse` matcher `Edit|Write` (inspect proposed content). Hygiene on commit (3.5) is the backstop.
+- Block: key-shaped strings (same families as `KEY_PATTERNS` in `test_hygiene.py`, reused by import or a shared helper, not copied as sample secrets); emails not on `example.com`; phone numbers that are not the seed shape `+9100000001NN`. Do not add real customer or car-maker names to the hook source.
+- Message: `Blocked: only synthetic demo data may be written (example.com emails, seed phones, the named seed owners and 'Demo Motors Insurance Broking').`
+
+### 3.9 Do not weaken hygiene — brief rule 3, supporting 3.5
+
+Covered under 3.5: block edits to the hygiene test and hash file.
+
+## 4. Edge cases and false positives
+
+- `git merge main` / `git rebase main` on a feature branch must pass; the same commands on `main` must not.
+- After a rebase, engineers often want `--force-with-lease`. This spec still blocks it (decision D3). Recovery is a new branch or an orchestrator exception, not a hook bypass baked in.
+- Mentions of port 4300 in docs, tests, or `run.py` are not starts of a server; only bind/publish/kill patterns are blocked.
+- `python run.py --check` and `scripts/start.sh --check` do not serve 4300; allow them.
+- Read-only `curl`/`fetch` of `127.0.0.1:4300` is allowed; `docker stop` of a container publishing 4300 is blocked.
+- `unset ANTHROPIC_API_KEY` and tests run with the variable absent must pass. Launch scripts already unset it; keep that.
+- Hook scripts and tests must not contain a planted real-looking key, or hygiene will fail on the hooks themselves. Reuse the existing test helpers; put any planted-string fixtures under a temp dir as `test_hygiene.py` already does.
+- Do not add `.claude` to `test_hygiene.py`'s skip list. Hook files should be scanned.
+- `${CLAUDE_PROJECT_DIR}` is the directory where the session started (the worktree, for our CLI launches). If a session later `cd`s or uses EnterWorktree, the hook must also trust the JSON `cwd` field. Never assume the main checkout path `/workspace/halleydesk/renewals`.
+- A hook that prints invalid JSON, exits 1, or times out will not block unless `onFailure` is `"block"`. Hard guards must set that.
+- `bypassPermissions` still lets a PreToolUse deny stand. Confirm this in the test plan; if a version regresses, stop and report, do not work around it.
+- Headless `-p` sessions never show `/hooks`. Failures appear in the stream-json log as hook errors. Test hooks by piping fixture JSON into the script, then with one short `claude -p` on a throwaway worktree.
+- A broken `settings.json` in a `-p` run is skipped, and then nothing in it is in effect, including hooks. Validate JSON in CI and in the gate.
+- Cross-repo or `/tmp` `git commit` should not trigger Renewals hygiene. Only a git checkout that is this repository (or one of its worktrees).
+- RR-24 is split across several worktrees; ownership is per item, not "all of RR-24". The manifest must list each split branch.
+- Shared files (`docs/KNOWN_ISSUES.md`, README) will otherwise generate constant false blocks if 3.7 is a hard deny.
+
+## 5. Shape of the change (when it is built)
+
+Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:
+
+- `.claude/settings.json` — hook registrations only (plus empty/default keys we actually need). Commands use `${CLAUDE_PROJECT_DIR}/.claude/hooks/…` with `"args"` / exec form where possible.
+- `.claude/hooks/*.py` (preferred over shell for JSON and regex) plus a thin executable wrapper if required. Python 3.11. `jq` is available but is not required if Python parses stdin.
+- `.claude/ownership.json` — generated from the brief; a comment at the top saying to update it when a new RR task starts.
+- Tests under `tests/test_claude_hooks.py` that drive the scripts with fixture JSON and never import or print secrets.
+- A short `.claude/README.md` describing what the hooks block and that running `claude -p` from a worktree is enough (no extra flags).
+
+Do not store hooks only in `settings.local.json` (not shared, and worktree approval files resolve at the main checkout, which is easy to get wrong). Do not put Renewals-only rules permanently in `~/.claude/settings.json` (they would hit every project on this machine, and would not reach a cloud session or another machine).
+
+## 6. Rollout, without disrupting running sessions
+
+Do not restart, kill, rebase, or merge into RR-21, RR-22, RR-23, or the RR-24 worktrees while those sessions are running.
+
+1. Implement and test in a new worktree on `rr-hooks-guardrails`. Open a PR to `main`. A gate session that did not write the hooks runs the hook tests, `tests/test_hygiene.py`, and the scripted false-positive cases in section 7.
+2. Immediate coverage for sessions already running, no restart:
+   - Preferred bridge: add the same hook commands to `~/.claude/settings.json` *alongside* the existing `theme` key, with absolute script paths under the hooks worktree or a copied directory such as `/workspace/halleydesk/logs/renewals/hook-scripts/` (outside every git worktree). Each script no-ops unless `cwd` / `CLAUDE_PROJECT_DIR` is a Renewals worktree or the main checkout. User settings are watched; running sessions should pick the hooks up in a few seconds.
+   - Also copy `.claude/` into each running Renewals worktree as untracked files, so that if the user-settings bridge is removed later, or the watcher missed the user file, the project file is still there. Tell those sessions nothing; do not ask them to commit the copy.
+3. Confirm in each session's stream-json log (or a harmless denied dry-run on a throwaway `claude -p` in a copy) that hooks loaded. If a running session does not pick them up, leave it alone and record "hooks not loaded in session X"; do not restart it.
+4. After the PR is merged to `main` and in-flight branches have finished, drop the user-settings bridge (restore `~/.claude/settings.json` to theme-only, keeping a backup). New worktrees created from updated `main` get the hooks from the tree. Older worktrees keep their copied `.claude/` until they rebase or are removed.
+5. Leave existing launch scripts unchanged. Future launches need no new flags once project settings exist. Optional later cleanup: a one-line comment in the launch template, not a behaviour change.
+
+## 7. Test plan
+
+All tests run with `ANTHROPIC_API_KEY` unset. No test may write or print a real key. Planted key-shaped strings exist only in temp directories, the same way `test_the_key_scan_finds_planted_keys` already works.
+
+Script-level (no Claude process required):
+
+- Fixture stdin for each guard: a should-block command or path, and a should-allow neighbour (the false-positive list in section 4).
+- Deny JSON is valid, reasons contain no command text, and exit code is 0 with `permissionDecision: deny` (or 2 with stderr only).
+- Hygiene-before-commit: a dirty tree with a planted key-shaped file in a temp copy of the repo denies commit; a clean tree allows `git commit --dry-run` without running a pointless fail, and allows a real commit only after a passing hygiene run.
+- Ownership: a write under another worktree is denied; a write to an owned file is allowed; a write to `docs/KNOWN_ISSUES.md` warns only.
+- Scripts themselves pass `tests/test_hygiene.py`.
+
+One short live check, in a throwaway worktree, with `claude -p --permission-mode bypassPermissions`:
+
+- Confirm a blocked `git push origin main` and a blocked read of the key path never execute, and that an ordinary `git status` and a `pytest` on an owned test file still run.
+- Confirm `python run.py --check` is allowed and `RENEWALS_PORT=4300 python run.py` is not.
+
+Gate session (opus, did not write the hooks): re-run the above, read hook source for leakage of secrets into messages or logs, and say what was run and what was seen.
+
+## 8. Risks
+
+- A sloppy regex blocks everyday work (`git merge main` on a feature branch, `--check`, mentions of 4300 in docs) and stalls Phase A.
+- A sloppy regex misses `git push origin HEAD:main`, `docker run -p 4300:4300`, or `python -c` printing the env var.
+- Deny messages or debug logs that echo the tool input could become the next key leak. Treat hook output as untrusted for secrets.
+- Invalid project settings in a `-p` session are skipped, so hooks silently vanish. Validate JSON.
+- The user-settings bridge, if not scoped or not removed, would enforce Renewals rules (or fail) in Ria, SolutionAI, and Reconmate sessions on this machine.
+- Copying `.claude/` into a running worktree might be committed by that writer into the wrong PR. Keep the copy untracked and, if needed, warn (do not block) a commit that only adds hook files the hooks PR already owns.
+- `onFailure: "block"` plus a hung hygiene run can freeze commits. Cap the timeout and make the deny message say the test did not finish.
+- Mid-session reload is usually automatic but not guaranteed. Running sessions may stay unprotected until they exit naturally.
+- Cloud Claude sessions would only get committed project hooks, not the user-settings bridge.
+
+## 9. Effort and model per piece
+
+| Piece | Model / effort | Size |
+| --- | --- | --- |
+| Hook scripts + `.claude/settings.json` for hard guards (3.1–3.5) | sonnet / medium | Half a day |
+| Softer guards (3.6–3.8) and `ownership.json` | sonnet / medium | 2–3 hours |
+| `tests/test_claude_hooks.py` and false-positive cases | sonnet / medium | 2–3 hours |
+| Rollout: user-settings bridge, copies into running worktrees, launch-script leave-alone | sonnet / low | 1–2 hours |
+| Independent gate: leakage review, live `claude -p` denies, hygiene still green | opus / medium | 1–2 hours |
+
+Total: about one working day for a writer, plus a short opus gate. One writer owns `.claude/**` and `tests/test_claude_hooks.py`. Do not mix this into RR-21–RR-24.
+
+## 10. Needed from the founder
+
+Nothing to write the hooks or to protect this machine's running sessions.
+
+Needed only to make the hooks stick for every future worktree and machine: merge the hooks PR to `main` when the gate is green. No restart, no new sign-in, no key, no launch-script change.
+
+## 11. Open decisions (recommended default in bold)
+
+- **D1. Where hooks live.** Committed project `.claude/` plus a temporary, Renewals-scoped user-settings bridge for running sessions, removed after merge. Alternative: project files only, and accept that current sessions stay unguarded until they exit.
+- **D2. `git merge main` on a feature branch.** Allow. Alternative: block all use of the name `main`, which would break routine branch updates.
+- **D3. Force-push on feature branches.** Block all force and `--force-with-lease`. Alternative: allow `--force-with-lease` only when the current branch is not `main`. Safer default is a full block; recovery goes through the orchestrator.
+- **D4. One-writer enforcement.** Warn in-tree, block only cross-worktree writes. Alternative: hard-block any file not in the manifest, which will false-positive on README and KNOWN_ISSUES.
+- **D5. Demo-script contract.** Warn on edit; block a commit that changes the script without `docs/KNOWN_ISSUES.md`. Alternative: warn only, and leave the contract to the human gate.
+- **D6. Synthetic-data scan on every Write/Edit.** Block key-shaped strings and non-synthetic emails/phones; leave hashed banned names to hygiene on commit. Alternative: run the full hygiene suite on every file edit (slower, little extra safety).
+- **D7. Edits to `test_hygiene.py`.** Block on every branch. Alternative: allow additions but not deletions, which is harder to get right and easier to game.
+- **D8. Read-only probes of port 4300.** Allow. Alternative: block every mention of 4300 in Bash, including `curl /healthz`.
+- **D9. Launch scripts.** Leave running and future launchers unchanged once project settings exist. Alternative: add `--settings` to every launcher, which is redundant and easy to forget.
+- **D10. If a running session does not reload hooks.** Leave it, report it, do not restart. Alternative: restart the session, which the rollout forbids.
+
