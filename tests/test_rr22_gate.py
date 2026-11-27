@@ -144,3 +144,57 @@ def test_the_lowest_premium_of_another_cover_by_reference_passes(ledger, draft) 
 def test_the_lowest_premium_given_to_the_wrong_thing_is_still_sent_back(ledger, draft) -> None:
     verdict = verify(draft, ledger)
     assert not verdict.ok and verdict.misused, draft
+
+
+# 5. Found in the gate's third live run: "Why is it costlier than last year?" had both drafts sent back and the
+#    turn replaced, with a person brought in, though both were true. The first draft set the renewal insured value
+#    against last year's ("₹7,50,000 against ₹8,75,000 last year": "last year" is the second figure's); the retry,
+#    told to write "now", wrote the expiring policy's insured value as "now", which another rule read as "this
+#    year" and so not last year's. The expiring policy's insured value and bonus are today's.
+
+PRICE_CHANGE_TRUE = [
+    "The insured value is lower too, {{explain_price_change.new_idv}} against {{explain_price_change.previous_idv}} last "
+    "year, because the car is a year older.",
+    "The insured value is {{explain_price_change.previous_idv}} now and {{explain_price_change.new_idv}} at renewal, "
+    "because the car is a year older.",
+    "Your No Claim Bonus is {{explain_price_change.new_ncb_percent}}% against {{explain_price_change.previous_ncb_percent}}% "
+    "last year.",
+    "Your No Claim Bonus is {{explain_price_change.previous_ncb_percent}}% now and {{explain_price_change.new_ncb_percent}}% "
+    "at renewal.",
+    # the second live draft, whole
+    "It has actually gone down, not up. HDFC ERGO's premium is {{explain_price_change.new_total}} now, against "
+    "{{explain_price_change.previous_total}} last year, a fall of {{explain_price_change.difference}}.\n\nThe lines that "
+    "changed:\n- Own damage: {{explain_price_change.lines[own_damage].change}}\n- No Claim Bonus discount: "
+    "{{explain_price_change.lines[ncb_discount].change}}, because your No Claim Bonus went from "
+    "{{explain_price_change.previous_ncb_percent}}% last year to {{explain_price_change.new_ncb_percent}}% now\n- Add-ons: "
+    "{{explain_price_change.lines[addons].change}}\n- GST: {{explain_price_change.lines[gst].change}}\n\nThird-party cover "
+    "is unchanged. Last year's figures are estimated from the sample rate card, so treat them as approximate. The insured "
+    "value is {{explain_price_change.previous_idv}} now and {{explain_price_change.new_idv}} at renewal, because the car "
+    "is a year older.",
+]
+
+PRICE_CHANGE_FALSE = [
+    "The insured value is {{explain_price_change.previous_idv}} against {{explain_price_change.new_idv}} last year.",
+    "The insured value is {{explain_price_change.new_idv}} now, against {{explain_price_change.previous_idv}} last year.",
+    "Your insured value is {{explain_price_change.new_idv}} now.",
+    "The insured value is {{explain_price_change.previous_idv}} at renewal.",
+    "Your premium is {{explain_price_change.previous_total}} now.",
+    "Last year's premium was {{explain_price_change.new_total}}.",
+    "Your No Claim Bonus is {{explain_price_change.previous_ncb_percent}}% against {{explain_price_change.new_ncb_percent}}% "
+    "last year.",                                                     # passed before: the two moments swapped
+    "The insured value is ₹8,75,000 against ₹7,50,000 last year.",
+    "Your bonus is {{explain_price_change.new_ncb_percent}}% now.",
+    "Your insured value last year was {{explain_price_change.new_idv}}.",
+]
+
+
+@pytest.mark.parametrize("draft", PRICE_CHANGE_TRUE)
+def test_the_price_change_said_rightly_by_reference_passes(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, (draft, verdict.notes)
+
+
+@pytest.mark.parametrize("draft", PRICE_CHANGE_FALSE)
+def test_the_price_change_said_of_the_wrong_time_is_sent_back(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert not verdict.ok and verdict.misused, draft
