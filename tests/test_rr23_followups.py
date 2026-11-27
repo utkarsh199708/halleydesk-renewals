@@ -761,14 +761,22 @@ VERDICT_AFTER_A_CONDITION = [
     "If you want cashless, HDFC ERGO is the right choice.",
     "Whether you drive a lot or not, SBI General is the better choice.",
     "If you want the lowest premium, the better option is SBI General.",
+    # the same for a denial that an earlier clause holds
+    "Not to push you, but SBI General is the better choice.",
+    "I can't pick one for you, but SBI General is the better choice.",
+    "There is no wrong answer here, SBI General is a good option.",
 ]
 VERDICT_ONLY_ASKED_ABOUT = [
     "Whether SBI General is the better choice depends on what matters to you.",
     "I can't say if SBI General is the better choice.",
     "I can't say SBI General is the better choice.",
     "It is for you to decide whether SBI General is the better option.",
-    # tied to the price and backed, with a condition before it
+    "I would not say that SBI General is the better choice.",
+    "SBI General is not the better choice here.",
+    # tied to the price and backed, with a condition or a denial before it
     "If you want the lowest premium, SBI General is the better one on price.",
+    "I can't pick one for you, but SBI General is the better one on price.",
+    "I can't pick one for you, but on price, SBI General is the better one.",
 ]
 
 
