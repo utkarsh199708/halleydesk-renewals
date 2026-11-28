@@ -542,6 +542,9 @@ _RANKINGS: tuple[tuple[str, re.Pattern[str]], ...] = (
                                    r"\bsabse\s+zyada\s+garages?\b",
                                    r"\bnetwork\s+is\s+the\s+(?:largest|biggest|widest)\b",
                                    r"\bnetwork\s+sabse\s+bad[ai]\b")),
+    # gate round 8: "New India sits at the bottom on claims paid" is read against the shares of claims paid
+    ("lowest share of claims paid (bottom)", _rx(
+        r"\b(?:(?:at\s+the\s+)?bottom|last)\s+(?:on|for|in)\s+(?:the\s+)?(?:share\s+of\s+)?claims?(?:[\s-]paid|\s+settle\w*)?\b")),
     # RR-117: "Bajaj Allianz is the highest." names no figure: it must be the highest premium or the highest share
     ("highest (premium or share of claims paid)", _rx(
         r"\bthe\s+highest\b(?!\s+(?:share|claims?|premium|price|priced|cost|quote|number|count|garage|network|bonus|ncb|"
@@ -553,7 +556,6 @@ _ORDINAL_RANK = _rx(
     # the tools rank the highest share of claims paid and the largest network, never the lowest or the smallest
     r"\b(?:lowest|smallest|worst)\s+(?:share\s+of\s+claims(?:\s+paid)?|claims?[\s-]paid(?:\s+share)?)\b",
     r"\b(?:fewest|least)\s+garages\b", r"\bsmallest\s+(?:garage\s+|cashless\s+)?network\b",
-    r"\b(?:(?:at\s+the\s+)?bottom|last)\s+(?:on|for|in)\s+(?:the\s+)?(?:share\s+of\s+)?claims?(?:[\s-]paid|\s+settle\w*)?\b",
 )
 _PLURAL_AFTER = re.compile(r"s\b|\s+(?:premiums|prices|ones|quotes|options|three|two|four)\b", re.I)
 _PLURAL_BEFORE = re.compile(
@@ -612,14 +614,14 @@ _LIST_GAP = re.compile(
 )  # "SBI General (₹14,948): ...", "**SBI General**: ...", "SBI General [₹14,948]: ..."  # "SBI General (₹14,948): ..."
 _ITEM_BREAK = re.compile(r",|\b(?:and|but|lekin|yet)\b", re.I)
 _ALONGSIDE = re.compile(
-    r"\s*[,(—–-]\s*(?:just\s+|exactly\s+|much\s+|very\s+much\s+)?(?:(?P<unlike>unlike)|like|as\s+well\s+as|along\s+with|together\s+with|same\s+as|"
+    r"\s*[,(—–-]\s*(?:just\s+|exactly\s+|much\s+|very\s+much\s+)?(?:(?P<unlike>unlike)|like|just\s+as|as\s+well\s+as|along\s+with|together\s+with|same\s+as|"
     r"similar\s+to|as\s+with)\s+(?:the\s+)?", re.I,
 )
 # what follows the aside: "SBI General (like HDFC ERGO) is", "... — like HDFC ERGO — is", ", like HDFC ERGO, offers",
 # ", like HDFC ERGO, are both"
 _ALONGSIDE_TAIL = re.compile(
-    r"\s*[,)—–-]\s*(?:(?:is|are|hai|hain)\s+)?(?:also\s+|still\s+|too\s+|both\s+)*(?:not\s+)?"
-    r"(?:(?:offers?|has|have|gives?|provides?)\s+)?", re.I,
+    r"\s*[,)—–-]\s*,?\s*(?:(?:is|are|hai|hain)\s+)?(?:also\s+|still\s+|too\s+|both\s+)*(?:not\s+)?"
+    r"(?:(?:offers?|has|have|gives?|provides?|supports?|works?|lets\s+you(?:\s+\w+)?)\s+)?", re.I,
 )
 _RELATIVE_GAP = re.compile(r"\s*,\s*(?:which|that|who)\b[^,;:()]{0,50}", re.I)
 _AND_GAP = re.compile(r"[^,;:()]{0,70}\b(?:and|aur|but|lekin|yet)\s+(?:(?:is|are|also|still|hai)\s+)*(?:not\s+|no\s+|non[\s-]?)?$", re.I)
@@ -698,9 +700,13 @@ _AFTER_THE_CHOICE = re.compile(
 )
 _DONE = re.compile(r"\b(?:payment|premium)\s+(?:is|was|has\s+been)\s+(?:received|done|made|complete)\b"
                    r"|\bpolicy\s+(?:is|was|has\s+been)\s+issued\b", re.I)
+_SWITCH_MOMENT = re.compile(
+    r"^\W*(?:once|after|as\s+soon\s+as|when)\s+(?:you(?:'ve|\s+have)?\s+|the\s+|your\s+)?(?:pay|paid|switch|switched|renew|renewed|"
+    r"move|moved|choose|chose|payment|switch|renewal|new\s+policy|policy\s+is\s+issued)\b", re.I,
+)
 _IS_NOT_CURRENT = re.compile(
     r"\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+(?:(?:your|the)\s+(?:current|existing|present)\s+insurer|"
-    r"(?:currently|now|presently)\s+(?:your|the)\s+insurer)\b"
+    r"(?:currently|now|presently)\s+(?:your|the)\s+insurer|your\s+(?:own\s+)?insurer)\b"
     # "HDFC ERGO isn't currently the insurer with the lowest premium": "the insurer ..." starts a description, not the role
     r"(?!\s+(?:with|that|which|who|whose|offering|costing|for|to|on|in|of|among)\b)", re.I,
 )
@@ -709,7 +715,10 @@ _NOT_WITH = re.compile(
     # "Your current insurer isn't HDFC ERGO"
     r"|\byour\s+(?:current|existing|present)\s+insurer\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$"
     # "Your insurer right now isn't HDFC ERGO", "Your insurer today is not HDFC ERGO"
-    r"|\byour\s+insurer\s+(?:right\s+now|now|today|currently|at\s+the\s+moment|at\s+present)\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$",
+    r"|\byour\s+insurer\s+(?:(?:right\s+now|now|today|currently|at\s+the\s+moment|at\s+present)\s+)?(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$"
+    # "Your policy is not with HDFC ERGO", "You've never been with HDFC ERGO"
+    r"|\byour\s+(?:current\s+|existing\s+)?policy\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+(?:with|from)\s+(?:the\s+)?$"
+    r"|\byou(?:'ve|’ve|\s+have)\s+never\s+been\s+(?:insured\s+)?with\s+(?:the\s+)?$",
     re.I,
 )
 _HI_CURRENT_IS = re.compile(
@@ -959,7 +968,7 @@ _LABEL_AFTER = re.compile(
 )
 # Figures that stand side by side: "₹14,948 against ₹15,508" (one each), "from ₹18,729 to ₹15,508" (one thing, twice)
 _RUN_VERSUS = re.compile(
-    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:vs\.?|versus|against|and|aur|ke\s+mukable(?:\s+mein)?|compared\s+(?:with|to))\s+", re.I
+    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:vs\.?|versus|against|and\s+not|and|aur|over|ke\s+mukable(?:\s+mein)?|compared\s+(?:with|to))\s+", re.I
 )
 _RUN_MOVES = re.compile(
     r"\s*(?:\([^)]*\)\s*)?,?\s*(?:to|se|in\s+place\s+of|instead\s+of|rather\s+than|as\s+opposed\s+to|ki\s+jagah|se\s+badhkar|se\s+ghatkar|down\s+to|up\s+to)\s+", re.I
@@ -2650,6 +2659,16 @@ def _true_ordinal(sentence: _Sentence, found: re.Match[str], panel: Panel) -> bo
     return True
 
 
+def _bottom_on_claims(panel: Panel) -> set[str]:
+    """The lowest share of claims paid, on the whole panel or among the options of the price card (either is a fact)."""
+    found: set[str] = set()
+    for scope in (panel.claims_paid, {code: panel.claims_paid[code] for code in panel.card if code in panel.claims_paid}):
+        if scope:
+            low = min(scope.values())
+            found |= {code for code, value in scope.items() if value == low}
+    return found
+
+
 def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
     """"A is the cheapest", "the highest share of claims paid: A": A must hold that place in the tool results.
 
@@ -2686,6 +2705,7 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
                 "highest share of claims paid": panel.highest_claims,
                 "largest garage network": panel.largest_network,
                 "highest (premium or share of claims paid)": panel.most_expensive | panel.highest_claims,
+                "lowest share of claims paid (bottom)": _bottom_on_claims(panel),
             }[label]
             if not holders:
                 from app.engine import cards_tata  # RR-12: the flag took the sample figures out of the tool results
@@ -2935,12 +2955,17 @@ def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | Non
                     said = None
         if said is None and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text):
             said = _HI_CURRENT_IS.search(lead)
-        if said is None and code == panel.current and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text) \
-                and not (_AFTER_THE_CHOICE.search(re.split(r"[;:]", lead)[-1]) or _DONE.search(text)):
-            # "Once you pay SBI General, HDFC ERGO is no longer your current insurer" is true after the switch
+        if said is None and code == panel.current and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text):
+            # "Once you pay SBI General, HDFC ERGO is no longer your current insurer" is true after the switch: a change of
+            # state ("no longer") after a real moment of the switch. "Thanks, ...", "From what I see, ...", "Once you pay,
+            # remember HDFC ERGO is not ..." state who the insurer is today, and are checked.
             # "HDFC ERGO is not your current insurer", "You're not with HDFC ERGO right now", said of the insurer on the record
             after_name, before_name = _IS_NOT_CURRENT.match(text[end:]), _NOT_WITH.search(lead)
-            if after_name or before_name:
+            denial = (after_name or before_name)
+            if denial and re.search(r"\bno\s+longer\b", denial.group(), re.I) and (
+                    _SWITCH_MOMENT.search(re.split(r"[;:]", lead)[-1]) or _DONE.search(text)):
+                denial = None
+            if denial:
                 words = text[start:end + after_name.end()] if after_name else text[before_name.start():end]
                 return [Problem(words.strip(), f"The current insurer on the record is {catalog.insurer_name(panel.current)}.")]
         if code != panel.current and said is not None:
