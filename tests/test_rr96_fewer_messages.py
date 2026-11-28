@@ -399,3 +399,22 @@ def test_the_demo_journey_sends_the_combined_message_and_two_fewer_templates_tha
     assert counts.get(f"template:{COMBINED}") == 1
     assert "template:payment_received" not in counts and "template:policy_issued" not in counts
     assert result["demo_total"] == 9 and result["demo_billable"] == 2  # was 10 and 3 before RR-96
+
+
+def test_the_counting_script_finds_the_answer_and_card_pairs_that_would_fit() -> None:
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "message_count.py"
+    spec = importlib.util.spec_from_file_location("message_count", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def out(kind: str, by: str, size: int) -> dict:
+        return {"direction": "out", "kind": kind, "answered_by": by, "body": {"text": "x" * size}}
+
+    owner = {"direction": "in", "kind": "button", "answered_by": None, "body": {"text": ""}}
+    chat = [out("text", "simulated", 400), out("list", "system", 600), out("text", "model", 500), out("list", "system", 700),
+            out("text", "system", 10), out("buttons", "system", 10),
+            out("text", "simulated", 100), owner, out("buttons", "system", 100)]  # the owner tapped in between
+    assert module.answer_card_pairs(chat) == (2, 1)

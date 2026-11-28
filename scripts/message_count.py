@@ -58,6 +58,24 @@ def tally(messages: list[dict[str, Any]]) -> Counter[str]:
     return counts
 
 
+def answer_card_pairs(messages: list[dict[str, Any]]) -> tuple[int, int]:
+    """``(pairs, fitting)``: an assistant answer directly followed by a card of the system, and how many of
+    those would fit one interactive message (1,024 characters). These are the pairs ``send.lead_with`` can merge."""
+    from app.channel.limits import MAX_BODY
+
+    pairs = fitting = 0
+    for first, second in zip(messages, messages[1:]):  # next to each other: nothing from the owner in between
+        if first["direction"] != "out" or second["direction"] != "out":
+            continue
+        if first["kind"] != "text" or first["answered_by"] not in ("model", "simulated"):
+            continue
+        if second["kind"] not in ("list", "buttons", "link_button") or second["answered_by"] != "system":
+            continue
+        pairs += 1
+        fitting += len(first["body"].get("text", "")) + 1 + len(second["body"].get("text", "")) <= MAX_BODY
+    return pairs, fitting
+
+
 def billable(counts: Counter[str]) -> int:
     """Messages that carry a WhatsApp charge once the free tier is used: templates that are not 'service'."""
     from app.channel import templates
@@ -96,7 +114,7 @@ def demo_journey() -> tuple[Counter[str], list[dict[str, Any]]]:
     return tally(chat), chat
 
 
-def golden_set() -> tuple[Counter[str], int] | None:
+def golden_set() -> tuple[Counter[str], int, tuple[int, int]] | None:
     """Tally every conversation of tests/golden, or None when that folder is not in this checkout."""
     folder = ROOT / "tests" / "golden"
     if not (folder / "runner.py").exists():
@@ -108,20 +126,27 @@ def golden_set() -> tuple[Counter[str], int] | None:
     client = _client()
     driver = Driver(client)
     total: Counter[str] = Counter()
+    pairs = [0, 0]
     cases = loader.load_all()
     for case in cases:
         _fix_clock()
         run_case(driver, case)
-        total += tally(driver.messages(driver.renewal_id))
-    return total, len(cases)
+        chat = driver.messages(driver.renewal_id)
+        total += tally(chat)
+        found = answer_card_pairs(chat)
+        pairs[0] += found[0]
+        pairs[1] += found[1]
+    return total, len(cases), (pairs[0], pairs[1])
 
 
-def format_table(title: str, counts: Counter[str], conversations: int = 1) -> str:
+def format_table(title: str, counts: Counter[str], conversations: int = 1, pairs: tuple[int, int] | None = None) -> str:
     lines = [f"{title}", f"{'message':<34}{'count':>7}"]
     for label in sorted(counts):
         lines.append(f"{label:<34}{counts[label]:>7}")
     lines.append(f"{'all outbound messages':<34}{sum(counts.values()):>7}")
     lines.append(f"{'billable (utility/marketing)':<34}{billable(counts):>7}")
+    if pairs is not None:
+        lines.append(f"{'answer + card pairs / fitting one':<34}{pairs[0]:>3} / {pairs[1]}")
     if conversations > 1:
         per = sum(counts.values()) / conversations
         lines.append(f"{'per conversation (mean)':<34}{per:>7.2f}")
@@ -137,19 +162,23 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as workdir:
         _prepare_environment(workdir)
         _fix_clock()
-        demo, _ = demo_journey()
-        result: dict[str, Any] = {"demo_journey": dict(demo), "demo_total": sum(demo.values()), "demo_billable": billable(demo)}
-        sections = [format_table("Demo journey (Rohan Mehta, 15 steps of demo_check.py)", demo)]
+        demo, chat = demo_journey()
+        pairs = answer_card_pairs(chat)
+        result: dict[str, Any] = {
+            "demo_journey": dict(demo), "demo_total": sum(demo.values()), "demo_billable": billable(demo),
+            "demo_answer_card_pairs": list(pairs),
+        }
+        sections = [format_table("Demo journey (Rohan Mehta, 15 steps of demo_check.py)", demo, pairs=pairs)]
         if args.golden:
             found = golden_set()
             if found is None:
                 sections.append("Golden set: tests/golden is not in this checkout, so nothing was counted.")
                 result["golden"] = None
             else:
-                counts, cases = found
+                counts, cases, golden_pairs = found
                 result["golden"] = {"conversations": cases, "counts": dict(counts), "total": sum(counts.values()),
-                                    "billable": billable(counts)}
-                sections.append(format_table(f"Golden set ({cases} conversations)", counts, cases))
+                                    "billable": billable(counts), "answer_card_pairs": list(golden_pairs)}
+                sections.append(format_table(f"Golden set ({cases} conversations)", counts, cases, golden_pairs))
     print(json.dumps(result, indent=2, sort_keys=True) if args.json else "\n\n".join(sections))
     return 0
 
