@@ -4,7 +4,7 @@
    "id": "claim-owner-asks-bonus",
    "title": "A claim owner asks whether the claim will change the price",
    "owner": "Ananya Deshpande",
-   "persona": "Anjali Kapoor",
+   "persona": "Anjali Demo",
    "tags": [
     "price_change",
     "claim_last_month"
@@ -18,17 +18,7 @@
      "labels": {
       "language": "en",
       "allowed_figures": [
-       "₹10,00,000",
-       "₹34,501",
-       "₹31,953",
-       "₹32,328",
-       "₹32,704",
-       "₹4,187",
-       "₹30,314",
-       "₹3,548",
-       "₹639",
-       "₹30,961",
-       "₹3,540"
+       "@seed"
       ],
       "must_mention": [
        "No Claim Bonus"

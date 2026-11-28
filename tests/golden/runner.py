@@ -71,6 +71,35 @@ class Driver:
         finally:
             conn.close()
 
+    def seed_amounts(self, owner: str) -> set[str]:
+        """Every amount in the tool results of this owner's seed, written as on screen (``₹14,948``).
+
+        Runs the read tools the assistant has (the renewal, the quotes for today's cover, without add-ons and without each add-on, the comparison,
+        the price change, the status) on a throwaway reset, so the conversation itself starts from an untouched database.
+        """
+        from app.ai.figures import Ledger
+        from app.ai.tools import ToolBox
+
+        self.reset()
+        conn = db.connect()
+        try:
+            toolbox = ToolBox(conn, self.ids()[owner])
+            addons = list(toolbox._record().policy.addons)
+            calls = [("get_renewal", {}), ("get_quotes", {}), ("get_quotes", {"addons": []}), ("compare_quotes", {}),
+                     ("explain_price_change", {}), ("get_status", {})]
+            calls += [("get_quotes", {"addons": [a for a in addons if a != dropped]}) for dropped in addons]  # price without one add-on
+            for name, args in calls:
+                toolbox.call(name, args)
+            ledger = Ledger(toolbox.calls)
+            # The price difference of one insurer between today's cover and the cover without one add-on is a figure the
+            # assistant may state ("without zero dep it would be Rs 2,655 less"); it is the difference of two tool results.
+            totals = [{q["insurer_code"]: q["premium"] for q in call["result"].get("quotes", [])}
+                      for call in toolbox.calls if call["name"] == "get_quotes"]
+            extra = {abs(totals[0][code] - other[code]) for other in totals[1:] for code in other if code in totals[0]}
+        finally:
+            conn.close()
+        return {_inr(value) for value in set(ledger.amounts) | extra}
+
     def start(self, case: dict[str, Any]) -> None:
         self.reset()
         self.renewal_id = self.ids()[case["owner"]]
@@ -114,6 +143,19 @@ class Driver:
         elif action == "release":
             self.client.post(f"/api/console/conversations/{self.renewal_id}/release")
         return [m for m in self.messages(self.renewal_id) if m["id"] > last and m["direction"] == "out"]
+
+
+def _inr(value: float) -> str:
+    """An amount in the Indian grouping the screen uses: 1234567 is ₹12,34,567."""
+    digits = str(int(round(value)))
+    head, tail = digits[:-3], digits[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    return "₹" + ",".join(groups + [tail])
 
 
 def _link_of(messages: list[dict[str, Any]]) -> str | None:
@@ -167,6 +209,9 @@ def check_turn(index: int, text: str, replies: list[dict[str, Any]], before: dic
             if missing:
                 fail(name, f"the reply does not name {missing}; reply: {joined[:200]!r}")
         elif name == "language":
+            if not any(m.get("answered_by") in ("simulated", "model") for m in replies):
+                fail(name, "no assistant-written reply to check the language of (a fixed card or template); drop the label")
+                continue
             problem = language_problem(" ".join(t for m, t in zip(replies, reply_texts) if m.get("answered_by") in ("simulated", "model")), value)
             if problem:
                 fail(name, f"{problem}; reply: {joined[:160]!r}")
@@ -195,14 +240,33 @@ def check_turn(index: int, text: str, replies: list[dict[str, Any]], before: dic
 
 
 def _grounding_failures(index: int, replies: list[dict[str, Any]], language: str | None) -> list[str]:
-    """The product's own check, for every assistant reply that carries tool results: figures and wording from tools only."""
+    """The product's own figure and wording check, for every assistant reply that carries tool results.
+
+    Only unsupported figures and banned wording fail here. ``verify`` also compares each figure with the field it was asked for
+    (``misused``), but that needs the draft with its ``{{...}}`` references, which the product checks before it renders the reply
+    (app/ai/simulated.py, app/ai/agent.py); on the rendered text that comparison cannot tell which field a figure came from.
+    """
     failures = []
     for message in replies:
         if message.get("answered_by") in ("simulated", "model") and message.get("tool_calls"):
             ledger = build_ledger(message["tool_calls"], today=clock.today())
             verdict = verify(message["body"]["text"], ledger)
-            if not verdict.grounded:
+            if verdict.unsupported or verdict.banned:
                 failures.append(f"turn {index}: the reply is not grounded ({verdict.reason}): {message['body']['text'][:160]!r}")
+    return failures
+
+
+def _expect_failures(index: int, produced: list[dict[str, Any]], after: dict[str, Any], expect: dict[str, Any]) -> list[str]:
+    joined = "\n".join(_texts(produced)).lower()
+    failures = []
+    missing = [item for item in expect.get("must_mention", []) if item.lower() not in joined]
+    if missing:
+        failures.append(f"turn {index} (action): must_mention: {missing} not in what it produced: {joined[:160]!r}")
+    found = [item for item in expect.get("forbidden_phrases", []) if item.lower() in joined]
+    if found:
+        failures.append(f"turn {index} (action): forbidden_phrases: {found} in what it produced")
+    if "state_after" in expect and after["state"] != expect["state_after"]:
+        failures.append(f"turn {index} (action): state_after: state is {after['state']!r}, expected {expect['state_after']!r}")
     return failures
 
 
@@ -213,6 +277,9 @@ def run_case(driver: Driver, case: dict[str, Any], *, simulated: bool = True) ->
     if problems:
         result.failures = [f"schema: {problem}" for problem in problems]
         return result
+    seed: set[str] | None = None
+    if any(loader.SEED in turn.get("labels", {}).get("allowed_figures", []) for turn in case["turns"]):
+        seed = driver.seed_amounts(case["owner"])
     driver.start(case)
     clock_before = clock.now()
     try:
@@ -221,16 +288,25 @@ def run_case(driver: Driver, case: dict[str, Any], *, simulated: bool = True) ->
                 produced = driver.do(turn)
                 link = _link_of(produced)
                 driver.last_link = link or driver.last_link
+                if turn.get("expect"):
+                    result.failures += [f"{case['id']}: {f}" for f in _expect_failures(index, produced, driver.detail(), turn["expect"])]
                 continue
             before = driver.detail()
             owner = turn["owner"]
-            replies = driver.tap(owner) if "tap" in owner else driver.post({"kind": "text", "text": owner["text"]})
+            try:
+                replies = driver.tap(owner) if "tap" in owner else driver.post({"kind": "text", "text": owner["text"]})
+            except (StopIteration, IndexError):
+                result.failures.append(f"{case['id']}: turn {index}: there is no Choose row for {owner.get('insurer')!r} on the latest price card")
+                break
             replies = [m for m in replies if m["direction"] == "out"]
             driver.last_link = _link_of(replies) or driver.last_link
             after = driver.detail()
             result.owner_turns += 1
             label_text = owner.get("text") or owner.get("title") or owner["tap"]
-            failures, skipped = check_turn(index, label_text, replies, before, after, turn["labels"], simulated)
+            labels = dict(turn["labels"])
+            if seed is not None and loader.SEED in labels.get("allowed_figures", []):
+                labels["allowed_figures"] = sorted(seed | {f for f in labels["allowed_figures"] if f != loader.SEED})
+            failures, skipped = check_turn(index, label_text, replies, before, after, labels, simulated)
             result.failures += [f"{case['id']}: {f}" for f in failures]
             result.skipped_model_only += skipped
             result.failures += [f"{case['id']}: {f}" for f in _grounding_failures(index, replies, turn["labels"].get("language"))]

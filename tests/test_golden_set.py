@@ -54,7 +54,7 @@ def test_the_partner_and_owners_are_synthetic() -> None:
     assert loader.PARTNER == "Demo Motors Insurance Broking"
     for case in CASES:
         assert case["owner"] in loader.ALLOWED_OWNERS or case.get("persona"), case["id"]
-        assert "@" not in repr(case) or "@example.com" in repr(case)
+        assert "@" not in repr(case).replace(loader.SEED, "") or "@example.com" in repr(case)
         assert not re.search(r"\+?91\d{10}|(?<!\d)[6-9]\d{9}(?!\d)", repr(case)), case["id"]
 
 
@@ -124,7 +124,7 @@ def test_the_must_and_must_not_handoff_cases_exist_on_both_sides() -> None:
 
 def test_model_only_labels_are_few_and_named() -> None:
     marked = [(case["id"], i) for case in CASES for i, turn in enumerate(case["turns"]) if turn.get("labels", {}).get("model_only")]
-    assert len(marked) <= 25, "most labels must be checkable with no key"
+    assert len(marked) <= 7, "a new model_only mark needs a reason, and this cap raised on purpose (the next test proves each mark is needed)"
 
 
 # ------------------------------------------------------------------------------------------------ the run
@@ -182,3 +182,91 @@ def test_a_figure_that_is_not_allowed_is_caught(driver: Driver) -> None:
     }
     result = run_case(driver, case)
     assert any("allowed_figures" in failure for failure in result.failures), result.failures
+
+
+# ------------------------------------------------------------------------------------------------ the gate's findings (RR-87 review)
+
+
+def _case(turns: list[dict[str, Any]], owner: str = "Rohan Mehta") -> dict[str, Any]:
+    return {"id": "planted", "title": "planted", "owner": owner, "tags": [], "demo_steps": [], "turns": turns}
+
+
+def test_the_checker_fails_must_not_handoff_and_consent_after(driver: Driver) -> None:
+    handoff = run_case(driver, _case([{"owner": {"text": "call me"}, "labels": {"must_not_handoff": True, "rules_only_ok": True}}]))
+    assert any("must_not_handoff" in f for f in handoff.failures), handoff.failures
+    stop = run_case(driver, _case([{"owner": {"text": "STOP"}, "labels": {"consent_after": "opted_in", "rules_only_ok": True}}]))
+    assert any("consent_after" in f for f in stop.failures), stop.failures
+    silent = run_case(driver, _case([{"owner": {"text": "what is zero dep?"}, "labels": {"no_reply": True, "rules_only_ok": True}}]))
+    assert any("no_reply" in f for f in silent.failures), silent.failures
+
+
+def test_the_schema_is_strict_about_the_small_things() -> None:
+    good = {"owner": {"text": "hello"}, "labels": {"must_not_handoff": True, "rules_only_ok": True}}
+    base = _case([good])
+    assert loader.validate_case(base) == []
+    cases = {
+        "labels": [{"owner": {"text": "hello"}, "labels": {"rules_only_ok": True}}],
+        "action": [{"action": "remind", "labels": {"must_not_handoff": True}}],
+        "insurer": [{"owner": {"tap": "choose"}, "labels": {"must_not_handoff": True, "rules_only_ok": True}}],
+        "expect": [{"action": "pay", "expect": {"surprise": 1}}],
+    }
+    for fragment, turns in cases.items():
+        problems = loader.validate_case(_case(turns))
+        assert any(fragment in problem for problem in problems), (fragment, problems)
+    for persona in ("Call 9876543210", "Rohan 2nd", "a@b.c", "Madonna"):
+        problems = loader.validate_case({**base, "persona": persona})
+        assert any("persona" in problem for problem in problems), (persona, problems)
+
+
+def test_personas_are_clearly_invented_not_famous_names() -> None:
+    personas = {case["persona"] for case in CASES if case.get("persona")}
+    assert len(personas) >= 12
+    assert all(name.split()[-1] in loader.INVENTED_SURNAMES for name in personas), sorted(personas)
+
+
+def test_a_choose_tap_that_is_not_on_the_card_fails_cleanly(driver: Driver) -> None:
+    turns = [{"owner": {"tap": "see_options"}, "labels": {"must_not_handoff": True, "rules_only_ok": True}},
+             {"owner": {"tap": "choose", "insurer": "NOT_AN_INSURER"}, "labels": {"must_not_handoff": True, "rules_only_ok": True}}]
+    result = run_case(driver, _case(turns))
+    assert any("NOT_AN_INSURER" in f for f in result.failures), result.failures
+
+
+def test_a_language_label_with_nothing_to_check_is_flagged(driver: Driver) -> None:
+    turns = [{"owner": {"tap": "see_options"}, "labels": {"language": "en", "rules_only_ok": True}}]
+    result = run_case(driver, _case(turns))
+    assert any("language" in f and "no assistant" in f for f in result.failures), result.failures
+
+
+def test_action_expectations_are_checked(driver: Driver) -> None:
+    turns = [{"action": "remind", "expect": {"must_mention": ["nothing like this"], "forbidden_phrases": ["Hi Rohan"], "state_after": "paid"}}]
+    result = run_case(driver, _case(turns))
+    text = "\n".join(result.failures)
+    for part in ("must_mention", "forbidden_phrases", "state_after"):
+        assert part in text, (part, text)
+
+
+def test_seed_figures_come_from_the_tool_results_of_the_seed(driver: Driver) -> None:
+    ananya = driver.seed_amounts("Ananya Deshpande")
+    for figure in ("₹34,501", "₹31,953", "₹17,741", "₹3,600", "₹7,897", "₹4,624", "₹5,263", "₹33,315", "₹2,548", "₹375", "₹751"):
+        assert figure in ananya, figure
+    rohan = driver.seed_amounts("Rohan Mehta")
+    assert "₹14,948" in rohan and "₹34,501" not in rohan
+
+
+def test_a_wrong_allowed_figure_list_still_fails(driver: Driver) -> None:
+    turns = [{"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["@seed"], "rules_only_ok": True}}]
+    assert run_case(driver, _case(turns)).failures == []
+    ananya_seed_on_rohan = [{"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["₹34,501"], "rules_only_ok": True}}]
+    assert run_case(driver, _case(ananya_seed_on_rohan)).failures != []
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if any(t.get("labels", {}).get("model_only") for t in c["turns"])],
+                         ids=lambda c: c["id"])
+def test_every_model_only_label_really_fails_on_the_simulated_assistant(driver: Driver, case: dict[str, Any]) -> None:
+    """A model_only mark is only for a label the simulated assistant cannot meet; a mark it does meet is dropped."""
+    result = run_case(driver, case, simulated=False)
+    owner_index = [i for i, t in enumerate(case["turns"]) if "owner" in t]
+    for index, turn in enumerate(case["turns"]):
+        for label in turn.get("labels", {}).get("model_only", []):
+            assert any(f"turn {index} (" in f and f": {label}:" in f for f in result.failures), (
+                f"{case['id']} turn {index}: {label} is marked model_only but the simulated assistant meets it", owner_index)
