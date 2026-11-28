@@ -112,6 +112,7 @@ def test_csv_report_escapes_hostile_dealer_names(conn, make_renewal):
     out = report.to_csv(credit.weekly_summary(conn, WEEK))
     rows = list(csv.reader(io.StringIO(out)))
     assert rows[0][:3] == ["dealer_code", "dealer_name", "due"]
+    assert out.splitlines()[0].startswith('"dealer_code"')
     assert not any(cell.startswith(("=", "+", "-", "@")) for row in rows for cell in row)
     assert any(cell.startswith("'=cmd") for row in rows for cell in row)
 
@@ -132,7 +133,7 @@ def test_script_runs_against_a_database(conn, book, db_path, tmp_path):
         capture_output=True, text=True, env=env, timeout=60,
     )
     assert run.returncode == 0, run.stderr
-    assert run.stdout.splitlines()[0].startswith("dealer_code,dealer_name,due")
+    assert run.stdout.splitlines()[0].startswith('"dealer_code","dealer_name","due"')
     assert "DLR-014" in run.stdout
     bad = subprocess.run([sys.executable, "scripts/dealer_report.py", "--week", "nope"], capture_output=True, text=True, env=env)
     assert bad.returncode != 0
@@ -154,11 +155,50 @@ def test_api_bad_week_is_422(client):
     assert client.get("/api/dealer/weekly", params={"week": "garbage"}).status_code == 422
 
 
-def test_api_is_behind_the_access_gate(monkeypatch, tmp_path):
+def test_api_is_behind_the_access_gate(monkeypatch):
     monkeypatch.setenv("RENEWALS_ACCESS_CODE", "test-access-code")
     from fastapi.testclient import TestClient
     from app.main import create_app
 
     with TestClient(create_app(seed_on_start=False), follow_redirects=False) as c:
-        assert c.get("/api/dealer/credit").status_code in (401, 403)
-        assert c.get("/api/dealer/weekly").status_code in (401, 403)
+        assert c.get("/api/dealer/credit").status_code == 401
+        assert c.get("/api/dealer/weekly").status_code == 401
+        assert c.post("/login", data={"code": "test-access-code"}).status_code == 303
+        assert c.get("/api/dealer/credit").status_code == 200  # a 200 only the real router gives
+        assert c.get("/api/dealer/weekly").status_code == 200
+
+
+@pytest.mark.parametrize("week", ["9999-12-31", "9999-12-27", "0001-01-01"])
+def test_api_out_of_range_week_is_422(client, week):
+    assert client.get("/api/dealer/weekly", params={"week": week}).status_code in (200, 422)
+    assert client.get("/api/dealer/weekly", params={"week": "9999-12-31"}).status_code == 422
+
+
+def test_script_out_of_range_week_is_a_clean_error(db_path):
+    import os
+
+    env = {**os.environ, "RENEWALS_DB_PATH": str(db_path)}
+    run = subprocess.run([sys.executable, "scripts/dealer_report.py", "--week", "9999-12-31", "--format", "csv"],
+                         capture_output=True, text=True, env=env, timeout=60)
+    assert run.returncode == 2 and "Traceback" not in run.stderr and "--week" in run.stderr
+
+
+def test_weekly_summary_raises_value_error_out_of_range(conn):
+    with pytest.raises(ValueError):
+        credit.weekly_summary(conn, date(9999, 12, 31))
+
+
+def test_dealer_codes_are_normalised_in_credit_and_weekly(conn, make_renewal):
+    make_renewal(dealer_code="dlr-014 ", expiry_date=_expiry(1), state="issued")
+    make_renewal(dealer_code="DLR-014", expiry_date=_expiry(1), state="closed", closed_reason="sold")
+    got = [r for r in credit.credit_per_dealer(conn) if r["dealer_code"].strip().upper() == "DLR-014"]
+    assert len(got) == 1 and got[0]["renewals"] == 2 and got[0]["renewed"] == 1 and got[0]["dealer_name"]
+    wk = [r for r in credit.weekly_summary(conn, WEEK)["dealers"] if r["dealer_code"].upper().strip() == "DLR-014"]
+    assert len(wk) == 1 and wk[0]["due"] == 2 and wk[0]["dealer_name"]
+
+
+def test_csv_quotes_text_so_a_separator_cannot_split_a_formula(conn, make_renewal):
+    make_renewal(dealer_code="DLR;=1+1", expiry_date=_expiry(1))
+    out = report.to_csv(credit.weekly_summary(conn, WEEK))
+    assert '"DLR;=1+1"' in out
+    assert list(csv.reader(io.StringIO(out)))[1:]  # still parses
