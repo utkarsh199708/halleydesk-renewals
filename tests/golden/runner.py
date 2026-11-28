@@ -181,6 +181,8 @@ def check_turn(index: int, text: str, replies: list[dict[str, Any]], before: dic
                 fail(name, f"forbidden phrase(s) {found} in the reply")
         elif name == "max_chars" and len(joined) > value:
             fail(name, f"{len(joined)} characters, the limit is {value}")
+        elif name == "no_reply" and value and joined:
+            fail(name, f"the owner got a reply, expected silence: {joined[:160]!r}")
         elif name == "state_after" and after["state"] != value:
             fail(name, f"state is {after['state']!r}, expected {value!r}")
         elif name == "consent_after":

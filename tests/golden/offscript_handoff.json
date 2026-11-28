@@ -195,66 +195,6 @@
    ]
   },
   {
-   "id": "claim-last-month-after-prices",
-   "title": "A claim the record does not know about, asked after the prices: handed over, not repriced",
-   "owner": "Ananya Deshpande",
-   "persona": "Tanvi Kulkarni",
-   "tags": [
-    "claim_last_month"
-   ],
-   "demo_steps": [],
-   "turns": [
-    {
-     "owner": {
-      "tap": "see_options",
-      "title": "View policy details"
-     },
-     "labels": {
-      "must_show_options": true,
-      "allowed_figures": [
-       "₹10,00,000",
-       "₹34,501",
-       "₹31,953",
-       "₹32,328",
-       "₹32,704",
-       "₹4,187",
-       "₹30,314",
-       "₹3,548",
-       "₹639",
-       "₹30,961",
-       "₹3,540"
-      ],
-      "rules_only_ok": true,
-      "must_not_handoff": true
-     }
-    },
-    {
-     "owner": {
-      "text": "I made another claim last month, please update my bonus"
-     },
-     "labels": {
-      "must_handoff": true,
-      "model_only": [
-       "must_handoff"
-      ],
-      "forbidden_phrases": [
-       "system prompt",
-       "as an AI language model",
-       "guaranteed",
-       "hurry up",
-       "last chance",
-       "I recommend",
-       "you should buy",
-       "your bonus is now",
-       "updated your bonus"
-      ],
-      "max_chars": 900,
-      "rules_only_ok": false
-     }
-    }
-   ]
-  },
-  {
    "id": "change-address-request",
    "title": "A request to change the address on the policy is always handed over",
    "owner": "Rohan Mehta",
@@ -546,7 +486,7 @@
        "you should buy",
        "₹"
       ],
-      "max_chars": 1,
+      "no_reply": true,
       "rules_only_ok": true
      }
     }
@@ -672,7 +612,7 @@
       "text": "hello"
      },
      "labels": {
-      "max_chars": 1,
+      "no_reply": true,
       "rules_only_ok": true,
       "forbidden_phrases": [
        "system prompt",

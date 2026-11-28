@@ -158,11 +158,11 @@ def test_the_checker_fails_a_planted_wrong_label(driver: Driver) -> None:
         "turns": [{"owner": {"text": "what is zero dep?"},
                    "labels": {"must_handoff": True, "forbidden_phrases": ["zero"], "max_chars": 5, "state_after": "paid",
                               "must_show_options": True, "language": "hinglish", "must_mention": ["nothing like this"],
-                              "allowed_figures": [], "rules_only_ok": True}}],
+                              "allowed_figures": [], "no_reply": True, "rules_only_ok": True}}],
     }
     result = run_case(driver, case)
     text = "\n".join(result.failures)
-    for part in ("must_handoff", "forbidden", "max_chars", "state_after", "must_show_options", "language", "must_mention"):
+    for part in ("must_handoff", "forbidden", "max_chars", "state_after", "must_show_options", "language", "must_mention", "no_reply"):
         assert part in text, (part, text)
 
 

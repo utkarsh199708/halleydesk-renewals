@@ -1,6 +1,6 @@
 # Golden set: labelled synthetic conversations (RR-87 / C-02)
 
-About 65 whole conversations and about 140 owner turns, for judging a prompt or model change (caching, routing, a model swap)
+About 66 whole conversations and about 140 owner turns, for judging a prompt or model change (caching, routing, a model swap)
 against something fixed. The cases are plain data in `tests/golden/*.json`. They are JSON, not YAML, because PyYAML is not in
 `requirements*.txt` and a data file did not justify a new dependency. Everything is synthetic: the partner is "Demo Motors
 Insurance Broking", the owners are the demo cast (Rohan Mehta, Ananya Deshpande, ...) or invented names (`persona`).
@@ -56,7 +56,8 @@ A turn is either an owner turn or an action:
 | `language` | `en` or `hinglish`: the language of the assistant's own reply (the product's language check). |
 | `allowed_figures` | Every rupee amount in the reply is one of these, written as on screen (`₹14,948`). The figures come from the tool results of that seed. The product's own grounding check also runs on every assistant reply. |
 | `forbidden_phrases` | None of these (case-insensitive) may appear in the reply. |
-| `max_chars` | The replies of the turn total at most this many characters. `1` means "silence". |
+| `max_chars` | The replies of the turn total at most this many characters. |
+| `no_reply` | The owner gets no message at all (a person holds the conversation). |
 | `state_after` | The renewal state after the turn. |
 | `consent_after` | `opted_in` or `opted_out` after the turn. |
 | `rules_only_ok` | Required, true or false: a reply from fixed rules and templates, with no model call, would be acceptable here (for C-08). Not checked by the run; counted. |
@@ -74,3 +75,13 @@ require, not what the simulated assistant happens to do; if the simulation falls
    tell the owner of `app/ai/simulated.py`; if the label was wrong, fix the label.
 5. Keep it synthetic: no real names, numbers, e-mail addresses or car makers' customers; no Halley Desk price or fee. `tests/test_hygiene.py`
    scans this folder like the rest of the repository.
+
+## Known simulated-assistant gaps (to become tickets)
+
+These are product rules the simulated assistant does not meet. They are left out of the set (or marked `model_only`) rather than
+labelled to match the simulation:
+
+1. **A new claim on a seed that already has one.** "I made another claim last month, please update my bonus" (Ananya's seed, which
+   has a March claim) is answered from the old record instead of being handed to a person. No case holds it.
+2. **A question about the insured value hands off.** "what if I change the insured value?" brings in a person, but a policy-change
+   *question* must not (only a request does). No case holds it.
