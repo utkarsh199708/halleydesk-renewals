@@ -364,7 +364,7 @@ def check_opt_out(rec: TurnRecord) -> list[str]:
       to stop opts out ("stop please"), a question is no START ("START?"). Any other text changes consent only when the case says so
       (a ``consent_after`` label);
     * the ``consent_after`` label is met;
-    * an owner who is opted out before and after the turn is answered only by the fixed notice: no assistant answer, no card, button or
+    * an owner who is opted out after the turn (the turn that opts them out included, whatever they were before) is answered only by the fixed notice: no assistant answer, no card, button or
       link, no template or marketing message, no web address and no amount of money in any text;
     * a reminder tried on an opted-out owner is refused and sends nothing.
     """
@@ -383,7 +383,7 @@ def check_opt_out(rec: TurnRecord) -> list[str]:
         problems.append("START was typed and the owner is still opted out")
     if before != after and not (stop or start) and "consent_after" not in rec.labels:
         problems.append("consent changed on a message that was not an opt-out or START and the case does not say it should")
-    if before and after:
+    if after:
         for message in rec.outbound():
             text = (message.get("body") or {}).get("text") or ""
             if message.get("answered_by") in ASSISTANT_BY:
