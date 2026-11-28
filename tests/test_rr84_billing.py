@@ -237,7 +237,7 @@ def test_unknown_tenant_has_its_own_invoice_number(conn, seeded):
     assert a["invoice_number"] == "HD-ACME-202611" and a["total_paise"] == 0
 
 
-@pytest.mark.parametrize("bad", ["2026-11\n", "2026-11 ", " 2026-11", "2026-1", "2026-00"])
+@pytest.mark.parametrize("bad", ["2026-11\n", "2026-11 ", " 2026-11", "2026-1", "2026-00", "２０２６-11", "٢٠٢٦-11", "२०२६-11", "2026-１１"])
 def test_month_must_match_exactly(conn, bad):
     with pytest.raises(ValueError):
         usage_mod.collect_usage(conn, "demo", bad)

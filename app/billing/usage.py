@@ -22,7 +22,7 @@ from typing import Any
 from app.billing.config import load_rates, reminder_style
 
 KNOWN_TENANTS = ("demo",)
-_MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
+_MONTH = re.compile(r"([0-9]{4})-(0[1-9]|1[0-2])")
 _TENANT = re.compile(r"[a-z0-9_]+")
 
 SQL_RENEWED = (
