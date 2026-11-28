@@ -72,7 +72,9 @@ def current_quote_set(
     """The stored, unexpired quote set for these inputs, or a freshly priced and stored one.
 
     ``renewal_id`` is the ``renewals.id``. ``cover_type`` and ``addons`` default to the expiring
-    policy's. A stored set is reused until its ``valid_until``; after that a new row is written.
+    policy's. A stored set is reused until its ``valid_until``; after that a new row is written, and
+    it records in ``repriced_from`` the latest set of the same inputs whose hold has ended (FR-14), so
+    every path that prices again (the assistant's tools, the cards) lands on one linked set.
     Does not commit.
     """
     record = _renewal_record(conn, renewal_id)
@@ -80,19 +82,42 @@ def current_quote_set(
     wanted = pricing.resolve_addons(record, cover, addons)
     now = clock.now()
 
-    rows = conn.execute("SELECT * FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC", (renewal_id,)).fetchall()
+    held = _held_with_inputs(conn, renewal_id, cover, wanted, now)
+    if held is not None:
+        return held
+    earlier = conn.execute(
+        "SELECT id, inputs FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC", (renewal_id,)
+    ).fetchall()
+    replaced = next((item["id"] for item in earlier if _same_inputs(item, cover, wanted)), None)  # all are expired here
+    return _price_and_store(conn, renewal_id, record, cover, wanted, now, replaces=replaced)
+
+
+def _same_inputs(row: Any, cover: str, wanted: list[str]) -> bool:
+    inputs = db.from_json(row["inputs"], {})
+    return inputs.get("cover_type") == cover and inputs.get("addons") == wanted
+
+
+def _held_with_inputs(
+    conn: Any, renewal_id: int, cover: str, wanted: list[str], now: datetime, *, after: int = 0
+) -> QuoteSet | None:
+    """The newest stored set of this renewal with these inputs that is still held (and newer than ``after``)."""
+    rows = conn.execute(
+        "SELECT * FROM quote_sets WHERE renewal_id = ? AND id > ? ORDER BY id DESC", (renewal_id, after)
+    ).fetchall()
     for row in rows:
-        inputs = db.from_json(row["inputs"], {})
-        if inputs.get("cover_type") == cover and inputs.get("addons") == wanted and not hold_ended(row["valid_until"], now):
+        if _same_inputs(row, cover, wanted) and not hold_ended(row["valid_until"], now):
             return _from_row(row)
-    return _price_and_store(conn, renewal_id, record, cover, wanted, now)
+    return None
 
 
 def fresh_quote_set(conn: Any, renewal_id: int, expired: QuoteSet) -> QuoteSet:
-    """Price the renewal again for the inputs of ``expired``, whose hold has ended, into a NEW stored set.
+    """Today's prices for the inputs of ``expired``, whose hold has ended: a set other than ``expired``.
 
-    The re-pricing of FR-14: the same pricing path as ``current_quote_set``, today's date and a new hold.
-    The expired set is never reused and never changed; the new row records which set it replaces.
+    The re-pricing of FR-14, with one rule for every path: when a set with the same inputs was stored
+    after ``expired`` and is still held (the assistant's tools may have priced it through
+    ``current_quote_set``), that set is used, so the owner's figures and the card's rows come from one
+    set. Otherwise the renewal is priced again through the same path, with today's date and a new hold,
+    into a new row that records ``repriced_from``. The expired set is never reused and never changed.
     Raises ValueError when ``expired`` is not a stored set of this renewal or its hold has not ended.
     Does not commit.
     """
@@ -100,8 +125,12 @@ def fresh_quote_set(conn: Any, renewal_id: int, expired: QuoteSet) -> QuoteSet:
         raise ValueError("Only a stored quote set of this renewal can be priced again.")
     if not hold_ended(expired.valid_until):
         raise ValueError("This quote set is still held; it is not priced again.")
+    now = clock.now()
+    successor = _held_with_inputs(conn, renewal_id, expired.cover_type, list(expired.addons), now, after=expired.id)
+    if successor is not None:
+        return successor
     record = _renewal_record(conn, renewal_id)
-    return _price_and_store(conn, renewal_id, record, expired.cover_type, list(expired.addons), clock.now(), replaces=expired.id)
+    return _price_and_store(conn, renewal_id, record, expired.cover_type, list(expired.addons), now, replaces=expired.id)
 
 
 def _price_and_store(
