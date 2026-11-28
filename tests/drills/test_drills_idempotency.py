@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from conftest import assert_findings_explain_failures, by_id, expect_known, expect_pass, known_defect, load_drill
+from conftest import assert_findings_explain_failures, by_id, expect_pass, load_drill
 
 
 @pytest.fixture(scope="module")
@@ -14,16 +14,9 @@ def result() -> Any:
     return load_drill("idempotency").run(fast=True)
 
 
-@pytest.mark.parametrize("check_id", ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I9", "I10", "I11", "I12", "I13", "I14"])
+@pytest.mark.parametrize("check_id", ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13", "I14"])
 def test_idempotency_check_passes(result: Any, check_id: str) -> None:
     expect_pass(result, check_id)
-
-
-@pytest.mark.parametrize(("check_id", "finding"), [
-    known_defect("I8", "F-IDEM-1", "a paid event after the price hold ended is issued at the expired price"),
-])
-def test_idempotency_known_defect(result: Any, check_id: str, finding: str) -> None:
-    expect_known(result, check_id, finding)
 
 
 def test_no_check_is_skipped(result: Any) -> None:
