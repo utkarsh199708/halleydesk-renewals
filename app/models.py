@@ -196,7 +196,7 @@ class Customer(_Open):
     whatsapp_opt_in: bool
     opt_in_at: datetime | None = None
     opt_in_source: str | None = None
-    vip: bool | None = None  # RR-80: v2.0 marks a VIP owner; optional, the premium segment rule reads it
+    vip: Any = None  # RR-80: v2.0 marks a VIP owner; typed loosely so a bad value never stops the import. Only a real true counts.
 
     @model_validator(mode="after")
     def _consent_record(self) -> "Customer":
@@ -240,10 +240,15 @@ class QualifiedPerson(_Open):
 
 
 class RelationshipManager(_Open):
-    """The named relationship manager v2.0 holds for a premium owner (RR-80). Optional in the IN record."""
+    """The named relationship manager v2.0 holds for a premium owner (RR-80). Optional in the IN record.
 
-    name: str | None = None
-    phone_e164: str | None = None
+    Typed loosely like ``QualifiedPerson``: a wrong type never stops the import. ``app.engine.rm_route``
+    reads only a text name with a visible letter or digit and an E.164 phone; anything else is no manager
+    and the v2.0 dealer list is asked. A block that is not an object is kept under ``unreadable``.
+    """
+
+    name: Any = None
+    phone_e164: Any = None
 
 
 class DemoBlock(_Open):
@@ -274,6 +279,14 @@ class RenewalDue(_Open):
     def _person_block_never_stops_the_import(cls, value: Any) -> Any:
         """A person block that is not an object (a string, a number, a list) is kept, unread, to be refused at issue."""
         if value is None or isinstance(value, dict) or isinstance(value, QualifiedPerson):
+            return value
+        return {"unreadable": value}
+
+    @field_validator("relationship_manager", mode="before")
+    @classmethod
+    def _manager_block_never_stops_the_import(cls, value: Any) -> Any:
+        """A manager block that is not an object (a string, a number, a list) is kept, unread, and means no manager."""
+        if value is None or isinstance(value, dict) or isinstance(value, RelationshipManager):
             return value
         return {"unreadable": value}
 
