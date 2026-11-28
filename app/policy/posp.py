@@ -1,9 +1,10 @@
 """The responsible qualified person (POSP or BQP) of a renewal (RR-68).
 
 A renewed policy must name the person who answers for the sale. The person comes from the
-v2.0 data: the ``qualified_person`` block of the renewal record, else the dealer's person that
-v2.0 holds (``qualified_person_for`` on the platform adapter). Nobody is ever made up: when
-neither names a person, ``resolve_person`` returns None and the policy is not issued.
+v2.0 data: the ``qualified_person`` block of the renewal record; only when the record carries no
+block at all, the dealer's person that v2.0 holds (``qualified_person_for`` on the platform
+adapter). Nobody is ever made up: a partial or unreadable block, or no person anywhere, makes
+``resolve_person`` return None and the policy is not issued.
 
 The rule is reported to apply from 1 January 2027 (Insurance Intermediaries Amendment
 Regulations 2026); the Gazette text is still to be confirmed with compliance. The demo applies
@@ -16,6 +17,7 @@ a constant table; nothing is written).
 from __future__ import annotations
 
 import json
+import unicodedata
 from typing import Any, Mapping
 
 from app.models import QUALIFIED_ROLES
@@ -41,13 +43,47 @@ def _as_mapping(value: Any) -> Mapping[str, Any] | None:
         return None
 
 
+def _visible(value: Any) -> str:
+    """The text with format and control characters (zero-width spaces, joiners, marks) dropped and spaces squeezed.
+
+    A control character that is a space (tab, line end) becomes a space; any other is removed.
+    """
+    kept = []
+    for char in str(value or ""):
+        if unicodedata.category(char) in ("Cc", "Cf"):
+            if char.isspace():
+                kept.append(" ")
+            continue
+        kept.append(char)
+    return " ".join("".join(kept).split())
+
+
+def _readable(text: str) -> bool:
+    """True when the text holds at least one letter or digit."""
+    return any(char.isalnum() for char in text)
+
+
+def is_empty_block(block: Any) -> bool:
+    """True when the item carries no person at all: no block, null, or every value null or blank.
+
+    Only such an item may be filled from the dealer's person in v2.0. A block that holds anything,
+    even an invisible character, was sent for this sale and is judged on its own (``clean_person``).
+    """
+    if block is None:
+        return True
+    data = _as_mapping(block)
+    if data is None:
+        return False  # something that is not a block at all is not "no person": refuse
+    return all(value is None or str(value).strip() == "" for value in data.values())
+
+
 def clean_person(block: Any) -> dict[str, str] | None:
-    """``{person_id, name, role}`` with every field filled and the role POSP or BQP, else None."""
+    """``{person_id, name, role}`` with a readable id and name and the role POSP or BQP, else None."""
     data = _as_mapping(block)
     if not data:
         return None
-    person = {key: " ".join(str(data.get(key) or "").split()) for key in FIELDS}
-    if not person["person_id"] or not person["name"]:
+    person = {key: _visible(data.get(key)) for key in FIELDS}
+    if not _readable(person["person_id"]) or not _readable(person["name"]):
         return None
     person["role"] = person["role"].upper()
     if person["role"] not in QUALIFIED_ROLES:
@@ -79,16 +115,18 @@ def _from_platform(dealer_code: Any) -> dict[str, str] | None:
 def resolve_person(source: Any) -> dict[str, str] | None:
     """The named qualified person of a renewal record, a renewals row or an issued policy, or None.
 
-    Order: the ``qualified_person`` block, when it names someone; else the dealer's person in
-    v2.0. A blank or partial block is no person. Never invents one.
+    When the item carries a ``qualified_person`` block, that block alone decides: a partial,
+    blank-named or unreadable block is no person, and the issue is refused. Only when the item
+    carries no block at all (absent, null, every value blank) is the dealer's person in v2.0 asked.
+    Never invents one, and never swaps a person v2.0 named for this sale for the dealer's.
     """
     data = _as_mapping(source)
     if not data:
         return None
     record = _record_of(data)
-    found = clean_person(record.get("qualified_person"))
-    if found:
-        return found
+    block = record.get("qualified_person")
+    if not is_empty_block(block):
+        return clean_person(block)
     dealer = record.get("dealer")
     dealer_code = dealer.get("dealer_code") if isinstance(dealer, Mapping) else None
     return _from_platform(dealer_code or data.get("dealer_code"))
