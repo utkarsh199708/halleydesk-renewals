@@ -89,6 +89,10 @@ const el = {
   integrationIn: document.getElementById("integration-in"),
   integrationOut: document.getElementById("integration-out"),
   integrationPilot: document.getElementById("integration-pilot"),
+  pilotWeek: document.getElementById("pilot-report-week"),
+  pilotAssignment: document.getElementById("pilot-assignment"),
+  pilotRows: document.getElementById("pilot-group-rows"),
+  pilotSource: document.getElementById("pilot-report-source"),
   auditRows: document.getElementById("audit-rows"),
   auditCount: document.getElementById("audit-count"),
   tabs: Array.from(document.querySelectorAll(".tab")),
@@ -108,6 +112,7 @@ const state = {
   noticeFromPoll: false,
   noticeTimer: null,
   ready: false,
+  pilotLoaded: false,
   running: null,          // the refresh in progress, so two never overlap
   again: false,
 };
@@ -829,6 +834,33 @@ function drawAudit(data) {
   }
 }
 
+function drawWeeklyPilot(report) {
+  if (!changed("pilot-report", report)) {
+    return;
+  }
+  el.pilotWeek.textContent = `Assignment week: ${report.week_start} to ${report.week_end} · ${report.assignment.cohort_size} synthetic participants`;
+  el.pilotAssignment.textContent = `${report.assignment.method} Treatment: ${report.assignment.treatment}. Hold-out: ${report.assignment.holdout}.`;
+  el.pilotSource.textContent = report.data_source;
+  el.pilotRows.replaceChildren();
+  for (const group of report.groups) {
+    const tat = group.median_tat_hours == null ? "—" : `${Number(group.median_tat_hours).toFixed(1)} h`;
+    const row = make("tr");
+    row.append(
+      cell(group.label),
+      cell(String(group.assigned), "num"),
+      cell(String(group.completed), "num"),
+      cell(`${formatShare(group.completion_rate)} (${group.completed} of ${group.assigned})`, "num"),
+      cell(String(group.renewed), "num"),
+      cell(`${formatShare(group.renewal_rate)} (${group.renewed} of ${group.assigned})`, "num"),
+      cell(tat, "num"),
+    );
+    el.pilotRows.append(row);
+  }
+  if (!report.groups.length) {
+    el.pilotRows.append(emptyRow(7, "No synthetic pilot records for this week."));
+  }
+}
+
 // ---- tabs -------------------------------------------------------------------------------
 
 function selectTab(name) {
@@ -875,6 +907,9 @@ async function refresh() {
   drawCost(summary.cost);
   if (state.tab === "tab-integration") {
     drawIntegration(await getJSON("/api/console/integration"));
+  } else if (state.tab === "tab-pilot" && !state.pilotLoaded) {
+    drawWeeklyPilot(await getJSON("/api/console/pilot-weekly"));
+    state.pilotLoaded = true;
   } else if (state.tab === "tab-audit") {
     drawAudit(await getJSON("/api/console/audit?limit=200"));
   }

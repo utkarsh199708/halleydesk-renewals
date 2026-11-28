@@ -50,6 +50,7 @@
 <nav class="tabs" role="tablist" aria-label="Console views">
   <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="tab-renewals">Renewals</button>
   <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-integration">Integration</button>
+  <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-pilot">Pilot report</button>
   <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-audit">Audit</button>
 </nav>
 
@@ -267,6 +268,29 @@
           <tbody id="audit-rows"></tbody>
         </table>
       </div>
+    </section>
+  </div>
+
+  <div id="tab-pilot" class="tab-panel" role="tabpanel" hidden>
+    <section class="card panel" aria-labelledby="pilot-report-title">
+      <div class="panel-head">
+        <h2 id="pilot-report-title">Weekly pilot measurement</h2>
+        <span class="sim-label">Synthetic data</span>
+      </div>
+      <p class="panel-note" id="pilot-report-week">Loading weekly report...</p>
+      <p class="panel-note" id="pilot-assignment"></p>
+      <div class="bulk-bar">
+        <a class="btn" href="/api/console/pilot-weekly.html" download>Download HTML report</a>
+        <a class="btn" href="/api/console/pilot-weekly.csv" download>Download CSV</a>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Group</th><th>Assigned</th><th>Completed</th><th>Completion rate</th><th>Renewed</th><th>Renewal rate</th><th>Median TAT</th></tr></thead>
+          <tbody id="pilot-group-rows"></tbody>
+        </table>
+      </div>
+      <p class="panel-note" id="pilot-report-source"></p>
+      <p class="panel-note">Completion rate = completed journeys ÷ assigned participants. Renewal rate = issued policies ÷ assigned participants. TAT = median hours from assignment to policy issue, among renewed participants.</p>
     </section>
   </div>
 </main>
