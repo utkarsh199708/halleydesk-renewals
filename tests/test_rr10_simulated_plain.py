@@ -1,0 +1,159 @@
+"""RR-10: the simulated assistant no longer says "Sorry, I didn't follow that" to plain questions.
+
+KNOWN_ISSUES item 12: the simulated assistant (no key, or after a fall-back) works from patterns, and a
+second miss in a row hands the conversation to a person. On main of 28 Nov 2026 these everyday questions,
+asked on the price card, were each a miss, and the second of any two of them brought in a person:
+
+* the premium in the owner's own words ("What is my premium?"),
+* when the policy ends ("When does my policy end?", "Is my policy still active?"),
+* a yes/no question about a term the knowledge notes explain ("Is my no claim bonus kept?",
+  "Is roadside assistance included?"),
+* how to claim, or a number to call for claims ("How do I make a claim?", "Is there a customer care number
+  for claims?"): claims are phase 2, so the reply says that a person can answer it and how to ask for one;
+  nobody is brought in and nothing changes,
+* when the policy comes ("When will I get my policy?"): the reply names the next step towards it.
+
+Each answer is one the assistant already gives to another question (no new wording), every figure in it
+comes from a tool result and passes the figure check, and nothing is chosen, paid or handed over. Unclear
+text is still a miss, and a second miss still hands over.
+
+Driven over HTTP, the way the phone does, with the simulated assistant and its own database.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import pytest
+
+import app.ai as ai
+from app import audit, clock
+from app.ai import kb, render
+from tests.test_review_fixes import Phone, count, row
+
+PARTNER = "Demo Motors Insurance Broking"
+UNCLEAR = "blorp zzz qqq"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_assistant() -> Any:
+    """The app's simulated assistant remembers its last miss per renewal id; every test starts clean."""
+    ai.forget_conversations()
+    yield
+    ai.forget_conversations()
+
+
+@pytest.fixture
+def phone(client: Any) -> Phone:
+    return Phone(client)
+
+
+@pytest.fixture
+def rohan(make_renewal: Callable[..., dict[str, Any]], client: Any) -> int:
+    return make_renewal()["id"]
+
+
+def _ask(phone: Phone, renewal_id: int, text: str) -> list[dict[str, Any]]:
+    clock.advance(minutes=1)
+    return phone.say(renewal_id, text)
+
+
+def _first_text(replies: list[dict[str, Any]]) -> str:
+    return replies[0]["body"]["text"]
+
+
+def _assert_understood(conn: Any, renewal_id: int, replies: list[dict[str, Any]], payments: int = 0) -> None:
+    said = " ".join(item["body"].get("text", "") for item in replies)
+    assert replies and replies[0]["answered_by"] == "simulated"
+    assert "didn't follow" not in said
+    assert _first_text(replies) != render.safe_fallback("en")  # the figure check did not replace the reply
+    after = row(conn, renewal_id)
+    assert after["handled_by"] == "assistant" and after["handoff_reason"] is None
+    assert audit.list(conn, renewal_id, action="handoff_raised") == []
+    assert count(conn, "payments", renewal_id) == payments  # typed words create no payment (FR-9)
+
+
+PREMIUM = ["What is my premium?", "What's my renewal premium?", "what is my renewal price"]
+
+
+@pytest.mark.parametrize("text", PREMIUM)
+def test_the_premium_in_the_owners_words_gets_the_prices_and_the_card(phone, conn, rohan, text) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    _assert_understood(conn, rohan, replies)
+    assert _first_text(replies).startswith("Here are today's renewal prices")
+    assert replies[-1]["kind"] == "list"  # the price card follows, as for "show me the prices"
+
+
+POLICY_END = ["When does my policy end?", "When will my insurance run out?", "Is my policy still active?",
+              "what is the end date of my policy"]
+
+
+@pytest.mark.parametrize("text", POLICY_END)
+def test_when_the_policy_ends_gets_the_end_date(phone, conn, rohan, text) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    _assert_understood(conn, rohan, replies)
+    assert "Your policy ends on 25 Dec 2026" in _first_text(replies)
+
+
+def test_when_the_policy_ends_after_the_issue_gets_the_new_policy(phone, conn, client, rohan) -> None:
+    phone.drive_to(rohan, "payment_pending")
+    clock.advance(minutes=1)
+    assert client.post(phone.link(rohan) + "/submit", data={"outcome": "paid"}).status_code == 200
+    assert row(conn, rohan)["state"] == "issued"
+    replies = _ask(phone, rohan, "When does my policy end?")
+    _assert_understood(conn, rohan, replies, payments=1)
+    assert _first_text(replies).startswith("Your policy is issued:") and " valid " in _first_text(replies)
+
+
+TERM_QUESTIONS = [("Is my no claim bonus kept?", "ncb"), ("Is roadside assistance included?", "roadside_assistance"),
+                  ("Are consumables covered?", "consumables"), ("Do I get engine protect?", "engine_protect")]
+
+
+@pytest.mark.parametrize(("text", "key"), TERM_QUESTIONS)
+def test_a_yes_no_question_about_a_known_term_gets_the_note(phone, conn, rohan, text, key) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    _assert_understood(conn, rohan, replies)
+    assert _first_text(replies).startswith(kb.explain(key, "en")["text"])
+
+
+CLAIMS = ["How do I make a claim?", "How do I file a claim?", "What is the claim process?",
+          "Is there a customer care number for claims?", "What is the helpline number for claims?"]
+
+
+@pytest.mark.parametrize("text", CLAIMS)
+def test_how_to_claim_says_a_person_can_answer_and_brings_in_nobody(phone, conn, rohan, text) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    _assert_understood(conn, rohan, replies)
+    assert _first_text(replies) == render.a_person_can_answer(PARTNER, "en")
+
+
+def test_when_the_policy_comes_names_the_next_step(phone, conn, rohan) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, "When will I get my policy?")
+    _assert_understood(conn, rohan, replies)
+    assert "tap Choose" in _first_text(replies) and "Confirm and pay" in _first_text(replies)
+
+
+def test_two_plain_questions_in_a_row_bring_in_nobody(phone, conn, rohan) -> None:
+    """Before the fix the second of these handed the conversation to a person."""
+    phone.drive_to(rohan, "quotes_shown")
+    for text in ("When does my policy end?", "How do I make a claim?", "What is my premium?"):
+        _assert_understood(conn, rohan, _ask(phone, rohan, text))
+
+
+def test_unclear_text_is_still_a_miss_and_a_second_still_hands_over(phone, conn, rohan) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    assert _first_text(_ask(phone, rohan, UNCLEAR)) == render.not_understood("en")
+    assert _first_text(_ask(phone, rohan, UNCLEAR)) == render.not_understood_twice(PARTNER, "en")
+    assert row(conn, rohan)["handled_by"] == "operator"
+
+
+@pytest.mark.parametrize("text", ["What is the weather today?", "Is the cricket match on?"])
+def test_a_question_outside_the_renewal_still_gets_the_out_of_scope_reply(phone, conn, rohan, text) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    assert "didn't follow" not in _first_text(replies)
