@@ -26,13 +26,17 @@ sales calls. Part 2, the approved answer library, comes after RR-93 and is not b
 
 Phone numbers written inside any text are masked the same way, however they are written. Masking is
 the default: a chain of digit groups is masked once it holds 10 digits or more, whatever letters stand
-around it. Up to four separator characters may stand between two groups: any horizontal whitespace
-(space, tab, no-break, thin, narrow or em space), any dash or minus sign, a dot or middle dot, a slash,
+around it. Up to four separators may stand between two groups (a run of whitespace counts as one): any
+horizontal whitespace (space, tab, no-break, thin, narrow or em space), any dash or minus sign, a dot or middle dot, a slash,
 an underscore, or a bracket; a chain may start with `+` or a bracket. So `00000 00195`, `000-000-0194`,
 `00-00-00-0195`, `+91 00-00-00-0195`, `00.00.00.0195`, `00000/00195`, `00000 / 00195`,
 `00000<tab>00195`, `(01582) 123456`, `(00000) 00195`, `+91 (0) 00000 00195`, `MOB NO-0000000182`,
 `PH-+910000000181`, `WA-910000000179`, `0000000180pls`, `wa.me/910000000101` and `tel:+91-00000-00102`
-are all masked. Several numbers in a row are masked one by one. Only three things are left as they are:
+are all masked. Invisible characters (every Unicode format character, such as a zero-width space or
+joiner, a directional mark or isolate, a word joiner, a byte-order mark or a soft hyphen, and a few code
+points that draw nothing) are dropped where they stand between digits or separators, so a number with
+one between every digit is still masked; between letters (a Hindi conjunct joiner, an emoji sequence)
+they are left alone. Several numbers in a row are masked one by one. Only three things are left as they are:
 amounts after a currency sign or word (`₹1,08,00,000`, `Rs. 1200000000`, `INR 1200000000`; a lower-case
 `rs` glued to digits is not taken as one), real dates and times standing on their own (day 1 to 31,
 month 1 to 12, year 19xx or 20xx: `2026-12-16`, `16/11/2026 10:30`; a date shape right after a digit and

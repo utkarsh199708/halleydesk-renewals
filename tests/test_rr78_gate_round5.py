@@ -119,3 +119,14 @@ def test_the_probes_are_masked_everywhere_a_transcript_leaves(
         flat = digits_of(body)
         for _, digits in PROBES:
             assert digits[:-2] not in flat, digits
+
+
+def test_a_long_run_of_spaces_between_the_groups_still_counts_as_one_separator() -> None:
+    assert_masked(masking.scrub_text(f"ring {A}{' ' * 9}{B} now"), TEN)
+    assert_masked(masking.scrub_text(f"ring {A} \t      {B} now"), TEN)
+
+
+def test_a_joiner_between_letters_is_left_alone() -> None:
+    hindi = "क्‍ष and क्‌ष"  # a Devanagari half form and its non-joining twin
+    family = "\U0001f468‍\U0001f469‍\U0001f467"
+    assert masking.scrub_text(f"{hindi} {family} done") == f"{hindi} {family} done"

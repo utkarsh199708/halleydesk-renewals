@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 MASK = "•"
@@ -25,7 +26,17 @@ MASK = "•"
 _HSPACE = r"[^\S\r\n\x0b\x0c\x1c-\x1f\x85\u2028\u2029]"
 _SEP_CHAR = rf"(?:{_HSPACE}|[\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d./\u2215\uff0f_\u00b7\u2219\u2027\u30fb()\[\]\uff08\uff09])"
 _SEP_ONE = re.compile(_SEP_CHAR)
-_CHAIN = re.compile(rf"(?:[+(\[\uff08]{{1,3}})?\d+(?:{_SEP_CHAR}{{1,4}}\d+)*")
+# Between two digit groups: up to four separators, a run of whitespace counting as one.
+_SEP_UNIT = rf"(?:{_HSPACE}+|{_SEP_CHAR})"
+_CHAIN = re.compile(rf"(?:[+(\[\uff08]{{1,3}})?\d+(?:{_SEP_UNIT}{{1,4}}\d+)*")
+# Invisible characters: every format character (Unicode category Cf: zero-width space and joiners,
+# directional marks and isolates, word joiner, byte-order mark, soft hyphen, tags, ...) and a few code
+# points that draw nothing (combining grapheme joiner, Hangul fillers, braille blank, variation selectors).
+# Web pages put them inside phone numbers to stop auto-linking, and copy-paste keeps them. Where they
+# stand between digits or separators they are dropped before phone numbers are looked for, so they can
+# neither split a number nor hide it; between letters (a Hindi conjunct joiner, an emoji sequence) they stay.
+_BLANK_EXTRA = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0")
+_NUMBERISH_START = frozenset("+([\uff08")
 _ONE_GROUP = re.compile(r"\d+")
 _MIN_PHONE_DIGITS = 10
 _MAX_PHONE_DIGITS = 15
@@ -113,6 +124,40 @@ def _mask_chain(chain: str) -> str:
     return "".join(out)
 
 
+def _invisible(ch: str) -> bool:
+    code = ord(ch)
+    if code < 0xAD:
+        return False
+    return (unicodedata.category(ch) == "Cf" or ch in _BLANK_EXTRA
+            or 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF)
+
+
+def _numberish(ch: str) -> bool:
+    return bool(ch) and (ch.isdigit() or ch in _NUMBERISH_START or bool(_SEP_ONE.fullmatch(ch)))
+
+
+def drop_invisible_in_numbers(text: str) -> str:
+    """``text`` without the invisible characters that stand between digits, separators or a leading +."""
+    if not any(_invisible(ch) for ch in text):
+        return text
+    out: list[str] = []
+    index, size = 0, len(text)
+    while index < size:
+        if not _invisible(text[index]):
+            out.append(text[index])
+            index += 1
+            continue
+        end = index
+        while end < size and _invisible(text[end]):
+            end += 1
+        before = out[-1] if out else ""
+        after = text[end] if end < size else ""
+        if not (_numberish(before) and _numberish(after)):
+            out.append(text[index:end])  # between letters, or at an edge: leave it
+        index = end
+    return "".join(out)
+
+
 def mask_phones_in(text: str) -> str:
     """Every phone number inside ``text`` masked to its last two digits; dates, times, amounts and our ids kept.
 
@@ -132,7 +177,7 @@ def mask_phones_in(text: str) -> str:
             return found.group(0)  # the tail of a longer number, not a date
         return hold(found)
 
-    protected = _OWN_IDS.sub(hold, text.replace(_HOLD, ""))
+    protected = _OWN_IDS.sub(hold, drop_invisible_in_numbers(text.replace(_HOLD, "")))
     protected = _DATES.sub(hold_date, protected)
     pieces = []
     cursor = 0
