@@ -183,34 +183,11 @@ def fix_fail3() -> Iterator[None]:
         yield
 
 
-@contextlib.contextmanager
-def fix_idem1() -> Iterator[None]:
-    """F-IDEM-1: a payment made after the price hold ended is recorded, and the issue waits for a person."""
-    from app import clock
-
-    conversation = importlib.import_module("app.engine.conversation")
-    real = conversation._on_paid
-
-    def on_paid(conn: Any, renewal_id: int, payment: dict[str, Any]) -> str:
-        paid_at, ends = clock.parse(payment.get("paid_at")), clock.parse(payment.get("link_expires_at"))
-        if paid_at is not None and ends is not None and paid_at > ends:
-            from app import db
-
-            with db.transaction(conn):
-                conversation._needs_person_after_payment(conn, renewal_id, "payment made after the price hold ended")
-            return "needs a person"
-        return real(conn, renewal_id, payment)
-
-    with c.replaced(conversation, "_on_paid", on_paid):
-        yield
-
-
 PINS: list[tuple[str, str, str, list[Callable[[], Any]]]] = [
     # (drill, check, finding, model fixes)
     ("failures", "C2", "F-FAIL-1", [fix_fail1]),
     ("failures", "C3", "F-FAIL-2", [fix_recovery]),
     ("failures", "V1b", "F-FAIL-3", [fix_fail3]),
-    ("idempotency", "I8", "F-IDEM-1", [fix_idem1]),
     ("restart", "R1b", "F-RESTART-1", [fix_recovery]),
     ("restart", "R2b", "F-RESTART-1", [fix_recovery]),
     ("restart", "R3b", "F-RESTART-1", [fix_recovery]),
