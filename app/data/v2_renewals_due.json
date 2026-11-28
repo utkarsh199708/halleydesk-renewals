@@ -67,7 +67,22 @@
         "window_at_reset": "never",
         "flags": [],
         "closed_reason": null,
-        "story": "Ends in 30 days, no reminder sent, no claim, bonus 25% to 35%. Live main path in English."
+        "story": "Ends in 30 days, no reminder sent, no claim, bonus 25% to 35%. Live main path in English.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 25,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -132,7 +147,22 @@
         "window_at_reset": "never",
         "flags": [],
         "closed_reason": null,
-        "story": "Ends in 5 days, three reminders sent, no reply, one claim (bonus 20% to 0%), a bank on the policy. Live Hinglish path, price-change answer, handoff on the bank-name request."
+        "story": "Ends in 5 days, three reminders sent, no reply, one claim (bonus 20% to 0%), a bank on the policy. Live Hinglish path, price-change answer, handoff on the bank-name request.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 20,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -199,7 +229,22 @@
           "lapsed"
         ],
         "closed_reason": null,
-        "story": "Lapsed 12 days ago, all five reminders sent."
+        "story": "Lapsed 12 days ago, all five reminders sent.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 35,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -269,7 +314,22 @@
           "handoff"
         ],
         "closed_reason": null,
-        "story": "Handed to a person three hours ago after asking for a higher insured value than the rules allow; two insurers return no price."
+        "story": "Handed to a person three hours ago after asking for a higher insured value than the rules allow; two insurers return no price.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 20,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -338,7 +398,22 @@
         "window_at_reset": "closed",
         "flags": [],
         "closed_reason": null,
-        "story": "Issued four days ago, stayed with the current insurer."
+        "story": "Issued four days ago, stayed with the current insurer.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 25,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -403,7 +478,22 @@
         "window_at_reset": "closed",
         "flags": [],
         "closed_reason": null,
-        "story": "Insurer chosen yesterday, payment pending; the first payment attempt always fails."
+        "story": "Insurer chosen yesterday, payment pending; the first payment attempt always fails.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 20,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -469,7 +559,22 @@
           "opted_out"
         ],
         "closed_reason": null,
-        "story": "Replied STOP: a later send is refused on screen."
+        "story": "Replied STOP: a later send is refused on screen.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 25,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -535,7 +640,22 @@
         "window_at_reset": "never",
         "flags": [],
         "closed_reason": null,
-        "story": "One reminder sent, no reply."
+        "story": "One reminder sent, no reply.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 35,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -600,7 +720,22 @@
         "window_at_reset": "closed",
         "flags": [],
         "closed_reason": null,
-        "story": "Quote viewed two days ago, no choice."
+        "story": "Quote viewed two days ago, no choice.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 45,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -665,7 +800,22 @@
         "window_at_reset": "never",
         "flags": [],
         "closed_reason": null,
-        "story": "No WhatsApp consent: not contacted."
+        "story": "No WhatsApp consent: not contacted.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 25,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -731,7 +881,22 @@
         "window_at_reset": "closed",
         "flags": [],
         "closed_reason": null,
-        "story": "One-year-old car: own-damage-only renewal (long-term third-party cover), issued with the current insurer."
+        "story": "One-year-old car: own-damage-only renewal (long-term third-party cover), issued with the current insurer.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 0,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
@@ -796,7 +961,22 @@
         "window_at_reset": "closed",
         "flags": [],
         "closed_reason": "sold",
-        "story": "Closed: sold the car. A closure that is not a failure."
+        "story": "Closed: sold the car. A closure that is not a failure.",
+        "preissue": {
+          "kyc": {
+            "status": "verified",
+            "method": "ckyc"
+          },
+          "ncb": {
+            "declaration": "no_claim",
+            "verification": "match",
+            "verified_percent": 50,
+            "checked_days_ago": 1
+          },
+          "puc": {
+            "valid_for_days": 180
+          }
+        }
       }
     },
     {
