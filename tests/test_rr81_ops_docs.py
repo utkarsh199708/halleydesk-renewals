@@ -1,0 +1,388 @@
+"""RR-81: the operations pack in docs/ops exists, every runbook has the six required headings, and everything it cites is real.
+
+Docs only. These checks read Markdown files and, for citations, the repository's own source as text; they import no app code.
+A citation is one of:
+
+* a backticked path (``scripts/demo_check.py``, ``app/audit.py``): the file or folder must exist;
+* a backticked route (``/healthz``, ``GET /api/console/summary``): a route with that path must be declared in ``app/api``;
+* a backticked audit action written ``audit:reminder_sent``: the name must be an action in ``app/audit.py``;
+* a backticked environment variable (``RENEWALS_LLM``): it must be read in ``app/config.py`` (or ``run.py``);
+* a line in a fenced ``bash`` block: every path in it must exist, every route must be declared, every URL must be local.
+
+Each check is a function over text, and each has a test that plants a bad case and sees the check catch it.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+OPS = ROOT / "docs" / "ops"
+
+RUNBOOK_HEADINGS = (
+    "## Symptom",
+    "## How to confirm",
+    "## Immediate action",
+    "## Who decides",
+    "## How to resume",
+    "## What to record",
+)
+
+RUNBOOKS = (
+    "model-outage.md",
+    "channel-outage.md",
+    "v2-outage.md",
+    "payment-mismatch.md",
+    "opt-out-incident.md",
+    "data-incident.md",
+    "stuck-scheduler.md",
+)
+
+REQUIRED = {
+    "README.md": ["slos.md", "alerting.md", "oncall.md", "release.md", "support-desk.md"]
+    + [f"runbooks/{name}" for name in RUNBOOKS],
+    "slos.md": ["to agree with the customer", "## Instrumentation to add", "/healthz", "audit:"],
+    "alerting.md": ["proposal", "to agree with the customer", "Page", "Ticket"],
+    "oncall.md": ["placeholder", "[NAME", "[PHONE]", "Primary", "Secondary"],
+    "release.md": ["## Staged release", "## Rollback", "## Checklist", "scripts/demo_check.py"],
+    "support-desk.md": ["broker", "## Escalation", "Severity"],
+}
+
+BACKTICK = re.compile(r"`([^`\n]+)`")
+FENCE = re.compile(r"^```(\w*)\n(.*?)^```", re.M | re.S)
+ROUTE = re.compile(r"(?:^|\s|(?<=[\w:]))(/(?:healthz|api/[A-Za-z0-9_{}./-]*|pay/[A-Za-z0-9_{}./-]*|login|console|phone)[A-Za-z0-9_{}./-]*)")
+URL = re.compile(r"\bhttps?://([A-Za-z0-9.-]+)(?::\d+)?([^\s`'\")]*)")
+PATH_TOKEN = re.compile(r"(?<![\w/.:-])((?:\.venv/bin/)?(?:app|scripts|tests|docs|web|migrations)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+TOP_FILES = {"run.py", "Dockerfile", "requirements.txt", "requirements-dev.txt", "pyproject.toml", "README.md"}
+ENV = re.compile(r"^RENEWALS_[A-Z_]+$")
+AUDIT = re.compile(r"^audit:([a-z_]+)$")
+METHOD = re.compile(r"^(?:GET|POST|HEAD|PUT|DELETE)\s+(/\S*)$")
+LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+
+# Things that must never be in an ops doc: secrets, non-example emails, real-looking mobiles, prices, the demo port.
+KEY_PATTERNS = [
+    re.compile(r"sk-ant-[A-Za-z0-9_\-]{10,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"),
+    re.compile(r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{16,}", re.I),
+]
+EMAIL = re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+MOBILE = re.compile(r"(?<![\d+])(?:\+\s?91[\s-]?)?[6-9](?:[\s-]?\d){9}(?![\d])")
+MONEY = re.compile(r"(?:₹|\bINR\b|\bRs\.?\s*\d|\$\s*\d|\bUSD\b|\bper month\b|\bper seat\b|\bsubscription fee\b|"
+                   r"\bservice credits?\b|\bpenalt(?:y|ies)\b|\brefund of fees\b)", re.I)
+DEMO_PORT = re.compile(r"(?<!\d)4300(?!\d)")
+PROMISE = re.compile(r"\b(?:we guarantee|guaranteed uptime|contractual(?:ly)? (?:committed|binding))\b", re.I)
+
+
+def ops_files() -> list[Path]:
+    return sorted(OPS.rglob("*.md"))
+
+
+# ------------------------------------------------------------------------------------------------ what the repo declares
+
+def declared_routes() -> set[str]:
+    """Every route path declared in app/api, with its router prefix, as written (``{param}`` kept)."""
+    routes: set[str] = set()
+    for source in sorted((ROOT / "app" / "api").glob("*.py")):
+        text = source.read_text(encoding="utf-8")
+        prefix = re.search(r"APIRouter\([^)]*prefix\s*=\s*\"([^\"]+)\"", text)
+        base = prefix.group(1) if prefix else ""
+        for path in re.findall(r"@router\.(?:get|post|put|delete|head|api_route)\(\s*\"([^\"]*)\"", text):
+            routes.add(base + path)
+    main = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    routes.update(re.findall(r"@\w+\.(?:get|post|api_route)\(\s*\"([^\"]+)\"", main))
+    routes.update(re.findall(r"\.mount\(\s*\"([^\"]+)\"", main))
+    return routes
+
+
+def _route_pattern(route: str) -> re.Pattern[str]:
+    parts = re.split(r"(\{[^}]+\})", route)
+    return re.compile("^" + "".join("[^/]+" if p.startswith("{") else re.escape(p) for p in parts) + "/?$")
+
+
+def route_exists(cited: str, routes: set[str]) -> bool:
+    """A cited route matches a declared one, literally or with ``{param}`` or concrete values in place of params."""
+    cited = cited.split("?")[0].rstrip(".,;:")
+    if cited in routes or cited.rstrip("/") in routes:
+        return True
+    cited_shape = re.sub(r"\{[^}]+\}", "X", cited)
+    for route in routes:
+        if _route_pattern(route).match(cited) or _route_pattern(route).match(cited_shape):
+            return True
+        if route.endswith("/") is False and route != "/" and not route.startswith("/api") and cited.startswith(route + "/"):
+            return True  # a static mount such as /static
+    return False
+
+
+def audit_actions() -> set[str]:
+    text = (ROOT / "app" / "audit.py").read_text(encoding="utf-8")
+    start, end = text.index("FUNNEL_ACTIONS = ("), text.index("ACTIONS = FUNNEL_ACTIONS")
+    return set(re.findall(r"^\s*\"([a-z_]+)\",", text[start:end], flags=re.M))
+
+
+def known_env_vars() -> set[str]:
+    text = "".join((ROOT / name).read_text(encoding="utf-8") for name in ("app/config.py", "run.py"))
+    return set(re.findall(r"RENEWALS_[A-Z_]+", text))
+
+
+# ------------------------------------------------------------------------------------------------------- checks over text
+
+def text_problems(text: str) -> list[str]:
+    """Secrets, non-example emails, phone numbers, prices or penalties, the demo port and uptime promises in ``text``."""
+    problems = [f"secret-shaped {p.pattern}" for p in KEY_PATTERNS if p.search(text)]
+    problems += [f"email {e}" for e in EMAIL.findall(text) if not e.lower().endswith("@example.com")]
+    problems += [f"phone {m.group()!r}" for m in MOBILE.finditer(text)]
+    problems += [f"pricing {m.group()!r}" for m in MONEY.finditer(text)]
+    problems += [f"demo port {m.group()!r}" for m in DEMO_PORT.finditer(text)]
+    problems += [f"promise {m.group()!r}" for m in PROMISE.finditer(text)]
+    return problems
+
+
+def heading_problems(text: str) -> list[str]:
+    """The six runbook headings, each exactly once, in order, each followed by some text."""
+    lines = text.splitlines()
+    problems, positions = [], []
+    for heading in RUNBOOK_HEADINGS:
+        found = [i for i, line in enumerate(lines) if line.strip() == heading]
+        if len(found) != 1:
+            problems.append(f"{heading!r} appears {len(found)} times, expected once")
+            continue
+        positions.append(found[0])
+        body = []
+        for line in lines[found[0] + 1:]:
+            if line.startswith("## "):
+                break
+            if line.strip():
+                body.append(line)
+        if not body:
+            problems.append(f"{heading!r} has no text under it")
+    if positions != sorted(positions):
+        problems.append("the runbook headings are out of order")
+    if not text.startswith("# "):
+        problems.append("a runbook must start with a '# ' title")
+    return problems
+
+
+def _path_problem(cited: str, doc: Path) -> str | None:
+    cited = cited.rstrip(".,;:")
+    if cited.startswith(".venv/"):
+        return None if cited in {".venv/bin/python", ".venv/bin/pip"} else f"unknown venv path {cited}"
+    for base in (ROOT, doc.parent):
+        if (base / cited).exists():
+            return None
+    return f"cited path does not exist: {cited}"
+
+
+def looks_like_path(cited: str) -> bool:
+    return bool(PATH_TOKEN.fullmatch(cited)) or cited in TOP_FILES or bool(re.fullmatch(r"(?:\.\./)*[\w./-]+\.md", cited))
+
+
+def citation_problems(text: str, doc: Path, routes: set[str], actions: set[str], env: set[str]) -> list[str]:
+    """Every backticked citation and every fenced-bash line names something that exists in the repository."""
+    problems: list[str] = []
+    prose = FENCE.sub("", text)
+    for cited in BACKTICK.findall(prose):
+        cited = cited.strip()
+        if m := AUDIT.match(cited):
+            if m.group(1) not in actions:
+                problems.append(f"audit action not in app/audit.py: {m.group(1)}")
+        elif ENV.match(cited):
+            if cited not in env:
+                problems.append(f"environment variable not read by app/config.py or run.py: {cited}")
+        elif m := METHOD.match(cited):
+            if not route_exists(m.group(1), routes):
+                problems.append(f"route not declared in app/api: {m.group(1)}")
+        elif cited.startswith("/") and ROUTE.fullmatch(cited):
+            if not route_exists(cited, routes):
+                problems.append(f"route not declared in app/api: {cited}")
+        elif looks_like_path(cited):
+            if problem := _path_problem(cited, doc):
+                problems.append(problem)
+        elif " " in cited or cited.startswith(("python", "curl", ".venv")):
+            problems += command_problems(cited, doc, routes)
+    for lang, block in FENCE.findall(text):
+        if lang in {"bash", "sh", "shell", "console"}:
+            for line in block.splitlines():
+                problems += command_problems(line, doc, routes)
+    return problems
+
+
+def command_problems(line: str, doc: Path, routes: set[str]) -> list[str]:
+    """One shell line: its paths exist, its URLs are local and name declared routes."""
+    problems: list[str] = []
+    line = line.split("#", 1)[0] if not line.strip().startswith("#") else ""
+    for host, path in URL.findall(line):
+        if host not in LOCAL_HOSTS:
+            problems.append(f"command reaches a host that is not local: {host}")
+        elif path and path != "/" and not route_exists(path, routes):
+            problems.append(f"route not declared in app/api: {path}")
+    without_urls = URL.sub(" ", line)
+    for token in PATH_TOKEN.findall(without_urls):
+        if problem := _path_problem(token, doc):
+            problems.append(problem)
+    for word in re.findall(r"(?<![\w/])([\w-]+\.py)\b", without_urls):
+        if word == "run.py" and not (ROOT / "run.py").exists():
+            problems.append("run.py does not exist")
+    return problems
+
+
+def link_problems(text: str, doc: Path) -> list[str]:
+    """Every relative Markdown link resolves to a file."""
+    problems = []
+    for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text):
+        if re.match(r"^[a-z]+:", target):
+            problems.append(f"external link: {target}")
+        elif not (doc.parent / target).exists():
+            problems.append(f"broken link: {target}")
+    return problems
+
+
+# --------------------------------------------------------------------------------------------------- checks on the pack
+
+@pytest.mark.parametrize("name", sorted(REQUIRED))
+def test_required_file_exists_and_says_what_it_must(name):
+    path = OPS / name
+    assert path.is_file(), f"missing docs/ops/{name}"
+    text = path.read_text(encoding="utf-8")
+    for phrase in REQUIRED[name]:
+        assert phrase in text, f"docs/ops/{name} must contain {phrase!r}"
+
+
+@pytest.mark.parametrize("name", RUNBOOKS)
+def test_every_runbook_has_the_six_headings_in_order(name):
+    path = OPS / "runbooks" / name
+    assert path.is_file(), f"missing docs/ops/runbooks/{name}"
+    problems = heading_problems(path.read_text(encoding="utf-8"))
+    assert not problems, f"runbooks/{name}: {problems}"
+
+
+def test_no_runbook_is_missing_from_the_list():
+    found = {p.name for p in (OPS / "runbooks").glob("*.md")} - {"README.md"}
+    assert found == set(RUNBOOKS), f"runbooks on disk and in RUNBOOKS differ: {sorted(found ^ set(RUNBOOKS))}"
+
+
+def test_the_pack_is_markdown_only():
+    assert OPS.is_dir()
+    others = [p for p in OPS.rglob("*") if p.is_file() and p.suffix != ".md"]
+    assert not others, f"docs/ops holds non-Markdown files: {others}"
+
+
+def test_every_citation_and_command_names_something_that_exists():
+    routes, actions, env = declared_routes(), audit_actions(), known_env_vars()
+    problems = {}
+    for path in ops_files():
+        found = citation_problems(path.read_text(encoding="utf-8"), path, routes, actions, env)
+        if found:
+            problems[str(path.relative_to(ROOT))] = found
+    assert not problems, problems
+
+
+def test_every_link_in_the_pack_resolves():
+    problems = {p.name: link_problems(p.read_text(encoding="utf-8"), p) for p in ops_files()}
+    problems = {k: v for k, v in problems.items() if v}
+    assert not problems, problems
+
+
+def test_no_secret_contact_price_or_demo_port_in_the_pack():
+    for path in ops_files():
+        problems = text_problems(path.read_text(encoding="utf-8"))
+        assert not problems, f"{path.name}: {problems}"
+
+
+def test_every_slo_target_is_a_proposal():
+    """Each row of the SLO table carries a 'Proposed' target and names the source it is measured from."""
+    text = (OPS / "slos.md").read_text(encoding="utf-8")
+    rows = [r for r in text.splitlines() if r.startswith("| SLO-")]
+    assert len(rows) >= 5, "expected at least five SLO rows"
+    for row in rows:
+        assert "Proposed" in row, f"SLO target not marked as a proposal: {row}"
+        assert "`" in row, f"SLO row cites no source in the repository: {row}"
+
+
+def test_every_alert_threshold_is_a_proposal():
+    text = (OPS / "alerting.md").read_text(encoding="utf-8")
+    rows = [r for r in text.splitlines() if r.startswith("| AL-")]
+    assert len(rows) >= 6, "expected at least six alert rows"
+    for row in rows:
+        assert "Proposed" in row, f"alert threshold not marked as a proposal: {row}"
+
+
+# ------------------------------------------------------------------------------- the checks catch planted bad cases
+
+@pytest.mark.parametrize("planted", [
+    "Call +91 98765 43210 for help.",
+    "Call 9876543210.",
+    "Write to someone@realmail.in",
+    "The fee is ₹999 per month.",
+    "Missed SLOs earn service credits.",
+    "Run demo_check against port 4300.",
+    "We guarantee 99.9% uptime.",
+    "api_key = abcdefghijklmnopqrstuvwxyz",
+])
+def test_text_check_catches(planted):
+    assert text_problems(planted), planted
+
+
+def test_text_check_passes_placeholders():
+    assert not text_problems("Primary: [NAME A], [PHONE], oncall-a@example.com, test owner +910000000101, port 4601.")
+
+
+GOOD_RUNBOOK = "# X\n\n" + "\n\n".join(f"{h}\n\ntext" for h in RUNBOOK_HEADINGS) + "\n"
+
+
+def test_heading_check_passes_a_good_runbook():
+    assert not heading_problems(GOOD_RUNBOOK)
+
+
+@pytest.mark.parametrize("broken", [
+    GOOD_RUNBOOK.replace("## Who decides", "## Who chooses"),
+    GOOD_RUNBOOK.replace("## Symptom\n\ntext", "## Symptom\n"),
+    GOOD_RUNBOOK + "\n## Symptom\n\nagain\n",
+    "# X\n\n" + "\n\n".join(f"{h}\n\ntext" for h in reversed(RUNBOOK_HEADINGS)),
+    GOOD_RUNBOOK.replace("# X\n\n", "", 1),
+])
+def test_heading_check_catches(broken):
+    assert heading_problems(broken)
+
+
+@pytest.fixture(scope="module")
+def repo_facts():
+    return declared_routes(), audit_actions(), known_env_vars()
+
+
+def test_the_repo_facts_are_read(repo_facts):
+    routes, actions, env = repo_facts
+    assert "/healthz" in routes and "/api/console/summary" in routes and "/api/payments/callback" in routes
+    assert {"reminder_sent", "assistant_fallback", "payment_event_rejected", "opted_out"} <= actions
+    assert {"RENEWALS_LLM", "RENEWALS_DB_PATH", "RENEWALS_ACCESS_CODE"} <= env
+
+
+def test_citation_check_passes_real_citations(repo_facts):
+    text = (
+        "See `scripts/demo_check.py`, `app/audit.py`, `GET /api/console/summary`, `/healthz`,"
+        " `/api/console/renewals/12`, `audit:assistant_fallback`, `RENEWALS_LLM`.\n\n"
+        "```bash\ncurl -s http://127.0.0.1:4601/healthz\n"
+        ".venv/bin/python scripts/demo_check.py http://127.0.0.1:4601\n```\n"
+    )
+    assert not citation_problems(text, OPS / "x.md", *repo_facts)
+
+
+@pytest.mark.parametrize("planted", [
+    "See `scripts/restart_everything.py`.",
+    "See `app/scheduler/tick.py`.",
+    "Call `GET /api/console/scheduler`.",
+    "Look for `audit:scheduler_tick`.",
+    "Set `RENEWALS_MADE_UP`.",
+    "```bash\n.venv/bin/python scripts/not_here.py\n```\n",
+    "```bash\ncurl -s https://status.vendor.test/api\n```\n",
+    "```bash\ncurl -s http://127.0.0.1:4601/api/console/nope\n```\n",
+])
+def test_citation_check_catches(planted, repo_facts):
+    assert citation_problems(planted, OPS / "x.md", *repo_facts), planted
+
+
+def test_link_check_catches_a_broken_and_an_external_link():
+    assert link_problems("[a](missing.md)", OPS / "README.md")
+    assert link_problems("[a](https://status.vendor.test)", OPS / "README.md")
