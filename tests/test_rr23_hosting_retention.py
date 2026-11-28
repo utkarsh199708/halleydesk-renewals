@@ -89,8 +89,18 @@ def test_a_longer_window_is_allowed(tmp_path: Path):
     assert keep.exists()
 
 
-@pytest.mark.parametrize("root", ["/", "/etc"])
+def _system_folders() -> list[str]:
+    """Folders that exist on this platform and must be refused: the drive or file-system root and a system folder."""
+    anchor = Path(ROOT.anchor)  # "/" on POSIX, the repository's drive root (for example C:\\) on Windows
+    if os.name == "nt":
+        system = os.environ.get("SystemRoot") or os.environ.get("windir")
+        return [str(anchor)] + ([system] if system and Path(system).is_dir() else [])
+    return [str(anchor), "/etc"]
+
+
+@pytest.mark.parametrize("root", _system_folders())
 def test_a_system_folder_or_the_repository_is_refused(root: str):
+    assert Path(root).is_dir(), f"{root} should exist on this platform"
     result = _run("--root", root, "--class", "app-logs", "--apply")
     assert result.returncode == 2 and "refused" in result.stderr
 
@@ -108,7 +118,10 @@ def test_symlinks_are_never_followed_or_deleted(tmp_path: Path):
     logs = tmp_path / "logs"
     logs.mkdir()
     link = logs / "app-link.log.gz"
-    link.symlink_to(target)
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError) as error:  # Windows without symlink rights
+        pytest.skip(f"cannot create a symbolic link here: {error}")
     result = _run("--root", str(logs), "--class", "app-logs", "--now", str(now), "--apply")
     assert result.returncode == 0, result.stderr
     assert target.exists() and link.is_symlink()

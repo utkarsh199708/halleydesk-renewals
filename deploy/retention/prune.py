@@ -31,6 +31,14 @@ SYSTEM = {Path(p) for p in ("/", "/bin", "/boot", "/dev", "/etc", "/lib", "/proc
                             "/var", "/home", "/tmp")}
 
 
+def _windows_system() -> set[Path]:
+    """Windows system folders (empty elsewhere): the Windows folder, Program Files and ProgramData."""
+    if os.name != "nt":
+        return set()
+    names = ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData")
+    return {Path(os.environ[n]).resolve() for n in names if os.environ.get(n)}
+
+
 class Refused(Exception):
     pass
 
@@ -43,7 +51,9 @@ def _check_root(root: Path) -> Path:
     if not root.is_dir():
         raise Refused(f"root {root} is not an existing folder")
     real = root.resolve()
-    if real in SYSTEM:
+    if real == Path(real.anchor) or real.parent == real:
+        raise Refused(f"root {real} is the root of a drive or file system")
+    if real in SYSTEM or real in _windows_system():
         raise Refused(f"root {real} is a system folder")
     if real == REPO or REPO in real.parents:
         raise Refused(f"root {real} is inside the repository")
