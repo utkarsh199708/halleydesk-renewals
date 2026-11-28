@@ -9,7 +9,8 @@ Read only: the database is opened in SQLite read-only mode; nothing is added to 
 
 The database is RENEWALS_DB_PATH (default var/renewals.db). Worksheets go to --out-dir, else
 RENEWALS_REVIEW_DIR, else a folder in the user's data directory; never inside the repository.
-Phone numbers are masked except their last two digits. Exit code 2 means a usage or data problem.
+Phone numbers are masked except their last two digits. A worksheet that already exists is never
+overwritten. Exit code 2 means a usage or data problem, or that worksheet already being there.
 """
 
 from __future__ import annotations
@@ -91,6 +92,9 @@ def main(argv: list[str] | None = None) -> int:
         return _export(args) if args.command == "export" else _sample(args)
     except transcripts.DatabaseMissing as error:
         print(f"No database to read: {error}", file=sys.stderr)
+        return 2
+    except sampling.WorksheetExists as error:
+        print(str(error), file=sys.stderr)
         return 2
     except ValueError as error:
         print(str(error), file=sys.stderr)

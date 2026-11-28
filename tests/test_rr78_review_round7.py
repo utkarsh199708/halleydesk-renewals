@@ -134,16 +134,17 @@ def test_a_second_write_for_the_same_week_and_seed_is_refused_and_keeps_the_tick
     conn: Any, make_renewal: Any, tmp_path: Path
 ) -> None:
     week_with_two(conn, make_renewal)
+    sheets = tmp_path / "sheets"  # tmp_path also holds the test database folder
     sample = sampling.draw_sample(conn, seed="team", week="2026-W47", size=2)
-    path = sampling.write_worksheet(sample, tmp_path)
+    path = sampling.write_worksheet(sample, sheets)
     ticked = path.read_text(encoding="utf-8").replace("- [ ] correct", "- [x] correct", 1)
     path.write_text(ticked, encoding="utf-8")
     twin = path.with_suffix(".json").read_bytes()
     with pytest.raises(sampling.WorksheetExists):
-        sampling.write_worksheet(sampling.draw_sample(conn, seed="team", week="2026-W47", size=2), tmp_path)
+        sampling.write_worksheet(sampling.draw_sample(conn, seed="team", week="2026-W47", size=2), sheets)
     assert path.read_text(encoding="utf-8") == ticked
     assert path.with_suffix(".json").read_bytes() == twin
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([path.name, path.with_suffix(".json").name])
+    assert sorted(p.name for p in sheets.iterdir()) == sorted([path.name, path.with_suffix(".json").name])
 
 
 def test_a_leftover_json_twin_also_blocks_the_write_and_nothing_is_half_written(

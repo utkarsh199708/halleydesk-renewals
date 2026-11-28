@@ -7,8 +7,10 @@ compliance team checks recorded sales calls.
   India time). The default week is the last complete one before the clock's now (``now`` can be passed in).
 * Classes: each conversation gets flags and one class, the first flag in ``CLASSES`` order:
 
-  - ``opt_out``: an ``opted_out`` or ``opt_out_confirm_offered`` audit row in the week, or the renewal's
-    ``opted_out_at`` falls in the week;
+  - ``opt_out``: an opt-out step in the week (``opted_out``, ``opt_out_confirm_offered``,
+    ``opt_out_confirm_declined``, or ``opted_in`` when START gives consent back); a message refused in the
+    week because the owner had opted out; or an opt-out made before the week ended that was still in
+    force when the week began (an owner who stopped messages earlier and writes again);
   - ``handoff``: a ``handoff_raised`` or ``operator_takeover`` audit row in the week, ``handoff_at`` in the
     week, or a message in the week answered by a person;
   - ``expiry_hold``: the lapsed reminder (``renewal_lapsed``) was sent in the week, a payment link that
@@ -105,13 +107,48 @@ def _ids_with(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> se
     return {int(row[0]) for row in conn.execute(sql, params) if row[0] is not None}
 
 
+def _opt_out_ids(conn: sqlite3.Connection, start_iso: str, end_iso: str) -> set[int]:
+    """Renewals whose conversation in the week ran under an opt-out, or touched one.
+
+    * an opt-out step in the week: ``opted_out``, ``opt_out_confirm_offered``, ``opt_out_confirm_declined``,
+      or ``opted_in`` (START gives consent back);
+    * a message refused in the week because the owner had opted out;
+    * opted out before the week ended and still opted out (an owner who stopped messages earlier and
+      writes again, and must get only the fixed "Messages are stopped" line);
+    * opted out before the week ended and restored by START only after the week began.
+    """
+    from app.engine.send import OPTED_OUT_REASON  # the engine's own words for a refused send
+
+    window = (start_iso, end_iso)
+    ids = _ids_with(conn, "SELECT renewal_id FROM audit_log WHERE action IN ('opted_out', 'opt_out_confirm_offered',"
+                          " 'opt_out_confirm_declined', 'opted_in') AND at >= ? AND at < ?", window)
+    ids |= _ids_with(conn, "SELECT id FROM renewals WHERE opted_out_at IS NOT NULL AND opted_out_at < ?", (end_iso,))
+    for row in conn.execute("SELECT renewal_id, detail FROM audit_log WHERE action = 'send_refused'"
+                            " AND at >= ? AND at < ? AND renewal_id IS NOT NULL", window):
+        if _detail(row["detail"]).get("reason") == OPTED_OUT_REASON:
+            ids.add(int(row["renewal_id"]))
+    for row in conn.execute("SELECT renewal_id, detail FROM audit_log WHERE action = 'opted_in'"
+                            " AND at >= ? AND renewal_id IS NOT NULL", (start_iso,)):
+        earlier = _detail(row["detail"]).get("opted_out_at")
+        if isinstance(earlier, str) and earlier < end_iso:
+            ids.add(int(row["renewal_id"]))  # START after the week began, for an opt-out made before it ended
+    return ids
+
+
+def _detail(text: str | None) -> dict[str, Any]:
+    """An audit row's detail as a dict ({} when it is not a JSON object)."""
+    try:
+        value = json.loads(text or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def _flags(conn: sqlite3.Connection, start_iso: str, end_iso: str, sunday: date) -> dict[str, set[int]]:
     """Renewal ids that carry each flag in the week (read only, plain SELECTs)."""
     window = (start_iso, end_iso)
     unpaid = ", ".join(f"'{state}'" for state in _UNPAID_STATES)
-    opt_out = _ids_with(conn, "SELECT renewal_id FROM audit_log WHERE action IN ('opted_out', 'opt_out_confirm_offered')"
-                              " AND at >= ? AND at < ?", window)
-    opt_out |= _ids_with(conn, "SELECT id FROM renewals WHERE opted_out_at >= ? AND opted_out_at < ?", window)
+    opt_out = _opt_out_ids(conn, start_iso, end_iso)
     handoff = _ids_with(conn, "SELECT renewal_id FROM audit_log WHERE action IN ('handoff_raised', 'operator_takeover')"
                               " AND at >= ? AND at < ?", window)
     handoff |= _ids_with(conn, "SELECT id FROM renewals WHERE handoff_at >= ? AND handoff_at < ?", window)
@@ -344,8 +381,8 @@ def render_worksheet(sample: dict[str, Any]) -> str:
             "",
             f"- Renewal: {e(renewal['v2_renewal_id'])}",
             f"- Owner: {e(renewal['owner_name'])}, mobile {e(renewal['mobile'])}",
-            f"- Flags: {e(', '.join(item['flags']) or 'none')}; handled by {e(renewal['handled_by'])}; "
-            f"state {e(renewal['state'])}",
+            f"- Flags: {e(', '.join(item['flags']) or 'none')}; opted out: {'yes' if renewal['opted_out'] else 'no'}; "
+            f"handled by {e(renewal['handled_by'])}; state {e(renewal['state'])}",
             "",
         ]
         for turn_number, turn in enumerate(item["turns"], start=1):
@@ -378,12 +415,37 @@ def worksheet_name(sample: dict[str, Any]) -> str:
     return f"review-{sample['week']}-{seed}-{fingerprint}-n{sample['size']}"
 
 
+class WorksheetExists(FileExistsError):
+    """A worksheet for this week, seed and size is already there. It is never overwritten (staff may have ticked it)."""
+
+
+def _create(path: Path, text: str) -> None:
+    """Write a new file; FileExistsError when one is already there (exclusive create, no overwrite)."""
+    with open(path, "x", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
 def write_worksheet(sample: dict[str, Any], directory: Path | None = None) -> Path:
-    """Write the worksheet (``.md``) and the sample (``.json``); returns the Markdown file's path."""
+    """Write the worksheet (``.md``) and the sample (``.json``) as new files; returns the Markdown file's path.
+
+    Never overwrites: when either file already exists (a double click, or a re-draw with the same week,
+    seed and size), WorksheetExists is raised and nothing is written, so ticks a reviewer made are kept.
+    """
     target = _outside_repo(Path(directory).expanduser()) if directory is not None else review_dir()
     target.mkdir(parents=True, exist_ok=True)
     stem = worksheet_name(sample)
-    markdown = target / f"{stem}.md"
-    markdown.write_text(render_worksheet(sample), encoding="utf-8")
-    (target / f"{stem}.json").write_text(json.dumps(sample, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    markdown, twin = target / f"{stem}.md", target / f"{stem}.json"
+    refusal = (f"A worksheet named {stem}.md already exists, so nothing was written and the old one is kept. "
+               "Use another seed, or move the old files away first.")
+    if markdown.exists() or twin.exists():
+        raise WorksheetExists(refusal)
+    try:
+        _create(markdown, render_worksheet(sample))
+    except FileExistsError:
+        raise WorksheetExists(refusal) from None
+    try:
+        _create(twin, json.dumps(sample, ensure_ascii=False, indent=2) + "\n")
+    except FileExistsError:
+        markdown.unlink(missing_ok=True)  # the .md was ours a moment ago; leave no half-written pair
+        raise WorksheetExists(refusal) from None
     return markdown

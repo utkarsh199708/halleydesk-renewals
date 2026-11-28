@@ -72,7 +72,12 @@ very edge of the calendar (year 1 or 9999) is a 400.
   to choose that clock; the code takes `now=`.
 * **The pool** is every renewal with at least one message in the week.
 * **Classes.** Each conversation gets flags, and one class: its first flag in this order.
-  1. `opt_out`: an `opted_out` or `opt_out_confirm_offered` audit row in the week, or `opted_out_at` in the week.
+  1. `opt_out`: an opt-out step in the week (`opted_out`, `opt_out_confirm_offered`,
+     `opt_out_confirm_declined`, or `opted_in` when START gives consent back); a message refused in the
+     week because the owner had opted out; or an opt-out made before the week ended that was still in
+     force when the week began. So an owner who stopped messages in an earlier week and writes again
+     (and must get only the fixed "Messages are stopped" line) is in this class, and so is one who
+     types START.
   2. `handoff`: a `handoff_raised` or `operator_takeover` audit row in the week, `handoff_at` in the
      week, or a message in the week answered by a person.
   3. `expiry_hold`: the lapsed reminder (`renewal_lapsed`) sent in the week; an unpaid payment link
@@ -89,19 +94,24 @@ very edge of the calendar (year 1 or 9999) is a 400.
 * **The worksheet** has one section per sampled conversation and one set of boxes per turn: what the
   owner typed or tapped, every answer sent back with who answered (`system`, `simulated`, `model`,
   `operator`), the options and the tool figures shown, then `[ ] correct`, `[ ] wrong`,
-  `[ ] needs compliance` and room for notes. Only the worksheet's own words start a line. Every stored
+  `[ ] needs compliance` and room for notes. Each conversation's flag line says whether the owner is
+  opted out now (`opted out: yes` or `no`). Only the worksheet's own words start a line. Every stored
   value (message text, the seed, owner name, ids, states, templates, tool names and figure keys) has its
   line breaks and control characters turned into spaces and its Markdown escaped, and message text is
   quoted, so nothing in the data can tick a box or add a heading. A seed with a line break, tab or
   other control character is refused (400 from the API, exit 2 from the script). An empty week still
   gets a worksheet that says there was nothing to review.
+* **Never overwritten.** Worksheet files are created new, never replaced: a second write for the same
+  week, seed and size (a double click, or a re-draw after the data changed) is refused with 409 from
+  the API and exit 2 from the script, and the existing files, with any ticks a reviewer made, are kept.
+  To draw again, use another seed or move the old files away.
 
 Routes:
 
 * `GET /api/review/counts?week=2026-W47`: counts by class only.
 * `GET /api/review/sample?seed=...&week=2026-W47&size=10`: the sample, masked.
 * `POST /api/review/worksheets` with `{"seed": "...", "week": "2026-W47", "size": 10}`: writes the
-  worksheet and returns the file names and counts (never the folder).
+  worksheet and returns the file names and counts (never the folder); 409 when that worksheet already exists.
 * Command line: `python scripts/transcript_export.py sample --seed <seed> [--week 2026-W47] [--size 10] [--out-dir DIR]`.
 
 ## Access

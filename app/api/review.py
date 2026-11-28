@@ -3,7 +3,8 @@
 * ``GET  /api/review/counts?week=2026-W47``: conversations in the week by class. No transcripts.
 * ``GET  /api/review/sample?week=&seed=&size=``: the week's verification sample, masked.
 * ``POST /api/review/worksheets`` ``{week, seed, size}``: writes the worksheet files to the review folder
-  (outside the repository) and returns the file name and the counts, never the folder.
+  (outside the repository) and returns the file name and the counts, never the folder. A worksheet that
+  already exists is never overwritten: 409, and the old file (with any ticks) is kept.
 * ``GET  /api/review/transcripts/{renewal_id}?format=json|csv``: one renewal's transcript.
 * ``GET  /api/review/transcripts?from=&to=&format=json|csv``: every conversation in a date range.
 
@@ -99,6 +100,8 @@ def worksheet(body: WorksheetRequest) -> JSONResponse:
             raise _bad(error) from None
     try:
         path = sampling.write_worksheet(drawn)
+    except sampling.WorksheetExists as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
     except ValueError as error:
         raise _bad(error) from None
     except OSError:
