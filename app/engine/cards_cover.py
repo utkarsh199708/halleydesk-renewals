@@ -17,8 +17,8 @@ the rate card (``app.quotes.pricing``). Loaded from the end of ``app.engine.card
   choice is cleared; a new Choose tap is needed. Audited as ``cover_changed`` and ``quotes_shown``.
 * A refused tap (an add-on not on offer, an add-on on third party only, third party only on a
   standalone own damage policy, or a second tap of the same row) changes nothing and prices nothing.
-* ``choose`` wraps ``handlers.choose``: once the cover has changed, a Choose row of a quote set shown
-  before that change, other than the set of the last card, is refused with a fixed line.
+* ``choose`` wraps ``handlers.choose``: once the cover has changed, a Choose row of any quote set other
+  than the set of the last card with Choose rows is refused with a fixed line.
 
 Strings are English; another language falls back to English for a key it does not have.
 """
@@ -38,9 +38,8 @@ from app.models import Button, ListRow, OutboundMessage, QuoteSet, parse_quote_i
 from app.quotes import catalog, compare, store
 from app.quotes import cover as rules
 
-FULL_CARD_ON_CHANGE_COVER = False
-"""Off: Change cover is the one-toggle card of the first build. On: the full cover card of FR-15.
-Turning it on also needs the first build's card tests in tests/test_engine_more.py brought up to date."""
+FULL_CARD_ON_CHANGE_COVER = True
+"""On: Change cover sends the full cover card of FR-15. Off: the one-toggle card of the first build."""
 
 ACTION_CHANGED = "cover_changed"
 ACTION_REFUSED = "cover_refused"
@@ -294,18 +293,22 @@ for _tap_id in (rules.TAP_ADD, rules.TAP_DROP, rules.TAP_THIRD_PARTY, rules.TAP_
 
 
 def _shown_before_a_change(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> bool:
-    """Is this Choose row from a quote set shown before the last change of cover (and not on the last card)?"""
+    """Once the cover has changed, is this Choose row from any quote set other than the last card's?
+
+    Only the set of the last card with Choose rows can be chosen from then on, whichever card came last
+    (a cover tap, View policy details, See all or a re-price). A row of another renewal's set, or an id
+    that names no stored set, is left to ``handlers.choose``.
+    """
     parsed = parse_quote_id(tap_id.split(":", 1)[1] if ":" in tap_id else "")
     if parsed is None:
         return False
-    latest = audit.list(conn, renewal_id, action=ACTION_CHANGED, newest_first=True, limit=1)
-    if not latest:
+    if not audit.list(conn, renewal_id, action=ACTION_CHANGED, newest_first=True, limit=1):
         return False
-    changed_to = int(latest[0]["detail"].get("to_quote_set_id") or 0)
+    tapped = store.get_quote_set(conn, parsed[0])
+    if tapped is None or tapped.renewal_id != renewal_id:
+        return False
     shown = reprice._last_card_set(conn, renewal_id)
-    if shown is not None and shown.id == parsed[0]:
-        return False
-    return parsed[0] < changed_to
+    return shown is not None and shown.id != tapped.id
 
 
 @on_tap("choose:")

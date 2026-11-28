@@ -196,12 +196,15 @@ async def test_the_prices_card_offers_the_two_rows(conn, make_renewal) -> None:
 
 
 async def test_change_cover_shows_the_two_buttons(conn, make_renewal) -> None:
+    # RR-14 (FR-15): Change cover is now the full cover card (tests/test_rr14_cover_taps.py); the first
+    # build's two buttons still answer from old cards.
     renewal_id = make_renewal()["id"]
     stub = Stub()
     await to_prices(renewal_id, stub)
     sent = await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)
-    assert len(sent) == 1 and sent[0]["kind"] == "buttons"
-    assert [(item["id"], item["title"]) for item in sent[0]["body"]["buttons"]] == [
+    assert len(sent) == 1 and sent[0]["kind"] == "list"
+    assert "cover:drop:zero_dep" in controls(sent) and "cover:tp_only" in controls(sent)
+    assert [(item.id, item.title) for item in cards_more.cover_choice_card()[0].buttons] == [
         ("cover:no_zero_dep", "Without zero dep"),
         ("cover:same", "Keep as is"),
     ]
@@ -278,7 +281,9 @@ async def test_no_zero_dep_on_the_policy_says_nothing_to_change_and_offers_a_per
     renewal_id = make_renewal(policy={"addons": ["roadside_assistance"]})["id"]
     stub = Stub()
     await to_prices(renewal_id, stub)
-    for tap_id in ("change_cover", "cover:no_zero_dep"):
+    cover = await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)  # RR-14: zero dep can be added
+    assert "cover:add:zero_dep" in controls(cover) and "talk_to_person" in controls(cover)
+    for tap_id in ("cover:no_zero_dep",):
         sent = await handle_inbound(renewal_id, tap(tap_id), assistant=stub)
         assert "nothing to change" in texts(sent)
         assert "talk_to_person" in controls(sent)
@@ -432,7 +437,8 @@ async def test_hinglish_for_the_other_paths_and_the_core_cards(conn, make_renewa
     send_reminder(renewal_id, "operator")
     await handle_inbound(renewal_id, tap("see_options"), assistant=stub)
     cover = await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)
-    assert [item["title"] for item in cover[0]["body"]["buttons"]] == ["Bina zero dep", "Jaisa hai waisa"]
+    assert "cover:drop:zero_dep" in controls(cover)  # RR-14: the full cover card
+    assert [item.title for item in cards_more.cover_choice_card("hinglish")[0].buttons] == ["Bina zero dep", "Jaisa hai waisa"]
     reduced = await handle_inbound(renewal_id, tap("cover:no_zero_dep"), assistant=stub)
     assert "sasta hai" in texts(reduced)
     helped = await handle_inbound(renewal_id, tap("help_me_choose"), assistant=stub)

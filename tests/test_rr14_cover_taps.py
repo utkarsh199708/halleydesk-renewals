@@ -9,9 +9,8 @@ after the hold has ended are covered below.
 
 No key, no network: taps never reach the assistant.
 
-The full cover card answers Change cover only while ``cards_cover.FULL_CARD_ON_CHANGE_COVER`` is on.
-It ships off because the one-toggle card of the first build is pinned by tests this branch does not
-own (tests/test_engine_more.py); the tests here switch it on for themselves.
+The full cover card answers Change cover while ``cards_cover.FULL_CARD_ON_CHANGE_COVER`` is on, which
+is the default; ``test_the_full_card_is_on_by_default`` checks that.
 """
 
 from __future__ import annotations
@@ -94,6 +93,10 @@ def fixed_clock():
     clock.set_fixed("2026-11-28T10:00:00+05:30")
     yield
     clock.reset()
+
+
+def test_the_full_card_is_on_by_default() -> None:
+    assert cards_cover.FULL_CARD_ON_CHANGE_COVER is True
 
 
 @pytest.fixture(autouse=True)
@@ -445,3 +448,22 @@ async def test_hinglish_owner_gets_the_card_in_english_words_with_the_same_rows(
     renewal_id = make_renewal(language="hinglish")["id"]
     _, card = await to_cover_card(renewal_id, Stub())
     assert "cover:tp_only" in controls(card)
+
+
+async def test_a_changed_cover_row_is_refused_after_going_back_to_the_standard_prices(conn, make_renewal) -> None:
+    """Gate finding 2: view prices (set 1), drop zero dep (set 2), View policy details (set 1 again),
+    then tap the set-2 row. The last card is for the policy's own cover, so the set-2 row is refused."""
+    renewal_id = make_renewal()["id"]
+    stub = Stub()
+    prices, _ = await to_cover_card(renewal_id, stub)
+    dropped = await handle_inbound(renewal_id, tap("cover:drop:zero_dep"), assistant=stub)
+    assert set_of(dropped) != set_of(prices)
+    standard = await handle_inbound(renewal_id, tap("see_options"), assistant=stub)
+    assert set_of(standard) == set_of(prices)  # still held, so the standard card shows set 1 again
+
+    refused = await handle_inbound(renewal_id, tap(choose_id(dropped, "SBI_GENERAL")), assistant=stub)
+    assert "earlier cover" in texts(refused)
+    assert row(conn, renewal_id)["state"] == "quotes_shown" and row(conn, renewal_id)["chosen_quote_id"] is None
+
+    await handle_inbound(renewal_id, tap(choose_id(standard, "SBI_GENERAL")), assistant=stub)
+    assert row(conn, renewal_id)["chosen_quote_id"] == choose_id(standard, "SBI_GENERAL")[len("choose:"):]
