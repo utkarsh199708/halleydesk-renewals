@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app import db  # noqa: E402
+from app.config import get_settings  # noqa: E402
 from app.dealer import credit, report  # noqa: E402
 
 
@@ -27,10 +28,13 @@ def main(argv: list[str] | None = None) -> int:
         day = date.fromisoformat(args.week) if args.week else None
     except ValueError:
         parser.error("--week must be a date like 2026-11-23")
+    db_file = Path(get_settings().db_path)
+    if not db_file.is_file():  # read only: never let connect() create an empty database at a typo
+        parser.error(f"database file not found: {db_file}")
     conn = db.connect()
     try:
         summary = credit.weekly_summary(conn, day)
-    except (ValueError, OverflowError):
+    except credit.WeekOutOfRange:
         parser.error("--week is outside the dates the report can cover")
     finally:
         conn.close()
