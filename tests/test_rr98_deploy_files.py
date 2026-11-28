@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import socket
 import re
 import sqlite3
 import subprocess
@@ -218,6 +219,15 @@ def test_restore_drill_per_table_count_mismatch_fails(tmp_path):
     assert "expected 9" in proc.stdout
 
 
+@pytest.mark.parametrize("bad", ["renewal=99", "=99", "other=0", "renewals=\u00b2", "renewals=\u0665", "renewals=", "renewals=-1"])
+def test_restore_drill_rejects_an_expectation_that_could_not_be_checked(tmp_path, bad):
+    """An --expect-rows that names no --table (typo, empty) or is not an ASCII whole number must be usage error 2, never PASS."""
+    proc, _ = run_drill(tmp_path, "--expect-rows", bad)
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "PASS" not in proc.stdout
+    assert "--expect-rows" in proc.stderr
+
+
 def test_restore_drill_bare_count_needs_exactly_one_table(tmp_path):
     proc, _ = run_drill(tmp_path, "--expect-rows", "2", tables=("renewals", "messages"))
     assert proc.returncode == 2
@@ -280,7 +290,8 @@ def test_restore_drill_refuses_to_overwrite(tmp_path):
 
 # ------------------------------------------------------------------------------------------------ healthz check
 
-def serve(body: dict, code: int = 200, port: int = 4651):
+def serve(body: dict, code: int = 200):
+    """A local stub on a free port chosen by the OS (port 0); read it back from server.server_address."""
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             payload = json.dumps(body).encode()
@@ -292,7 +303,7 @@ def serve(body: dict, code: int = 200, port: int = 4651):
         def log_message(self, *a):
             pass
 
-    server = HTTPServer(("127.0.0.1", port), H)
+    server = HTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -303,9 +314,9 @@ def check(url: str):
 
 
 def test_healthz_check_ok():
-    s = serve({"status": "ok", "modes": {}}, port=4651)
+    s = serve({"status": "ok", "modes": {}})
     try:
-        proc = check("http://127.0.0.1:4651/healthz")
+        proc = check(f"http://127.0.0.1:{s.server_address[1]}/healthz")
     finally:
         s.shutdown()
         s.server_close()
@@ -314,11 +325,10 @@ def test_healthz_check_ok():
 
 
 def test_healthz_check_fails_on_bad_status_and_on_problems():
-    for body, code, port in [({"status": "down"}, 200, 4652), ({"status": "ok", "problems": ["x"]}, 200, 4653),
-                             ({"status": "ok"}, 503, 4654)]:
-        s = serve(body, code, port)
+    for body, code in [({"status": "down"}, 200), ({"status": "ok", "problems": ["x"]}, 200), ({"status": "ok"}, 503)]:
+        s = serve(body, code)
         try:
-            proc = check(f"http://127.0.0.1:{port}/healthz")
+            proc = check(f"http://127.0.0.1:{s.server_address[1]}/healthz")
         finally:
             s.shutdown()
             s.server_close()
@@ -326,7 +336,11 @@ def test_healthz_check_fails_on_bad_status_and_on_problems():
 
 
 def test_healthz_check_fails_when_nothing_listens():
-    assert check("http://127.0.0.1:4659/healthz").returncode == 1
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()  # nothing listens on it now
+    assert check(f"http://127.0.0.1:{port}/healthz").returncode == 1
 
 
 def test_healthz_check_only_accepts_http_urls():
