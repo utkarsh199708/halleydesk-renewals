@@ -291,6 +291,8 @@ function tickClock() {
     make("span", "strip-tick", formatDuration(seconds)),
     document.createTextNode(" since the reminder. The clock stops when the policy is issued."),
   );
+  // If the strip ever changes height, keep the detail panel just under it (RR-24).
+  placeDetail();
 }
 
 /** Keep the detail panel just under the pinned strip, so the clock stays in view. */

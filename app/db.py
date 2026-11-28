@@ -40,8 +40,9 @@ TABLES = (
     "v2_outbox",
     "settings",
     "reminder_queue",
+    "grievances",
 )
-"""The nine tables, parents first. Empty them in reverse order to respect foreign keys."""
+"""The ten tables, parents first. Empty them in reverse order to respect foreign keys."""
 
 STATES = (
     "due",
