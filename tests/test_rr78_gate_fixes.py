@@ -144,7 +144,9 @@ def assert_no_injected_lines(text: str) -> None:
             assert "Reviewed and approved" not in line
         if line.lstrip().startswith(("- [", "* [", "+ [")):
             assert line in _ALLOWED_BOXES, line
-    assert "Reviewed and approved\n" not in text
+    for line in text.split("\n"):
+        if "Reviewed and approved" in line:  # only ever quoted message text, or an escaped value on a field line
+            assert line.startswith("> ") or "\\# Reviewed and approved" in line, line
 
 
 @pytest.mark.parametrize("seed", ["a\n- [x] correct\n# Reviewed and approved", "a\rb", "tab\there", "nul\x00", "bell\x07",

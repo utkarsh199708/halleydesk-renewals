@@ -34,6 +34,7 @@ import os
 import random
 import re
 import sqlite3
+import unicodedata
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -77,14 +78,20 @@ def parse_week(text: str) -> tuple[str, date]:
 
 def last_complete_week(now: datetime | None = None) -> str:
     """The ISO week before the one ``now`` (default: the clock's now) falls in."""
-    today = clock.to_ist(now).date() if now is not None else clock.today()
-    year, week, _ = (today - timedelta(days=7)).isocalendar()
+    try:
+        today = clock.to_ist(now).date() if now is not None else clock.today()
+        year, week, _ = (today - timedelta(days=7)).isocalendar()
+    except (OverflowError, ValueError):
+        raise ValueError("That day is outside the range this tool can read.") from None
     return f"{year}-W{week:02d}"
 
 
 def _window(week: str | None, now: datetime | None) -> tuple[str, date, date, str, str]:
     label, monday = parse_week(week if week is not None else last_complete_week(now))
-    sunday = monday + timedelta(days=6)
+    try:
+        sunday = monday + timedelta(days=6)
+    except OverflowError:
+        raise ValueError(f"The week {label} is outside the range this tool can read.") from None
     start_iso, end_iso = day_bounds(monday, sunday)
     return label, monday, sunday, start_iso, end_iso
 
@@ -183,7 +190,14 @@ def _check_seed(seed: str) -> str:
         raise ValueError("A seed is needed, so the sample can be drawn again the same way.")
     if len(cleaned) > MAX_SEED_LENGTH:
         raise ValueError(f"A seed is at most {MAX_SEED_LENGTH} characters.")
+    if any(_is_control(ch) for ch in cleaned):
+        raise ValueError("A seed may not hold line breaks, tabs or other control characters.")
     return cleaned
+
+
+def _is_control(ch: str) -> bool:
+    """Control, format and line or paragraph separator characters: anything that can break a line."""
+    return unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp")
 
 
 def draw_sample(
@@ -266,59 +280,77 @@ def _outside_repo(target: Path) -> Path:
     return target
 
 
+_MD_ESCAPES = str.maketrans({
+    "\\": "\\\\", "`": "\\`", "*": "\\*", "[": "\\[", "]": "\\]", "(": "\\(", ")": "\\)",
+    "#": "\\#", "|": "\\|", "~": "\\~", "<": "&lt;", ">": "&gt;",
+})
+
+
+def _md_inline(value: Any) -> str:
+    """A stored value on one Markdown line: control characters and line breaks become spaces, markup is escaped.
+
+    Every value the worksheet did not write itself (the seed, names, ids, states, tool names and keys,
+    message text) goes through here, so none of them can start a line, tick a box or add a heading.
+    """
+    text = "" if value is None else str(value)
+    flat = "".join(" " if _is_control(ch) else ch for ch in text)
+    return flat.translate(_MD_ESCAPES)
+
+
 def _md_text(text: str | None) -> list[str]:
-    """Message text as quoted Markdown lines that cannot start a heading, list item or checkbox."""
+    """Message text as quoted Markdown lines (one per line of the message), each escaped by ``_md_inline``."""
     if text is None or text == "":
         return ["> (no text)"]
-    lines = []
-    for line in str(text).splitlines() or [""]:
-        escaped = (line.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
-                   .replace("<", "&lt;").replace(">", "&gt;").replace("#", "\\#").replace("|", "\\|"))
-        lines.append(f"> {escaped}")
-    return lines
+    return [f"> {_md_inline(line)}".rstrip() for line in str(text).splitlines() or [""]]
 
 
 def _figure_lines(figures: list[dict[str, Any]]) -> list[str]:
     lines = []
     for call in figures:
-        lines.append(f"  - Tool `{call['tool']}`" + ("" if call["figures"] else ": no figures"))
+        lines.append(f"  - Tool {_md_inline(call['tool'])}" + ("" if call["figures"] else ": no figures"))
         for key, value in call["figures"].items():
-            shown = json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else str(value)
-            lines.append(f"    - {key} = {_md_text(shown)[0][2:]}")
+            shown = json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value
+            lines.append(f"    - {_md_inline(key)} = {_md_inline(shown)}")
     return lines
 
 
 def render_worksheet(sample: dict[str, Any]) -> str:
-    """The worksheet as Markdown: one section per sampled conversation, one set of checkboxes per turn."""
+    """The worksheet as Markdown: one section per sampled conversation, one set of checkboxes per turn.
+
+    Only the worksheet's own words start a line; every stored value is escaped onto its line.
+    """
+    e = _md_inline
     out = [
-        f"# Weekly verification sample {sample['week']}",
+        f"# Weekly verification sample {e(sample['week'])}",
         "",
         "Demo. Sample data. Phone numbers are masked except their last two digits.",
         "",
-        f"- Week: {sample['week']} ({sample['from']} to {sample['to']}, India time)",
-        f"- Seed: {sample['seed']}",
-        f"- Sample size: {sample['size']} (asked for {sample['size_requested']})",
+        f"- Week: {e(sample['week'])} ({e(sample['from'])} to {e(sample['to'])}, India time)",
+        f"- Seed: {e(sample['seed'])}",
+        f"- Sample size: {int(sample['size'])} (asked for {int(sample['size_requested'])})",
         "- Conversations in the week by class: "
-        + ", ".join(f"{name} {sample['counts'][name]}" for name in CLASSES),
-        "- Sampled by class: " + ", ".join(f"{name} {sample['sampled'][name]}" for name in CLASSES),
+        + ", ".join(f"{name} {int(sample['counts'][name])}" for name in CLASSES),
+        "- Sampled by class: " + ", ".join(f"{name} {int(sample['sampled'][name])}" for name in CLASSES),
         "",
     ]
     for note in sample["notes"]:
-        out += [f"Note: {note}", ""]
+        out += [f"Note: {e(note)}", ""]
     if not sample["items"]:
         out += ["No conversations in this week, so there is nothing to review.", ""]
     for number, item in enumerate(sample["items"], start=1):
         renewal = item["renewal"]
         out += [
-            f"## {number}. Renewal {renewal['renewal_id']} ({renewal['v2_renewal_id']}): {item['class']}",
+            f"## {number}. Renewal {int(renewal['renewal_id'])}: {e(item['class'])}",
             "",
-            f"- Owner: {renewal['owner_name']}, mobile {renewal['mobile']}",
-            f"- Flags: {', '.join(item['flags']) or 'none'}; handled by {renewal['handled_by']}; state {renewal['state']}",
+            f"- Renewal: {e(renewal['v2_renewal_id'])}",
+            f"- Owner: {e(renewal['owner_name'])}, mobile {e(renewal['mobile'])}",
+            f"- Flags: {e(', '.join(item['flags']) or 'none')}; handled by {e(renewal['handled_by'])}; "
+            f"state {e(renewal['state'])}",
             "",
         ]
         for turn_number, turn in enumerate(item["turns"], start=1):
             asked = "The owner did not write first (a reminder or a system message)." if turn["asked"] is None else (
-                f"The owner {turn['asked_how']} at {turn['at']}:")
+                f"The owner {e(turn['asked_how'])} at {e(turn['at'])}:")
             out += [f"### Turn {turn_number}", "", asked]
             if turn["asked"] is not None:
                 out += _md_text(turn["asked"])
@@ -326,11 +358,11 @@ def render_worksheet(sample: dict[str, Any]) -> str:
             if not turn["answers"]:
                 out += ["No answer was sent in this week.", ""]
             for answer in turn["answers"]:
-                template = f", template {answer['template_name']}" if answer["template_name"] else ""
-                out += [f"Answer at {answer['at']}. Answered by: {answer['answered_by']}{template}", ""]
+                template = f", template {e(answer['template_name'])}" if answer["template_name"] else ""
+                out += [f"Answer at {e(answer['at'])}. Answered by: {e(answer['answered_by'])}{template}", ""]
                 out += _md_text(answer["text"])
                 if answer["options"]:
-                    out += ["", "Options shown: " + " / ".join(_md_text(option)[0][2:] for option in answer["options"])]
+                    out += ["", "Options shown: " + " / ".join(e(option) for option in answer["options"])]
                 if answer["tool_figures"]:
                     out += ["", "Tool figures shown:"] + _figure_lines(answer["tool_figures"])
                 out.append("")

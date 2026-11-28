@@ -27,6 +27,11 @@ from app.review.masking import csv_cell, mask_phone, scrub, scrub_text
 MAX_RANGE_DAYS = 92
 """The longest date range one export may cover."""
 
+MAX_ROW_ID = 2**63 - 1
+"""The largest id SQLite can store. A larger (or non-positive) renewal id names no renewal."""
+
+OUT_OF_CALENDAR = "That date is outside the range this tool can read."
+
 NOTE = (
     "Transcript export for review. Phone numbers are masked except their last two digits; signed links, "
     "keys and the assistant's internal prompt text are left out. Sample data only."
@@ -180,10 +185,17 @@ def renewal_view(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def day_bounds(start: date, end: date) -> tuple[str, str]:
-    """Stored-time text for 00:00 India time on ``start`` and on the day after ``end``."""
-    first = clock.to_ist(f"{start.isoformat()}T00:00:00")
-    after = clock.to_ist(f"{(end + timedelta(days=1)).isoformat()}T00:00:00")
-    return clock.iso(first), clock.iso(after)
+    """Stored-time text for 00:00 India time on ``start`` and on the day after ``end``.
+
+    Raises ValueError for a day at the very edge of the calendar (year 1 or 9999), where the next day
+    or the conversion to stored time does not exist.
+    """
+    try:
+        first = clock.to_ist(f"{start.isoformat()}T00:00:00")
+        after = clock.to_ist(f"{(end + timedelta(days=1)).isoformat()}T00:00:00")
+        return clock.iso(first), clock.iso(after)
+    except (OverflowError, ValueError):
+        raise ValueError(OUT_OF_CALENDAR) from None
 
 
 def parse_range(start: str | date, end: str | date) -> tuple[date, date]:
@@ -229,6 +241,8 @@ def conversations_between(conn: sqlite3.Connection, start_iso: str, end_iso: str
 
 def export_renewal(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] | None:
     """The whole conversation of one renewal, or None when there is no such renewal."""
+    if isinstance(renewal_id, bool) or not isinstance(renewal_id, int) or not 1 <= renewal_id <= MAX_ROW_ID:
+        return None
     row = conn.execute(f"SELECT {_RENEWAL_COLUMNS} FROM renewals WHERE id = ?", (int(renewal_id),)).fetchone()
     if row is None:
         return None
@@ -241,7 +255,8 @@ def export_renewal(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] 
 def export_range(conn: sqlite3.Connection, start: str | date, end: str | date) -> list[dict[str, Any]]:
     """Every conversation with a message between ``start`` and ``end`` (whole days, India time, inclusive)."""
     first, last = parse_range(start, end)
-    return conversations_between(conn, *day_bounds(first, last))
+    bounds = day_bounds(first, last)
+    return conversations_between(conn, *bounds)
 
 
 def counts(conversations: list[dict[str, Any]]) -> dict[str, int]:

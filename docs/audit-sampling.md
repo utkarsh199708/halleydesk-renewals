@@ -24,8 +24,13 @@ sales calls. Part 2, the approved answer library, comes after RR-93 and is not b
 | The figures each tool returned (scalar values, by key) | Tool-result keys that name a prompt, system text, key, token, secret, history or signature |
 | | Signed pay links (cut to `/pay/(signed link hidden)`), `t=`/`token=`/`sig=` values, key-shaped strings |
 
-Phone numbers written inside any text (with a `+` country code, or 10 to 13 bare digits) are masked
-the same way. Dates, amounts and insured values are left as they are.
+Phone numbers written inside any text are masked the same way, however they are grouped: a chain of
+digit groups joined by single spaces, dashes or dots, with or without `+91`, `91`, `0`, `00`, `(+91)`
+or `(0)`, is a phone number once it holds 10 digits or more (`00000 00195`, `000-000-0194`,
+`000.000.0193`, `+91 (0) 00000 00195`, `wa.me/910000000101`, `tel:+91-00000-00102`). Several numbers
+in a row are masked one by one. Dates and times (`2026-12-16`, `16/11/2026 10:30`), rupee amounts
+(`₹1,08,00,000`), decimals, and ids glued to a word (`DEMO-HDFC_ERGO-2025-100101`, `HR26DM0404`) are
+left as they are.
 
 CSV is formula-safe: a cell that starts with `=`, `+`, `-`, `@`, a tab, carriage return or newline
 (also after leading spaces, and the full-width forms) gets a leading apostrophe. The masked mobile
@@ -40,7 +45,8 @@ starts with `+`, so in a CSV it reads `'+••••••••••01`.
   or `... export --from 2026-11-16 --to 2026-11-22 > week.json`.
 
 The JSON carries `scope`, `counts {conversations, messages}`, a note and the conversations. The CSV
-has one row per message.
+has one row per message. A renewal id that is not a positive SQLite id is a 404; a date or week at the
+very edge of the calendar (year 1 or 9999) is a 400.
 
 ## The weekly verification sample
 
@@ -66,9 +72,12 @@ has one row per message.
 * **The worksheet** has one section per sampled conversation and one set of boxes per turn: what the
   owner typed or tapped, every answer sent back with who answered (`system`, `simulated`, `model`,
   `operator`), the options and the tool figures shown, then `[ ] correct`, `[ ] wrong`,
-  `[ ] needs compliance` and room for notes. Message text is quoted and escaped, so an owner's text
-  cannot tick a box or add a heading. An empty week still gets a worksheet that says there was nothing
-  to review.
+  `[ ] needs compliance` and room for notes. Only the worksheet's own words start a line. Every stored
+  value (message text, the seed, owner name, ids, states, templates, tool names and figure keys) has its
+  line breaks and control characters turned into spaces and its Markdown escaped, and message text is
+  quoted, so nothing in the data can tick a box or add a heading. A seed with a line break, tab or
+  other control character is refused (400 from the API, exit 2 from the script). An empty week still
+  gets a worksheet that says there was nothing to review.
 
 Routes:
 
