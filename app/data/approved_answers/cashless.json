@@ -17,9 +17,13 @@
       "cashless ka matlab kya hai?"
     ]
   },
+  "kb_note": {
+    "term": "cashless_garage",
+    "sha256": "751095acabf79baa19946911d7d2aa8b132feb915754001d6953b151044d9e96"
+  },
   "answer": {
-    "en": "At a cashless garage, the insurer pays the garage directly for an approved claim, and you pay only what the policy does not cover. Each insurer has its own network of cashless garages, so a claim is cashless only at a garage in your insurer's network.",
-    "hinglish": "Cashless garage mein approved claim ka paisa insurer seedha garage ko deta hai, aur aap sirf wahi dete hain jo policy cover nahi karti. Har insurer ka apna cashless garage network hota hai, isliye claim sirf aapke insurer ke network wale garage mein hi cashless hota hai."
+    "en": "Each insurer has its own network of cashless garages, so a claim is cashless only at a garage in your insurer's network.",
+    "hinglish": "Har insurer ka apna cashless garage network hota hai, isliye claim sirf aapke insurer ke network wale garage mein hi cashless hota hai."
   },
   "figure_line": [],
   "figures": [],

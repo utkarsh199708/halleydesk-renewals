@@ -3,7 +3,9 @@
 **What it holds.** One file per common question in ``app/data/approved_answers/`` (``TOPICS``): who is writing / is
 this a scam, commission, what a lapse means, NCB, IDV, zero dep, cashless, who handles claims, how to opt out, and
 where to complain. Each file has an ``id`` (``AA-NCB``), a ``version``, the ``approver`` field, English and Hinglish
-wording, the questions it answers (``asked_as``), the figures it may carry (``figures``: fields of tool results,
+wording, the questions it answers (``asked_as``), for a term the knowledge base defines the note it starts with
+(``kb_note``: the definitions are the reviewed notes in ``app/data/kb``, one text per term, as RR-93 decided; the
+note's digest is stored with the version, so a changed note is refused until the answer is reviewed again), the figures it may carry (``figures``: fields of tool results,
 nothing else), optional figure lines that state the owner's own figure by reference, and its ``bounds`` (read by
 ``app.ai.bounds``).
 
@@ -34,6 +36,7 @@ Nothing in the library ever ends a turn: an error before the check leaves the mo
 from __future__ import annotations
 
 import functools
+import hashlib
 import importlib
 import json
 import logging
@@ -45,7 +48,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from app import audit, db
-from app.ai import bounds, claims, grounding, simulated
+from app.ai import bounds, claims, grounding, kb, simulated
 from app.ai.tools import find_insurers
 from app.config import get_settings
 from app.engine import consent
@@ -57,7 +60,7 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "approved_answers"
 TOPICS = ("identity", "commission", "lapse", "ncb", "idv", "zero_dep", "cashless", "claims_handler", "opt_out",
           "grievance")
 LANGUAGES = ("en", "hinglish")
-FIELDS = ("id", "topic", "version", "status", "approver", "approved_on", "review_note", "asked_as", "answer",
+FIELDS = ("id", "topic", "version", "status", "approver", "approved_on", "review_note", "asked_as", "kb_note", "answer",
           "figure_line", "figures", "bounds")
 PENDING = "pending compliance review"
 """The only value the approver field may hold: a placeholder, never a person's name."""
@@ -91,7 +94,8 @@ class Answer:
     approver: str
     review_note: str
     asked_as: dict[str, tuple[str, ...]]
-    answer: dict[str, str]
+    kb_note: str | None  # the knowledge note the answer starts with, for a term the knowledge base defines
+    answer: dict[str, str]  # the full wording: the note (when there is one), then the answer's own sentences
     figure_line: tuple[dict[str, str], ...]
     figures: tuple[str, ...]
     bounds: bounds.Bounds
@@ -118,6 +122,25 @@ def _languages(value: Any, where: str, *, text: bool) -> dict[str, Any]:
     return value
 
 
+def kb_digest(term: str) -> str:
+    """The digest of a knowledge note's English and Hinglish text, stored with each answer that starts with it."""
+    note = kb.load_note(term)
+    return hashlib.sha256(f"{note['en']}\n{note['hinglish']}".encode("utf-8")).hexdigest()
+
+
+def _kb_note(value: Any, topic: str) -> dict[str, str] | None:
+    """The knowledge note an answer starts with ({term, sha256}), checked against the note as it is now."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"term", "sha256"} or not (kb.KB_DIR / f"{value['term']}.md").is_file():
+        raise LibraryError(f"{topic}: kb_note must be null or {{term, sha256}} for a note in app/data/kb")
+    if value["sha256"] != kb_digest(value["term"]):
+        raise LibraryError(f"{topic}: the kb_note {value['term']!r} has changed since this version: review the answer, "
+                           f"raise its version and store the new sha256")
+    note = kb.load_note(value["term"])
+    return {language: note[language] for language in LANGUAGES}
+
+
 def _answer_from(data: Any, topic: str) -> Answer:
     if not isinstance(data, dict) or set(data) != set(FIELDS):
         raise LibraryError(f"{topic}: the file needs exactly these fields: {', '.join(FIELDS)}")
@@ -134,10 +157,11 @@ def _answer_from(data: Any, topic: str) -> Answer:
         raise LibraryError(f"{topic}: the approver must be the placeholder {PENDING!r}, never a name")
     if data["approved_on"] is not None:
         raise LibraryError(f"{topic}: approved_on must be empty while the entry is pending review")
-    note = data["review_note"]
-    if not isinstance(note, str) or "compliance team" not in note or "not approved" not in note.lower():
+    review_note = data["review_note"]
+    if not isinstance(review_note, str) or "compliance team" not in review_note or "not approved" not in review_note.lower():
         raise LibraryError(f"{topic}: the review_note must say it is for the compliance team and not approved")
     asked_as = _languages(data["asked_as"], f"{topic}: asked_as", text=False)
+    note = _kb_note(data["kb_note"], topic)
     answer = _languages(data["answer"], f"{topic}: answer", text=True)
     for language, words in answer.items():
         if re.search(r"\d", words) or "{{" in words:
@@ -163,9 +187,12 @@ def _answer_from(data: Any, topic: str) -> Answer:
         limits = bounds.Bounds.from_data(topic, data["bounds"])
     except ValueError as error:
         raise LibraryError(f"{topic}: bounds: {error}") from None
+    if note is not None:
+        answer = {language: f"{note[language]} {answer[language]}" for language in LANGUAGES}
     return Answer(
         id=data["id"], topic=topic, version=version, status=data["status"], approver=data["approver"],
-        review_note=note, asked_as={k: tuple(v) for k, v in asked_as.items()}, answer=dict(answer),
+        review_note=review_note, asked_as={k: tuple(v) for k, v in asked_as.items()},
+        kb_note=data["kb_note"]["term"] if note is not None else None, answer=dict(answer),
         figure_line=tuple(dict(line) for line in lines), figures=tuple(figures), bounds=limits,
     )
 

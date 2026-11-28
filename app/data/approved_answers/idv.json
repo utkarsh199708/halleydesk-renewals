@@ -17,9 +17,13 @@
       "IDV kam kyun ho gayi?"
     ]
   },
+  "kb_note": {
+    "term": "idv",
+    "sha256": "389bd2dbff4496f0de95b61ad22ca1db3f740957563ba619bda0b49e6eec99ae"
+  },
   "answer": {
-    "en": "IDV, the insured value, is the most the insurer pays if your car is stolen or damaged beyond repair. It follows the car's age, so it goes down each year, and it is not the price you paid for the car.",
-    "hinglish": "IDV yaani insured value: car chori ho jaye ya poori tarah kharab ho jaye, toh insurer zyada se zyada itna hi deta hai. Yeh car ki umar ke hisaab se har saal kam hoti hai, aur yeh car ki khareed ki keemat nahi hai."
+    "en": "It is not the price you paid for the car.",
+    "hinglish": "Yeh car ki umar ke hisaab se har saal kam hoti hai, aur yeh car ki khareed ki keemat nahi hai."
   },
   "figure_line": [
     {

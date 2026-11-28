@@ -27,6 +27,12 @@ empty. `app/ai/approved.py` refuses to load a file whose status is not `draft`, 
 placeholder, or whose `approved_on` is set: marking an answer approved is a deliberate code change after the review,
 not a data edit.
 
+**Definitions are the knowledge notes.** For a term the knowledge base defines (lapse, NCB, IDV, zero dep, cashless),
+the answer starts with that term's reviewed note in `app/data/kb`, word for word, and its file holds only the
+sentences it adds. This follows the RR-93 decision: one text per term to review, never a second copy. The file
+stores the note's digest (`kb_note.sha256`) with the answer's version, so when a note changes the loader refuses the
+answer until it has been reviewed again, its version raised and the new digest stored (`approved.kb_digest(term)`).
+
 **Figures come from tools only.** The wording of an answer holds no figure at all. An answer may add one figure line
 that states the owner's own figure by reference (`{{get_renewal.ncb_percent_now}}`), filled by code from the tool
 results of the turn exactly as a model draft is (`app/ai/claims.py`), and checked by `grounding.verify`. When the turn's
@@ -83,7 +89,8 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
 
 ## Changing an answer
 
-1. Edit the topic's file: wording, figure lines, figures or bounds. Raise `version` by one.
+1. Edit the topic's file: wording, figure lines, figures or bounds. Raise `version` by one. A change to a
+   knowledge note in `app/data/kb` also needs this: the answers that start with it are refused until then.
 2. Keep `status`, `approver` and `approved_on` as they are.
 3. Run `pytest tests/test_rr78_library_*.py`. The tests check that each answer, in both languages, with and without
    its figure, passes `grounding.verify`, is in the right language and passes its own bounds; that every example in

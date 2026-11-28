@@ -22,10 +22,15 @@ marked approved, or given a person's name, by editing these files. Never describ
 
 Fields: `id` (`AA-<TOPIC>`), `topic`, `version` (raise it on any change to the wording, the figure lines or the
 bounds), `status`, `approver`, `approved_on`, `review_note`, `asked_as` (example questions, English and Hinglish; the
-tests check each is read as this topic), `answer` (English and Hinglish; no figure of its own; `{partner}` is filled
-from the settings), `figure_line` (optional sentences that state the owner's own figure by reference, such as
+tests check each is read as this topic), `kb_note` (for a term the knowledge base defines: `{term, sha256}` of the
+note in `app/data/kb` the answer starts with, word for word; otherwise `null`), `answer` (English and Hinglish: the
+answer's own sentences, added after the note; no figure of its own; `{partner}` is filled from the settings), `figure_line` (optional sentences that state the owner's own figure by reference, such as
 `{{get_renewal.ncb_percent_now}}`; the first one whose references fill from the turn's tool results is added),
 `figures` (the tool fields a free reply on this topic may state), and `bounds` (`must_say` per language,
 `must_not_say`, `related_topics`; regular expressions run on the lower-cased reply).
+
+The definitions are the notes in `app/data/kb`, one text per term to review (the RR-93 decision): this library
+adds sentences after a note and never keeps a second copy of it. When a note changes, the loader refuses the answer
+until it is reviewed again, its `version` raised and the new `sha256` stored (`approved.kb_digest(term)`).
 
 After any change run `pytest tests/test_rr78_library_*.py`.

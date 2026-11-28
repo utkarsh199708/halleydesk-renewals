@@ -18,9 +18,13 @@
       "mera NCB kitna hai?"
     ]
   },
+  "kb_note": {
+    "term": "ncb",
+    "sha256": "356475a9e8bd1ae7d78dea424fe2b84a9adfb07dc9f425c950537dde44df586c"
+  },
   "answer": {
-    "en": "The No Claim Bonus is a discount on the own-damage part of the premium for each claim-free year. A claim in the policy year resets it to zero at the next renewal, and it is kept only if the policy is renewed within the bonus window.",
-    "hinglish": "No Claim Bonus har claim-free saal ka discount hai, premium ke own damage hisse par. Policy saal mein claim hone par agli renewal mein yeh zero ho jaata hai, aur yeh tabhi bana rehta hai jab policy bonus window ke andar renew ho."
+    "en": "It is kept only if the policy is renewed within the bonus window.",
+    "hinglish": "Yeh tabhi bana rehta hai jab policy bonus window ke andar renew ho."
   },
   "figure_line": [
     {

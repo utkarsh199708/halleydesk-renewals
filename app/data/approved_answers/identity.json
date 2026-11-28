@@ -17,6 +17,7 @@
       "kya main aap par trust kar sakti hoon?"
     ]
   },
+  "kb_note": null,
   "answer": {
     "en": "I'm Ria, an automated assistant, not a person. I work for {partner} on your motor-insurance renewal. Payment happens only on the payment page of the link sent in this chat, and I will never ask for your card number, PIN or OTP here. If you'd rather speak to someone, I can ask a person from the team to call you.",
     "hinglish": "Main Ria hoon, ek automated assistant, koi insaan nahi. Main {partner} ke liye aapki motor insurance renewal mein madad karti hoon. Payment sirf is chat mein bheje gaye link ke payment page par hota hai, aur main yahan kabhi aapka card number, PIN ya OTP nahi maangungi. Agar aap kisi se baat karna chahein, toh main team ke ek person se aapko call karwa sakti hoon."

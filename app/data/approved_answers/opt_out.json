@@ -17,6 +17,7 @@
       "opt out kaise karte hain?"
     ]
   },
+  "kb_note": null,
   "answer": {
     "en": "To stop these messages at any time, reply STOP. That only stops the renewal messages; it does not cancel or change your policy. If you change your mind later, reply START to get them again.",
     "hinglish": "Yeh messages kabhi bhi band karne ke liye STOP likh kar bhejiye. Isse sirf renewal messages band hote hain; aapki policy cancel nahi hoti aur waise hi rehti hai. Baad mein phir se messages chahiye toh START likh kar bhejiye."

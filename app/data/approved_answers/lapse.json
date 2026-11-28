@@ -17,9 +17,13 @@
       "lapse ka matlab kya hai?"
     ]
   },
+  "kb_note": {
+    "term": "lapse",
+    "sha256": "69a046dd76567622fed847b6dab39f6d2674d54545cee5e2e5433d9cf11900ed"
+  },
   "answer": {
-    "en": "A lapsed policy has ended without renewal, so from then on the car is not insured, and the law requires at least third-party cover to drive. Renewing within the bonus window keeps your No Claim Bonus; the insurer may inspect the car first.",
-    "hinglish": "Lapse hui policy bina renewal ke khatam ho chuki hoti hai, isliye uske baad car insured nahi hoti, aur car chalane ke liye kam se kam third-party cover kanoon se zaroori hai. Bonus window ke andar renew karein toh No Claim Bonus bach jaata hai; insurer pehle car ka inspection kar sakta hai."
+    "en": "The law requires at least third-party cover to drive.",
+    "hinglish": "Car chalane ke liye kam se kam third-party cover kanoon se zaroori hai; renew se pehle insurer car ka inspection kar sakta hai."
   },
   "figure_line": [
     {
