@@ -210,3 +210,50 @@ def test_a_question_about_the_no_claim_bonus_gets_the_ncb_note(phone, conn, roha
     _assert_understood(conn, rohan, replies)
     assert _first_text(replies).startswith(kb.explain("ncb", "en")["text"])
     assert _first_text(replies) != render.a_person_can_answer(PARTNER, "en")
+
+
+# --------------------------------------------------------------------------------------------- review of 65a154f
+CLAIM_WITH_AN_EVENT = ["how do i claim for my accident", "My car was stolen, how do I make a claim?",
+                       "where do I claim? my car was stolen", "I crashed my car today. How do I claim?",
+                       "How do I file a claim for the dent from yesterday?", "What is the claim process? Someone hit my car"]
+EVENT_WITHOUT_A_CLAIMS_QUESTION = ["My car was stolen, will my ncb go?", "Someone hit my car, is my no claim bonus kept?"]
+
+
+@pytest.mark.parametrize("text", EVENT_WITHOUT_A_CLAIMS_QUESTION)
+def test_an_event_with_no_claims_question_is_not_answered_by_the_new_rules(phone, conn, rohan, text) -> None:
+    """The plain-question rules leave a reported event alone: it gets what it got before this branch."""
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    assert not _first_text(replies).startswith(kb.explain("ncb", "en")["text"])
+
+
+@pytest.mark.parametrize("text", CLAIM_WITH_AN_EVENT)
+def test_a_claims_question_that_reports_an_event_brings_in_a_person(phone, conn, rohan, text) -> None:
+    """FR-24, PRD 4.8: a claim the owner mentions and the record does not show raises a handoff, at once.
+    The claims how-to reply must not take it from a person (review of 65a154f)."""
+    from app.ai import simulated
+
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    assert _first_text(replies) != render.a_person_can_answer(PARTNER, "en")
+    after = row(conn, rohan)
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == simulated.HANDOFF_CLAIM
+
+
+def test_a_claims_question_with_an_event_on_record_gets_the_claim_on_record(phone, conn, make_renewal, client) -> None:
+    """With a claim in this policy year on the record, the reply is the existing claim-on-record answer."""
+    claimant = make_renewal(policy={"claims_in_term": 1, "ncb_percent": 20})["id"]
+    phone.drive_to(claimant, "quotes_shown")
+    replies = _ask(phone, claimant, "I had an accident in March, how do I claim?")
+    assert _first_text(replies) != render.a_person_can_answer(PARTNER, "en")
+    assert "didn't follow" not in _first_text(replies)
+    replies = _ask(phone, claimant, "My car was stolen, how do I make a claim?")
+    assert _first_text(replies) != render.a_person_can_answer(PARTNER, "en")
+
+
+@pytest.mark.parametrize("text", ["How do I make a claim?", "How do I claim own damage?"])
+def test_a_pure_claims_how_to_still_gets_the_person_can_answer_reply(phone, conn, rohan, text) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    _assert_understood(conn, rohan, replies)
+    assert _first_text(replies) == render.a_person_can_answer(PARTNER, "en")
