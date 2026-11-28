@@ -68,9 +68,10 @@ By default (``HISTORY_CACHE = "automatic"``) it is the service's own top-level `
 cacheable block of whatever is sent, so no message is touched. ``"blocks"`` puts the marker on the last content block
 of a copy of the messages instead (``_with_history_marker``). Either way the marker is never stored (a save strips any
 that got in) and ``history_key()`` does not change. At most four markers go out (two do). If the service refuses a
-request that carries it, no marker is sent again until the process restarts (``_history_cache_refused``), so a
-refusal costs one reset of the history at most and never a conversation that cannot continue. The share of the
-prompt read from the cache is recorded with each turn, as numbers.
+request that carries it and the refusal names ``cache_control``, no marker is sent again until the process restarts
+(``_history_cache_refused``), so that refusal costs one reset of the history at most and never a conversation that
+cannot continue; any other 400 is handled as before and leaves the marker on. Markers found in stored messages are
+not sent. The share of the prompt read from the cache is recorded with each turn, as numbers.
 
 The history is append-only: what is stored only ever grows, and the assistant's content blocks
 are stored exactly as returned, thinking blocks included. Two things are never stored because
@@ -349,6 +350,17 @@ def cache_read_share(input_tokens: int, cache_read_tokens: int) -> float:
     return round(int(cache_read_tokens) / total, 4) if total > 0 else 0.0
 
 
+def cache_read_share_all(input_tokens: int, cache_read_tokens: int, cache_write_tokens: int) -> float:
+    """The same share with cache writes counted as prompt too: read / (uncached input + read + written)."""
+    return cache_read_share(int(input_tokens) + int(cache_write_tokens), cache_read_tokens)
+
+
+def _names_cache_control(error: BaseException) -> bool:
+    """Does a refusal say that the cache marker is the problem? Looks at the message and the error body only."""
+    parts = [str(getattr(error, "message", "") or ""), json.dumps(getattr(error, "body", None), default=str)]
+    return any("cache_control" in part for part in parts)
+
+
 def _count_cache_markers(value: Any) -> int:
     """How many ``cache_control`` markers a request part holds, wherever they sit."""
     if isinstance(value, dict):
@@ -358,14 +370,25 @@ def _count_cache_markers(value: Any) -> int:
     return 0
 
 
-def _strip_cache_control(value: Any) -> Any:
-    """A copy of a message list (or any part of one) with every ``cache_control`` key removed. The marker is a
-    property of one request, never of the history; clean data comes back equal, so stored text does not change."""
-    if isinstance(value, dict):
-        return {key: _strip_cache_control(item) for key, item in value.items() if key != "cache_control"}
-    if isinstance(value, list):
-        return [_strip_cache_control(item) for item in value]
-    return value
+def _strip_block(block: Any) -> Any:
+    """A content block without its ``cache_control``. Only the block itself and the blocks inside a tool result are
+    looked at: a tool call's ``input`` is the model's own and is kept exactly as it was."""
+    if not isinstance(block, dict):
+        return block
+    clean = {key: item for key, item in block.items() if key != "cache_control"}
+    if clean.get("type") == "tool_result" and isinstance(clean.get("content"), list):
+        clean["content"] = [_strip_block(item) for item in clean["content"]]
+    return clean
+
+
+def _strip_cache_control(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A copy of a message list with every content block's ``cache_control`` removed. The marker is a property of
+    one request, never of the history; clean messages come back equal, so stored text does not change."""
+    return [
+        {**item, "content": [_strip_block(block) for block in item["content"]]}
+        if isinstance(item, dict) and isinstance(item.get("content"), list) else item
+        for item in messages
+    ]
 
 
 def _with_history_marker(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -587,11 +610,12 @@ class ClaudeAssistant:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise asyncio.TimeoutError()
-        sent = list(messages)
+        # A marker in a stored message is not sent: the budget is the service's four, and ours is one rolling marker.
+        sent = _strip_cache_control(messages) if _count_cache_markers(messages) else list(messages)
         extra: dict[str, Any] = {}
         if not _history_cache_refused and _count_cache_markers([SYSTEM_BLOCKS, TOOL_SCHEMAS]) < MAX_CACHE_MARKERS:
             if HISTORY_CACHE == "blocks":
-                sent = _with_history_marker(messages)
+                sent = _with_history_marker(sent)
             else:
                 extra["cache_control"] = dict(CACHE_MARK)  # the service marks the last cacheable block of the request
         if stats is not None:
@@ -731,8 +755,8 @@ class ClaudeAssistant:
             try:
                 response = await self._request(client, messages, deadline, stats=stats)
             except anthropic.BadRequestError as error:
-                if stats.cache_markers > _count_cache_markers(SYSTEM_BLOCKS):
-                    # The marker may be what was refused: it is not sent again, whatever else is done about this.
+                if stats.cache_markers > _count_cache_markers(SYSTEM_BLOCKS) and _names_cache_control(error):
+                    # The service said the marker is what it refused: it is not sent again, whatever else is done.
                     global _history_cache_refused
                     _history_cache_refused = True
                     log.warning("assistant request refused with a history cache marker: renewal=%s", renewal_id)
@@ -928,14 +952,17 @@ class ClaudeAssistant:
             "input_tokens": stats.input_tokens, "output_tokens": stats.output_tokens,
             "cache_read_tokens": stats.cache_read_tokens, "cache_write_tokens": stats.cache_write_tokens,
             "cache_read_share": cache_read_share(stats.input_tokens, stats.cache_read_tokens),
+            "cache_read_share_all": cache_read_share_all(stats.input_tokens, stats.cache_read_tokens, stats.cache_write_tokens),
             "cache_markers": stats.cache_markers, "latency_ms": latency_ms, "model": stats.model, "drafts": list(stats.drafts), "trace": list(stats.trace),
             "ledger_calls": ledger_calls, "today": ctx.now.date().isoformat(),
         }
         log.info(
             "assistant turn: renewal=%s outcome=%s reason=%s requests=%s tool_rounds=%s input_tokens=%s "
-            "output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cache_read_share=%s cache_markers=%s latency_ms=%s",
+            "output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cache_read_share=%s cache_read_share_all=%s cache_markers=%s latency_ms=%s",
             ctx.renewal_id, outcome, reason, stats.requests, stats.tool_rounds, stats.input_tokens,
             stats.output_tokens, stats.cache_read_tokens, stats.cache_write_tokens,
-            cache_read_share(stats.input_tokens, stats.cache_read_tokens), stats.cache_markers, latency_ms,
+            cache_read_share(stats.input_tokens, stats.cache_read_tokens),
+            cache_read_share_all(stats.input_tokens, stats.cache_read_tokens, stats.cache_write_tokens),
+            stats.cache_markers, latency_ms,
         )
         return reply

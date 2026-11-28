@@ -52,9 +52,11 @@ def message(*blocks: dict[str, Any], stop: str = "end_turn", usage: dict[str, in
     })
 
 
-def bad_request() -> anthropic.APIStatusError:
+def bad_request(words: str = "cache_control is not allowed here") -> anthropic.APIStatusError:
+    """A 400. By default one that names the marker; pass other words for a refusal that is about something else."""
     request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
-    return anthropic.BadRequestError("the service said no", response=httpx2.Response(400, request=request), body=None)
+    return anthropic.BadRequestError(words, response=httpx2.Response(400, request=request),
+                                     body={"type": "error", "error": {"type": "invalid_request_error", "message": words}})
 
 
 class FakeMessages:
@@ -375,6 +377,62 @@ def test_a_refusal_with_no_history_falls_back_once_and_the_next_turn_works(conn,
     assert history_markers(client.requests[0]) and markers(client.requests[1]) == [".system[0]"]
 
 
+def test_an_unrelated_400_resets_the_history_as_before_and_keeps_the_marker_on(conn, rohan, mode) -> None:
+    first = FakeClient(message(thinking("sig-1"), text("Hello Rohan.")))
+    ask(conn, rohan, ClaudeAssistant(lambda: first), "hello")
+
+    client = FakeClient(bad_request("messages.0: stored thinking block is invalid"), message(text("Yes.")),
+                        message(text("Still here.")))
+    assistant = ClaudeAssistant(lambda: client)
+    ask(conn, rohan, assistant, "are you there?")
+    assert agent._history_cache_refused is False                       # nothing said the marker was the problem
+    assert assistant.last_turn["history_reset"] is True                # the existing handling ran
+    assert history_markers(client.requests[0]) and history_markers(client.requests[1])  # the retry kept the marker
+
+    ask(conn, rohan, assistant, "and now?")
+    assert history_markers(client.requests[-1])                        # later turns still cache the history
+
+
+def test_a_400_that_names_cache_control_in_its_body_also_switches_the_marker_off(conn, rohan, mode) -> None:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    error = anthropic.BadRequestError("invalid_request_error", response=httpx2.Response(400, request=request),
+                                      body={"error": {"message": "system.0.cache_control: Extra inputs are not permitted"}})
+    client = FakeClient(error, message(text("Hello Rohan.")))
+    ask(conn, rohan, ClaudeAssistant(lambda: client), "hello")
+    assert agent._history_cache_refused is True
+
+
+def test_markers_already_in_the_stored_messages_are_not_sent_and_the_limit_holds(conn, rohan, mode) -> None:
+    dirty = [
+        {"role": "user", "content": "hello"},
+        {"role": "system", "content": [{"type": "text", "text": f"{prompt.TURN_CONTEXT_HEADING} x", "cache_control": MARK}]},
+        {"role": "assistant", "content": [thinking("sig-1"), {**text("Hello Rohan."), "cache_control": MARK}]},
+    ]
+    conn.execute("UPDATE renewals SET llm_history = ?, llm_history_key = ? WHERE id = ?",
+                 (json.dumps(dirty), prompt.history_key(), rohan["id"]))
+    client = FakeClient(message(text("Yes.")))
+    ask(conn, rohan, ClaudeAssistant(lambda: client), "are you there?")
+    (request,) = client.requests
+    assert len(markers(request)) == 2 and ".system[0]" in markers(request) and len(history_markers(request)) == 1
+    assert request["messages"][:3] != dirty and "cache_control" not in json.dumps(request["messages"][:3])
+    assert "cache_control" not in row(conn, rohan["id"])["llm_history"]
+
+
+def test_stripping_leaves_the_models_tool_input_exactly_as_it_was(conn, rohan) -> None:
+    kept = [{"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "x", "input": {"note": {"cache_control": "x"}, "cache_control": 1}},
+    ]}, {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "r", "cache_control": MARK}],
+         "cache_control": MARK},
+    ]}]
+    clean = agent._strip_cache_control(kept)
+    assert clean[0] == kept[0]                                        # the tool input is the model's: not touched
+    assert clean[1] == {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "r"}]}]}
+    agent._save_history(conn, rohan["id"], kept, prompt.history_key())
+    assert stored_history(conn, rohan["id"])[0] == kept[0]
+
+
 # ------------------------------------------------------------------ the numbers
 
 
@@ -393,8 +451,9 @@ def test_the_cache_read_share_is_recorded_per_turn_and_in_the_log_as_numbers_onl
     assert (turn["input_tokens"], turn["cache_read_tokens"], turn["cache_write_tokens"]) == (800, 2200, 100)
     assert turn["cache_read_share"] == pytest.approx(2200 / (800 + 2200), abs=1e-4)   # the gate's formula
     assert turn["cache_markers"] == 2
+    assert turn["cache_read_share_all"] == pytest.approx(2200 / (800 + 2200 + 100), abs=1e-4)  # writes counted too
     logged = "\n".join(record.getMessage() for record in caplog.records)
-    assert "cache_read_share=0.7333" in logged
+    assert "cache_read_share=0.7333" in logged and "cache_read_share_all=0.7097" in logged
     assert "zebra" not in logged
 
 

@@ -137,7 +137,7 @@ def test_the_request_has_the_shape_the_model_needs(conn, rohan) -> None:
     assert request["tools"] == TOOL_SCHEMAS and len(request["tools"]) == 8
     assert all(tool["strict"] is True for tool in request["tools"])
     assert not set(request) & set(FORBIDDEN_KEYS)
-    assert set(request) == {"model", "max_tokens", "output_config", "system", "tools", "messages"}
+    assert set(request) == {"model", "max_tokens", "output_config", "system", "tools", "messages", "cache_control"}
 
     user, context = request["messages"]
     assert user == {"role": "user", "content": "hello"}
