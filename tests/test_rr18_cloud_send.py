@@ -246,7 +246,7 @@ def test_the_window_also_closes_24_hours_after_the_owners_last_message_as_meta_t
 def test_over_a_limit_raises_the_limit_error_and_sends_nothing(conn, make_renewal, cloud_env) -> None:
     renewal = make_renewal(**_open())
     with pytest.raises(ChannelLimitError):
-        _send(conn, renewal["id"], _text("z" * 1025))
+        _send(conn, renewal["id"], _text("z" * 4097))  # RR-96: a plain text may be 4,096 (interactive bodies stay at 1,024)
     assert _posts(cloud_env) == [] and _count(conn) == 0
 
 

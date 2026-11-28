@@ -483,6 +483,19 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
         CloudTemplate("policy_issued", "policy_issued", _ISSUED + _ISSUED_TAIL, _ISSUED_PARAMS,
                       quick_replies=(("report_claim", "Report a claim"),)),
     ),
+    # RR-96: the receipt and the policy message in one, word for word, when the policy is issued at once.
+    "payment_received_policy_issued": tuple(
+        CloudTemplate(name, "payment_received_policy_issued",
+                      "Payment of {{1}} received. Reference {{2}}.\n"
+                      "Your policy is issued. {{3}}, policy number {{4}}, valid {{5}} to {{6}}." + attached + "\n"
+                      "Renewed through {{7}}. Reply here any time if you need help.",
+                      (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"), *_ISSUED_PARAMS),
+                      quick_replies=(("report_claim", "Report a claim"),), document_header=header)
+        for name, attached, header in (
+            ("payment_received_policy_issued_document", " The policy document is attached.", True),
+            ("payment_received_policy_issued", "", False),
+        )
+    ),
     "payment_failed": (
         CloudTemplate("payment_failed", "payment_failed",
                       "The payment did not go through. No money was taken.\n"
