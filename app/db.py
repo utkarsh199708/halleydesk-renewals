@@ -192,6 +192,21 @@ CREATE TABLE IF NOT EXISTS reminder_queue (
 CREATE INDEX IF NOT EXISTS idx_queue_status ON reminder_queue (status, id);
 CREATE INDEX IF NOT EXISTS idx_queue_renewal ON reminder_queue (renewal_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_one_waiting ON reminder_queue (renewal_id) WHERE status = 'queued';
+
+CREATE TABLE IF NOT EXISTS grievances (
+    id             INTEGER PRIMARY KEY,
+    renewal_id     INTEGER NOT NULL REFERENCES renewals (id),
+    complaint_text TEXT    NOT NULL DEFAULT '',
+    status         TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+    opened_at      TEXT    NOT NULL,
+    due_at         TEXT    NOT NULL,
+    resolved_at    TEXT,
+    note           TEXT    NOT NULL DEFAULT '',
+    officer_name   TEXT    NOT NULL DEFAULT '',
+    officer_email  TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_grievance_status ON grievances (status, due_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_grievance_one_open ON grievances (renewal_id) WHERE status = 'open';
 """
 
 
