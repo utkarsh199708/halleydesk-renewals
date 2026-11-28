@@ -21,6 +21,7 @@ it gets the table the next time it is opened.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -202,6 +203,10 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     by column name. The tables are created on first use, so a script can call
     this before the web app has ever started. Close the connection when done.
     """
+    if path is None and os.environ.get("RENEWALS_DATABASE_URL", "").strip():  # RR-21: optional other backend
+        from app import storage
+
+        return storage.connect()
     target = Path(path) if path is not None else get_settings().db_path
     if ":memory:" in str(target):
         raise ValueError("An in-memory database is not supported. Use a file (a temporary one in tests).")
