@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -75,6 +76,22 @@ def open_readonly(path: str | Path | None = None) -> Iterator[sqlite3.Connection
 
     Raises DatabaseMissing when the file does not exist (it is never created here).
     """
+    if path is None and os.environ.get("RENEWALS_DATABASE_URL", "").strip():  # RR-21: the selected backend
+        from app import storage
+
+        try:
+            backend = storage.get_backend()
+            conn = None if backend.name == "sqlite" else backend.connect_readonly()
+        except storage.StorageError as error:
+            raise DatabaseMissing(str(error)) from None
+        if conn is None:
+            path = backend.path
+        else:
+            try:
+                yield conn
+            finally:
+                conn.close()
+            return
     target = Path(path) if path is not None else get_settings().db_path
     if not target.is_file():
         raise DatabaseMissing(f"There is no database at {target.name!r}. Start the app once, or set RENEWALS_DB_PATH.")
