@@ -392,3 +392,34 @@ def insurer_mix(conn: sqlite3.Connection, dealer: str | None = None) -> dict[str
         "rows": rows,
         "stayed": {"count": stayed, "share": _rate(stayed, total)},
     }
+
+
+MONEY_LABEL = "Demo data: sample renewals and simulated payments. No real money."
+
+
+def money_timing(conn: sqlite3.Connection, dealer: str | None = None) -> dict[str, Any]:
+    """The money-and-timing tiles (FR-48), all read from existing rows, nothing typed in.
+
+    * ``renewed_amount``: rupees of payments with status ``paid``.
+    * ``pending_amount``: rupees of payments with status ``pending`` (a link sent, not yet paid).
+    * ``median_days_to_renew``: median of first reminder to policy issued, in days (None until one is issued).
+    * ``renewed_before_expiry``: share of issued renewals issued on or before the policy end date (None until one is issued).
+    """
+    sql = "SELECT p.status, SUM(p.amount) AS total FROM payments p JOIN renewals r ON r.id = p.renewal_id"
+    params: list[Any] = []
+    if dealer:
+        sql += " WHERE r.dealer_code = ?"
+        params.append(dealer)
+    totals = {row["status"]: int(row["total"] or 0) for row in conn.execute(sql + " GROUP BY p.status", params)}
+    figures = tat(conn, dealer)
+    days = figures["renewal"]["median_days"]
+    return {
+        "dealer": dealer,
+        "renewed_amount": totals.get("paid", 0),
+        "pending_amount": totals.get("pending", 0),
+        "median_days_to_renew": days,
+        "renewed_before_expiry": figures["renewed_before_expiry"],
+        "issued": figures["issued"],
+        "currency": "INR",
+        "label": MONEY_LABEL,
+    }
