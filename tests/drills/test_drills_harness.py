@@ -86,3 +86,10 @@ def test_a_known_defect_is_a_result_and_an_unexplained_fail_is_a_drill_error() -
     result.add(_common.Check("C", "c", "-", "-", "-")).judge(False, "broken")
     assert _common.exit_code(result) == 1
     assert "drill errors: C" in _common.outcome_line(result)
+
+
+def test_a_live_server_that_fails_to_start_leaves_no_open_log(tmp_path: Path) -> None:
+    server = _common.LiveServer(tmp_path, env={"RENEWALS_BIND_HOST": "0.0.0.0"})  # refuses to start: no access code
+    with pytest.raises(RuntimeError):
+        server.start(timeout=30)
+    assert server._log is None and server.process is None

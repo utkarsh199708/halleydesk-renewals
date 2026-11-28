@@ -34,6 +34,12 @@ from _common import Check, DrillResult, Finding  # noqa: E402
 LEAK_MARKERS = (b"def get_settings", b"RENEWALS_SECRET", b"root:x:0:0", b"import ", b"Traceback (most recent",
                 b"/home/", b"site-packages")
 SAMPLE_PARAMS = {"renewal_id": "1", "message_id": "1", "policy_id": "1", "token": "not-a-token"}
+EXPECTED_OPEN = frozenset({
+    "/login", "/healthz", "/api/healthz", "/pay/{token}", "/pay/{token}/submit", "/api/policies/{policy_id}/pdf",
+})
+"""The routes that may answer with no access cookie, pinned here (PRD FR-52), not read from the product's own
+``is_open_path``: every other route must be refused, and a route the gate opens or closes against this list is a
+problem S1 reports."""
 OWN_CHECKS = {
     "/pay/{token}": "signed token (payment_id, exp); 400 tampered, 410 expired or not payable",
     "/pay/{token}/submit": "signed token as above; the event is signed in-process",
@@ -135,7 +141,8 @@ class SocketTransport:
 
 
 def route_table(app: Any) -> list[dict[str, Any]]:
-    """Every route the app serves: path, methods, module, whether the access gate lets it through without the code."""
+    """Every route the app serves: path, methods, module, the expected rule (``open``: in ``EXPECTED_OPEN``) and the
+    rule the product's gate applies (``gate_open``: ``app.security.is_open_path``)."""
     from starlette.routing import Mount
 
     from app.security import is_open_path
@@ -144,7 +151,8 @@ def route_table(app: Any) -> list[dict[str, Any]]:
     for route, prefix in _flat_routes(app.routes):
         if isinstance(route, Mount):
             rows.append({"path": f"{route.path or '/'}* (static files in web/)", "sample": "/css/base.css",
-                         "methods": ["GET", "HEAD"], "module": "starlette StaticFiles", "open": False, "body": False})
+                         "methods": ["GET", "HEAD"], "module": "starlette StaticFiles", "open": False,
+                         "gate_open": is_open_path("/css/base.css"), "body": False})
             continue
         path = getattr(route, "path", None)
         if not path:
@@ -157,7 +165,8 @@ def route_table(app: Any) -> list[dict[str, Any]]:
         module = getattr(endpoint, "__module__", "?")
         methods = sorted(getattr(route, "methods", None) or [])
         rows.append({"path": path, "sample": sample, "methods": methods, "module": module,
-                     "open": is_open_path(sample), "body": getattr(route, "body_field", None) is not None})
+                     "open": path in EXPECTED_OPEN, "gate_open": is_open_path(sample),
+                     "body": getattr(route, "body_field", None) is not None})
     return rows
 
 
@@ -231,10 +240,12 @@ def run(fast: bool = False) -> DrillResult:
             conn = c.connect()
             paid_id = c.insert_renewal(conn, 1)
             open_id = c.insert_renewal(conn, 2)
+            spare_id = c.insert_renewal(conn, 4)  # S6 posts bad bodies to its pay button: the simulator pays it
             conn.close()
             paid = c.to_payment_pending(paid_id)
             c.deliver_event(*c.signed_event(paid["payment"]))
             pending = c.to_payment_pending(open_id)
+            spare = c.to_payment_pending(spare_id)
             conn = c.connect()
             policy_id = conn.execute("SELECT id FROM policies WHERE renewal_id = ?", (paid_id,)).fetchone()[0]
             conn.close()
@@ -245,6 +256,7 @@ def run(fast: bool = False) -> DrillResult:
                 "paid_link": urlparse(paid["link"]).path, "open_link": urlparse(pending["link"]).path,
                 "pdf": urlparse(pdf_link(policy_id)), "cookie": security.make_access_cookie(),
                 "open_payment": pending["payment"],
+                "spare_id": spare_id, "spare_link": urlparse(spare["link"]).path,
             }
             if fast:
                 transport: Any = AsgiTransport(app)
@@ -283,12 +295,21 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
                     problems.append(f"{method} {row['sample']} answered {status} with no access cookie")
                 if not row["open"] and status not in (401, 303):
                     problems.append(f"{method} {row['sample']} answered {status} (expected 401 or 303)")
+                refused_by_gate = (status == 401 and b"An access code is needed" in body) or (
+                    status == 303 and headers.get("location", "").endswith("/login") and row["path"] != "/login")
+                if row["open"] and refused_by_gate:
+                    problems.append(f"{method} {row['sample']} answered {status}: the gate refuses a route that is open")
+            if row["gate_open"] != row["open"]:
+                problems.append(f"{row['path']}: the gate treats it as {'open' if row['gate_open'] else 'closed'}, the "
+                                f"pinned rule says {'open' if row['open'] else 'closed'}")
         table = [[row["path"], " ".join(m for m in row["methods"] if m != "HEAD") or "GET", row["module"],
                   access_rule(row), OWN_CHECKS.get(row["path"], "none" if not row["open"] else "-"),
+                  "yes" if row["gate_open"] == row["open"] else "NO",
                   observed_unauth.get(row["path"], "").strip("; ")] for row in rows]
         result.tables.append(("Every route and its access rule (RENEWALS_ACCESS_CODE set). Without an access code "
                               "(the default on 127.0.0.1) the gate is off and every route is open: see S11.",
-                              ["Route", "Methods", "Module", "Access rule", "Own check", "Observed with no cookie"],
+                              ["Route", "Methods", "Module", "Access rule", "Own check", "Gate agrees",
+                               "Observed with no cookie"],
                               table))
         check.judge(not problems, f"{len(rows)} routes, {sum(len(r['methods']) for r in rows)} method entries; "
                                   f"{len(problems)} problems", *problems[:10])
@@ -296,8 +317,9 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
     c.guarded(result, Check("S1", "Unauthenticated access to every console, API and page route",
                             "A server with RENEWALS_ACCESS_CODE set; a paid renewal with a policy; an unpaid one.",
                             "each route (sample path parameters) with each method, with no cookie",
-                            "every route outside the open list answers 401 (API, non-GET) or 303 to /login (pages); "
-                            "the open routes (health, login, pay page, signed document) answer on their own checks"),
+                            "every route outside the pinned open list (health, login, pay page and submit, signed "
+                            "document) answers 401 (API, non-GET) or 303 to /login (pages); the open ones are not "
+                            "refused by the gate; the gate's own rule (is_open_path) agrees with the pinned list"),
               unauthenticated)
 
     # S2: forged, tampered and stale cookies.
@@ -455,7 +477,8 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
             "invalid UTF-8": b'{"text": "\xff\xfe"}',
         }
         targets = [row["sample"] for row in rows if row["body"] and "POST" in row["methods"]]
-        targets += ["/api/payments/callback", "/login", ctx["open_link"] + "/submit"]
+        targets += ["/api/payments/callback", "/login", ctx["spare_link"] + "/submit"]
+        before = c.facts(ctx["open_id"])
         statuses: dict[str, list[int]] = {}
         server_errors = []
         leaks = []
@@ -467,7 +490,12 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
                     server_errors.append(f"{target} with {name}: {status}")
                 if any(marker in answer for marker in LEAK_MARKERS[3:]):
                     leaks.append(f"{target} with {name}")
-        before = c.facts(ctx["open_id"])
+        after = c.facts(ctx["open_id"])
+        spare = c.facts(ctx["spare_id"])
+        # The simulated pay button reads a form; a body that is not one counts as "Pay" (the button's default), so
+        # the spare renewal may be paid, but once: one payment, at most one policy and one receipt.
+        spare_once = spare["payments"] == 1 and spare["paid_payments"] <= 1 and spare["policies"] <= 1 \
+            and spare["receipts"] <= 1
         if server_errors:
             check.finding = "F-SEC-5"
             result.findings.append(Finding(
@@ -484,14 +512,19 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
                 "`python scripts/drills/security.py --fast` check S6.",
                 "app/api/auth.py (_submitted_code), app/api/pay.py (_audit_rejection)",
             ))
-        check.judge(not server_errors and not leaks and before["state"] == "payment_pending",
+        check.judge(not server_errors and not leaks and before == after and spare_once,
                     f"{len(targets)} routes x {len(bodies)} bodies; 5xx: {server_errors or 'none'}; bodies with a "
-                    f"traceback or path: {leaks or 'none'}",
+                    f"traceback or path: {leaks or 'none'}; the open renewal unchanged: {before == after} (state "
+                    f"{after['state']}); the pay-button renewal: payments {spare['payments']}, paid "
+                    f"{spare['paid_payments']}, policies {spare['policies']} (state {spare['state']})",
                     *(f"{target}: {sorted(set(codes))}" for target, codes in statuses.items()))
 
     c.guarded(result, Check("S6", "Malformed JSON on every route that reads a body", "As S1, with the access cookie.",
-                            "POST seven kinds of bad body to each JSON route, the callback, /login and the pay submit",
-                            "a 4xx for each; never a 5xx; no traceback or file path in any answer; nothing changes"),
+                            "POST seven kinds of bad body to each JSON route, the callback, /login, and the pay button "
+                            "of a renewal kept for this check",
+                            "never a 5xx; no traceback or file path in any answer; the other renewals unchanged (read "
+                            "before and after); the pay-button renewal paid at most once (the simulated button "
+                            "defaults to Pay when the body is not a form)"),
               malformed)
 
     # S7: path traversal.

@@ -227,6 +227,16 @@ def connect() -> Any:
     return db.connect()
 
 
+def scalar(sql: str, *args: Any) -> Any:
+    """The first column of the first row of one query, on a connection that is closed again."""
+    conn = connect()
+    try:
+        row = conn.execute(sql, args).fetchone()
+        return row[0] if row is not None else None
+    finally:
+        conn.close()
+
+
 def run(coro: Any) -> Any:
     """Run one coroutine to the end (each call gets a fresh event loop, as the seeder does)."""
     return asyncio.run(coro)
@@ -495,6 +505,7 @@ class LiveServer:
             raise ValueError("Drill servers use ports 4650-4699 only.")
         self.env = env or {}
         self.process: Any = None
+        self._log: Any = None
 
     @property
     def base(self) -> str:
@@ -515,7 +526,8 @@ class LiveServer:
             "no_proxy": "127.0.0.1,localhost",
         })
         env.update(self.env)
-        log = open(self.folder / f"server-{self.port}.log", "ab")
+        self._close_log()
+        self._log = log = open(self.folder / f"server-{self.port}.log", "ab")
         self.process = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(self.port),
              "--log-level", "warning"],
@@ -525,7 +537,9 @@ class LiveServer:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
-                raise RuntimeError(f"the drill server exited with {self.process.returncode}")
+                code, self.process = self.process.returncode, None
+                self._close_log()
+                raise RuntimeError(f"the drill server exited with {code}")
             try:
                 with opener.open(self.base + "/healthz", timeout=1) as response:
                     if response.status == 200:
@@ -543,6 +557,7 @@ class LiveServer:
             except Exception:
                 self.process.kill()
         self.process = None
+        self._close_log()
 
     def kill(self) -> None:
         """SIGKILL: no shutdown, no cleanup, as a crash or a pulled plug."""
@@ -550,6 +565,12 @@ class LiveServer:
             self.process.kill()
             self.process.wait(timeout=10)
         self.process = None
+        self._close_log()
+
+    def _close_log(self) -> None:
+        if self._log is not None:
+            self._log.close()
+            self._log = None
 
 
 def raw_http(port: int, method: str, target: str, *, headers: dict[str, str] | None = None,

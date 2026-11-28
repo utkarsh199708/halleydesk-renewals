@@ -1,13 +1,13 @@
 {
-  "started_at": "2026-11-28T17:52:48",
+  "started_at": "2026-11-28T18:10:51",
   "mode": "full",
-  "commit": "428346b",
+  "commit": "29f0be8",
   "drills": [
     {
       "name": "load",
       "title": "Drill 1: load (scheduler and send path, simulated channel)",
       "mode": "full",
-      "seconds": 37.06,
+      "seconds": 35.7,
       "counts": {
         "PASS": 7,
         "FAIL": 0,
@@ -17,20 +17,20 @@
         "renewals": 1400,
         "eligible in the main book": 1104,
         "reminders sent (deliver calls)": 5720,
-        "deliver p50 ms": 4.36,
-        "deliver p90 ms": 5.51,
-        "deliver max ms": 15.56,
+        "deliver p50 ms": 4.19,
+        "deliver p90 ms": 4.97,
+        "deliver max ms": 17.31,
         "stop-condition checks per send": 2.0,
-        "stop-condition check p50 ms": 1.49,
-        "stop-condition check p90 ms": 1.92,
+        "stop-condition check p50 ms": 1.44,
+        "stop-condition check p90 ms": 1.71,
         "share of send time in stop-condition checks": "70%",
-        "slowest tick s": "6.21 (step 5, 1104 sent)",
-        "tick time per reminder p50 ms": 5.13,
+        "slowest tick s": "5.94 (step 5, 1104 sent)",
+        "tick time per reminder p50 ms": 4.87,
         "scheduler interval s": 60,
         "tick errors": 0,
-        "deliver p50 growth, 100 to 1,200 renewals": "4.3x",
-        "projected whole-book tick at 1,200 / 5,000 / 10,000 renewals": "2.8 s / 42 s / 165 s",
-        "book size where one whole-book tick passes 60 s (projected)": 6000
+        "deliver p50 growth, 100 to 1,200 renewals": "3.6x",
+        "projected whole-book tick at 1,200 / 5,000 / 10,000 renewals": "2.7 s / 40 s / 155 s",
+        "book size where one whole-book tick passes 60 s (projected)": 6500
       },
       "checks": [
         {
@@ -66,11 +66,11 @@
           "setup": "After L2. Clock moved to day -15, 10:00 (step 2).",
           "action": "two threads, each with its own connection, call the tick body at the same instant",
           "expected": "1104 step-2 reminders between them, none twice, no errors",
-          "observed": "sent 1104 in total (1085, 19 per tick), step-2 rows 1104, duplicates 0, thread errors 0",
+          "observed": "sent 1104 in total (1104, 0 per tick), step-2 rows 1104, duplicates 0, thread errors 0",
           "status": "PASS",
           "evidence": [
-            "tick: {'at': '2026-12-10T10:00:00+05:30', 'sent': 1085, 'queued': 0, 'dropped': 0, 'errors': 0}",
-            "tick: {'at': '2026-12-10T10:00:00+05:30', 'sent': 19, 'queued': 0, 'dropped': 0, 'errors': 0}"
+            "tick: {'at': '2026-12-10T10:00:00+05:30', 'sent': 1104, 'queued': 0, 'dropped': 0, 'errors': 0}",
+            "tick: {'at': '2026-12-10T10:00:00+05:30', 'sent': 0, 'queued': 0, 'dropped': 0, 'errors': 0}"
           ],
           "finding": null
         },
@@ -107,11 +107,11 @@
           "setup": "All the ticks above.",
           "action": "wall time around tick(), deliver() and the stop checks",
           "expected": "the slowest tick is shorter than RENEWALS_SCHEDULER_INTERVAL_SECONDS (60 s); p50/p90 reported",
-          "observed": "slowest tick 6.21 s for 1104 reminders (interval 60 s); deliver p50 4.36 ms, p90 5.51 ms",
+          "observed": "slowest tick 5.94 s for 1104 reminders (interval 60 s); deliver p50 4.19 ms, p90 4.97 ms",
           "status": "PASS",
           "evidence": [
-            "deliver: {'count': 5720, 'p50_ms': 4.36, 'p90_ms': 5.51, 'max_ms': 15.56, 'mean_ms': 4.38}",
-            "stop checks: {'count': 11440, 'p50_ms': 1.49, 'p90_ms': 1.92, 'max_ms': 7.31, 'mean_ms': 1.53}"
+            "deliver: {'count': 5720, 'p50_ms': 4.19, 'p90_ms': 4.97, 'max_ms': 17.31, 'mean_ms': 4.18}",
+            "stop checks: {'count': 11440, 'p50_ms': 1.44, 'p90_ms': 1.71, 'max_ms': 12.95, 'mean_ms': 1.45}"
           ],
           "finding": null
         },
@@ -121,12 +121,12 @@
           "setup": "Three fresh books of 100, 400 and 1,200 renewals; step 1 sent to all, then step 2 timed.",
           "action": "tick() on day -15; wall time of each deliver(); a straight line through the per-send times",
           "expected": "at the ticket's load (1,000+ renewals) a whole-book tick fits inside the 60 s interval",
-          "observed": "p50 0.54 ms per send at 100 renewals, 2.31 ms at 1,200 (4.3x): the per-send cost grows with the book. Projected whole-book tick: 2.8 s at 1,200, 165 s at 10,000; past 60 s from about 6000 renewals.",
+          "observed": "p50 0.63 ms per send at 100 renewals, 2.28 ms at 1,200 (3.6x): the per-send cost grows with the book. Projected whole-book tick: 2.7 s at 1,200, 155 s at 10,000; past 60 s from about 6500 renewals.",
           "status": "PASS",
           "evidence": [
-            "book 100: p50 0.54 ms, p90 0.62 ms",
-            "book 400: p50 0.65 ms, p90 0.75 ms",
-            "book 1200: p50 2.31 ms, p90 2.62 ms"
+            "book 100: p50 0.63 ms, p90 0.96 ms",
+            "book 400: p50 0.84 ms, p90 1.13 ms",
+            "book 1200: p50 2.28 ms, p90 2.47 ms"
           ],
           "finding": "F-LOAD-1"
         }
@@ -135,7 +135,7 @@
         {
           "finding_id": "F-LOAD-1",
           "severity": "observation",
-          "title": "Every send re-reads the whole book for the stop conditions, so a whole-book tick grows with the square of the book (fine at 1,200; projected past the 60 s interval from about 6000 renewals)",
+          "title": "Every send re-reads the whole book for the stop conditions, so a whole-book tick grows with the square of the book (fine at 1,200; projected past the 60 s interval from about 6500 renewals)",
           "ticket": "RR-25 follow-up: scope the per-send stop-condition checks to the renewal being sent to, or run them once per tick",
           "repro": "Run `python scripts/drills/load.py` and read L6 ('share of send time in stop-condition checks') and L7. `app.engine.send.send` calls `stopguard.refusal` before and `stopguard.after_send` after each message; the payment and opt-out checks read every renewal (the module docstring of app/engine/stopguard.py says so). Not a defect at pilot volume; it decides how far one process can go.",
           "where": "app/engine/stopguard.py (refusal, after_send), called from app/engine/send.py"
@@ -153,7 +153,7 @@
           "rows": [
             [
               "step 1",
-              "4.17",
+              "4.16",
               1104,
               0
             ],
@@ -165,25 +165,25 @@
             ],
             [
               "step 2, two at once",
-              "5.76",
+              "5.37",
               1104,
               0
             ],
             [
               "step 3",
-              "5.67",
+              "5.27",
               1104,
               0
             ],
             [
               "step 4",
-              "5.62",
+              "5.47",
               1104,
               0
             ],
             [
               "step 5",
-              "6.21",
+              "5.94",
               1104,
               0
             ],
@@ -195,7 +195,7 @@
             ],
             [
               "quiet-hours queue release",
-              "1.32",
+              "1.15",
               200,
               0
             ]
@@ -213,20 +213,20 @@
             [
               100,
               100,
-              0.54,
-              0.62
+              0.63,
+              0.96
             ],
             [
               400,
               400,
-              0.65,
-              0.75
+              0.84,
+              1.13
             ],
             [
               1200,
               1200,
-              2.31,
-              2.62
+              2.28,
+              2.47
             ]
           ]
         }
@@ -237,7 +237,7 @@
       "name": "failures",
       "title": "Drill 2: model down, channel down, v2.0 down",
       "mode": "full",
-      "seconds": 1.85,
+      "seconds": 1.63,
       "counts": {
         "PASS": 12,
         "FAIL": 3,
@@ -655,7 +655,7 @@
           "setup": "One session message sent through RR-18's WhatsAppCloudChannel to the Cloud mock server (app.channel.mock_cloud_server) on 127.0.0.1:4650-4699; throwaway token and app secret.",
           "action": "status webhooks: delivered, then a late sent, read, read again, then a late delivered",
           "expected": "the message status only moves forward (delivered, delivered, read, read, read); the repeated read is a duplicate",
-          "observed": "(event, new, duplicate, message status after): [('delivered', 1, 0, 'delivered'), ('sent', 1, 0, 'delivered'), ('read', 1, 0, 'read'), ('read', 0, 1, 'read'), ('delivered', 0, 1, 'read')]; final read; mock port 4650",
+          "observed": "(event, new, duplicate, message status after): [('delivered', 1, 0, 'delivered'), ('sent', 1, 0, 'delivered'), ('read', 1, 0, 'read'), ('read', 0, 1, 'read'), ('delivered', 0, 1, 'read')]; final read; mock port 4651",
           "status": "PASS",
           "evidence": [],
           "finding": null
@@ -678,7 +678,7 @@
       "name": "restart",
       "title": "Drill 4: restart mid-payment",
       "mode": "full",
-      "seconds": 2.84,
+      "seconds": 2.83,
       "counts": {
         "PASS": 4,
         "FAIL": 3,
@@ -770,7 +770,7 @@
           "setup": "A real server (uvicorn) on 127.0.0.1:4650-4699 with a temp database and no RENEWALS_SECRET, so the signing secret is generated and saved beside the database (FR-64); one renewal driven over HTTP to payment_pending.",
           "action": "kill -9 the server; start a new one on the same database; open the link and pay; pay again",
           "expected": "the link from before the crash still opens (same secret); the payment goes through once; one policy; the second press says 'Already paid'",
-          "observed": "port 4651; link before the kill 200; secret file saved True; after the restart: open 200, pay 200 (Payment received), pay again 200 (Already paid); state issued, policies 1, paid 1",
+          "observed": "port 4652; link before the kill 200; secret file saved True; after the restart: open 200, pay 200 (Payment received), pay again 200 (Already paid); state issued, policies 1, paid 1",
           "status": "PASS",
           "evidence": [
             "facts: {\"failure_messages\": 0, \"messages_out\": 7, \"paid_payments\": 1, \"payment_confirmed\": 1, \"payments\": 1, \"policies\": 1, \"policy_issued\": 1, \"policy_messages\": 1, \"receipts\": 1, \"renewed_policy_pushes\": 1, \"state\": \"issued\"}"
@@ -795,7 +795,7 @@
       "name": "security",
       "title": "Drill 5: endpoint security review",
       "mode": "full",
-      "seconds": 3.77,
+      "seconds": 3.9,
       "counts": {
         "PASS": 9,
         "FAIL": 2,
@@ -803,8 +803,8 @@
       },
       "metrics": {
         "bad requests in the burst": 600,
-        "burst p50 ms": 1.19,
-        "burst p90 ms": 3.85,
+        "burst p50 ms": 1.37,
+        "burst p90 ms": 4.25,
         "audit rows written by unsigned callbacks": 120,
         "wrong login codes before 429": 10
       },
@@ -814,7 +814,7 @@
           "title": "Unauthenticated access to every console, API and page route",
           "setup": "A server with RENEWALS_ACCESS_CODE set; a paid renewal with a policy; an unpaid one.",
           "action": "each route (sample path parameters) with each method, with no cookie",
-          "expected": "every route outside the open list answers 401 (API, non-GET) or 303 to /login (pages); the open routes (health, login, pay page, signed document) answer on their own checks",
+          "expected": "every route outside the pinned open list (health, login, pay page and submit, signed document) answers 401 (API, non-GET) or 303 to /login (pages); the open ones are not refused by the gate; the gate's own rule (is_open_path) agrees with the pinned list",
           "observed": "45 routes, 52 method entries; 0 problems",
           "status": "PASS",
           "evidence": [],
@@ -883,9 +883,9 @@
           "check_id": "S6",
           "title": "Malformed JSON on every route that reads a body",
           "setup": "As S1, with the access cookie.",
-          "action": "POST seven kinds of bad body to each JSON route, the callback, /login and the pay submit",
-          "expected": "a 4xx for each; never a 5xx; no traceback or file path in any answer; nothing changes",
-          "observed": "9 routes x 7 bodies; 5xx: ['/api/payments/callback with deeply nested (20,000 levels, under 64 KB): 500', '/login with deeply nested (20,000 levels, under 64 KB): 500']; bodies with a traceback or path: none",
+          "action": "POST seven kinds of bad body to each JSON route, the callback, /login, and the pay button of a renewal kept for this check",
+          "expected": "never a 5xx; no traceback or file path in any answer; the other renewals unchanged (read before and after); the pay-button renewal paid at most once (the simulated button defaults to Pay when the body is not a form)",
+          "observed": "9 routes x 7 bodies; 5xx: ['/api/payments/callback with deeply nested (20,000 levels, under 64 KB): 500', '/login with deeply nested (20,000 levels, under 64 KB): 500']; bodies with a traceback or path: none; the open renewal unchanged: True (state payment_pending); the pay-button renewal: payments 1, paid 1, policies 1 (state issued)",
           "status": "FAIL",
           "evidence": [
             "/api/console/baseline: [400, 422]",
@@ -896,7 +896,7 @@
             "/api/sim/conversations/1/inbound: [400, 422]",
             "/api/payments/callback: [400, 500]",
             "/login: [401, 500]",
-            "/pay/eyJleHAiOjE3OTY0OTMyMTEsInBheW1lbnRfaWQiOjJ9.irFkGyV9VNe9s3k-jcgi--UDQmrhmnMzO1qrgHSc3HY/submit: [200]"
+            "/pay/eyJleHAiOjE3OTY0OTQyOTMsInBheW1lbnRfaWQiOjN9.9LG5xfO4BBozDm_KGnkFAbxMgPlADBGKDobw6VFDYzk/submit: [200]"
           ],
           "finding": "F-SEC-5"
         },
@@ -911,12 +911,12 @@
           "evidence": [
             "/api/policies/..%2F..%2Fapp%2Fconfig.py/pdf (no cookie): 401",
             "/api/policies/..%2F..%2Fapp%2Fconfig.py/pdf (with cookie): 404",
-            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTMyMTEsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Z9FBuk2DMThkB46g0um2NJYCfPVO3TAXy0GG0tdoO0s (no cookie): 401",
-            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTMyMTEsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Z9FBuk2DMThkB46g0um2NJYCfPVO3TAXy0GG0tdoO0s (with cookie): 404",
-            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTMyMTEsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Z9FBuk2DMThkB46g0um2NJYCfPVO3TAXy0GG0tdoO0s (no cookie): 401",
-            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTMyMTEsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Z9FBuk2DMThkB46g0um2NJYCfPVO3TAXy0GG0tdoO0s (with cookie): 422",
-            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTMyMTEsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Z9FBuk2DMThkB46g0um2NJYCfPVO3TAXy0GG0tdoO0s (no cookie): 401",
-            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTMyMTEsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Z9FBuk2DMThkB46g0um2NJYCfPVO3TAXy0GG0tdoO0s (with cookie): 404",
+            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (no cookie): 401",
+            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (with cookie): 404",
+            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (no cookie): 401",
+            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (with cookie): 422",
+            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (no cookie): 401",
+            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (with cookie): 404",
             "/api/policies/../../../../etc/passwd (no cookie): 401",
             "/api/policies/../../../../etc/passwd (with cookie): 404",
             "/css/../../app/config.py (no cookie): 303",
@@ -948,7 +948,7 @@
           "setup": "As S1.",
           "action": "bad pay tokens, bad document tokens, unsigned callbacks, unauthenticated API calls and malformed JSON, in turn; then 12 wrong access codes and the right one",
           "expected": "no 5xx, the server stays healthy; every bad request refused; after 10 wrong codes in a minute, 429",
-          "observed": "600 bad requests: statuses {'bad pay token': [400], 'bad pdf token': [403], 'unsigned callback (with cookie)': [400], 'no cookie, console API': [401], 'malformed JSON (with cookie)': [422]}; 5xx in none; p50 1.19 ms, p90 3.85 ms; health after 200; 12 wrong codes: [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429, 429]; then the right code: 429; unsigned callbacks wrote 120 audit rows (one each)",
+          "observed": "600 bad requests: statuses {'bad pay token': [400], 'bad pdf token': [403], 'unsigned callback (with cookie)': [400], 'no cookie, console API': [401], 'malformed JSON (with cookie)': [422]}; 5xx in none; p50 1.37 ms, p90 4.25 ms; health after 200; 12 wrong codes: [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429, 429]; then the right code: 429; unsigned callbacks wrote 120 audit rows (one each)",
           "status": "PASS",
           "evidence": [],
           "finding": "F-SEC-2"
@@ -1038,6 +1038,7 @@
             "Module",
             "Access rule",
             "Own check",
+            "Gate agrees",
             "Observed with no cookie"
           ],
           "rows": [
@@ -1047,6 +1048,7 @@
               "app.api.auth",
               "open without the code",
               "10 wrong codes a minute, counted across all visitors, then 429",
+              "yes",
               "GET 200; POST 401"
             ],
             [
@@ -1055,6 +1057,7 @@
               "app.api.auth",
               "open without the code",
               "10 wrong codes a minute, counted across all visitors, then 429",
+              "yes",
               "GET 200; POST 401"
             ],
             [
@@ -1063,6 +1066,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1071,6 +1075,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1079,6 +1084,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1087,6 +1093,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1095,6 +1102,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1103,6 +1111,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1111,6 +1120,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1119,6 +1129,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1127,6 +1138,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1135,6 +1147,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1143,6 +1156,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1151,6 +1165,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1159,6 +1174,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1167,6 +1183,7 @@
               "app.api.console",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1175,6 +1192,7 @@
               "app.api.dealer",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1183,6 +1201,7 @@
               "app.api.dealer",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1191,6 +1210,7 @@
               "app.api.demo",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1199,6 +1219,7 @@
               "app.api.health",
               "open without the code",
               "none (no data)",
+              "yes",
               "GET 200"
             ],
             [
@@ -1207,6 +1228,7 @@
               "app.api.health",
               "open without the code",
               "none (no data)",
+              "yes",
               "GET 200"
             ],
             [
@@ -1215,6 +1237,7 @@
               "app.api.integration",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1223,6 +1246,7 @@
               "app.api.pause",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1231,6 +1255,7 @@
               "app.api.pause",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1239,6 +1264,7 @@
               "app.api.pause",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1247,6 +1273,7 @@
               "app.api.pause",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1255,6 +1282,7 @@
               "app.api.pay",
               "open without the code",
               "signed token (payment_id, exp); 400 tampered, 410 expired or not payable",
+              "yes",
               "GET 400"
             ],
             [
@@ -1263,6 +1291,7 @@
               "app.api.pay",
               "open without the code",
               "signed token as above; the event is signed in-process",
+              "yes",
               "POST 400"
             ],
             [
@@ -1271,6 +1300,7 @@
               "app.api.pay",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "HMAC-SHA256 of '<timestamp>.<body>' and a timestamp within 5 minutes",
+              "yes",
               "POST 401"
             ],
             [
@@ -1279,6 +1309,7 @@
               "app.api.pilot",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1287,6 +1318,7 @@
               "app.api.pilot",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1295,6 +1327,7 @@
               "app.api.pilot",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1303,6 +1336,7 @@
               "app.api.policy",
               "open without the code",
               "signed token ?t= (scope policy_pdf, this policy_id, exp); 403 / 410",
+              "yes",
               "GET 403"
             ],
             [
@@ -1311,6 +1345,7 @@
               "app.api.ranking",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1319,6 +1354,7 @@
               "app.api.ranking",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1327,6 +1363,7 @@
               "app.api.ranking",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1335,6 +1372,7 @@
               "app.api.ranking",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1343,6 +1381,7 @@
               "app.api.sim",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1351,6 +1390,7 @@
               "app.api.sim",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 401"
             ],
             [
@@ -1359,6 +1399,7 @@
               "app.api.sim",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "POST 401"
             ],
             [
@@ -1367,6 +1408,7 @@
               "app.main",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 303 -> /login"
             ],
             [
@@ -1375,6 +1417,7 @@
               "app.main",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 303 -> /login"
             ],
             [
@@ -1383,6 +1426,7 @@
               "app.main",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 303 -> /login"
             ],
             [
@@ -1391,6 +1435,7 @@
               "app.main",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 303 -> /login"
             ],
             [
@@ -1399,13 +1444,14 @@
               "starlette StaticFiles",
               "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
               "none",
+              "yes",
               "GET 303 -> /login"
             ]
           ]
         }
       ],
       "notes": [
-        "Requests went through raw sockets to uvicorn on 127.0.0.1:4652.",
+        "Requests went through raw sockets to uvicorn on 127.0.0.1:4653.",
         "S4: POST /api/payments/callback is behind the access gate (it is not in the open list), so with an access code set a payment provider outside the browser could not reach it. The demo never uses it over HTTP (the pay page hands the signed event to the same code in-process), and in the pilot payments are v2.0's. Listed as an observation for whoever wires a real provider (F-SEC-4)."
       ]
     }

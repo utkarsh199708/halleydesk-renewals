@@ -21,6 +21,7 @@ python scripts/drills/run_all.py --fast       # the small versions (what the tes
 python scripts/drills/run_all.py --only load,security --out /some/folder
 python scripts/drills/load.py --size 3000     # one drill on its own, printed to the terminal
 python -m pytest tests/drills -q              # the fast versions as tests
+python scripts/drills/pins.py                 # each pinned check under a model fix of its defect, and one mutation
 ```
 
 Use the project's environment (`.venv/bin/python` once `python run.py` has made it) and leave
@@ -63,7 +64,7 @@ Exit codes of `run_all.py` and of each drill script:
 | 2. Failures | `failures.py` | The model down (connection error, timeout, 500, 429, no assistant); the channel down (scheduled reminders, a payment, an assistant reply); v2.0 down (the mock adapter raising, and RR-19's real client over its contract stub: outbox, retry, lost answer, the feed) | M1-M5, C1-C4, V1-V6 |
 | 3. Idempotency | `idempotency.py` | The same paid event again and at once; two references for one payment; a late failure after the payment; a stale capture; a late retry; a payment after the price hold; a double click on Pay; repeated and out-of-turn taps; STOP three times; WhatsApp Cloud webhook redelivery and delivery statuses out of order (RR-18) | I1-I14 |
 | 4. Restart | `restart.py` | A child process dies (`os._exit`) after the payment commit, inside the issue transaction, and after the issue; then a restart, a tick, the provider's retry, the pay page and "I have paid". The full run also kills a real server with SIGKILL between the pay link and the payment | R1a-R3b, R4 |
-| 5. Security | `security.py` | Every route without the cookie; forged, tampered, expired and borrowed cookies and tokens; replay; oversize bodies (declared and chunked); malformed JSON on every route that reads a body; path traversal (raw, `%2e`, `%2f`, `%5c`, NUL); a burst of bad requests and the login lockout; safety headers; cookie flags; cross-site posts and a foreign Host with no access code. Prints the table of every route and its access rule | S1-S11 |
+| 5. Security | `security.py` | Every route without the cookie; forged, tampered, expired and borrowed cookies and tokens; replay; oversize bodies (declared and chunked); malformed JSON on every route that reads a body; path traversal (raw, `%2e`, `%2f`, `%5c`, NUL); a burst of bad requests and the login lockout; safety headers; cookie flags; cross-site posts and a foreign Host with no access code. Prints the table of every route and its access rule. The routes that may answer without the cookie are pinned in the drill (`EXPECTED_OPEN`), not read from the product's `is_open_path`: S1 flags any route the gate treats differently. S6 posts its bad bodies to the pay button of a renewal kept for it (the simulated button defaults to Pay) and reads the other renewals before and after | S1-S11 |
 
 The fast versions (`--fast`) are the same checks, smaller: 60 renewals instead of 1,200, no
 book-size curve (L7), no real-server kill (R4), and the security requests handed straight to the
@@ -83,6 +84,26 @@ its finding id:
   removed (and the finding closed in the next report).
 
 Nothing is skipped to get a green suite.
+
+**Each pin is checked against its own defect** (`scripts/drills/pins.py`, run by
+`tests/drills/test_drills_pins.py`). For every finding behind a pinned check there is a *model fix*:
+the shortest stand-in for the product change the finding asks for, put in place in the test process
+only (one function replaced, put back afterwards). The drill runs again with it, in its fast
+in-process form, and the pinned check must PASS. So a pinned check cannot be failing for a second,
+hidden reason: the day the real fix lands, the check passes and the strict marker has to go. The
+model fixes are not proposals for the product code and are never written to it.
+
+| Pinned check | Finding | Model fix (in the test process only) |
+|---|---|---|
+| C2 | F-FAIL-1 | a channel exception is not recorded as the day's dropped reminder |
+| C3, R1b, R2b, R3b | F-FAIL-2, F-RESTART-1 | a duplicate paid event is passed to the engine, which finishes the issue and sends any receipt or policy message still owed |
+| V1b | F-FAIL-3 | the receipt is sent on the "paid but not issued" path |
+| I8 | F-IDEM-1 | a payment made after the price hold ended is held for a person |
+| S6 | F-SEC-5 | RecursionError is caught where /login and the callback parse a body |
+| S11 | F-SEC-1 | with no access code, a foreign Host, and a state-changing request from another Origin, get 403 |
+
+The same module runs one **mutation**: the access gate wrongly lets `/api/console/` through. The
+security drill must fail S1, and the test checks that it does.
 
 ## Findings (2026-11-28)
 

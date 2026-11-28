@@ -351,8 +351,7 @@ def _channel_down(result: DrillResult) -> None:
             with c.replaced(channel, "_channel", DownChannel()):
                 answer = c.say(renewal_id, "what is zero depreciation cover?")
             after = c.facts(renewal_id)
-            inbound = c.connect().execute(
-                "SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND direction = 'in'", (renewal_id,)).fetchone()[0]
+            inbound = c.scalar("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND direction = 'in'", renewal_id)
             refused = c.audit_actions(renewal_id, "send_refused")
             ok = answer == [] and after["messages_out"] == before["messages_out"] and inbound == 2 and refused
             check.judge(bool(ok), f"messages back {len(answer)}; stored inbound {inbound}; send_refused rows {len(refused)}; "
@@ -408,9 +407,7 @@ def _v2_down(result: DrillResult) -> None:
                 outcome = c.deliver_event(headers, raw)
             got = c.facts(renewal_id)
             handoffs = [row["detail"].get("reason") for row in c.audit_actions(renewal_id, "handoff_raised")]
-            last = c.connect().execute(
-                "SELECT body FROM messages WHERE renewal_id = ? AND direction = 'out' ORDER BY id DESC LIMIT 1",
-                (renewal_id,)).fetchone()[0]
+            last = c.scalar("SELECT body FROM messages WHERE renewal_id = ? AND direction = 'out' ORDER BY id DESC LIMIT 1", renewal_id)
             rule_held = (outcome["outcome"] == "applied" and got["paid_payments"] == 1 and got["policies"] == 0
                          and any("could not be issued" in str(reason) for reason in handoffs))
             check.judge(
@@ -465,8 +462,7 @@ def _v2_down(result: DrillResult) -> None:
                 headers, raw = c.signed_event(journey["payment"])
                 stub.fail_next(200, "unavailable")
                 outcome = c.deliver_event(headers, raw)
-                pending = c.connect().execute(
-                    "SELECT COUNT(*) FROM v2_outbox WHERE renewal_id = ? AND ack IS NULL", (renewal_id,)).fetchone()[0]
+                pending = c.scalar("SELECT COUNT(*) FROM v2_outbox WHERE renewal_id = ? AND ack IS NULL", renewal_id)
                 failed = c.audit_actions(renewal_id, "v2_push_failed")
                 stub.take_failure()
                 while stub.take_failure() is not None:
