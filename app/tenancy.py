@@ -16,8 +16,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
 
-from starlette.responses import JSONResponse
-
 DATA_DIR = Path(__file__).resolve().parent / "data"
 TENANTS_FILE = DATA_DIR / "tenants.json"
 DEFAULT_TENANT_ID = "demo"
@@ -153,6 +151,11 @@ class TenantScopeMiddleware:
             selected = requested if requested is not None else pinned or DEFAULT_TENANT_ID
             token = set_tenant(selected)
         except (UnicodeDecodeError, UnknownTenant):
+            # Imported here, not at the top: app.config imports this module, and scripts that only
+            # read the settings must not load the web framework (on Windows, asyncio cannot load
+            # in a process started without SYSTEMROOT).
+            from starlette.responses import JSONResponse
+
             response = JSONResponse({"detail": "The requested tenant is not available."}, status_code=404)
             await response(scope, receive, send)
             return
