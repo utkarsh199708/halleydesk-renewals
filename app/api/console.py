@@ -14,11 +14,15 @@ response carries a signing token. Funnel and turnaround figures come from ``app.
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import re
 from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import ai, audit, clock, db, metrics, runtime
@@ -37,6 +41,15 @@ BOOK_SOURCE = "v2.0 adapter (mock file)"
 LIVE_HINT = "Send a reminder to start the clock."
 AUDIT_DEFAULT_LIMIT = 200
 AUDIT_MAX_LIMIT = 1000
+BULK_MAX = 25  # the most renewals one bulk reminder request may name
+BOOK_SORTS = ("id", "owner_name", "dealer_code", "expiry_date", "days_left", "state", "reminders_sent", "contactable")
+DEALER_SORTS = ("dealer_code", "dealer_name", "due", "sent", "issued", "completion_rate", "open_handoffs", "opt_outs")
+ORDERS = ("asc", "desc")
+BOOK_CSV_COLUMNS = (
+    "id", "v2_renewal_id", "owner_name", "mobile", "vehicle", "registration", "dealer_code", "dealer_name",
+    "expiry_date", "days_left", "state", "closed_reason", "handled_by", "reminders_sent", "contactable", "reason",
+)
+AUDIT_CSV_COLUMNS = ("id", "at", "renewal_id", "actor", "action", "detail")
 
 _PAY_LINK = re.compile(r"(/pay/)[A-Za-z0-9_\-.%]+")
 _PHONE = re.compile(r"\+\d{11,14}(?!\d)")
@@ -176,6 +189,7 @@ def summary(dealer: str | None = Query(None, max_length=40)) -> dict[str, Any]:
                 "funnel": metrics.funnel(conn, dealer or None),
                 "tat": tat,
                 "needs_person": metrics.needs_person(conn, dealer or None),
+                "money": metrics.money_timing(conn, dealer or None),
                 "dealers": metrics.dealer_table(conn),
                 "insurer_mix": metrics.insurer_mix(conn, dealer or None),
             }
@@ -213,9 +227,26 @@ def set_baseline(body: BaselineBody) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
-@router.get("/renewals")
-def book(dealer: str | None = Query(None, max_length=40), state: str | None = Query(None, max_length=40)) -> dict[str, Any]:
-    """Every renewal with consent and contactability, filtered by dealer and state."""
+def _check_sort(sort: str | None, order: str, allowed: tuple[str, ...]) -> None:
+    """Only names on the allow-list sort anything; nothing from the request reaches SQL."""
+    if sort is not None and sort not in allowed:
+        raise HTTPException(status_code=422, detail=f"Sort by one of: {', '.join(allowed)}.")
+    if order not in ORDERS:
+        raise HTTPException(status_code=422, detail="Order is asc or desc.")
+
+
+def _sorted(rows: list[dict[str, Any]], sort: str | None, order: str) -> list[dict[str, Any]]:
+    """Stable sort on one allow-listed key; empty values go last in either direction."""
+    if sort is None:
+        return rows
+    present = [row for row in rows if row.get(sort) is not None]
+    missing = [row for row in rows if row.get(sort) is None]
+    key = (lambda row: row[sort].lower()) if present and isinstance(present[0][sort], str) else (lambda row: row[sort])
+    return sorted(present, key=key, reverse=order == "desc") + missing
+
+
+def _book_rows(dealer: str | None, state: str | None, sort: str | None, order: str) -> list[dict[str, Any]]:
+    _check_sort(sort, order, BOOK_SORTS)
     sql, params = "SELECT * FROM renewals WHERE 1 = 1", []
     if dealer:
         sql += " AND dealer_code = ?"
@@ -228,6 +259,18 @@ def book(dealer: str | None = Query(None, max_length=40), state: str | None = Qu
         rows = [_book_row(row) for row in conn.execute(sql + " ORDER BY is_sample_history, id", params)]
     finally:
         conn.close()
+    return _sorted(rows, sort, order)
+
+
+@router.get("/renewals")
+def book(
+    dealer: str | None = Query(None, max_length=40),
+    state: str | None = Query(None, max_length=40),
+    sort: str | None = Query(None, max_length=30),
+    order: str = Query("asc", max_length=4),
+) -> dict[str, Any]:
+    """Every renewal with consent and contactability, filtered by dealer and state, sorted by an allow-listed key."""
+    rows = _book_rows(dealer, state, sort, order)
     return {"source": BOOK_SOURCE, "count": len(rows), "rows": rows}
 
 
@@ -417,3 +460,129 @@ def audit_rows(
     finally:
         conn.close()
     return _scrub({"count": len(rows), "rows": rows})
+
+
+# --------------------------------------------------------------------------
+# Bulk reminders, the dealer table and CSV exports
+# --------------------------------------------------------------------------
+
+
+class BulkRemindBody(BaseModel):
+    """What the bulk bar posts: ``{renewal_ids}``, at most ``BULK_MAX`` of them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    renewal_ids: list[int] = Field(min_length=1, max_length=BULK_MAX)
+
+
+@router.post("/reminders/bulk")
+def remind_bulk(body: BulkRemindBody) -> dict[str, Any]:
+    """Send the next reminder to each selected renewal, one at a time, each through the same gate as a single send.
+
+    A refusal is a normal per-row answer (``sent`` false with the reason). Nothing here skips opt-out,
+    consent, stop rules or contactability: every row calls ``reminders.send_reminder``, which audits it.
+    """
+    ids = list(dict.fromkeys(body.renewal_ids))  # a repeated id is sent once
+    results: list[dict[str, Any]] = []
+    for renewal_id in ids:
+        conn = db.connect()
+        try:
+            found = conn.execute("SELECT owner_name FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
+        finally:
+            conn.close()
+        if found is None:
+            results.append({"renewal_id": renewal_id, "owner_name": None, "sent": False, "reason": "There is no such renewal."})
+            continue
+        outcome = reminders.send_reminder(renewal_id, "operator")
+        results.append(
+            {"renewal_id": renewal_id, "owner_name": found["owner_name"], "sent": bool(outcome.sent), "reason": outcome.reason}
+        )
+    sent = sum(1 for row in results if row["sent"])
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            audit.record(conn, None, "operator", "bulk_reminder_requested",
+                         {"renewal_ids": ids, "sent": sent, "refused": len(results) - sent})
+    finally:
+        conn.close()
+    if sent:
+        ai.request_warm_up()
+    return _scrub({"requested": len(ids), "sent": sent, "refused": len(results) - sent, "results": results})
+
+
+@router.get("/dealers")
+def dealers(sort: str | None = Query(None, max_length=30), order: str = Query("asc", max_length=4)) -> dict[str, Any]:
+    """The dealer table, sorted by an allow-listed key."""
+    _check_sort(sort, order, DEALER_SORTS)
+    conn = db.connect()
+    try:
+        rows = metrics.dealer_table(conn)
+    finally:
+        conn.close()
+    return {"count": len(rows), "rows": _sorted(rows, sort, order)}
+
+
+def csv_cell(value: Any) -> Any:
+    """One CSV cell. A text cell that a spreadsheet could read as a formula (= + - @, or a leading tab or
+    carriage return) gets a leading apostrophe. Real numbers are written as they are."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, (int, float)):
+        return value
+    text = str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _csv_response(name: str, header: tuple[str, ...], rows: list[list[Any]]) -> Response:
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(header)
+    for row in rows:
+        writer.writerow([csv_cell(cell) for cell in row])
+    return Response(
+        content=out.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+    )
+
+
+def _audit_export(what: str, count: int) -> None:
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            audit.record(conn, None, "operator", "export_downloaded", {"what": what, "rows": count})
+    finally:
+        conn.close()
+
+
+@router.get("/renewals.csv")
+def book_csv(
+    dealer: str | None = Query(None, max_length=40),
+    state: str | None = Query(None, max_length=40),
+    sort: str | None = Query(None, max_length=30),
+    order: str = Query("asc", max_length=4),
+) -> Response:
+    """The renewal book as CSV: the columns the console shows, mobile numbers masked as on the page."""
+    rows = _scrub(_book_rows(dealer, state, sort, order))
+    _audit_export("book", len(rows))
+    return _csv_response("renewal-book-demo.csv", BOOK_CSV_COLUMNS, [[row[name] for name in BOOK_CSV_COLUMNS] for row in rows])
+
+
+@router.get("/audit.csv")
+def audit_csv(limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT), renewal_id: int | None = Query(None)) -> Response:
+    """The audit trail as CSV, newest first. The detail is JSON text with phone numbers masked and links cut down."""
+    conn = db.connect()
+    try:
+        found = _scrub(audit.list(conn, renewal_id, limit=limit, newest_first=True))
+    finally:
+        conn.close()
+    _audit_export("audit", len(found))
+    table = [
+        [row["id"], row["at"], row["renewal_id"], row["actor"], row["action"], json.dumps(row["detail"], sort_keys=True)]
+        for row in found
+    ]
+    return _csv_response("audit-trail-demo.csv", AUDIT_CSV_COLUMNS, table)
