@@ -45,6 +45,7 @@ TRIGGER = {
     "renewal_lapsed": "Step 5, 3 days after the end date",
     "payment_received": "The payment provider confirms payment",
     "policy_issued": "The policy is issued (the demo flow attaches the PDF)",
+    "payment_received_policy_issued": "The payment is confirmed and the policy is issued in the same minute (RR-96)",
     "payment_failed": "The payment provider reports a failure",
     "person_followup": "A person replies from the console and the 24-hour window is closed",
 }
@@ -73,6 +74,12 @@ def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
         "policy_issued": [
             ("without a document", {}),
             ("with the policy document attached", {"document_url": "https://example.com/doc/sample.pdf"}),
+        ],
+        "payment_received_policy_issued": [
+            ("with the policy document attached", {
+                "amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF,
+                "document_url": "https://example.com/doc/sample.pdf",
+            }),
         ],
         "payment_failed": [("payment failed", {"pay_url": "https://example.com/pay/sample"})],
         "person_followup": [("a person has an update", {})],
