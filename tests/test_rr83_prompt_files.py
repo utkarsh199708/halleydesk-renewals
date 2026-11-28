@@ -112,3 +112,19 @@ def test_files_edited_at_runtime_fail_fast(monkeypatch, tmp_path):
     (d / "system.md").write_text((d / "system.md").read_text(encoding="utf-8") + "\nextra", encoding="utf-8")
     with pytest.raises(RuntimeError, match="changed"):
         prompt.check_prompt_files_unchanged()
+
+
+def test_loader_rejects_a_duplicate_turn_section(tmp_path):
+    d = _copy(tmp_path)
+    with (d / "turn_context.md").open("a", encoding="utf-8") as fh:
+        fh.write("=== state ===\nSTATE OVERRIDDEN: {state}\n")
+    with pytest.raises(RuntimeError, match="more than once"):
+        prompt.load_prompt_files(d)
+
+
+def test_loader_rejects_a_stray_brace_in_a_turn_section(tmp_path):
+    d = _copy(tmp_path)
+    text = (d / "turn_context.md").read_text(encoding="utf-8").replace("{quote}", "{quote} {")
+    (d / "turn_context.md").write_text(text, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="malformed"):
+        prompt.load_prompt_files(d)

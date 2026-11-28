@@ -89,11 +89,17 @@ def load_prompt_files(directory: Path = PROMPTS_DIR) -> PromptFiles:
     if parts[0].strip() or len(parts) % 2 != 1:
         raise RuntimeError("turn_context.md must be '=== name ===' sections only")
     turn = {parts[i]: parts[i + 1].rstrip("\n") for i in range(1, len(parts), 2)}
+    if len(turn) != len(parts) // 2:
+        raise RuntimeError("turn_context.md has a section name more than once")
     if set(turn) != set(_TURN_SECTIONS):
         raise RuntimeError(f"turn_context.md sections are {sorted(turn)}; expected section names {sorted(_TURN_SECTIONS)}")
     for name, template in turn.items():
         if set(_FIELD.findall(template)) != _TURN_SECTIONS[name]:
             raise RuntimeError(f"turn_context.md section {name!r} must use exactly the fields {sorted(_TURN_SECTIONS[name])}")
+        try:
+            template.format(**{field: "x" for field in _TURN_SECTIONS[name]})
+        except (KeyError, IndexError, ValueError) as exc:
+            raise RuntimeError(f"turn_context.md section {name!r} is malformed: {exc!r}") from exc
     digest = _digest(directory)
     return PromptFiles(system, turn, f"{PROMPT_HUMAN_VERSION}+{digest[:12]}", digest)
 
