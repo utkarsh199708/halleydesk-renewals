@@ -428,10 +428,12 @@ def _before_the_assistant(
     conn.execute("UPDATE renewals SET window_expires_at = ? WHERE id = ?", (clock.iso(window), renewal_id))
     language = renewal["language"]
     if inbound.kind == "text":
+        from app import i18n
         from app.ai.language import detect
 
         language = detect(text)
-        conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (language, renewal_id))
+        if not i18n.is_locked(conn, renewal_id):  # RR-74: a language the owner picked is not overwritten by detection
+            conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (language, renewal_id))
 
     # The first message from the owner: the T1 mark, and the renewal becomes engaged.
     if state.can(renewal["state"], "inbound"):
@@ -478,6 +480,12 @@ def _before_the_assistant(
     if inbound.kind == "text" and consent.wants_person(text):
         raise_handoff(conn, renewal_id, REASON_ASKED, actor="owner")
         return inbound_id, None
+
+    if inbound.kind == "text":  # RR-74: "hindi", "marathi", "language", "bhasha" show the choose-language card
+        from app.engine import cards_lang
+
+        if cards_lang.handle_typed_request(conn, renewal_id, text):
+            return inbound_id, None
 
     # A tap is answered by a fixed card. No model is called.
     if inbound.is_tap:
