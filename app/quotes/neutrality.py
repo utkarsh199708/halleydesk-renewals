@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date, datetime, time, timedelta
+from fractions import Fraction
 from typing import Any
 
 from app import clock, db
@@ -180,20 +181,58 @@ def _placements(conn: sqlite3.Connection, start: date, end: date, at: datetime |
 
 
 def _percent(part: int, whole: int) -> float | None:
+    """The share rounded to one decimal, for display only: the status uses ``cap_status`` on the exact counts."""
     return round(100.0 * part / whole, 1) if whole else None
 
 
-def _alert(status: str, count_share: float | None, cap: float, period: str) -> dict[str, Any] | None:
-    """The alert for a near or over status, in plain words; None otherwise."""
+def _exact(percent: float | int) -> Fraction:
+    """A cap or warning percent from the rule file as an exact fraction (33.3 is 333/10, not a float)."""
+    return Fraction(str(percent))
+
+
+def cap_status(group: int, total: int, cap_percent: float, warn_percent: float) -> str:
+    """Over, near or within, judged on the exact share ``group / total``, never on a rounded figure.
+
+    Over means above the cap (a share equal to the cap is not over); near means at or above the
+    warning. ``total`` must be above 0.
+    """
+    exact = Fraction(100 * group, total)
+    if exact > _exact(cap_percent):
+        return STATUS_OVER
+    if exact >= _exact(warn_percent):
+        return STATUS_NEAR
+    return STATUS_WITHIN
+
+
+def shown_percent(group: int, total: int, cap_percent: float, warn_percent: float) -> str:
+    """The share as text, rounded for display but never onto the other side of the cap or the warning.
+
+    126 of 503 is 25.0497%: '25.0' would read as at the cap, so it is shown as '25.05'.
+    """
+    exact = Fraction(100 * group, total)
+    for places in range(1, 7):
+        text = f"{float(exact):.{places}f}"
+        rounded = Fraction(text)
+        if (rounded > _exact(cap_percent)) == (exact > _exact(cap_percent)) and (
+                rounded >= _exact(warn_percent)) == (exact >= _exact(warn_percent)):
+            return text
+    return f"{group}/{total} x 100"
+
+
+def _alert(
+    status: str, group: int, total: int, cap: float, warn: float, period: str
+) -> dict[str, Any] | None:
+    """The alert for a near or over status, in plain words with the exact counts; None otherwise."""
     if status not in (STATUS_NEAR, STATUS_OVER):
         return None
     level = "over" if status == STATUS_OVER else "near"
     return {
         "level": level,
         "message": (
-            f"Group insurers hold {count_share:.1f}% of policies issued ({period}), "
-            f"{'above' if level == 'over' else 'close to'} the {cap:g}% cap. Monitoring only: nothing shown to "
-            "owners changes. Compliance should review."
+            f"Group insurers hold {group} of {total} policies issued "
+            f"({shown_percent(group, total, cap, warn)}%, {period}), "
+            f"{'above' if level == 'over' else 'at or close to'} the {cap:g}% cap. Monitoring only: nothing "
+            "shown to owners changes. Compliance should review."
         ),
     }
 
@@ -215,8 +254,7 @@ def share(
     elif not rows:
         status = STATUS_NO_PLACEMENTS
     else:
-        status = STATUS_OVER if count_share > rules.group_share_cap_percent else (
-            STATUS_NEAR if count_share >= rules.group_share_warn_percent else STATUS_WITHIN)
+        status = cap_status(len(group_rows), len(rows), rules.group_share_cap_percent, rules.group_share_warn_percent)
     return {
         "period": period,
         "from": start.isoformat(),
@@ -230,7 +268,9 @@ def share(
         "cap_percent": rules.group_share_cap_percent,
         "warn_percent": rules.group_share_warn_percent,
         "status": status,
-        "alert": _alert(status, count_share, rules.group_share_cap_percent, period),
+        "alert": _alert(
+            status, len(group_rows), len(rows), rules.group_share_cap_percent, rules.group_share_warn_percent, period
+        ),
         "measured_on": MEASURED_ON,
         "group_insurer_codes": list(rules.group_insurer_codes),
         "rule_version": active.version,

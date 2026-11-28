@@ -458,3 +458,36 @@ async def test_the_prices_card_never_misstates_its_rule(make_renewal, conn, rule
     assert rows == SHIPPED_SHORTLIST  # the current insurer, then the three lowest: what the footer says
     assert "your current insurer, then the three lowest premiums" in body["text"]
     assert f"showing {len(rows)} of 10" in body["text"]
+
+
+# ---------------------------------------------------------------- gate finding: invisible and look-alike characters
+
+
+@pytest.mark.parametrize(
+    "approver",
+    [
+        "Operations lead (sample)​",        # zero-width space
+        "Operations lead (sample)‍",        # zero-width joiner
+        "﻿Operations lead (sample)",        # byte-order mark
+        "Opera­tions lead (sample)",        # soft hyphen
+        "Operations⁠ lead (sample)",        # word joiner
+        "Οperations lead (sample)",         # Greek capital omicron for O
+        "Operations leаd (sample)",         # Cyrillic a
+        "Opеrations lead (sаmple)",    # Cyrillic e and a
+        "Ｏperations lead (sample)",         # fullwidth O
+        "Operations lead (sample)",         # no-break space
+    ],
+)
+def test_the_author_cannot_approve_with_invisible_or_look_alike_characters(rule_file, approver):
+    own = version(2, group_share_cap_percent=30)
+    own["approval"]["approved_by"] = approver
+    rule_file([version(1), own])
+    assert ranking_rules.load().versions[1].status == "approved by its own author"
+    assert ranking_rules.active().version == 1
+
+
+def test_a_different_person_with_an_accented_name_still_approves(rule_file):
+    other = version(2, group_share_cap_percent=30)
+    other["approval"]["approved_by"] = "Compliance officer Zoë (sample)"
+    rule_file([version(1), other])
+    assert ranking_rules.load().versions[1].status == "approved"

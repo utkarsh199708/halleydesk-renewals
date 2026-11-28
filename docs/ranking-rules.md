@@ -67,9 +67,16 @@ The wording lives in (follow-ups for their owners, so these rules can change):
   separators=(",", ":"))`), and the approver is not the author. Statuses: `approved`, `draft`,
   `approval does not match the rules` (edited after sign-off), `approved by its own author`,
   `approval is incomplete`.
-* The approver's name is compared with the author's after folding case, turning runs of spaces into
-  one, and trimming punctuation at both ends, so `Operations  lead (sample).` counts as the author
-  `Operations lead (sample)`. Use distinct people, not respellings.
+* The approver's name is compared with the author's after these steps:
+  * compatibility forms are folded (NFKC: fullwidth letters, no-break spaces);
+  * invisible format characters are dropped (Unicode category Cf: zero-width spaces and joiners,
+    soft hyphens, byte-order marks);
+  * the Greek and Cyrillic letters most often mistaken for Latin ones are read as Latin;
+  * case is folded, runs of spaces become one, and punctuation is trimmed at both ends.
+
+  So `Operations  lead (sample).`, or the name with a zero-width space or a Cyrillic `а`, counts
+  as the author `Operations lead (sample)`. This is a typo guard, not a full confusables check (see
+  what the digest does not prove, below). Use distinct people, not respellings.
 * The version **in force** is the highest-numbered approved version whose `effective_from` and
   `approved_at` have both come. Edits to the file apply without a restart.
 * With no approved version in force, or a file that cannot be read or is refused, the built-in
@@ -140,6 +147,11 @@ How the product measures it (orchestrator's decision):
 * **Status**: `within the cap`, `near the cap` (at or above `group_share_warn_percent`, 20 by
   default), `over the cap` (above `group_share_cap_percent`, 25 by default), `no placements in this
   period`, or `no group insurer named in the rule file`.
+* The status is judged on the **exact** share (group policies divided by all policies, compared
+  as fractions). `count_share_percent` is rounded to one decimal for display only. 126 of 503
+  (25.0497%) shows as `25.0` but is `over the cap`, and 99 of 496 (19.96%) shows as `20.0` but is
+  `within the cap`. The alert message gives the exact counts, and enough decimals that the shown
+  figure never lands on the other side of the cap or the warning (`126 of 503 ... (25.05%`).
 * **Monitoring and alerting only.** Near or over the cap, each view carries an `alert` (level and
   a plain message); the export script prints it and records its level in the audit row. The
   product never re-ranks or changes what an owner is shown to meet the cap: acting on the alert is
