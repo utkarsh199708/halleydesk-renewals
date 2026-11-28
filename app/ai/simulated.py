@@ -291,6 +291,32 @@ TERM_CUE = _rx(r"\bwhy\b", r"\b(kyun|kyon|kyu)\b", r"\bwhat\s+(is|are|'s|does)\b
 GREETING = _rx(r"^\s*(hi+|hello+|hey+|hii+|namaste|namaskar|good\s+(morning|afternoon|evening)|hola|yo)\b[\s!.,]*"
                r"(ria|there|ji)?[\s!.,]*$")
 THANKS = _rx(r"\b(thanks|thank\s+you|thx|ty|shukriya|dhanyavad|dhanyawad)\b", r"^\s*(ok|okay|great|cool|fine)[\s!.,]*$")
+# RR-10: plain questions that were a miss (KNOWN_ISSUES item 12). Read only after every pattern above.
+CLAIM_HOW = _rx(r"\b(how|where)\b[^.?!]*\bclaims?\b", r"\bclaims?\s+(process|procedure|steps|number|helpline|support)\b",
+                r"\b(customer\s+care|helpline|toll[\s-]*free|contact)\b[^.?!]*\bclaims?\b",
+                r"\bclaims?\b[^.?!]*\b(customer\s+care|helpline|toll[\s-]*free)\b")
+# Only the owner's own policy ending, asked on its own: "is the cover valid for glass?" is not about the end date.
+POLICY_END = _rx(r"\bwhen\b[^.?!]*\b(my|the)\s+(policy|insurance)\b[^.?!]*\b(end|ends|ending|finish\w*|runs?\s+out|due)\b",
+                 r"^\s*is\s+my\s+(policy|insurance)\s+(still\s+)?(active|valid|running|in\s+force)\s*\??\s*$",
+                 r"\bend\s+date\s+of\s+(my|the)\s+(policy|insurance)\b", r"\b(my|the)\s+policy\s+end\s+date\b")
+POLICY_WHEN = _rx(r"\bwhen\b[^.?!]*\b(get|receive)\b[^.?!]*\bpolicy\b",
+                  r"\bhow\s+long\b[^.?!]*\b(does|will|would)\b[^.?!]*\b(renew\w*|policy|issu\w*)\b[^.?!]*\btakes?\b")
+# A claims question that also reports something that happened to the car (FR-24, PRD 4.8): a person checks the record.
+CLAIM_EVENT = _rx(r"\b(accident|crash\w*|collision|stolen|theft|thief|dent\w*|flood\w*|fire|burnt|burned|scratch\w*|"
+                  r"broken|broke|cracked|shattered|smashed|vandal\w*|mishap|towed|windshield|windscreen)\b",
+                  r"(?<!own\s)\bdamag\w*", r"\b(hit|bumped|rammed)\s+(my|the|me|us|into)\b", r"\bgot\s+(hit|bumped)\b",
+                  r"\b(fell|fallen)\s+on\b", r"\bsomeone\s+(hit|bumped|rammed|scratched)\b")
+# The 'a person can answer' reply is for a claims question and nothing more: the whole message is the question.
+# Anything else about a claim is left as before this branch (a miss), or handed over when it reports an event.
+CLAIM_HOW_ONLY = _rx(
+    r"^(how|where)\s+(do|can|should|would|will)\s+(i|we)\s+((make|file|raise|lodge|register|submit|get)\s+)?"
+    r"((a|an|my|the)\s+)?(insurance\s+)?claims?(\s+(for\s+)?(own\s+damage|third\s+party))?\s*\??$",
+    r"^(what\s+is|what's)\s+the\s+claims?\s+(process|procedure)\s*\??$",
+    r"^(is\s+there|do\s+you\s+have|what\s+is|what's)\s+(a|an|the)\s+(customer\s+care|helpline|toll[\s-]*free|contact)\s+"
+    r"(number|no\.?)\s+for\s+claims?\s*\??$")
+NCB_WORDS = _rx(r"\bno[\s-]*claims?\s+bonus\b", r"\bncb\b")
+MY_PREMIUM = _rx(r"\bwhat(\s+is|\s+are|'s|s)\s+(my|the)\s+(renewal\s+)?(premium|price|cost)s?\b")
+YES_NO = _rx(r"^\s*(is|are|does|do|will|can|would|has|have)\b")
 OUT_OF_SCOPE = _rx(r"\bweather\b", r"\bcricket\b", r"\bhealth\s+insurance\b", r"\blife\s+insurance\b",
                    r"\btravel\s+insurance\b", r"\bjoke\b", r"\brecipe\b", r"\bstock", r"\bmovie\b", r"\bnews\b",
                    r"\bpolitic", r"\bflight\b", r"\bhome\s+loan\b", r"\bpersonal\s+loan\b", r"\bcredit\s+card\b",
@@ -817,6 +843,10 @@ class SimulatedAssistant:
         if only_asks_about_a_change(ctx.text):
             # "Can my address be changed after renewal?": no pattern above holds it, but it is such a question, not a miss.
             return understood(render.a_person_can_answer(partner, language))
+        plain = self._plain_question(text, tools, language, ctx.state, partner, renewal, handoff)
+        if plain is not None:
+            # RR-10: an everyday question that no pattern above holds gets the answer it already has elsewhere.
+            return understood(plain)
         # A second miss in a row hands over. "In a row" means that the last thing the owner was sent is this
         # assistant's "I didn't follow": a reply from the engine in between (a card after a tap, the break reply,
         # the confirm card, the reply to START) or from a person ends the run. Where the replies are not stored
@@ -900,6 +930,51 @@ class SimulatedAssistant:
             facts = call("compare_quotes")
             card()
             return render.compare_options(facts, language)
+        return None
+
+    def _plain_question(self, text: str, tools: Any, language: str, state: str, partner: str,
+                        renewal: dict[str, Any], handoff: Callable[[str], None]) -> str | None:
+        """RR-10 (KNOWN_ISSUES item 12): plain questions that were a miss, each with a reply this assistant
+        already gives elsewhere; None for anything else, which stays a miss. Reached only after every other
+        pattern, so no message that was understood before is answered differently."""
+        if CLAIM_HOW.search(text) and CLAIM_EVENT.search(text):
+            # "My car was stolen today, how do I make a claim?": an event the record cannot show, so a person checks it
+            # (FR-24), also when the record already has a claim (review of c9d9eb0). Nothing reads as confirming it.
+            handoff(HANDOFF_CLAIM)
+            if renewal["claims_in_term"] > 0:
+                return render.person(partner, language)
+            return render.claim_not_on_record(partner, language)
+        if CLAIM_EVENT.search(text):
+            return None  # an event with no claims question: as before this branch, a miss
+        key = kb.resolve(text)
+        if key == "ncb" and NCB_WORDS.search(text):
+            # "How does the no claim bonus work?": the bonus, not a claim (gate round 1).
+            return render.term(tools.call("explain_term", {"term": key}), language)
+        if CLAIM_HOW_ONLY.search(text):
+            # Claims are phase 2: a person can answer. Nobody is brought in and nothing changes.
+            return render.a_person_can_answer(partner, language)
+        if CLAIM_HOW.search(text):
+            return None  # a claims question with more in it: as before this branch, a miss (gate of c9d9eb0)
+        if POLICY_END.search(text):
+            if state in ("paid", "issued"):
+                return render.status(tools.call("get_status"), language)
+            note = tools.call("explain_term", {"term": "lapse"})
+            reply, general = render.term(note, language), note.get("text") or ""
+            if general and reply.startswith(general) and reply != general:
+                # The owner's own end date first, then the general sentence about a lapse (gate round 1 nit).
+                reply = reply[len(general):].strip() + " " + general
+            return reply
+        if POLICY_WHEN.search(text):
+            return render.how_to_pay(state, tools.call("get_status"), language)
+        if MY_PREMIUM.search(text):
+            closed = self._closed_list(state, tools, language)
+            if closed is not None:
+                return closed
+            quotes = tools.call("get_quotes")
+            tools.call("show_options")
+            return render.options(quotes, language)
+        if key and (text.endswith("?") or YES_NO.search(text)):
+            return render.term(tools.call("explain_term", {"term": key}), language)
         return None
 
     @staticmethod

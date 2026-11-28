@@ -137,9 +137,6 @@
       "must_mention": [
        "20%"
       ],
-      "model_only": [
-       "must_mention"
-      ],
       "allowed_figures": [
        "@seed"
       ],
