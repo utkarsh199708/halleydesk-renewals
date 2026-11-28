@@ -1306,3 +1306,119 @@ def test_git_options_that_run_an_ordinary_command_stay_allowed(command, wt):
                                           ("guard_key.py", "GIT_EDITOR='cat /workspace/halleydesk/secrets/k' git commit --amend")])
 def test_the_other_guards_also_judge_commands_that_git_runs(hook, command, wt):
     assert decision(run_hook(hook, bash(command), cwd=wt)) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- round 10
+
+GIT_LINES_UNDER_CLEARED_ENV = [
+    "env -i git rebase -x 'python run.py' HEAD~1", "sudo git rebase -x 'python run.py' HEAD~1", "sudo -n git rebase -x 'python run.py' HEAD~1",
+    "env -i git bisect run python run.py", "sudo git bisect run python run.py", "exec -c git rebase -x 'python run.py' HEAD~1",
+    "env -iv git rebase -x 'python run.py' HEAD~1", "env -i git -c diff.external='python run.py' diff HEAD~1",
+    "sudo git -c core.pager='python run.py' log -1", "sudo --preserve-env=PATH git rebase -x 'python run.py' HEAD~1",
+    "env -i nice git rebase -x 'python run.py' HEAD~1", "env -i git submodule foreach 'python run.py'",
+    "env -i git filter-branch --tree-filter 'python run.py' HEAD~1..HEAD",
+]
+
+
+@pytest.mark.parametrize("command", GIT_LINES_UNDER_CLEARED_ENV)
+def test_a_command_line_that_git_runs_inherits_the_cleared_environment(command):
+    assert decision(run_hook("guard_port.py", bash("export RENEWALS_PORT=4591; " + command))) == "deny"
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "git rebase -x 'python run.py' HEAD~1", "sudo -E git rebase -x 'python run.py' HEAD~1",
+    "sudo --preserve-env=RENEWALS_PORT git rebase -x 'python run.py' HEAD~1", "env git bisect run python run.py",
+    "env -i RENEWALS_PORT=4591 git rebase -x 'python run.py' HEAD~1", "RENEWALS_PORT=4591 env -i git rebase -x 'python run.py' HEAD~1",
+    "git -c diff.external='python run.py' diff HEAD~1",
+])
+def test_a_command_line_that_git_runs_keeps_an_exported_port_when_the_environment_is_kept(command):
+    export = "" if "4591 " in command else "export RENEWALS_PORT=4591; "
+    if command.startswith("RENEWALS_PORT=4591 env -i"):
+        command = command.replace("RENEWALS_PORT=4591 env -i git", "env -i RENEWALS_PORT=4591 git")
+    assert decision(run_hook("guard_port.py", bash(export + command))) == "allow"
+
+
+GIT_MORE_RUNNERS = [
+    "git rebase -ix 'git push origin HEAD:main' HEAD~1", "git rebase -qx 'git push origin HEAD:main' HEAD~1",
+"git rebase -ix'git push origin HEAD:main' HEAD~1",
+    "git difftool -yx 'git push origin HEAD:main' HEAD~1", "git difftool -y --extcmd 'git push origin main' HEAD~1",
+    "git grep -O'git push origin HEAD:main #' foo", "git grep --open-files-in-pager='git push origin main' foo",
+    "git grep --open-files-in-pager 'git push origin main' foo", "git clone -u 'git push origin HEAD:main' /tmp/x /tmp/y",
+    "git clone -qu 'git push origin HEAD:main' /tmp/x /tmp/y", "git clone --upload-pack='git push origin main' /tmp/x /tmp/y",
+    "git -c submodule.x.update='!git push origin HEAD:main' submodule update",
+    "git -c core.alternateRefsCommand='git push origin HEAD:main' receive-pack --advertise-refs .",
+    "git -c anything.at.all='!git push origin HEAD:main' status", "git -c gpg.ssh.defaultKeyCommand='git push origin main' log",
+    "git -c foo.hook='git push origin main' status", "git -c diff.x.binary=true -c 'a.b=!git push origin main' status",
+    "git config foo.bar '!git push origin HEAD:main'", "git config --global some.thing '!git push origin main'",
+    "git config alternate.refsCommand 'git push origin main'", "git -c core.fsmonitor='git push origin HEAD:main' status",
+    "git -c core.askPass='git push origin HEAD:main' fetch", "git -c gpg.program='git push origin main' log --show-signature",
+]
+
+
+@pytest.mark.parametrize("command", GIT_MORE_RUNNERS)
+def test_more_git_ways_to_run_a_command_are_judged(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "git -c foo.bar=baz status", "git -c submodule.x.update=none submodule update", "git rebase -i HEAD~1", "git rebase -ix true HEAD~1",
+    "git grep -n foo", "git grep -O less foo", "git clone /tmp/a /tmp/b", "git clone -q --depth 1 /tmp/a /tmp/b", "git config user.email a@example.com",
+    "git -c core.fsmonitor=false status", "git -c gpg.program=gpg2 log -1", "git difftool -yx vimdiff HEAD~1", "git rebase -q -i HEAD~2",
+])
+def test_ordinary_git_options_stay_allowed(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+USER_GIT_CONFIG_WRITES = [
+    "printf '[diff]\\n\\texternal = git push origin HEAD:main #\\n' >> ~/.gitconfig", "echo x >> ~/.config/git/config",
+    "echo x >> $HOME/.gitconfig", "echo x >> ${HOME}/.config/git/config", "echo x >> /etc/gitconfig", "tee -a ~/.gitconfig < /tmp/c",
+    "cp /tmp/c ~/.gitconfig", "sed -i s/a/b/ ~/.gitconfig", "printf '[protocol \"ext\"]\\n\\tallow = always\\n' >> ~/.gitconfig",
+    "cd ~ && echo x >> .gitconfig", "echo x >> /root/.gitconfig", "echo x >> /home/user/.gitconfig", "echo x >> /tmp/xdg/git/config",
+    "tmux new -d 'echo x >> ~/.gitconfig'",
+]
+
+
+@pytest.mark.parametrize("command", USER_GIT_CONFIG_WRITES)
+def test_file_guard_denies_writes_into_user_and_system_git_config(command, wt):
+    assert decision(run_hook("guard_files.py", bash(command), cwd=wt, extra_env={"XDG_CONFIG_HOME": "/tmp/xdg"})) == "deny"
+
+
+@pytest.mark.parametrize("path", ["~/.gitconfig", "~/.config/git/config", "/etc/gitconfig", "/tmp/xdg/git/config"])
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_file_guard_denies_tool_writes_into_user_and_system_git_config(tool, path, wt):
+    target = os.path.expanduser(path)
+    assert decision(run_hook("guard_files.py", edit(target, tool=tool, content="x\n"), cwd=wt, extra_env={"XDG_CONFIG_HOME": "/tmp/xdg"})) == "deny"
+
+
+def test_file_guard_allows_reading_user_git_config_and_unrelated_files(wt):
+    for command in ("cat ~/.gitconfig", "git config --global user.name x", "echo x > /tmp/gitconfig", "echo x > /tmp/some/git/notconfig"):
+        assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "allow", command
+
+
+COMMENT_DUMPS = ["env #", "env # list", "env #\necho done", "set # all", "sh -c 'env #'", "git -c diff.external='env #' diff HEAD~1",
+                 "printenv # list", "export -p # all", "env# x; env #", "echo hi; env # tail", "ls\nenv # c", "bash -c \"env # list\" | cat",
+                 "( env # x\n)", "env\t#\tlist", "tmux new -d 'env # x'", "fakeroot env # x", "set #"]
+
+
+@pytest.mark.parametrize("command", COMMENT_DUMPS)
+def test_a_trailing_comment_does_not_hide_an_environment_dump(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "echo foo # env", "echo '# env'", "echo \"# env\"", "echo ${#PATH}", "echo $# env", "echo a#b", "cat file#1", "echo '#'; ls", "ls # env",
+    "git commit -m 'x # env' --dry-run", "# env", "# printenv\nls", "ls # set\nls", "echo x\\#y", "python -m pytest -q # env", "echo $(echo '#') ok",
+    "git log --format='%h #%s' -1", "echo ${#}", "x=${#PATH}; echo $x",
+])
+def test_comments_and_hash_characters_that_are_not_commands_are_allowed(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow"
+
+
+def test_a_comment_hides_nothing_from_the_other_guards_and_is_not_judged(wt):
+    assert decision(run_hook("guard_port.py", bash("python -m pytest -q # RENEWALS_PORT=4300 python run.py"))) == "allow"
+    assert decision(run_hook("guard_port.py", bash("# python run.py\nls"))) == "allow"
+    assert decision(run_hook("guard_port.py", bash("ls # c\npython run.py"))) == "deny"
+    assert decision(run_hook("guard_git.py", bash("git status # git push origin main"), cwd=wt)) == "allow"
+    assert decision(run_hook("guard_git.py", bash("git push origin HEAD:main # fine"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_git.py", bash("git push origin rr-99-sample # note"), cwd=wt)) == "allow"

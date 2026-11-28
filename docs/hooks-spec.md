@@ -156,6 +156,7 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - Left as documented observations: interpreter one-liners (`perl -e`, `node -e`, `expect -c`) that run `git push` from inside a string.
 - Also out of scope (round 8): `systemd-run --user` and `su -c` (no user bus and a password on the gate box), `git fetch origin main:main` and similar local-ref updates, and aliases that already sit in a config file written outside this session (a git command with an unknown subcommand is denied, so they cannot be used from a task).
 - Also out of scope (round 9): `core.hooksPath` and git hooks (they need a script file, like the interpreter one-liners), `mergetool.*.cmd` run through a tool name rather than a command line, and a pager that only starts on a terminal (still judged when set through `-c core.pager`, `GIT_PAGER` or `git config`, so it is denied if it holds a forbidden command).
+- Also out of scope (round 10): a git config file that is already on disk (written by a tool the hooks do not see, or by a person), `GIT_CONFIG_GLOBAL`-style files created in some other way than a write the hooks can see, and `$(...)` or backtick bodies that hide a `#` quote state (a comment is stripped only by the simple quote-aware rule in 4.t; an unbalanced quote leaves the rest of the line unstripped, which is the safe direction).
 
 ### 4.w Round 7 rules
 
@@ -181,6 +182,13 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - A command that runs inside `sh -c` / `bash -c` / `eval` starts with the environment of the command that runs the shell: `sudo` without `-E`, `env -i`, `env -` and `exec -c` clear the exported variables for it, `sudo --preserve-env=LIST` keeps only LIST, `env -u` removes names, and the shell's own `NAME=value` words apply (`hooklib.inherit_env`). So `export RENEWALS_PORT=4591; sudo sh -c 'python run.py'` is judged as the launcher on 4300.
 - Git commands that run another command are walked as command lines: `rebase -x` / `--exec`, `difftool -x` / `--extcmd`, `bisect run`, the `filter-branch` filters, `submodule foreach`, `--receive-pack` / `--upload-pack`, command-valued `-c` keys (`diff.external`, `core.sshCommand`, `core.editor`, `core.pager`, `sequence.editor`, `credential.helper`, `*.cmd`, `*.textconv`, `filter.*.clean` and similar), `git config` writes of those keys, and the variables `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SEQUENCE_EDITOR`, `GIT_EDITOR`, `GIT_PAGER`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_PROXY_COMMAND`, `EDITOR`, `VISUAL` and `PAGER`. Every guard judges the command it finds, so `git rebase -x 'git push origin HEAD:main'` is a push to main, and `git rebase -x true` is fine.
 - `ext::` URLs, `protocol.*allow` keys and `GIT_ALLOW_PROTOCOL` used with git are denied: the ext transport runs a shell command.
+
+### 4.t Round 10 rules
+
+- The command lines that git runs (4.u) also inherit the environment of the command that started git: `env -i git rebase -x 'python run.py'`, `sudo git bisect run ...` and `exec -c git ...` are judged without the exported port (`hooklib.inherit_env` in the git branch of `walk`).
+- Bundled short options are read for the options that take a command: `rebase -ix CMD`, `rebase -qxCMD`, `difftool -yx CMD`, `clone -u CMD` / `-qu CMD`, `grep -O<pager>`, `grep --open-files-in-pager`. Any `-c` or `git config` value that starts with `!`, and any key whose last part names a command (`...command`, `...cmd`, `...program`, `...helper`, `...editor`, `...pager`, `...external`, `...update`, `...hook`, `...path`, `...proxy`, `...refscommand` and the keys in 4.u), is walked as a command line.
+- guard_files denies writes into the user and system git config files: `~/.gitconfig`, `~/.config/git/config`, `$XDG_CONFIG_HOME/git/config`, `/etc/gitconfig`, and any file named `.gitconfig`, like writes into `.git/config`. Reads stay allowed.
+- Shell comments are stripped before any guard judges a line (`hooklib.strip_comments`): a `#` that starts a word outside quotes ends the line's meaning, so `env # list` is `env`, and `echo foo # env` is not a dump. `$#`, `${#x}`, `a#b`, `\#` and a quoted `#` are not comments.
 
 ## 5. Shape of the change (when it is built)
 

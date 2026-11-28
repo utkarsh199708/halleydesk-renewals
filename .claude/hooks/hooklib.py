@@ -131,9 +131,40 @@ def strip_heredocs(command: str, quoted_only: bool = False) -> str:
     return (QUOTED_HEREDOC if quoted_only else HEREDOC).sub(" ", command)
 
 
+def strip_comments(text: str) -> str:
+    """Remove shell comments: a # that starts a word outside quotes (not $#, ${#x}, a#b or \\#) runs to the end of its line.
+    The shell never runs a comment, so a guard must not read it as arguments (env # list is just env)."""
+    out, i, n, quote = [], 0, len(text), None
+    while i < n:
+        c = text[i]
+        if quote:
+            out.append(c)
+            if c == "\\" and quote == '"' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            out.append(c + text[i + 1])
+            i += 2
+            continue
+        if c in "'\"":
+            quote = c
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def split_segments(command: str) -> list[list[str]]:
     """Simple commands of a shell line as token lists, split at ; && || | & and newlines. Heredoc bodies are dropped."""
-    text = strip_heredocs(command).replace("\n", " ; ")
+    text = strip_comments(strip_heredocs(command)).replace("\n", " ; ")
     try:
         lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -507,7 +538,7 @@ def iter_commands(command: str, depth: int = 0):
     """Every simple command in a shell line, including those inside sh -c strings, eval and substitutions."""
     if depth > 4:
         return
-    command = strip_heredocs(command)
+    command = strip_comments(strip_heredocs(command))
     for body in substitutions(command):
         yield from iter_commands(body, depth + 1)
     for seg in split_segments(command):
@@ -577,17 +608,24 @@ GIT_COMMAND_KEYS = {"external", "sshcommand", "editor", "pager", "helper", "comm
                     "receivepack"}
 GIT_COMMAND_ENV = ("GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_SEQUENCE_EDITOR", "GIT_EDITOR", "GIT_PAGER", "GIT_ASKPASS",
                    "SSH_ASKPASS", "GIT_PROXY_COMMAND", "EDITOR", "VISUAL", "PAGER")
-GIT_COMMAND_LONG_OPTS = ("--receive-pack", "--upload-pack", "--exec", "--extcmd")
+GIT_COMMAND_LONG_OPTS = ("--receive-pack", "--upload-pack", "--exec", "--extcmd", "--open-files-in-pager")
 GIT_FILTER_OPTS = ("--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter", "--commit-filter",
                    "--tag-name-filter")
 
 
+COMMAND_KEY_ENDINGS = ("command", "cmd", "program", "helper", "editor", "pager", "external", "textconv", "driver", "clean", "smudge",
+                       "process", "askpass", "fsmonitor", "hook", "update", "path", "uploadpack", "receivepack", "proxy", "extcmd")
+
+
 def is_command_key(key: str) -> bool:
-    return key.rsplit(".", 1)[-1].lower() in GIT_COMMAND_KEYS
+    """A configuration key whose value git may run as a command (diff.external, core.sshCommand, submodule.x.update ...)."""
+    last = key.rsplit(".", 1)[-1].lower()
+    return last in GIT_COMMAND_KEYS or last.endswith(COMMAND_KEY_ENDINGS)
 
 
 def _option_values(args: list, longs=(), shorts=()) -> list:
-    """Values of --long VALUE, --long=VALUE, -s VALUE and -sVALUE options in args."""
+    """Values of --long VALUE, --long=VALUE and short options, which may be bundled: -x VALUE, -xVALUE, -ix VALUE, -qxVALUE.
+    shorts are option letters without the dash."""
     out, i = [], 0
     while i < len(args):
         a = args[i]
@@ -602,14 +640,17 @@ def _option_values(args: list, longs=(), shorts=()) -> list:
                 out.append(a.split("=", 1)[1])
                 hit = True
                 break
-        if not hit and not a.startswith("--"):
-            for name in shorts:
-                if a == name and i + 1 < len(args):
-                    out.append(args[i + 1])
-                    i += 1
-                    break
-                if a.startswith(name) and len(a) > len(name):
-                    out.append(a[len(name):])
+        if not hit and a.startswith("-") and not a.startswith("--") and len(a) > 1:
+            body = a[1:]
+            for letter in shorts:
+                j = body.find(letter)
+                if j >= 0:
+                    rest = body[j + 1:]
+                    if rest:
+                        out.append(rest)
+                    elif i + 1 < len(args):
+                        out.append(args[i + 1])
+                        i += 1
                     break
         i += 1
     return out
@@ -626,16 +667,18 @@ def git_command_strings(cmd, variables: dict | None = None) -> list:
     env = {**(variables or {}), **cmd.assigns}
     out = []
     for key, value, from_env in git_option_pairs(cmd.args):
-        if is_command_key(key):
+        if is_command_key(key) or value.startswith("!"):
             out.append(env.get(value, "") if from_env else value)
     for name in GIT_COMMAND_ENV:
         if name in env:
             out.append(env[name])
     out += _option_values(args, GIT_COMMAND_LONG_OPTS)
-    if sub_name == "rebase":
-        out += _option_values(args, (), ("-x",))
-    elif sub_name == "difftool":
-        out += _option_values(args, (), ("-x",))
+    if sub_name in ("rebase", "difftool"):
+        out += _option_values(args, (), ("x",))
+    elif sub_name == "clone":
+        out += _option_values(args, (), ("u",))
+    elif sub_name == "grep":
+        out += _option_values(args, (), ("O",))
     elif sub_name == "bisect" and args[:1] == ["run"] and len(args) > 1:
         out.append(args[1] if len(args) == 2 else shlex.join(args[1:]))
     elif sub_name == "filter-branch":
@@ -649,7 +692,7 @@ def git_command_strings(cmd, variables: dict | None = None) -> list:
     elif sub_name == "config":
         words = [a for a in args if not a.startswith("-")]
         for idx, word in enumerate(words[:-1]):
-            if is_command_key(word):
+            if is_command_key(word) or words[idx + 1].startswith("!"):
                 out.append(words[idx + 1])
     return [o.lstrip("!") for o in out if o and o.strip()]
 
@@ -682,6 +725,7 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
             where = resolve(parse_git(cmd)[0], cwd) if parse_git(cmd) and parse_git(cmd)[0] else cwd
             for line in git_command_strings(cmd, variables):
                 for inner, inner_dir in walk(line, where, _depth + 1, variables):
+                    inherit_env(inner, cmd)
                     yield inner, inner_dir
         if _depth < 3 and cmd.name not in NO_DESCENT and not cmd.name.startswith("python"):
             start = _runner_dir(cmd, cwd)

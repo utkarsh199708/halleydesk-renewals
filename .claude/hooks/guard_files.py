@@ -134,7 +134,19 @@ def ownership_warning(root: Path, rel: str) -> str | None:
     return f"{rel} {who}. This session's branch is {branch}. Two sessions must not edit the same file at the same time."
 
 
+def is_user_git_config(path: str, cwd: str) -> bool:
+    """True for the user and system git configuration files: ~/.gitconfig, ~/.config/git/config, $XDG_CONFIG_HOME/git/config
+    and /etc/gitconfig. An alias, include or command-valued key written there changes every later git command."""
+    resolved = h.resolve(os.path.expandvars(os.path.expanduser(path)), cwd).replace(os.sep, "/")
+    if os.path.basename(resolved) == ".gitconfig" or resolved == "/etc/gitconfig" or resolved.endswith("/.config/git/config"):
+        return True
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    return bool(xdg) and resolved == h.resolve(os.path.join(os.path.expanduser(xdg), "git", "config"), cwd).replace(os.sep, "/")
+
+
 def check_path(path: str, session: Path, inp: dict | None, cwd: str, warnings: list) -> None:
+    if is_user_git_config(path, cwd):
+        h.deny(GIT_CONFIG_MESSAGE)
     resolved = h.resolve(path, cwd)
     root = h.find_root(resolved if os.path.isdir(resolved) else os.path.dirname(resolved))
     if root is None:
