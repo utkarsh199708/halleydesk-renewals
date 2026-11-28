@@ -81,6 +81,9 @@ def import_due_report(conn: sqlite3.Connection, adapter: PlatformAdapter | None 
             if extras:
                 detail["extra_fields"] = list(extras)
             audit.record(conn, new_id, "v2_adapter", "record_imported", detail)
+            from app.engine import rm_route  # RR-80: a premium owner's manager is notified first
+
+            rm_route.notify_first(conn, new_id)
             added += 1
         rejected += page.get("rejected") or []
         extra_fields.update(page.get("extra_fields") or [])
