@@ -277,7 +277,7 @@ def test_a_failed_statement_inside_a_transaction_leaves_it_usable(wrapped: PgCon
     with db.transaction(wrapped):
         with pytest.raises(sqlite3.IntegrityError):
             wrapped.execute("INSERT INTO policies (policy_number) VALUES (?)", ("DEMO-X",))
-        assert _sql(fake)[-1].startswith("ROLLBACK TO SAVEPOINT ")
+        assert _sql(fake)[-2].startswith("ROLLBACK TO SAVEPOINT ") and _sql(fake)[-1].startswith("RELEASE SAVEPOINT ")
         wrapped.execute("UPDATE renewals SET state = ? WHERE id = ?", ("issued", 1))
     assert _sql(fake)[-1] == "COMMIT"
 
