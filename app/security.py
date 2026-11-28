@@ -307,6 +307,18 @@ def hmac_verify(raw_body: bytes, signature: str | None, purpose: str = "event") 
     return hmac.compare_digest(hmac_sign(raw_body, purpose), signature.strip().lower())
 
 
+def sign_value(value: str, purpose: str) -> str:
+    """A short HMAC signature of ``value`` for one purpose, as base64url (RR-22 session cookies)."""
+    return _b64(hmac.new(derive_key(purpose), value.encode("utf-8"), hashlib.sha256).digest())
+
+
+def signed_value_ok(value: str, signature: str | None, purpose: str) -> bool:
+    """True when ``signature`` was made by ``sign_value`` for this value and purpose. Constant-time."""
+    if not isinstance(value, str) or not isinstance(signature, str) or not signature:
+        return False
+    return hmac.compare_digest(sign_value(value, purpose).encode("ascii"), signature.encode("utf-8", "replace"))
+
+
 # --------------------------------------------------------------------------
 # The access code (FR-52, D-19)
 # --------------------------------------------------------------------------
@@ -565,8 +577,18 @@ class BodyLimitMiddleware:
 # --------------------------------------------------------------------------
 
 
+def _console_sign_in_on() -> bool:
+    """True when console sign-in (RR-22, ``RENEWALS_AUTH``) is on. Off by default."""
+    from app import auth
+
+    return auth.enabled()
+
+
 class AccessGateMiddleware:
     """When an access code is set, every page and API needs the access cookie.
+
+    When console sign-in is on (RR-22) the request goes to ``app.auth.gate`` instead: a signed-in user
+    with the route's minimum role, and the CSRF check; the access cookie alone opens nothing then.
 
     Open without it: /healthz (also /api/healthz), /login, the pay page and signed document links.
     A page request without the cookie is sent to /login; an API call gets 401.
@@ -577,6 +599,11 @@ class AccessGateMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and _console_sign_in_on():  # RR-22: sign-in and roles replace the code
+            from app.auth.gate import enforce
+
+            await enforce(self.app, scope, receive, send)
+            return
         if scope["type"] != "http" or not get_settings().access_code:
             await self.app(scope, receive, send)
             return

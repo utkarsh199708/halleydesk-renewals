@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import security
+from app import auth, security
 from app.config import get_settings
 from app.review import sampling, transcripts
 
@@ -30,6 +30,8 @@ log = logging.getLogger("renewals.review")
 
 def require_console_access(request: Request) -> None:
     """The console's access check, repeated here so the routes stay closed even if the gate's open list changes."""
+    if auth.enabled():  # RR-22: sign-in replaces the code; app.auth.gate already checked session, role and CSRF
+        return
     if get_settings().access_code and not security.access_cookie_ok(request.cookies.get(security.ACCESS_COOKIE)):
         raise HTTPException(status_code=401, detail="An access code is needed. Open /login first.")
 

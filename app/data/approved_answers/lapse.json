@@ -1,0 +1,105 @@
+{
+  "id": "AA-LAPSE",
+  "topic": "lapse",
+  "version": 4,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "what happens if my policy lapses?",
+      "What does a lapsed policy mean?",
+      "what if I let it lapse?"
+    ],
+    "hinglish": [
+      "policy lapse ho gayi toh kya hoga?",
+      "lapse ka matlab kya hai?"
+    ]
+  },
+  "kb_note": {
+    "term": "lapse",
+    "sha256": "69a046dd76567622fed847b6dab39f6d2674d54545cee5e2e5433d9cf11900ed"
+  },
+  "answer": {
+    "en": "The law requires at least third-party cover to drive.",
+    "hinglish": "Car chalane ke liye kam se kam third-party cover kanoon se zaroori hai; renew se pehle insurer car ka inspection kar sakta hai."
+  },
+  "figure_line": [
+    {
+      "en": "Your policy's end date is {{explain_term(term=lapse).your_figure.policy_end_date}}, and the bonus is kept if you renew within {{explain_term(term=lapse).your_figure.bonus_kept_if_renewed_within_days_of_the_end_date}} days of that date.",
+      "hinglish": "Aapki policy ki end date {{explain_term(term=lapse).your_figure.policy_end_date}} hai, aur us date ke {{explain_term(term=lapse).your_figure.bonus_kept_if_renewed_within_days_of_the_end_date}} din ke andar renew karein toh bonus bana rehta hai."
+    },
+    {
+      "en": "Your policy's end date is {{get_renewal.end_date}}.",
+      "hinglish": "Aapki policy ki end date {{get_renewal.end_date}} hai."
+    }
+  ],
+  "contact_line": null,
+  "figures": [
+    "explain_term(term=lapse).your_figure.policy_end_date",
+    "explain_term(term=lapse).your_figure.bonus_kept_if_renewed_within_days_of_the_end_date",
+    "explain_term(term=lapse).your_figure.days_left",
+    "get_renewal.end_date",
+    "get_renewal.days_left"
+  ],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\bnot (?:be |been )?(?:insured|covered)\\b|\\bno longer (?:insured|covered)\\b|\\buninsured\\b|\\bno (?:cover|insurance)\\b(?! gap| problem| issue| break)|\\bwithout (?:any )?(?:cover|insurance)\\b"
+      ],
+      "hinglish": [
+        "\\b(?:insured|cover|covered|bima) nahi\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\bstill (?:be )?(?:covered|insured|valid|protected|safe|fine|okay|ok)\\b",
+      "\\b(?:covered|insured) (?:during|in) (?:the |a )?grace\\b",
+      "\\bgrace period\\b",
+      "\\bno inspection\\b",
+      "\\bnothing (?:happens|changes|will happen)\\b",
+      "\\b(?:fine|penalty|challan) of\\b",
+      "\\bautomatic(?:ally)? renew\\w*",
+      "\\bab bhi (?:cover|insured)\\b",
+      "\\bkuch nahi hota\\b",
+      "\\brenew (?:\\w+ ){0,3}any ?time\\b",
+      "\\bsame (?:bonus|ncb|no claim bonus|discount)\\b",
+      "\\b(?:a )?laps\\w* (?:is|means|does) (?:fine|nothing|okay|ok|no problem|not matter|no harm)\\b",
+      "\\bmeans nothing\\b",
+      "\\bno (?:harm|problem|risk) (?:in|if|with) (?:a )?laps\\w*",
+      "\\b(?:remains?|stays?|continue[sd]?(?: to be)?|keeps? being|carr(?:y|ies) on)\\b (?:\\w+ ){0,2}(?:insured|covered|protected|valid|safe)\\b",
+      "\\bno (?:cover )?gap\\b",
+      "\\bkeep (?:your |the )?(?:bonus|ncb)\\b (?:\\w+ ){0,2}(?:forever|always|anyway|regardless)\\b",
+      "\\b(?:safe|protected) rahenge\\b|\\bcover rahega\\b|\\binsured rahegi\\b|\\baisa nahi (?:hai|hota)\\b",
+      "\\bnot true that\\b|\\bis not the case\\b|\\bnever uninsured\\b",
+      "\\bstill (?:be )?(?:paid|pay|drive|claim)\\w*",
+      "\\b(?:paid for|pay for|pays for)\\b",
+      "\\bdrive (?:\\w+ ){0,2}legally\\b|\\blegally drive\\b",
+      "\\bnothing bad\\b|\\bno (?:real )?consequences?\\b",
+      "\\bphir bhi mil\\w*|\\bkoi dikkat nahi\\b|\\bchalane mein koi\\b"
+    ],
+    "related_topics": [
+      "ncb"
+    ],
+    "allowed_spans": [
+      "(?<!never )(?<!not )(?<!no )\\b(?:not|no longer|never) (?:be |been |stay |remain )?(?:insured|covered|protected)\\b",
+      "(?<!never )(?<!not )(?<!no )\\buninsured\\b",
+      "(?<!never )(?<!not )(?<!no )\\bno (?:cover|insurance)\\b(?! gap| problem| issue| break)",
+      "(?<!never )(?<!not )(?<!no )\\bwithout (?:any |valid )?(?:cover|insurance)\\b",
+      "(?<!never )(?<!not )(?<!no )\\b(?:at least |kam se kam )?third[- ]party cover\\b",
+      "(?<!never )(?<!not )(?<!no )\\b(?:insured|cover|covered|bima) nahi (?:hai|hoti|hota|rehti|rahegi|rahti|hogi|rahega)\\b(?! aisa)"
+    ],
+    "must_not_remain": [
+      "\\b(?:insured|insurance|cover\\w*|protect\\w*|safe\\w*|valid\\w*|bima|chalu)\\b"
+    ],
+    "sentence_rules": [
+      {
+        "when": [
+          "\\b(?:bonus|ncb|discount)\\b"
+        ],
+        "needs": "\\bbonus window\\b|\\bwindow\\b|\\b\\d+ (?:days|din)\\b",
+        "forbids": "\\b(?:forever|always|anyway|regardless|whatever|however|hamesha|kabhi)\\b"
+      }
+    ]
+  }
+}
