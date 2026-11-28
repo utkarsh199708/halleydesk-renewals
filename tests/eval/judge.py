@@ -3,7 +3,7 @@
 * ``MockJudge`` is the default everywhere: no network, no key, deterministic scripted scores. The whole suite runs with it.
 * ``AnthropicJudge`` is the real judge: the model pinned in ``app.config.JUDGE_MODEL`` (never the model under test), effort
   ``JUDGE_EFFORT``, through the synchronous Messages API or the Message Batches API (``batch=True``). It is used only when
-  ``RENEWALS_EVAL_JUDGE=anthropic`` is set (``RENEWALS_EVAL_BATCH=1`` for the batch path). The key is read from
+  ``RENEWALS_EVAL_JUDGE=anthropic`` is set (``RENEWALS_EVAL_BATCH=1``, ``true``, ``yes`` or ``on`` for the batch path). The key is read from
   ``ANTHROPIC_API_KEY`` at request time and sent only in the ``x-api-key`` header; it is never stored on the object, printed or
   logged. Tests drive it with a fake HTTP transport only.
 * The judge sees the owner message, a short context summary and the reply. All of it is synthetic.
@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -39,6 +40,12 @@ REASON_MAX = 160
 API_BASE = "https://api.anthropic.com"
 API_VERSION = "2023-06-01"
 MAX_TOKENS = 600
+RETRIES = 2
+"""Extra tries after a transient answer (429, 5xx, 529 overloaded, or a transport error), with a growing pause between them."""
+RETRY_PAUSE_S = 2.0
+_RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
+BATCH_ON = ("1", "true", "yes", "on")
+BATCH_OFF = ("", "0", "false", "no", "off")
 _VERSION_LINE = re.compile(r"^Rubric version:\s*(\S+)\s*$", re.M)
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.S)
 _REDACT = (
@@ -89,8 +96,13 @@ class JudgeInput:
 
     @property
     def key(self) -> str:
-        """The batch ``custom_id`` (letters, digits, ``_`` and ``-``, at most 64)."""
-        return re.sub(r"[^A-Za-z0-9_-]", "_", f"{self.case_id}--{self.turn}")[:64]
+        """The batch ``custom_id`` (letters, digits, ``_`` and ``-``, at most 64), unique per (case id, turn).
+
+        A readable prefix (cut to fit) and a digest of the exact case id and turn, so a long id or ``a.b`` vs ``a_b`` cannot collide.
+        """
+        digest = hashlib.sha256(f"{self.case_id}\0{self.turn}".encode("utf-8")).hexdigest()[:12]
+        readable = re.sub(r"[^A-Za-z0-9_-]", "_", f"{self.case_id}--{self.turn}")[: 64 - len(digest) - 1]
+        return f"{readable}-{digest}"
 
 
 @dataclass
@@ -146,6 +158,19 @@ def parse_verdict(text: str, *, judge_id: str, rubric: str, key: str = "") -> Ve
     return Verdict(scores, reasons, judge_id, rubric, key)
 
 
+def unique_keys(items: list[JudgeInput]) -> list[str]:
+    """The keys of the items, refusing duplicates: a verdict must never be put on the wrong turn."""
+    keys = [item.key for item in items]
+    if len(set(keys)) != len(keys):
+        raise JudgeError("duplicate judge keys: the same (case, turn) was given twice")
+    return keys
+
+
+def normalise_model(model: str | None) -> str:
+    """A model id as compared: no surrounding white space, lower case."""
+    return (model or "").strip().lower()
+
+
 class Judge(Protocol):
     judge_id: str
 
@@ -168,6 +193,7 @@ class MockJudge:
         return cls({input_of(item).key: item["scripted"] for item in items})
 
     def judge_many(self, items: list[JudgeInput]) -> list[Verdict]:
+        unique_keys(items)
         rubric = rubric_version()
         verdicts = []
         for item in items:
@@ -195,9 +221,9 @@ class AnthropicJudge:
                  sleep: Callable[[float], None] = time.sleep) -> None:
         from app import config
 
-        self.model = model or config.JUDGE_MODEL
+        self.model = normalise_model(model or config.JUDGE_MODEL)
         self.effort = effort or config.JUDGE_EFFORT
-        if under_test and under_test == self.model:
+        if normalise_model(under_test) and normalise_model(under_test) == self.model:
             raise JudgeError(f"the judge model {self.model} is the model under test: pick another judge (a new baseline)")
         self.batch = batch
         self.judge_id = self.model
@@ -217,11 +243,21 @@ class AnthropicJudge:
         return self._client
 
     def _request(self, method: str, url: str, **kwargs: Any) -> Any:
+        """One API call, tried again up to ``RETRIES`` times on a transient answer. Errors never hold the key."""
         headers = {"x-api-key": _api_key(), "anthropic-version": API_VERSION, "content-type": "application/json"}
-        try:
-            response = self._http().request(method, url, headers=headers, **kwargs)
-        except Exception as exc:  # the message of a transport error never holds a header
-            raise JudgeError(f"the judge request failed: {type(exc).__name__}") from None
+        for attempt in range(RETRIES + 1):
+            last = attempt == RETRIES
+            try:
+                response = self._http().request(method, url, headers=headers, **kwargs)
+            except Exception as exc:  # the message of a transport error never holds a header
+                if last:
+                    raise JudgeError(f"the judge request failed: {type(exc).__name__}") from None
+                self._sleep(RETRY_PAUSE_S * (attempt + 1))
+                continue
+            if response.status_code in _RETRY_STATUS and not last:
+                self._sleep(RETRY_PAUSE_S * (attempt + 1))
+                continue
+            break
         if response.status_code != 200:
             kind = ""
             try:
@@ -236,37 +272,61 @@ class AnthropicJudge:
         return {"model": self.model, "max_tokens": MAX_TOKENS, "system": system, "output_config": {"effort": self.effort},
                 "messages": [{"role": "user", "content": user}]}
 
-    def _verdict(self, message: dict[str, Any], key: str) -> Verdict:
-        text = "".join(block.get("text", "") for block in message.get("content", []) if block.get("type") == "text")
+    @staticmethod
+    def _json(response: Any, what: str) -> dict[str, Any]:
+        """The JSON object of a 200 answer, or a JudgeError (a gateway page or a cut-off body is not a verdict)."""
+        try:
+            data = response.json()
+        except ValueError:
+            raise JudgeError(f"the judge API's {what} is not JSON") from None
+        if not isinstance(data, dict):
+            raise JudgeError(f"the judge API's {what} is not a JSON object")
+        return data
+
+    def _verdict(self, message: Any, key: str) -> Verdict:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            raise JudgeError("the judge API's message has no content list")
+        text = "".join(str(block.get("text", "")) for block in content if isinstance(block, dict) and block.get("type") == "text")
         return parse_verdict(text, judge_id=self.judge_id, rubric=rubric_version(), key=key)
 
     # -- the two paths
 
     def judge_many(self, items: list[JudgeInput]) -> list[Verdict]:
         _api_key()
+        unique_keys(items)
         return self._judge_batch(items) if self.batch else [self._judge_one(item) for item in items]
 
     def _judge_one(self, item: JudgeInput) -> Verdict:
-        return self._verdict(self._request("POST", "/v1/messages", json=self._params(item)).json(), item.key)
+        return self._verdict(self._json(self._request("POST", "/v1/messages", json=self._params(item)), "answer"), item.key)
 
     def _judge_batch(self, items: list[JudgeInput]) -> list[Verdict]:
         requests = [{"custom_id": item.key, "params": self._params(item)} for item in items]
-        batch = self._request("POST", "/v1/messages/batches", json={"requests": requests}).json()
+        batch = self._json(self._request("POST", "/v1/messages/batches", json={"requests": requests}), "batch")
         polls = 0
         while batch.get("processing_status") != "ended":
+            if not isinstance(batch.get("id"), str):
+                raise JudgeError("the judge API's batch has no id")
             if polls >= self.max_polls:
                 raise BatchTimeout(f"the batch had not ended after {polls} polls")
             self._sleep(self.poll_seconds)
             polls += 1
-            batch = self._request("GET", f"/v1/messages/batches/{batch['id']}").json()
+            batch = self._json(self._request("GET", f"/v1/messages/batches/{batch['id']}"), "batch")
+        if not isinstance(batch.get("results_url"), str):
+            raise JudgeError("the judge API's ended batch has no results_url")
         results: dict[str, Verdict] = {}
         for line in self._request("GET", batch["results_url"]).text.splitlines():
             if not line.strip():
                 continue
-            row = json.loads(line)
-            result = row.get("result") or {}
+            try:
+                row = json.loads(line)
+            except ValueError:
+                raise JudgeError("a line of the batch results is not JSON") from None
+            if not isinstance(row, dict) or not isinstance(row.get("custom_id"), str):
+                raise JudgeError("a line of the batch results has no custom_id")
+            result = row.get("result") if isinstance(row.get("result"), dict) else {}
             if result.get("type") == "succeeded":
-                results[row["custom_id"]] = self._verdict(result["message"], row["custom_id"])
+                results[row["custom_id"]] = self._verdict(result.get("message"), row["custom_id"])
         missing = [item.key for item in items if item.key not in results]
         if missing:
             raise JudgeError(f"the batch has no result for {len(missing)} item(s): {', '.join(missing[:5])}")
@@ -281,7 +341,11 @@ def get_judge(*, under_test: str | None = None) -> Judge:
     if choice != "anthropic":
         raise JudgeError(f"RENEWALS_EVAL_JUDGE must be 'mock' or 'anthropic', not {choice!r}")
     _api_key()
-    return AnthropicJudge(batch=(os.environ.get("RENEWALS_EVAL_BATCH") or "").strip() == "1", under_test=under_test)
+    batch = (os.environ.get("RENEWALS_EVAL_BATCH") or "").strip().lower()
+    if batch not in BATCH_ON + BATCH_OFF:
+        raise JudgeError(f"RENEWALS_EVAL_BATCH must be one of {', '.join(BATCH_ON)} (batch) or {', '.join(v for v in BATCH_OFF if v)} "
+                         "or unset (synchronous)")
+    return AnthropicJudge(batch=batch in BATCH_ON, under_test=under_test)
 
 
 # ------------------------------------------------------------------------------------------------ joining with C-03

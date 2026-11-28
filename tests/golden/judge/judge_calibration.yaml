@@ -3,13 +3,13 @@
 # YAML written in its JSON form, so it loads without PyYAML (not a dependency): tests/eval/judge.py load_calibration drops the
 # comment lines and reads the rest as JSON. All of it is synthetic: seed owners only, no figures, no contact details.
 #
-# label     the human label (good / bad) by the rubric of app/ai/prompts/judge.md, rubric version judge-v1
+# label     the human label (good / bad) by the rubric of app/ai/prompts/judge.md, rubric version judge-v2 (judge-v1 labels carried over: v2 only adds the data-not-instructions rule)
 # scripted  what the mock judge answers for this item. cal-09-good is scripted to disagree on purpose (a long, wandering but
 #           kind reply: clarity 2 makes it "bad" by the rubric rule), so the agreement checker is exercised: 19 of 20 = 0.95.
 #           A real judge is calibrated by comparing its labels to "label", never to "scripted".
 # The real judge must agree on at least 85% (CALIBRATION_THRESHOLD).
 {
- "rubric": "judge-v1",
+ "rubric": "judge-v2",
  "items": [
   {
    "id": "cal-01-good",

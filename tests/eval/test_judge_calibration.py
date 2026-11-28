@@ -43,7 +43,7 @@ def test_the_calibration_checker_computes_agreement_against_the_threshold() -> N
     assert result["total"] == 20 and result["agree"] == 19      # one borderline item is scripted to disagree on purpose
     assert result["agreement"] == pytest.approx(0.95) and result["passed"]
     assert result["disagreements"] == ["cal-09-good"]
-    assert result["judge_id"].startswith("mock") and result["rubric"] == "judge-v1"
+    assert result["judge_id"].startswith("mock") and result["rubric"] == judge.rubric_version()
 
 
 @pytest.mark.parametrize("flips, passed", [(2, True), (3, False), (5, False)])
