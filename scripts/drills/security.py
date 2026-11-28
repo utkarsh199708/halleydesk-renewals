@@ -599,7 +599,8 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
                 "Payments follow-up: rate-limit rejected callbacks per source and fold repeats into one audit row a minute",
                 f"In S8, {audit_added} unsigned callbacks wrote {audit_added} payment_event_rejected rows "
                 "(`app.api.pay._audit_rejection`). Behind the access gate when a code is set; open to any local "
-                "process (and see F-SEC-1) when none is. The audit trail is append-only, so a flood cannot be cleaned.",
+                "process (and see F-SEC-1) when none is. The audit trail is append-only, so a flood cannot be cleaned. "
+                "`python scripts/drills/security.py` check S8.",
                 "app/api/pay.py (_audit_rejection)",
             ))
 

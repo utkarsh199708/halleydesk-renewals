@@ -664,3 +664,19 @@ def deep(value: Any) -> Any:
 
 def timedelta_minutes(minutes: float) -> timedelta:
     return timedelta(minutes=minutes)
+
+
+def load_drill(name: str) -> Any:
+    """Import ``scripts/drills/<name>.py`` under the private name ``rr27_drills_<name>`` (no clash with other modules)."""
+    import importlib.util
+
+    module_name = f"rr27_drills_{name}"
+    if module_name in sys.modules:
+        return sys.modules[module_name]
+    spec = importlib.util.spec_from_file_location(module_name, Path(__file__).resolve().parent / f"{name}.py")
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no drill named {name}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module

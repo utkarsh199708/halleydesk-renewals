@@ -154,8 +154,28 @@ def run(fast: bool = False) -> DrillResult:
         "mid_issue": {"payment": "paid", "state": "payment_pending", "policies": 0},
         "after_issue": {"payment": "paid", "state": "issued", "policies": 1},
     }
+    what = {
+        "after_commit": "after the payment commit, before the engine is told",
+        "mid_issue": "inside the paid-issue-issued transaction",
+        "after_issue": "after the policy is committed, before the receipt and policy message",
+    }
     for index, point in enumerate(CRASH_POINTS, start=1):
-        def body(check: Check, point: str = point) -> None:
+        state_check = result.add(Check(
+            f"R{index}a", f"Crash {what[point]}: the database right after the crash",
+            "One synthetic renewal at payment_pending; a signed paid event.",
+            f"a child process runs process_callback on the same database and dies ({point})",
+            f"the child dies at the point ({CRASH_EXIT}); the rows are those of the last commit "
+            f"({expected_after[point]}); a half-done transaction leaves nothing behind",
+        ))
+        recover_check = result.add(Check(
+            f"R{index}b", f"Crash {what[point]}: after the restart",
+            "As the check before.",
+            "restart (app start-up on the same database), one scheduler tick, the provider retries the event, the "
+            "owner opens the pay link and writes 'I have paid'",
+            "the renewal ends issued with one policy, one receipt and one policy message, or a person is brought in; "
+            "never paid with no policy and nobody told; what the owner is told is true",
+        ))
+        try:
             with c.sandbox(ENV) as folder:
                 conn = c.connect()
                 renewal_id = c.insert_renewal(conn, 1)
@@ -168,35 +188,23 @@ def run(fast: bool = False) -> DrillResult:
                                                         for key, value in expected_after[point].items())
                 if point == "mid_issue":
                     consistent = consistent and after_crash["policy_issued_rows"] == 0
+                state_check.judge(consistent, f"child exit {code}; rows right after the crash: {after_crash}")
                 out = restart_and_retry(renewal_id, journey["link"], headers, raw)
-                got = out["facts"]
-                recovered = got["policies"] == 1 and got["state"] == "issued" and got["receipts"] == 1 \
-                    and got["policy_messages"] == 1 and got["paid_payments"] == 1
-                person = bool(out["handoffs"])
-                check.judge(
-                    consistent and recovered,
-                    f"child exit {code}; right after the crash {after_crash}; after the restart, a tick, the provider's "
-                    f"retry ({out['retry']}), the pay page and 'I have paid': state {got['state']}, policies "
-                    f"{got['policies']}, receipts {got['receipts']}, policy messages {got['policy_messages']}, a person "
-                    f"brought in: {person}. Crash state consistent: {consistent}; recovered: {recovered}.",
-                    f"pay page: {out['pay_page']}", f"owner told: {out['owner_told']}", f"tick: {out['tick']}",
-                    finding="F-RESTART-1" if consistent and not recovered else None,
-                )
-
-        what = {
-            "after_commit": "after the payment commit, before the engine is told",
-            "mid_issue": "inside the paid-issue-issued transaction",
-            "after_issue": "after the policy is committed, before the receipt and policy message",
-        }[point]
-        c.guarded(result, Check(
-            f"R{index}", f"Crash {what}",
-            "One synthetic renewal at payment_pending; a signed paid event.",
-            f"a child process runs process_callback on the same database and dies ({point}); then restart, one tick, "
-            "the provider retries the event, the owner opens the pay link and writes 'I have paid'",
-            "the database is consistent right after the crash (a half-done transaction leaves nothing), and after the "
-            "restart the renewal ends issued with one policy, one receipt and one policy message, or a person is "
-            "brought in; never paid with no policy and nobody told",
-        ), body)
+            got = out["facts"]
+            recovered = (got["policies"] == 1 and got["state"] == "issued" and got["receipts"] == 1
+                         and got["policy_messages"] == 1 and got["paid_payments"] == 1)
+            person = bool(out["handoffs"])
+            recover_check.judge(
+                recovered or person,
+                f"the provider's retry: {out['retry']}; then state {got['state']}, policies {got['policies']}, "
+                f"receipts {got['receipts']}, policy messages {got['policy_messages']}, a person brought in: {person}",
+                f"pay page: {out['pay_page']}", f"owner told: {out['owner_told']}", f"tick: {out['tick']}",
+                finding="F-RESTART-1",
+            )
+        except Exception as error:  # a drill reports, it does not stop
+            for check in (state_check, recover_check):
+                if check.status != c.PASS and not check.observed:
+                    check.observed = f"The check itself raised {type(error).__name__}: {str(error)[:300]}"
 
     if any(check.finding == "F-RESTART-1" for check in result.checks):
         result.findings.append(Finding(
@@ -206,7 +214,7 @@ def run(fast: bool = False) -> DrillResult:
             "brought in",
             "Payments/engine follow-up: on a duplicate paid event, and once at start-up, finish any renewal whose "
             "payment is paid but which has no policy (or whose receipt/policy message was never sent)",
-            "`python scripts/drills/restart.py` (checks R1 to R3; R1 is the clearest). By hand: drive a renewal to "
+            "`python scripts/drills/restart.py` (checks R1b to R3b; R1b is the clearest). By hand: drive a renewal to "
             "payment_pending, then in a separate Python process replace app.api.pay._notify_engine with a function "
             "that calls os._exit and call process_callback with a signed paid event. Restart the app and deliver the "
             "same event again: process_callback returns 'duplicate' and only an 'applied' outcome calls "
