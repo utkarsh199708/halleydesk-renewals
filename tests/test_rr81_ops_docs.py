@@ -411,6 +411,11 @@ def test_every_alert_threshold_is_a_proposal():
     "It costs 500 rupees.",
     "Billed at 10/month.",
     "We commit to 99.9% uptime.",
+    "Call 98765.43210.",
+    "Call (022) 2345 6789.",
+    "It is 999/- monthly.",
+    "We promise 99.9% availability.",
+    "Uptime is guaranteed at 99.9%.",
 ])
 def test_text_check_catches(planted):
     assert text_problems(planted), planted
@@ -435,6 +440,9 @@ def test_heading_check_passes_a_good_runbook():
     GOOD_RUNBOOK.replace("# X\n\n", "", 1),
     GOOD_RUNBOOK.replace("## Symptom\n\ntext", "## Symptom\n\n### Only a sub-heading"),
     GOOD_RUNBOOK.replace("## Symptom\n\ntext", "## Symptom\n\n<!-- to write -->"),
+    GOOD_RUNBOOK.replace("## Symptom\n\ntext", "## Symptom\n\n---"),
+    # The only "## Symptom" is inside a code block, so the runbook has no Symptom heading.
+    GOOD_RUNBOOK.replace("## Symptom\n\ntext", "```text\n## Symptom\n```\n\ntext"),
 ])
 def test_heading_check_catches(broken):
     assert heading_problems(broken)
@@ -450,6 +458,12 @@ def test_the_repo_facts_are_read(repo_facts):
     assert "/healthz" in routes and "/api/console/summary" in routes and "/api/payments/callback" in routes
     assert {"reminder_sent", "assistant_fallback", "payment_event_rejected", "opted_out", "v2_push_failed"} <= actions
     assert {"RENEWALS_LLM", "RENEWALS_DB_PATH", "RENEWALS_ACCESS_CODE"} <= env
+
+
+def test_citation_check_passes_real_module_and_fence_forms(repo_facts):
+    text = ("```bash\nenv -u ANTHROPIC_API_KEY .venv/bin/python -m pytest -q\n.venv/bin/python -m app\n```\n\n"
+            "~~~bash\ncurl -s http://127.0.0.1:4601/healthz\n~~~\n\nSee `requirements-dev.txt` and `app/data/reminder_schedule.json`.\n")
+    assert not citation_problems(text, OPS / "x.md", *repo_facts)
 
 
 def test_citation_check_passes_real_citations(repo_facts):
@@ -490,6 +504,18 @@ def test_citation_check_passes_real_citations(repo_facts):
     "```bash\n./scripts/no_such_script.sh\n```\n",
     "```bash\ncd scripts && python no_such_fake.py\n```\n",
     "Set `RENEWALS_NO_SUCH_SETTING=1`.",
+    # Gate round 3: sub-paths of non-/api routes, module form, bare IPs, other fences, paths outside the known folders.
+    "See `/healthz/no_such_thing`.",
+    "See `/console/no_such_page`.",
+    "See `/login/no_such`.",
+    "```bash\ncurl -s http://127.0.0.1:4601/healthz/no_such_thing\n```\n",
+    "```bash\n.venv/bin/python -m app.no_such_module\n```\n",
+    "```bash\n.venv/bin/python -m no_such_tool\n```\n",
+    "```bash\ncurl -s 10.1.2.3:8080/x\n```\n",
+    "````bash\n.venv/bin/python scripts/no_such.py\n````\n",
+    "~~~bash\n.venv/bin/python scripts/no_such.py\n~~~\n",
+    "See `config/no_such.yaml`.",
+    "See `requirements-no-such.txt`.",
 ])
 def test_citation_check_catches(planted, repo_facts):
     assert citation_problems(planted, OPS / "x.md", *repo_facts), planted
@@ -516,3 +542,20 @@ def test_the_in_process_assistant_counters_are_described_as_such():
         assert "reset to zero on every restart" in text, f"{name} must say the counters reset on a restart"
     slos = (OPS / "slos.md").read_text(encoding="utf-8")
     assert "deltas between probes" in slos and "durable source" in slos
+
+
+ALLOWED_AFTER_OPT_OUT = "payment receipt and policy messages for a confirmed payment"
+
+
+def test_every_opt_out_breach_rule_names_all_three_allowed_exceptions():
+    """app/engine/send.py allows three kinds of message after an opt-out; every rule that defines a breach names all three."""
+    runbook = (OPS / "runbooks" / "opt-out-incident.md").read_text(encoding="utf-8")
+    confirm = runbook.split("## How to confirm", 1)[1].split("\n## ", 1)[0]
+    step3 = re.search(r"^3\. (.*?)(?=^\d+\. |\Z)", confirm, flags=re.M | re.S)
+    al9 = [r for r in (OPS / "alerting.md").read_text(encoding="utf-8").splitlines() if r.startswith("| AL-9 ")]
+    slo9 = [r for r in (OPS / "slos.md").read_text(encoding="utf-8").splitlines() if r.startswith("| SLO-9 ")]
+    assert step3 and len(al9) == 1 and len(slo9) == 1
+    for name, text in (("runbook step 3", step3.group(1)), ("AL-9", al9[0]), ("SLO-9", slo9[0])):
+        flat = " ".join(text.split())
+        assert ALLOWED_AFTER_OPT_OUT in flat, f"{name} must allow {ALLOWED_AFTER_OPT_OUT!r}"
+        assert "confirmation" in flat and "stopped" in flat, f"{name} must name the confirmation and the stopped line"
