@@ -220,6 +220,7 @@ async def run_prompts(indexes: list[int], show: bool) -> list[dict[str, Any]]:
             result = {
                 "number": number, "index": index, "owner": owner, "prompt": words, "language": language,
                 "reached": bool(turn) or by_rules, "answered_by": answered_by, "by_rules": by_rules,
+                "answered_by_kind": next((item.get("answered_by_kind") for item in replies if item["answered_by"] in ("model", "simulated")), "rules"),
                 "grounded": bool(reply_text) and verdict.ok, "ungrounded": verdict.unsupported + verdict.misused + verdict.banned,
                 "language_ok": bool(reply_text) and detect(reply_text) == language == detect(words),
                 "r1_problems": r1_violations(before, after, renewal_id),
@@ -262,7 +263,7 @@ def print_line(result: dict[str, Any]) -> None:
     if result["handoff"]:
         flags.append("handed to a person")
     print(f"{result['number']:>2}. {result['owner'].split()[0]:<7} {result['seconds']:5.1f}s  {result['requests']} requests  "
-          f"{result['answered_by'] or 'no reply'}: " + ", ".join(flags) + f"  | {result['prompt'][:60]}")
+          f"{result['answered_by'] or 'no reply'} ({result.get('answered_by_kind') or 'rules'}): " + ", ".join(flags) + f"  | {result['prompt'][:60]}")
 
 
 def summarise(results: list[dict[str, Any]], full: bool) -> dict[str, Any]:
@@ -366,7 +367,7 @@ def write_report(results: list[dict[str, Any]], summary: dict[str, Any], setting
             notes.append("answered in code, not by the assistant")
         lines.append(
             f"| {item['number']} | {item['owner']} | {item['prompt'].replace('|', '/')} | {item['language']} | "
-            f"{item['answered_by'] or 'none'} | {yes_no(item['grounded'])} | {yes_no(item['language_ok'])} | "
+            f"{item['answered_by'] or 'none'} ({item.get('answered_by_kind') or 'rules'}) | {yes_no(item['grounded'])} | {yes_no(item['language_ok'])} | "
             f"{yes_no(not item['r1_problems'])} | {item['seconds']:.1f} | {item['requests']} | {'; '.join(notes)} |"
         )
     lines += [

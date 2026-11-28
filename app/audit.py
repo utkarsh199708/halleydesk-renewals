@@ -98,6 +98,50 @@ OTHER_ACTIONS = (
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS
 
 
+class AnsweredBy:
+    """RR-135: who answered, defined once. Rules decide; only text the model worded is ``model``.
+
+    A fixed card, a tap, an opt-out line, a handoff, a refusal, the rule-based assistant and a model draft replaced
+    by a rule are all ``rules``. The stored ``messages.answered_by`` column keeps its older values (system, model,
+    simulated, operator) and is not changed; the pair is read from it, so old rows need no migration. Audit rows are
+    read the same way, from the action and the actor. (A class, not functions: this module exposes only ``record`` and
+    ``list``.)
+    """
+
+    RULES = "rules"
+    MODEL = "model"
+    PAIR = (RULES, MODEL)
+
+    RULES_ACTIONS = frozenset({
+        "send_refused", "reminder_refused", "reply_blocked", "typed_claim_ignored", "assistant_fallback",
+        "unknown_tap", "opted_out", "opted_in", "opt_out_confirm_offered", "opt_out_confirm_declined",
+        "handoff_raised", "stop_condition_found", "sends_paused", "sends_resumed", "transition_rejected",
+        "choice_cleared", "reply_by_rules",
+    })
+
+    @staticmethod
+    def reply(answered_by: str | None, direction: str | None = "out") -> str | None:
+        """``rules`` or ``model`` for one stored reply; None for the owner's words and a person's reply.
+
+        A missing or unknown value (an old row) reads as ``rules``: only a recorded ``model`` shows as the model's work.
+        """
+        if direction == "in" or answered_by in ("owner", "operator"):
+            return None
+        return AnsweredBy.MODEL if answered_by == "model" else AnsweredBy.RULES
+
+    @staticmethod
+    def event(actor: str, action: str, detail: dict[str, Any] | None = None) -> str | None:
+        """``rules`` or ``model`` for one audit row, or None where nobody answered (a payment, a person's reply)."""
+        recorded = (detail or {}).get("answered_by")
+        if recorded in AnsweredBy.PAIR:
+            return recorded
+        if action in AnsweredBy.RULES_ACTIONS:
+            return AnsweredBy.RULES
+        if action == "message_out":  # the actor says who worded it
+            return {"assistant": AnsweredBy.MODEL, "simulated_assistant": AnsweredBy.RULES, "system": AnsweredBy.RULES}.get(actor)
+        return None
+
+
 def record(
     conn: sqlite3.Connection,
     renewal_id: int | None,
