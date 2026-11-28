@@ -178,6 +178,15 @@ def _refuse(
 # --------------------------------------------------------------------------
 
 
+def _signed_document_link(make_link: Any, policy_id: int) -> str | None:
+    """A signed link to the policy PDF, or None when none can be made (the message then goes without the document)."""
+    try:
+        return str(make_link(policy_id))
+    except Exception:
+        log.exception("No document link could be made for policy %s.", policy_id)
+        return None
+
+
 def _seconds_apart(first: str | None, second: str | None) -> float | None:
     a, b = clock.parse(first), clock.parse(second)
     return abs((b - a).total_seconds()) if a is not None and b is not None else None
@@ -205,7 +214,7 @@ def _combined_receipt(
         found = conn.execute("SELECT id FROM policies WHERE payment_id = ?", (payment["id"],)).fetchone() if payment else None
         if payment is None or found is None:
             return None
-        from app.engine.conversation import _document_link  # the one that makes the signed link
+        from app.api.policy import pdf_link  # the public maker of the signed document link
         from app.policy.issue import get_policy
 
         policy = get_policy(conn, found["id"])
@@ -216,7 +225,7 @@ def _combined_receipt(
             COMBINED_TEMPLATE, renewal, amount=payment["amount"], provider_ref=reference,
             insurer=policy["insurer_code"], policy_number=policy["policy_number"],
             period_start=policy["start_date"], period_end=policy["end_date"],
-            document_url=_document_link(policy["id"]), document_name=f"{policy['policy_number']}.pdf",
+            document_url=_signed_document_link(pdf_link, policy["id"]), document_name=f"{policy['policy_number']}.pdf",
         )
         if not combined.text.startswith(message.text):  # the receipt must be there word for word
             return None
