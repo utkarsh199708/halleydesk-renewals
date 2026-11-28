@@ -1,0 +1,47 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "000000000000002",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "910000000199",
+              "phone_number_id": "000000000000001"
+            },
+            "contacts": [
+              {
+                "profile": {
+                  "name": "Rohan Mehta"
+                },
+                "wa_id": "910000000101"
+              }
+            ],
+            "messages": [
+              {
+                "from": "910000000101",
+                "id": "wamid.SYNTHETIC-IN-000002",
+                "timestamp": "1795580970",
+                "type": "interactive",
+                "context": {
+                  "from": "910000000199",
+                  "id": "wamid.MOCK-000001"
+                },
+                "interactive": {
+                  "type": "button_reply",
+                  "button_reply": {
+                    "id": "see_options",
+                    "title": "View policy details"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -188,3 +188,41 @@ def direction_slips(text: str | None) -> list[str]:
 def pick(language: str | None, en: str, hi: str) -> str:
     """The English or the Hinglish copy of an owner-visible string."""
     return hi if language == "hinglish" else en
+
+
+# --------------------------------------------------------------------------
+# RR-74: Hindi and Marathi. ``detect`` above is unchanged (Devanagari still means a Roman-script Hinglish reply);
+# these two helpers only tell the engine which Devanagari language it read, and whether the owner asked for one.
+# --------------------------------------------------------------------------
+
+# Marathi function words that Hindi does not use (Hindi has है/हैं/मुझे/नहीं/क्या/आप).
+_MARATHI_MARKERS = {"आहे", "आहेत", "मला", "तुम्ही", "नाही", "काय", "करायचे", "करायची", "हवे", "हवी", "तुमची", "तुमचा", "माझी", "माझा", "आणि", "होते", "मध्ये"}
+_HINDI_MARKERS = {"है", "हैं", "मुझे", "नहीं", "क्या", "आप", "करना", "चाहिए", "और", "मेरी", "मेरा", "में", "हूँ", "करें"}
+_ASKS = (("mr", re.compile(r"\bmarathi\b|मराठी")), ("hi", re.compile(r"\bhindi\b|हिंदी|हिन्दी")))
+
+
+def devanagari_language(text: str | None) -> str | None:
+    """'mr' or 'hi' for a message written in Devanagari (Marathi when it holds a Marathi-only word); None for any other text."""
+    if not is_devanagari(text):
+        return None
+    words = set(re.findall(r"[ऀ-ॿ]+", text or ""))
+    return "mr" if words & _MARATHI_MARKERS and len(words & _MARATHI_MARKERS) >= len(words & _HINDI_MARKERS) else "hi"
+
+
+def requested_language(text: str | None) -> str | None:
+    """'hi' or 'mr' when the owner names the language they want ("reply in Hindi", "मराठी मध्ये बोला"); otherwise None."""
+    lowered = (text or "").lower()
+    for code, pattern in _ASKS:
+        if pattern.search(lowered):
+            return code
+    return None
+
+
+_ASKS_FOR_CHOICE = re.compile(r"\b(?:hindi|marathi|language|languages|bhasha|bhasa|bhaasha)\b|भाषा|हिंदी|हिन्दी|मराठी")
+
+
+def asks_for_language_choice(text: str | None) -> bool:
+    """True for a short typed request such as 'hindi', 'marathi', 'language', 'bhasha', 'भाषा' or 'हिंदी में'. A longer
+    message that merely mentions a language ('which language is the policy document in?') is not a request."""
+    lowered = (text or "").strip().lower()
+    return bool(lowered) and len(lowered.split()) <= 4 and bool(_ASKS_FOR_CHOICE.search(lowered))
