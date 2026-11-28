@@ -60,7 +60,8 @@ CONFIRM_TAP_IDS = (CONFIRM_YES_TAP_ID, CONFIRM_NO_TAP_ID)
 OPT_IN_SOURCE = "owner replied START on WhatsApp"
 """The consent source recorded when an owner who had opted out types START."""
 CAN_SNOOZE_STATES = ("reminded", "engaged", "quotes_shown", "insurer_chosen")
-"""The steps at which Remind me later still answers, so the break reply may name it."""
+"""The steps at which Remind me later still answers, so the break reply may name it. It names it only
+when that list also has a snooze row to give (``handlers_more.snooze_on_offer``)."""
 
 REASON_ASKED = "asked for a person"
 REASON_TAKEOVER = "an operator took over"
@@ -380,6 +381,18 @@ def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMe
     return message_id
 
 
+def _snooze_on_offer(renewal: dict[str, Any]) -> bool:
+    """Has the Remind me later list a snooze row to give? In the policy's last day it has none (RR-16),
+    and the break reply must not point the owner to a choice that is not there."""
+    try:
+        from app.engine import handlers_more  # late import: handlers_more imports this module
+
+        return bool(handlers_more.snooze_on_offer(renewal))
+    except Exception:
+        log.exception("Whether a snooze is on offer could not be worked out for renewal %s.", renewal.get("id"))
+        return True  # as before RR-16: the reply names Remind me later
+
+
 def _operator_note(conn: sqlite3.Connection, renewal_id: int) -> str | None:
     """What a person told the owner since the assistant last spoke, or None."""
     last = conn.execute(
@@ -494,7 +507,7 @@ def _before_the_assistant(
     # A wish for a break that ends ("don't message me today", "stop for a while"): one fixed reply, built in
     # code, so it reads the same with any assistant and with none. Nothing is paused or stopped.
     if intent == consent.BREAK:
-        can_snooze = renewal["state"] in CAN_SNOOZE_STATES
+        can_snooze = renewal["state"] in CAN_SNOOZE_STATES and _snooze_on_offer(renewal)
         outbound.send(conn, renewal_id, cards.break_reply(renewal, lang, can_snooze=can_snooze))
         return inbound_id, None
     # START from an owner who has not opted out: nothing to restore, and nothing changes.

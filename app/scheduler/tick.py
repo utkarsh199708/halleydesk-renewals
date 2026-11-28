@@ -9,6 +9,10 @@ one database: what is due is worked out again inside the transaction that sends,
 Order inside one tick: first the queue, oldest first, then the renewals whose day has come, by id.
 Inside quiet hours nothing is sent: the queue waits, and a reminder that comes due joins it.
 
+Sample-history rows (``renewals.is_sample_history``, the background of the demo book) are skipped:
+the scheduler neither sends to one nor queues one on its own. A reminder a person queued for such
+a row from the console in quiet hours is still released, because the console said it would be.
+
 What a tick writes to the audit trail: ``reminder_queued``, ``reminder_dropped``, and the rows of a
 reminder that goes out (``message_out``, ``reminder_sent``, the status push), the same as from the
 console. It writes nothing for a renewal the gate holds back: that reason is on the console row
@@ -148,8 +152,10 @@ def _release_one(conn: sqlite3.Connection, queue_id: int, now: datetime) -> tupl
 
 def _send_due(conn: sqlite3.Connection, now: datetime, schedule: Schedule, result: TickResult) -> None:
     marks = ", ".join("?" for _ in state.FINISHED_STATES)
+    # Sample-history rows (the background of the demo book) are never sent to by the scheduler on its own.
     rows = conn.execute(
-        f"SELECT * FROM renewals WHERE state NOT IN ({marks}) ORDER BY id", state.FINISHED_STATES
+        f"SELECT * FROM renewals WHERE state NOT IN ({marks}) AND is_sample_history = 0 ORDER BY id",
+        state.FINISHED_STATES,
     ).fetchall()
     last_queued = queue.last_queued(conn)
     for row in rows:
@@ -173,7 +179,7 @@ def _send_due(conn: sqlite3.Connection, now: datetime, schedule: Schedule, resul
 def _send_one(conn: sqlite3.Connection, renewal_id: int, now: datetime, schedule: Schedule) -> tuple[str, int, int] | None:
     """Send, or queue, the due step of one renewal. Everything is read again inside the caller's transaction."""
     renewal = outbound.get_renewal(conn, renewal_id)
-    if renewal is None or queue.waiting_for(conn, renewal_id) is not None:
+    if renewal is None or renewal["is_sample_history"] or queue.waiting_for(conn, renewal_id) is not None:
         return None
     step = due_step(renewal, now, schedule, queue.last_queued_for(conn, renewal_id))
     if step is None or reminders.blocked(renewal, now) is not None:

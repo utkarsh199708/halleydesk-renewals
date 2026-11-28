@@ -12,6 +12,7 @@ import pytest
 
 from app import audit, clock
 from app.channel.limits import validate
+from app.channel.templates import format_date
 from app.engine import cards_more, handlers_more, registry, reminders
 from app.engine.conversation import handle_inbound
 from app.engine.reminders import send_reminder
@@ -77,24 +78,81 @@ async def test_remind_me_later_offers_three_snooze_choices(conn, make_renewal) -
     assert stub.calls == 0 and row(conn, renewal_id)["snooze_until"] is None  # nothing changes until a row is tapped
 
 
-@pytest.mark.parametrize("days_left, offered", [(30, True), (2, True), (1, False), (0, False), (-3, False)])
-async def test_a_day_before_it_ends_is_offered_only_while_that_day_is_ahead(conn, make_renewal, days_left, offered) -> None:
+@pytest.mark.parametrize("days_left, snoozes", [
+    (30, ["snooze:3d", "snooze:7d", "snooze:day_before"]),
+    (7, ["snooze:3d", "snooze:7d", "snooze:day_before"]),   # 7 days lands on the end date itself, before midnight
+    (6, ["snooze:3d", "snooze:day_before"]),                # 7 days would come the day after the policy ends
+    (3, ["snooze:3d", "snooze:day_before"]),                # 3 days lands on the end date itself
+    (2, ["snooze:day_before"]),                             # both would come after the end; the day before is tomorrow
+    (1, []),                                                # the day before is today, and its 10:00 has passed
+    (0, []),
+    (-3, ["snooze:3d", "snooze:7d"]),                       # already ended: there is no end left to stay ahead of
+])
+async def test_a_snooze_is_offered_only_when_it_comes_before_the_policy_ends(conn, make_renewal, days_left, snoozes) -> None:
+    """While the policy runs, a reminder that would come after it has ended is not on the list."""
     renewal_id = make_renewal(state="reminded", reminders_sent=1, policy=ends_in(days_left))["id"]
-    clock.set_fixed(at(25, 10, 30))  # the day before a policy that ends tomorrow is today, and its 10:00 has passed
+    clock.set_fixed(at(25, 10, 30))
     sent = await handle_inbound(renewal_id, tap("remind_later"), assistant=Stub())
-    ids = row_ids(sent)
-    assert ("snooze:day_before" in ids) is offered
-    assert ids[:2] == ["snooze:3d", "snooze:7d"] and ids[-3:] == ["renewed_elsewhere", "sold", "stop_reminders"]
+    assert len(sent) == 1 and sent[0]["kind"] == "list"
+    assert sent[0]["body"]["text"] == "No problem. What would you like to do?"
+    assert row_ids(sent) == [*snoozes, "renewed_elsewhere", "sold", "stop_reminders"]
+
+
+@pytest.mark.parametrize("tap_id, days_left, left", [
+    ("snooze:7d", 6, ["snooze:3d", "snooze:day_before"]),
+    ("snooze:3d", 2, ["snooze:day_before"]),
+    ("snooze:7d", 1, []),
+])
+async def test_a_tap_on_a_snooze_that_would_come_after_the_end_changes_nothing(conn, make_renewal, tap_id, days_left, left) -> None:
+    """An older list is still on the owner's screen. The tap stores nothing; the list comes up again with what is left."""
+    renewal_id = make_renewal(state="reminded", reminders_sent=1, policy=ends_in(days_left))["id"]
+    ends = format_date(clock.today() + timedelta(days=days_left))
+    clock.set_fixed(at(25, 10, 30))
+    sent = await handle_inbound(renewal_id, tap(tap_id), assistant=Stub())
+    assert len(sent) == 1 and sent[0]["kind"] == "list"
+    assert sent[0]["body"]["text"] == (
+        f"That reminder would come after your policy ends on {ends}. What would you like to do?"
+    )
+    assert row_ids(sent) == [*left, "renewed_elsewhere", "sold", "stop_reminders"]
+    assert row(conn, renewal_id)["snooze_until"] is None
+    assert audit.list(conn, renewal_id, action="snoozed") == []
+
+
+@pytest.mark.parametrize("days_left, named", [(30, True), (2, True), (1, False), (0, False), (-3, True)])
+async def test_the_break_reply_names_remind_me_later_only_when_a_snooze_is_on_offer(conn, make_renewal, days_left, named) -> None:
+    """"Pause the reminders" gets the fixed reply. It points to Remind me later only when that list has a snooze to give."""
+    renewal_id = make_renewal(state="reminded", reminders_sent=1, policy=ends_in(days_left))["id"]
+    clock.set_fixed(at(25, 10, 30))
+    stub = Stub()
+    sent = await handle_inbound(renewal_id, InboundMessage(kind="text", text="pause the reminders"), assistant=stub)
+    assert len(sent) == 1 and stub.calls == 0
+    assert "nothing has changed" in sent[0]["body"]["text"] and "reply STOP" in sent[0]["body"]["text"]
+    assert ("tap Remind me later" in sent[0]["body"]["text"]) is named
+    assert row(conn, renewal_id)["snooze_until"] is None
+
+
+async def test_a_snooze_that_lands_on_the_end_date_is_stored(conn, make_renewal) -> None:
+    renewal_id = make_renewal(state="reminded", reminders_sent=1, policy=ends_in(3))["id"]  # ends on 28 Nov
+    clock.set_fixed(at(25, 14, 30))
+    sent = await handle_inbound(renewal_id, tap("snooze:3d"), assistant=Stub())
+    assert sent[0]["body"]["text"] == (
+        "Okay, I will remind you again on 28 Nov 2026. Your policy on DL3CAB1234 still ends on 28 Nov 2026."
+    )
+    assert row(conn, renewal_id)["snooze_until"] == clock.iso(at(28, 14, 30))
 
 
 def test_the_list_passes_the_channel_limits_in_both_languages() -> None:
     for lang in ("en", "hinglish"):
         (full,) = cards_more.remind_later_card(lang)
-        (short,) = cards_more.remind_later_card(lang, day_before=False, date_passed=True)
         validate(full)
-        validate(short)
         assert [item.id for item in full.rows][:3] == ["snooze:3d", "snooze:7d", "snooze:day_before"]
-        assert [item.id for item in short.rows][:3] == ["snooze:3d", "snooze:7d", "renewed_elsewhere"]
+        for intro, params in (("remind.ask_again", {}), ("remind.ask_after_end", {"expiry": "27 Nov 2026"})):
+            (short,) = cards_more.remind_later_card(lang, offered=["snooze:3d"], intro=intro, **params)
+            validate(short)
+            assert [item.id for item in short.rows] == ["snooze:3d", "renewed_elsewhere", "sold", "stop_reminders"]
+        (none,) = cards_more.remind_later_card(lang, offered=[])
+        validate(none)
+        assert [item.id for item in none.rows] == ["renewed_elsewhere", "sold", "stop_reminders"]
     hinglish = cards_more.remind_later_card("hinglish")[0]
     assert [item.title for item in hinglish.rows][:3] == [
         "3 din baad yaad dilayein", "7 din baad yaad dilayein", "Khatam se 1 din pehle",
@@ -147,7 +205,7 @@ async def test_a_tap_on_a_day_before_that_has_passed_changes_nothing(conn, make_
     sent = await handle_inbound(renewal_id, tap("snooze:day_before"), assistant=Stub())
     assert len(sent) == 1 and sent[0]["kind"] == "list"
     assert sent[0]["body"]["text"] == "That reminder date has already passed. What would you like to do?"
-    assert row_ids(sent) == ["snooze:3d", "snooze:7d", "renewed_elsewhere", "sold", "stop_reminders"]
+    assert row_ids(sent) == ["renewed_elsewhere", "sold", "stop_reminders"]  # the policy ends tomorrow: no snooze is left
     assert row(conn, renewal_id)["snooze_until"] is None
     assert audit.list(conn, renewal_id, action="snoozed") == []
 
