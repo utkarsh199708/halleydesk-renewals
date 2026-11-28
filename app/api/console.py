@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import ai, audit, clock, db, metrics, runtime
 from app.api import health
 from app.config import get_settings
-from app.engine import conversation, reminders
+from app.engine import conversation, reminders, rm_route
 from app.engine import send as outbound
 from app.models import parse_quote_id
 
@@ -125,6 +125,7 @@ def _book_row(row: Any) -> dict[str, Any]:
         "dealer_code": row["dealer_code"],
         "dealer_name": dealer.get("dealer_name", row["dealer_code"]),
         "luxury": dealer.get("brand_tier") == "luxury",
+        "premium": rm_route.case_view(record)["premium"],  # RR-80
         "expiry_date": row["expiry_date"],
         "days_left": _days_left(row["expiry_date"]),
         "state": row["state"],
@@ -371,11 +372,34 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
                 "policy": policy,
                 "audit": audit.list(conn, renewal_id),
                 "next_reminder": next_reminder,
+                "relationship_manager": rm_route.case_view(record),  # RR-80
                 "taken_over": bool(row["handoff_at"]) and metrics._taken_over(conn, renewal_id, row["handoff_at"]),
                 "contactable": book_row["contactable"],
                 "reason": book_row["reason"],
             }
         )
+    finally:
+        conn.close()
+
+
+def _notify_if_held(renewal_id: int, reason: str | None) -> None:
+    """RR-80: a reminder refused by the premium hold makes the manager's console entry (once). Other refusals make none."""
+    if reason != rm_route.HELD:
+        return
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            rm_route.notify_first(conn, renewal_id)
+    finally:
+        conn.close()
+
+
+@router.get("/rm-notifications")
+def rm_notifications() -> dict[str, Any]:
+    """Premium owners whose relationship manager was notified first (RR-80)."""
+    conn = db.connect()
+    try:
+        return _scrub({"items": rm_route.notifications(conn)})
     finally:
         conn.close()
 
@@ -389,6 +413,7 @@ def remind(renewal_id: RenewalId) -> dict[str, Any]:
     finally:
         conn.close()
     result = reminders.send_reminder(renewal_id, "operator")
+    _notify_if_held(renewal_id, result.reason)
     if result.sent:
         from app import ai
 
@@ -502,6 +527,7 @@ def remind_bulk(body: BulkRemindBody) -> dict[str, Any]:
             results.append({"renewal_id": renewal_id, "owner_name": None, "sent": False, "reason": "There is no such renewal."})
             continue
         outcome = reminders.send_reminder(renewal_id, "operator")
+        _notify_if_held(renewal_id, outcome.reason)
         results.append(
             {"renewal_id": renewal_id, "owner_name": found["owner_name"], "sent": bool(outcome.sent), "reason": outcome.reason}
         )

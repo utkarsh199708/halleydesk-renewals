@@ -2688,6 +2688,13 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
                 "highest (premium or share of claims paid)": panel.most_expensive | panel.highest_claims,
             }[label]
             if not holders:
+                from app.engine import cards_tata  # RR-12: the flag took the sample figures out of the tool results
+
+                if label in ("highest share of claims paid", "largest garage network") and cards_tata.enabled():
+                    problems.append(Problem(found.group(), f'"{found.group()}" ranks insurers on claims paid or garages, and '
+                                            "the tool results hold no claims-paid share or garage count with a named source. "
+                                            "Leave it out."))
+                    break
                 continue  # nothing to read the ranking from: not checked
             ranked = ""
             if before is not None and found.start() - before[2] <= 60 and _RANK_BEFORE.fullmatch(text[before[2]:found.start()]):
