@@ -360,7 +360,24 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
         queued_row = reminder_queue.waiting_for(conn, renewal_id)
         queued = None
         if queued_row is not None:
+            # What the page may truthfully say about this row: it goes out only when the scheduler is on,
+            # the step is still the renewal's next one and the release time is still ahead.
+            next_step = reminders.next_step(row)
+            step_is_next = next_step is not None and int(next_step["step"]) == int(queued_row["step"])
+            scheduler_on = bool(get_settings().scheduler)
+            release = clock.parse(queued_row["release_at"])
+            if not step_is_next:
+                queued_state = "sent_since"  # the tick will drop it: the step has been sent
+            elif not scheduler_on:
+                queued_state = "scheduler_off"
+            elif release is not None and release <= clock.now():
+                queued_state = "overdue"
+            else:
+                queued_state = "waiting"
             queued = {
+                "state": queued_state,
+                "scheduler": scheduler_on,
+                "step_is_next": step_is_next,
                 "step": queued_row["step"],
                 "queued_at": queued_row["queued_at"],
                 "release_at": queued_row["release_at"],

@@ -724,9 +724,14 @@ function drawNextReminder(data) {
     children.push(make("p", "muted", "No reminder is left in the schedule."));
   }
   if (queued) {
-    children.push(
-      make("p", "msg-warn", `A reminder (step ${queued.step}) is queued and goes out at ${formatTime(queued.release_at)}.`),
-    );
+    const at = formatTime(queued.release_at);
+    const words = {
+      waiting: `A reminder (step ${queued.step}) is queued and goes out at ${at}.`,
+      scheduler_off: `A reminder (step ${queued.step}) is queued for ${at}, but the scheduler is off, so it will not go out. It is checked again when the scheduler is on.`,
+      sent_since: `A reminder (step ${queued.step}) was queued, but that step has been sent since. It will be dropped and nothing more goes out.`,
+      overdue: `A reminder (step ${queued.step}) is queued. Its time (${at}) has passed and it goes out when the scheduler next runs, if it is still owed.`,
+    };
+    children.push(make("p", "msg-warn", words[queued.state] || `A reminder (step ${queued.step}) is queued.`));
   }
   if (!data.contactable && data.reason) {
     children.push(make("p", "msg-warn", `No reminder can be sent now: ${data.reason}`));

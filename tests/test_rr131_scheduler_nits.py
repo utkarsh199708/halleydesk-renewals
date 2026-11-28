@@ -299,3 +299,61 @@ def test_a_scheduler_queued_reminder_still_releases_as_system(conn, make_renewal
     assert tick().sent == [(renewal["id"], 1)]
     (sent,) = audit.list(conn, renewal["id"], action="reminder_sent")
     assert sent["actor"] == "system" and sent["detail"]["queued_by"] == "scheduler"
+
+
+# ------------------------------------------------------------------ review of PR #72: the queued line must state a fact
+
+
+def _queue_one(conn, make_renewal, monkeypatch):
+    monkeypatch.setenv("RENEWALS_SCHEDULER", "on")
+    monkeypatch.setenv("RENEWALS_QUIET_HOURS", QUIET)
+    renewal = make_renewal()
+    clock.set_fixed(at(25, 22, 0))
+    assert send_reminder(renewal["id"], "operator").sent is False
+    return renewal
+
+
+def _queued(client, renewal) -> dict:
+    return client.get(f"/api/console/renewals/{renewal['id']}").json()["queued"]
+
+
+def test_the_queued_state_is_waiting_while_the_scheduler_is_on_and_the_release_is_ahead(
+    conn, make_renewal, client, monkeypatch
+) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    queued = _queued(client, renewal)
+    assert queued["state"] == "waiting" and queued["scheduler"] is True and queued["step_is_next"] is True
+
+
+def test_the_queued_state_says_the_scheduler_is_off(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    monkeypatch.setenv("RENEWALS_SCHEDULER", "off")
+    queued = _queued(client, renewal)
+    assert queued["state"] == "scheduler_off" and queued["scheduler"] is False
+
+
+def test_the_queued_state_says_it_will_be_dropped_once_the_step_was_sent_by_hand(
+    conn, make_renewal, client, monkeypatch
+) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    monkeypatch.setenv("RENEWALS_SCHEDULER", "off")
+    monkeypatch.delenv("RENEWALS_QUIET_HOURS", raising=False)
+    clock.set_fixed(at(27, 12, 0))
+    assert send_reminder(renewal["id"], "operator").sent is True  # step 1 by hand
+    body = client.get(f"/api/console/renewals/{renewal['id']}").json()
+    assert body["queued"]["state"] == "sent_since" and body["queued"]["step_is_next"] is False
+    assert body["next_reminder"]["step"] == 2
+
+
+def test_the_queued_state_says_overdue_when_the_release_time_has_passed_with_the_scheduler_on(
+    conn, make_renewal, client, monkeypatch
+) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    clock.set_fixed(at(27, 12, 0))  # the tick has not run since
+    assert _queued(client, renewal)["state"] == "overdue"
+
+
+def test_the_console_script_words_each_queued_state() -> None:
+    script = (Path(__file__).resolve().parent.parent / "web" / "js" / "console-detail.js").read_text(encoding="utf-8")
+    for state in ("scheduler_off", "sent_since", "overdue"):
+        assert state in script
