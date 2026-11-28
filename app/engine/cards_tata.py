@@ -53,9 +53,11 @@ LONG_TERM_TP_FROM = date(2018, 9, 1)
 SAMPLE_LABEL = "sample figure"
 PLACEHOLDER_SOURCES = frozenset({
     "", "n a", "na", "none", "nil", "null", "unknown", "tbd", "tba", "todo", "sample", "sample figure", "sample data",
-    "not known", "not available", "placeholder",
+    "not known", "not available", "not applicable", "placeholder", "dummy", "test", "testing", "estimate",
+    "estimated", "example", "demo", "fake", "tbc", "xxx",
 })
-"""Source names that name no source (compared lower case, with punctuation taken out)."""
+"""Source names that name no source (compared lower case, with punctuation taken out). A name must also hold a
+letter: a bare year or number is not a source."""
 
 NO_SOURCED_FIGURE = {
     "en": "I do not have a published claims-paid share or garage count for these insurers, so I can't compare them on that.",
@@ -187,7 +189,7 @@ def is_sourced(figure: Mapping[str, Any] | None) -> bool:
         return False
     name = rest.rsplit(",", 1)[0] if "," in rest else rest
     plain = " ".join(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
-    return plain not in PLACEHOLDER_SOURCES
+    return bool(re.search(r"[a-z]", plain)) and plain not in PLACEHOLDER_SOURCES
 
 
 def for_the_assistant(result: Any, language: str = cards.DEFAULT_LANGUAGE) -> Any:
