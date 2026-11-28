@@ -59,7 +59,9 @@ MAX_EVENT_AGE_SECONDS = 5 * 60
 LINK_ACTION = "v2_payment_link_received"
 METHOD = "v2.0"
 
-_KEY = re.compile(r"^(?P<renewal>[A-Za-z0-9_\-]+)-payment-(?P<payment>\d+)$")
+MAX_KEY_LENGTH = 160
+# A payment number has at most 18 digits, so it always fits SQLite's 64-bit INTEGER (and Python's int limits).
+_KEY = re.compile(r"^(?P<renewal>[A-Za-z0-9_\-]{1,120})-payment-(?P<payment>\d{1,18})$")
 _REF = r"^[A-Za-z0-9._\-]{1,64}$"
 _POLICY_NUMBER = r"^[A-Z0-9][A-Z0-9_/\-]{2,63}$"
 
@@ -71,14 +73,21 @@ def idempotency_key_for(v2_renewal_id: str, payment_id: int) -> str:
 
 def payment_id_from_key(key: str) -> int | None:
     """The payment id inside a key this product made, or None."""
-    match = _KEY.match(key or "")
+    if not isinstance(key, str) or len(key) > MAX_KEY_LENGTH:
+        return None
+    match = _KEY.match(key)
     return int(match.group("payment")) if match else None
 
 
 def _web_address(url: str) -> bool:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False  # not an address at all
     if parts.username is not None or parts.password is not None:
         return False  # no user or password in a link we hand to an owner
+    if host_of(url) is None:
+        return False  # no host, or a port that cannot be read
     if parts.scheme == "https":
         return bool(parts.hostname)
     return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS  # plain http only for the local stub
@@ -101,7 +110,7 @@ class V2IssuanceResult(_Answer):
 
     event_id: StrictStr | None = Field(default=None, max_length=64)
     renewal_id: StrictStr
-    idempotency_key: StrictStr = Field(pattern=_KEY.pattern)
+    idempotency_key: StrictStr = Field(max_length=MAX_KEY_LENGTH, pattern=_KEY.pattern)
     payment_ref: StrictStr = Field(pattern=_REF)
     status: Literal["pending", "paid", "failed"]
     amount: StrictInt = Field(gt=0)

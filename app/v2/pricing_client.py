@@ -92,10 +92,19 @@ def v2_selected() -> bool:
     return price_source() == "v2"
 
 
-def host_of(url: str) -> str:
-    """``host:port`` of an address, as compared between a base address and a link."""
-    parts = urlsplit(url)
-    port = parts.port or (443 if parts.scheme == "https" else 80)
+def host_of(url: str) -> str | None:
+    """``host:port`` of an address, as compared between a base address and a link.
+
+    None when the address has no host or a port that cannot be read (out of range, not a number): such an
+    address matches nothing, so it is refused, never a crash.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
     return f"{parts.hostname}:{port}"
 
 

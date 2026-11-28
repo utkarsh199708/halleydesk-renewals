@@ -291,7 +291,8 @@ def test_v2_saying_failed_for_a_payment_paid_here_is_audited_as_a_disagreement(c
 
 # ------------------------------------------------------------- review of PR #55: bad ports and huge payment numbers
 
-BAD_PORTS = ["http://127.0.0.1:99999/v2-stub/pay/x", "http://127.0.0.1:abc/v2-stub/pay/x", "http://127.0.0.1:-1/x"]
+BAD_PORTS = ["http://127.0.0.1:99999/v2-stub/pay/x", "http://127.0.0.1:abc/v2-stub/pay/x", "http://127.0.0.1:-1/x",
+             "http://[127.0.0.1/v2-stub/pay/x"]  # the last one: urlsplit itself refuses the host
 
 
 @pytest.mark.parametrize("url", BAD_PORTS)
