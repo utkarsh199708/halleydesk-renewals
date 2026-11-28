@@ -98,6 +98,12 @@ def session_root(data: dict) -> Path | None:
     return None
 
 
+def posix_path(path: str) -> str:
+    """A path with forward slashes and no drive letter, so that fixed box paths such as /workspace/halleydesk/secrets and
+    /etc/gitconfig compare the same on Linux and on Windows (where resolve() turns them into C:\\workspace\\...)."""
+    return re.sub(r"^[A-Za-z]:", "", path.replace("\\", "/"))
+
+
 def resolve(path: str, cwd: str) -> str:
     p = os.path.expanduser(path)
     if not os.path.isabs(p):

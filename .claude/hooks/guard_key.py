@@ -82,7 +82,7 @@ def bare_secrets(cmd: h.Cmd, here: str) -> bool:
     for w in operands:
         if is_bare(w):
             resolved = h.resolve(w, here)
-            if h.is_key_path(resolved) and (os.path.isdir(resolved) or resolved == BOX_SECRETS):
+            if h.is_key_path(resolved) and (os.path.isdir(resolved) or h.posix_path(resolved) == BOX_SECRETS):
                 return True
     return False
 
@@ -99,13 +99,13 @@ def is_recursive(cmd: h.Cmd) -> bool:
 
 def holds_secrets(path: str) -> bool:
     """True when path is the box's secrets directory, an ancestor of it, or a directory that has a secrets directory inside."""
-    p = path.rstrip("/") or "/"
-    return p == "/" or BOX_SECRETS == p or BOX_SECRETS.startswith(p + "/") or os.path.isdir(os.path.join(p, "secrets"))
+    p = h.posix_path(path).rstrip("/") or "/"
+    return p == "/" or BOX_SECRETS == p or BOX_SECRETS.startswith(p + "/") or os.path.isdir(os.path.join(path, "secrets"))
 
 
 def glob_could_match_secrets(pattern: str, cwd: str) -> bool:
     absolute = os.path.join(cwd, os.path.expanduser(pattern))
-    if any(fnmatch.fnmatch(p, os.path.normpath(absolute)) for p in (BOX_SECRETS, BOX_SECRETS + "/anthropic.env")):
+    if any(fnmatch.fnmatch(p, h.posix_path(os.path.normpath(absolute))) for p in (BOX_SECRETS, BOX_SECRETS + "/anthropic.env")):
         return True
     return any(h.is_key_path(m) for m in glob.glob(absolute))
 
@@ -170,7 +170,7 @@ def command_blocked(command: str, cwd: str) -> bool:
         if bare_secrets(cmd, where) or reads_key_path(" ".join(cmd.tokens), here):
             return True
         if fed_by_pipe and any(is_bare(t) and h.is_key_path(h.resolve(t, here)) and (os.path.isdir(h.resolve(t, here))
-                                                                                       or h.resolve(t, here) == BOX_SECRETS)
+                                                                                       or h.posix_path(h.resolve(t, here)) == BOX_SECRETS)
                                for t in cmd.tokens):
             return True  # a bare directory name that a pipe may hand to xargs is a path
     scan = h.strip_heredocs(command, quoted_only=True)

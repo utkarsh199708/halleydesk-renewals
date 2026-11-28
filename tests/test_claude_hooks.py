@@ -329,7 +329,7 @@ def test_git_guard_blocks_writes_while_head_is_main(command, tmp_path):
 
 def test_git_guard_follows_cd_and_checkout_inside_one_command(tmp_path, wt):
     main_wt = make_checkout(tmp_path / "renewals-main", branch="main")
-    assert decision(run_hook("guard_git.py", bash(f"cd {main_wt} && git commit -m x"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_git.py", bash(f"cd {main_wt.as_posix()} && git commit -m x"), cwd=wt)) == "deny"
     assert decision(run_hook("guard_git.py", bash("git checkout main && git commit -m x"), cwd=wt)) == "deny"
     assert decision(run_hook("guard_git.py", bash("git switch -c rr-100-x && git commit -m x"), cwd=main_wt)) == "allow"
 
@@ -367,7 +367,7 @@ def test_commit_in_another_repository_is_ignored(tmp_path, wt):
     other = tmp_path / "elsewhere"
     other.mkdir()
     subprocess.run(["git", "init", "-q", str(other)], check=True)
-    result = run_hook("guard_commit.py", bash(f"git -C {other} commit -m x"), cwd=wt)
+    result = run_hook("guard_commit.py", bash(f"git -C {other.as_posix()} commit -m x"), cwd=wt)
     assert decision(result) == "allow"
 
 
@@ -418,9 +418,9 @@ def test_write_in_another_worktree_is_blocked(tmp_path, wt):
     result = run_hook("guard_files.py", edit(other / "app" / "x.py", content="x = 1\n"), cwd=wt)
     assert decision(result) == "deny"
     assert "another Renewals worktree" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
-    for command in (f"cp run.py {other}/app/x.py", f"echo hi > {other}/app/x.py", f"tee {other}/app/x.py", f"sed -i s/a/b/ {other}/run.py"):
+    for command in (f"cp run.py {other.as_posix()}/app/x.py", f"echo hi > {other.as_posix()}/app/x.py", f"tee {other.as_posix()}/app/x.py", f"sed -i s/a/b/ {other.as_posix()}/run.py"):
         assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny"
-    assert decision(run_hook("guard_files.py", bash(f"cat {other}/run.py"), cwd=wt)) == "allow"
+    assert decision(run_hook("guard_files.py", bash(f"cat {other.as_posix()}/run.py"), cwd=wt)) == "allow"
 
 
 def test_owned_file_is_allowed_unowned_file_warns_and_shared_docs_warn(tmp_path):
@@ -569,10 +569,10 @@ def test_recursive_readers_and_globs_over_an_ancestor_of_the_secrets_directory_a
     box = tmp_path / "box"
     (box / "secrets").mkdir(parents=True)
     (box / "secrets" / "k.txt").write_text("x\n", encoding="utf-8")
-    for command in (f"grep -rn needle {box}", f"rg needle {box}", f"tar cf - {box}", f"cp -r {box} /tmp/x", "grep -rn needle /workspace",
-                    "grep -rn needle /workspace/halleydesk", "cat /workspace/halleydesk/sec*/*", f"cat {box}/sec*/*"):
+    for command in (f"grep -rn needle {box.as_posix()}", f"rg needle {box.as_posix()}", f"tar cf - {box.as_posix()}", f"cp -r {box.as_posix()} /tmp/x", "grep -rn needle /workspace",
+                    "grep -rn needle /workspace/halleydesk", "cat /workspace/halleydesk/sec*/*", f"cat {box.as_posix()}/sec*/*"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny", command
-    assert decision(run_hook("guard_key.py", bash(f"grep -rn needle {box / 'other'}"), cwd=wt)) == "allow"
+    assert decision(run_hook("guard_key.py", bash(f"grep -rn needle {(box / 'other').as_posix()}"), cwd=wt)) == "allow"
     assert decision(run_hook("guard_key.py", bash("grep -rn needle app docs tests"), cwd=wt)) == "allow"
     for tool in ("Grep", "Glob"):
         payload = {"tool_name": tool, "tool_input": {"pattern": "x", "path": str(box)}}
@@ -620,10 +620,10 @@ def box(tmp_path):
 
 def test_a_bare_secrets_operand_is_judged_in_the_directory_the_command_runs_in(box):
     base, work = box
-    for command in (f"cd {base}; cd secrets; cat *", f"cd {base} && grep -r sk- secrets", f"cd {base} && tar cf - secrets",
-                    f"cd {base} && rg sk-ant- secrets", "cd .. && grep -r sk- secrets", f"cd {base} && cat secrets/*",
+    for command in (f"cd {base.as_posix()}; cd secrets; cat *", f"cd {base.as_posix()} && grep -r sk- secrets", f"cd {base.as_posix()} && tar cf - secrets",
+                    f"cd {base.as_posix()} && rg sk-ant- secrets", "cd .. && grep -r sk- secrets", f"cd {base.as_posix()} && cat secrets/*",
                     "cd ..; cat secrets/*", "pushd ../secrets; cat ./*", "cd ../secrets && cat *",
-                    f"pushd {base}; cd secrets; cat *"):
+                    f"pushd {base.as_posix()}; cd secrets; cat *"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
     # the same commands started from the directory itself, with no cd
     for command in ("grep -r sk- secrets", "tar cf - secrets", "cat secrets/*"):
@@ -640,15 +640,15 @@ def test_the_fixed_box_path_is_a_key_path_without_the_directory_existing(wt):
 
 def test_a_cd_that_does_not_reach_secrets_leaves_the_word_alone(box):
     base, work = box
-    for command in (f"cd {work}/app && grep -rn secrets .", "cd app; grep -rn secrets ../docs", "cd docs && cat KNOWN_ISSUES.md"):
+    for command in (f"cd {work.as_posix()}/app && grep -rn secrets .", "cd app; grep -rn secrets ../docs", "cd docs && cat KNOWN_ISSUES.md"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
 
 
 def test_listing_commands_may_use_a_glob_over_the_secrets_parent_but_readers_may_not(box):
     base, work = box
-    for command in (f"ls {base}/*", "ls ../*", "stat ../*", "du -sh ../*", "file ../*"):
+    for command in (f"ls {base.as_posix()}/*", "ls ../*", "stat ../*", "du -sh ../*", "file ../*"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
-    for command in (f"cat {base}/*/k.txt", "cat ../*/k.txt", "cat ../sec*/*", "head ../*"):
+    for command in (f"cat {base.as_posix()}/*/k.txt", "cat ../*/k.txt", "cat ../sec*/*", "head ../*"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
 
 
@@ -819,7 +819,7 @@ def test_a_word_that_merely_says_secrets_is_allowed_from_the_parent_directory(bo
     env = {"CLAUDE_PROJECT_DIR": str(work)}
     for command in PARENT_ALLOWED:
         assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "allow", command
-        assert decision(run_hook("guard_key.py", bash(f"cd {base} && {command}"), cwd=work)) == "allow", command
+        assert decision(run_hook("guard_key.py", bash(f"cd {base.as_posix()} && {command}"), cwd=work)) == "allow", command
         assert decision(run_hook("guard_key.py", bash(f"cd .. && {command}"), cwd=work)) == "allow", command
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
 
@@ -829,7 +829,7 @@ def test_real_path_operands_stay_denied_from_the_parent_directory(box):
     env = {"CLAUDE_PROJECT_DIR": str(work)}
     for command in PARENT_DENIED:
         assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "deny", command
-        assert decision(run_hook("guard_key.py", bash(f"cd {base} && {command}"), cwd=work)) == "deny", command
+        assert decision(run_hook("guard_key.py", bash(f"cd {base.as_posix()} && {command}"), cwd=work)) == "deny", command
 
 
 def test_the_fixed_box_path_parent_allows_plain_words(wt):
@@ -850,7 +850,7 @@ def test_the_directory_named_through_a_variable_xargs_or_git_grep_is_denied_from
     env = {"CLAUDE_PROJECT_DIR": str(work)}
     for command in INDIRECT_SECRETS:
         assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "deny", command
-        assert decision(run_hook("guard_key.py", bash(f"cd {base} && {command}"), cwd=work)) == "deny", command
+        assert decision(run_hook("guard_key.py", bash(f"cd {base.as_posix()} && {command}"), cwd=work)) == "deny", command
         assert decision(run_hook("guard_key.py", bash(f"cd .. && {command}"), cwd=work)) == "deny", command
 
 
@@ -969,11 +969,11 @@ def test_git_guard_allows_ordinary_config_use(command, wt):
 
 def test_git_dash_c_directory_is_used_for_key_directory_operands(box):
     base, work = box
-    for command in (f"git -C {base} grep --no-index sk- secrets", f"git -C {base} grep --no-index -r sk- secrets",
-                    f"git -C {base} add secrets", "git -C .. grep --no-index sk- secrets", "git -C .. grep --no-index sk-"):
+    for command in (f"git -C {base.as_posix()} grep --no-index sk- secrets", f"git -C {base.as_posix()} grep --no-index -r sk- secrets",
+                    f"git -C {base.as_posix()} add secrets", "git -C .. grep --no-index sk- secrets", "git -C .. grep --no-index sk-"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
     assert decision(run_hook("guard_key.py", bash("git -C /workspace/halleydesk grep --no-index sk- secrets"), cwd=work)) == "deny"
-    for command in (f"git -C {work} grep --no-index -n needle app", f"git -C {base} grep -n secrets", f"git -C {base} log --grep=secrets"):
+    for command in (f"git -C {work.as_posix()} grep --no-index -n needle app", f"git -C {base.as_posix()} grep -n secrets", f"git -C {base.as_posix()} log --grep=secrets"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
 
 
@@ -1129,10 +1129,10 @@ def test_send_pack_to_a_feature_branch_is_allowed(wt):
 
 def test_every_git_dash_c_directory_is_applied_in_order(box):
     base, work = box
-    for command in (f"git -C {base.parent} -C halleydesk grep --no-index sk- secrets", "git -C .. -C . grep --no-index sk- secrets",
-                    f"git -C {base} -C . add secrets", "git -C ../.. -C halleydesk grep --no-index sk- secrets"):
+    for command in (f"git -C {base.parent.as_posix()} -C halleydesk grep --no-index sk- secrets", "git -C .. -C . grep --no-index sk- secrets",
+                    f"git -C {base.as_posix()} -C . add secrets", "git -C ../.. -C halleydesk grep --no-index sk- secrets"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
-    for command in (f"git -C {base} -C wt grep --no-index -n needle app", "git -C app -C .. status"):
+    for command in (f"git -C {base.as_posix()} -C wt grep --no-index -n needle app", "git -C app -C .. status"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
 
 
@@ -1146,24 +1146,24 @@ def test_a_quoted_command_line_is_walked_from_the_shells_directory(box):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
     env = {"CLAUDE_PROJECT_DIR": str(work)}
     for command in ("tmux new -d 'grep -r sk- secrets > /tmp/x'", "tmux new -d 'cp -r secrets /tmp/y'", "tmux new -d 'cat secrets/*'",
-                    f"tmux new -d -c {base} 'grep -r sk- secrets'"):
+                    f"tmux new -d -c {base.as_posix()} 'grep -r sk- secrets'"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "deny", command
-    assert decision(run_hook("guard_key.py", bash(f"tmux new -d -c {base} 'grep -r sk- secrets'"), cwd=work)) == "deny"
+    assert decision(run_hook("guard_key.py", bash(f"tmux new -d -c {base.as_posix()} 'grep -r sk- secrets'"), cwd=work)) == "deny"
 
 
 def test_a_quoted_command_line_that_stays_in_the_worktree_is_allowed(box):
     base, work = box
-    for command in ("tmux new -d 'grep -rn needle app'", "tmux new -d 'cd app; cat ../run.py'", f"tmux new -d -c {work} 'cat run.py'",
+    for command in ("tmux new -d 'grep -rn needle app'", "tmux new -d 'cd app; cat ../run.py'", f"tmux new -d -c {work.as_posix()} 'cat run.py'",
                     "sh -c 'cd docs && ls'"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
 
 
 def test_the_file_guard_looks_inside_quoted_command_lines(tmp_path, wt):
     other = make_checkout(tmp_path / "renewals-rr-other", branch="rr-22-structured-claims")
-    for command in (f"tmux new -d 'echo x > {other}/app/x.py'", f"tmux new -d 'cd {other} && echo x > app/x.py'",
-                    f"tmux new -d 'touch {other}/app/x.py'", "tmux new -d 'cd ../renewals-rr-other && echo x > app/x.py'",
-                    "tmux new -d 'touch ../renewals-rr-other/app/x.py'", f"sh -c 'cp run.py {other}/app/x.py'",
-                    f"tmux new -d -c {other} 'touch app/x.py'"):
+    for command in (f"tmux new -d 'echo x > {other.as_posix()}/app/x.py'", f"tmux new -d 'cd {other.as_posix()} && echo x > app/x.py'",
+                    f"tmux new -d 'touch {other.as_posix()}/app/x.py'", "tmux new -d 'cd ../renewals-rr-other && echo x > app/x.py'",
+                    "tmux new -d 'touch ../renewals-rr-other/app/x.py'", f"sh -c 'cp run.py {other.as_posix()}/app/x.py'",
+                    f"tmux new -d -c {other.as_posix()} 'touch app/x.py'"):
         assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny", command
     assert decision(run_hook("guard_files.py", bash("tmux new -d 'cat run.py'"), cwd=wt)) == "allow"
 

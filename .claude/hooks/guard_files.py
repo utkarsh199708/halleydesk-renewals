@@ -137,7 +137,7 @@ def ownership_warning(root: Path, rel: str) -> str | None:
 def is_user_git_config(path: str, cwd: str) -> bool:
     """True for the user and system git configuration files: ~/.gitconfig, ~/.config/git/config, $XDG_CONFIG_HOME/git/config
     and /etc/gitconfig. An alias, include or command-valued key written there changes every later git command."""
-    resolved = h.resolve(os.path.expandvars(os.path.expanduser(path)), cwd).replace(os.sep, "/")
+    resolved = h.posix_path(h.resolve(os.path.expandvars(os.path.expanduser(path)), cwd))
     if os.path.basename(resolved) == ".gitconfig" or resolved == "/etc/gitconfig" or resolved.endswith("/.config/git/config"):
         return True
     xdg = os.environ.get("XDG_CONFIG_HOME")
