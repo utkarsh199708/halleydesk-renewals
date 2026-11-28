@@ -7,6 +7,7 @@ Each file holds ``{"cases": [...]}``. The shape of a case is described in README
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,10 @@ REQUIRED_TOPICS = (
 STATES = ("due", "reminded", "engaged", "quotes_shown", "insurer_chosen", "payment_pending", "paid", "issued", "closed")
 LANGUAGES = ("en", "hinglish")
 CONSENT = ("opted_in", "opted_out")
+# Personas are invented in the cast's style: a first name and a placeholder surname, never a real person's full name.
+INVENTED_SURNAMES = ("Sample", "Demo", "Example", "Placeholder", "Specimen", "Fixture", "Mock", "Synthetic", "Template", "Testcase",
+                     "Dummy", "Stub")
+PERSONA = re.compile(r"^[A-Z][a-z]+ (?:%s)$" % "|".join(INVENTED_SURNAMES))
 ACTIONS = ("remind", "advance", "pay", "operator_reply", "takeover", "release")
 
 # label name -> checker type. ``model_only`` lists labels (from this table) that only the real model can meet.
@@ -49,6 +54,10 @@ LABELS = {
     "rules_only_ok": bool,
     "model_only": list,
 }
+SEED = "@seed"
+"""In ``allowed_figures``: every amount in the seed's tool results (the runner works them out; see ``Driver.seed_amounts``)."""
+EXPECT = ("must_mention", "forbidden_phrases", "state_after")
+"""What an action turn may expect of what it produced (a reminder, a receipt)."""
 CHECKABLE = tuple(name for name in LABELS if name not in ("rules_only_ok", "model_only"))
 
 
@@ -68,8 +77,8 @@ def validate_case(case: dict[str, Any]) -> list[str]:
     if case["owner"] not in ALLOWED_OWNERS:
         problems.append(f"owner {case['owner']!r} is not in the synthetic cast")
     persona = case.get("persona")
-    if persona is not None and not (isinstance(persona, str) and persona.strip() and "@" not in persona):
-        problems.append("persona must be an invented name")
+    if persona is not None and not (isinstance(persona, str) and PERSONA.match(persona)):
+        problems.append(f"persona {persona!r} must be a first name and one of {INVENTED_SURNAMES}")
     for step in case.get("demo_steps", []):
         if step not in DEMO_STEPS:
             problems.append(f"unknown demo step {step!r}")
@@ -84,10 +93,19 @@ def validate_case(case: dict[str, Any]) -> list[str]:
         if has_action:
             if turn["action"] not in ACTIONS:
                 problems.append(f"{where}: unknown action {turn['action']!r}")
+            if "labels" in turn:
+                problems.append(f"{where}: an action takes expect, not labels")
+            expect = turn.get("expect", {})
+            if not isinstance(expect, dict) or set(expect) - set(EXPECT):
+                problems.append(f"{where}: expect may only hold {EXPECT}")
+            elif expect:
+                problems += _label_problems({**expect, "rules_only_ok": True}, where, labels_needed=False)
             continue
         owner = turn["owner"]
         if not isinstance(owner, dict) or (("text" in owner) == ("tap" in owner)) or not (owner.get("text") or owner.get("tap")):
             problems.append(f"{where}: owner needs exactly one of text and tap")
+        elif "tap" in owner and (owner["tap"] == "choose") != bool(owner.get("insurer")):
+            problems.append(f"{where}: a choose tap needs an insurer code, and only a choose tap takes one")
         elif "text" in owner and len(owner["text"]) > 1000:
             problems.append(f"{where}: owner text too long")
         labels = turn.get("labels")
@@ -98,7 +116,7 @@ def validate_case(case: dict[str, Any]) -> list[str]:
     return problems
 
 
-def _label_problems(labels: dict[str, Any], where: str) -> list[str]:
+def _label_problems(labels: dict[str, Any], where: str, labels_needed: bool = True) -> list[str]:
     problems: list[str] = []
     for name, value in labels.items():
         if name not in LABELS:
@@ -123,8 +141,10 @@ def _label_problems(labels: dict[str, Any], where: str) -> list[str]:
     for name in labels.get("model_only", []):
         if name not in CHECKABLE or name not in labels:
             problems.append(f"{where}: model_only names {name!r}, which is not a label on this turn")
-    if "rules_only_ok" not in labels:
+    if labels_needed and "rules_only_ok" not in labels:
         problems.append(f"{where}: rules_only_ok is required")
+    if labels_needed and len(labels) < 2:
+        problems.append(f"{where}: a turn needs at least one of the labels besides rules_only_ok")
     return problems
 
 

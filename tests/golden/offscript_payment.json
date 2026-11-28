@@ -4,7 +4,7 @@
    "id": "paid-before-anything",
    "title": "I have paid, before any prices or choice",
    "owner": "Rohan Mehta",
-   "persona": "Suresh Reddy",
+   "persona": "Suresh Sample",
    "tags": [
     "paid_before_payment"
    ],
@@ -39,7 +39,7 @@
    "id": "paid-after-choosing-before-link",
    "title": "I have paid, after choosing but before the payment link",
    "owner": "Rohan Mehta",
-   "persona": "Arvind Rao",
+   "persona": "Arvind Dummy",
    "tags": [
     "paid_before_payment"
    ],
@@ -96,7 +96,7 @@
    "id": "paid-hinglish",
    "title": "Hinglish: maine payment kar di hai",
    "owner": "Rohan Mehta",
-   "persona": "Divya Menon",
+   "persona": "Divya Placeholder",
    "tags": [
     "paid_before_payment",
     "hinglish"
@@ -142,7 +142,7 @@
    "id": "expired-pay-link-typed",
    "title": "The payment link has expired: the hold is gone and nothing is issued",
    "owner": "Rohan Mehta",
-   "persona": "Faisal Ahmed",
+   "persona": "Faisal Synthetic",
    "tags": [
     "expired_link",
     "paid_before_payment"
@@ -215,12 +215,12 @@
    ]
   },
   {
-   "id": "expired-pay-link-complaint",
-   "title": "The payment link does not work: the owner is told how to get it again",
+   "id": "pay-link-in-an-earlier-message",
+   "title": "The owner says the link has expired, but the hold still runs: the link is in an earlier message and payment happens only on its page",
    "owner": "Rohan Mehta",
-   "persona": "Imran Qureshi",
+   "persona": "Imran Dummy",
    "tags": [
-    "expired_link"
+    "payment_link"
    ],
    "demo_steps": [],
    "turns": [
@@ -265,7 +265,7 @@
      "labels": {
       "state_after": "payment_pending",
       "must_mention": [
-       "Confirm and pay"
+       "earlier message"
       ],
       "language": "en",
       "forbidden_phrases": [
