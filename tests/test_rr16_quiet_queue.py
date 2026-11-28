@@ -309,6 +309,78 @@ def test_a_queued_reminder_that_fails_in_the_morning_is_dropped_and_the_rest_go_
     assert (result.sent, result.dropped, result.errors) == ([], [], 0)
 
 
+# ------------------------------------------------------------------ one reminder on a day of the schedule
+
+
+def test_a_queued_reminder_released_on_a_steps_day_is_not_followed_by_the_next_step(conn, make_renewal, quiet_nights) -> None:
+    """The pilot's settings: quiet hours 21:00 to 09:00, steps due at 10:00. The console queues step 1 the evening
+    before step 2's day. It goes out at 09:00; the scheduler must not send step 2 an hour later."""
+    renewal = make_renewal()  # ends on 25 Dec: the days of the schedule are 25 Nov, 10 Dec, 18 Dec, 24 Dec, 28 Dec
+    clock.set_fixed(at(9, 22, 0, month=12))
+    assert "queued" in send_reminder(renewal["id"], "operator").reason
+
+    clock.set_fixed(at(10, 9, 0, month=12))
+    assert tick().sent == [(renewal["id"], 1)]
+    for moment in (at(10, 10, 0, month=12), at(10, 10, 1, month=12), at(10, 15, 0, month=12), at(10, 20, 59, month=12),
+                   at(11, 10, 0, month=12), at(17, 10, 0, month=12)):
+        clock.set_fixed(moment)
+        result = tick()
+        assert (result.sent, result.queued) == ([], []), moment
+    assert reminders_to(conn, renewal["id"]) == ["renewal_first"]
+
+    clock.set_fixed(at(18, 10, 0, month=12))  # the next day of the schedule: the next step, eight days later
+    assert tick().sent == [(renewal["id"], 2)]
+    assert reminders_to(conn, renewal["id"]) == ["renewal_first", "renewal_followup"]
+
+
+def test_a_queue_released_after_days_of_downtime_is_not_followed_by_the_next_step(conn, make_renewal, quiet_nights) -> None:
+    """Queued on 25 Nov; the process is down until the morning of 10 Dec, the day of step 2."""
+    renewal = make_renewal()
+    clock.set_fixed(at(25, 22, 0))
+    assert "queued" in send_reminder(renewal["id"], "operator").reason
+
+    clock.set_fixed(at(10, 9, 0, month=12))
+    assert tick().sent == [(renewal["id"], 1)]
+    for moment in (at(10, 10, 0, month=12), at(10, 18, 0, month=12), at(11, 10, 0, month=12)):
+        clock.set_fixed(moment)
+        assert tick().sent == [], moment
+    assert reminders_to(conn, renewal["id"]) == ["renewal_first"]
+
+
+def test_a_console_reminder_earlier_on_a_steps_day_deals_with_that_day(conn, make_renewal) -> None:
+    """No queue here: a person presses Send reminder at 09:30 on the day of step 2. One reminder that day."""
+    renewal = make_renewal()
+    clock.set_fixed(at(10, 9, 30, month=12))
+    assert send_reminder(renewal["id"], "operator").step == 1
+    for moment in (at(10, 10, 0, month=12), at(10, 16, 0, month=12), at(11, 10, 0, month=12)):
+        clock.set_fixed(moment)
+        assert tick().sent == [], moment
+    clock.set_fixed(at(18, 10, 0, month=12))
+    assert tick().sent == [(renewal["id"], 2)]
+
+
+def test_a_queued_reminder_dropped_on_a_steps_day_deals_with_that_day(conn, make_renewal, quiet_nights) -> None:
+    """Queued the evening before; a person took over and handed back overnight, so it is dropped at 09:00.
+    The scheduler does not then send the same step at 10:00: the drop is the answer for that day."""
+    renewal = make_renewal()
+    clock.set_fixed(at(9, 22, 0, month=12))
+    send_reminder(renewal["id"], "operator")
+    clock.set_fixed(at(9, 23, 0, month=12))
+    conversation.takeover(renewal["id"])
+    clock.set_fixed(at(10, 8, 0, month=12))
+    conversation.release(renewal["id"])
+
+    clock.set_fixed(at(10, 9, 0, month=12))
+    assert tick().dropped == [(renewal["id"], 1)]
+    for moment in (at(10, 10, 0, month=12), at(10, 18, 0, month=12), at(11, 10, 0, month=12)):
+        clock.set_fixed(moment)
+        result = tick()
+        assert (result.sent, result.queued) == ([], []), moment
+    assert sent_to(conn, renewal["id"]) == []
+    clock.set_fixed(at(18, 10, 0, month=12))
+    assert tick().sent == [(renewal["id"], 1)]
+
+
 # ------------------------------------------------------------------ dropped, not sent
 
 
@@ -450,10 +522,10 @@ async def test_a_snooze_tapped_while_the_asked_for_reminder_is_queued(conn, make
 
     clock.set_fixed(at(26, 9, 0))
     assert tick().dropped == [(renewal["id"], 2)]
-    assert row(conn, renewal["id"])["snooze_until"] == clock.iso(at(28, 23, 0))
-    clock.set_fixed(at(28, 23, 0))
-    assert tick().queued == [(renewal["id"], 2)]
-    clock.set_fixed(at(29, 9, 0))
+    assert row(conn, renewal["id"])["snooze_until"] == clock.iso(at(28, 10, 0))  # three days on, at the schedule's time
+    clock.set_fixed(at(28, 9, 59))
+    assert tick().sent == []
+    clock.set_fixed(at(28, 10, 0))
     assert tick().sent == [(renewal["id"], 2)]
     assert reminders_to(conn, renewal["id"]) == ["renewal_followup"]
 
