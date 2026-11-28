@@ -96,7 +96,7 @@ def waiting(conn, make_renewal, quiet_nights, late_schedule) -> dict:
 
 
 def test_the_queue_is_one_new_table(conn) -> None:
-    assert db.TABLES[-1] == "reminder_queue" and len(db.TABLES) == 9
+    assert "reminder_queue" in db.TABLES and len(db.TABLES) == 10  # RR-75 added the tenth
     columns = {item["name"] for item in conn.execute("PRAGMA table_info(reminder_queue)")}
     assert {"id", "renewal_id", "step", "status", "queued_by", "queued_at", "release_at", "done_at", "outcome",
             "message_id"} <= columns
@@ -108,7 +108,7 @@ def test_the_queue_is_one_new_table(conn) -> None:
 
 
 def test_a_database_made_before_the_queue_gets_the_table_on_connect(tmp_path) -> None:
-    """The founder's own database file has the eight earlier tables. Opening it adds the ninth; nothing else changes."""
+    """The founder's own database file has the eight earlier tables. Opening it adds the missing table (the ninth, and since RR-75 the tenth); nothing else changes."""
     path = tmp_path / "older" / "renewals.db"
     first = db.connect(path)
     first.execute("INSERT INTO settings (key, value, updated_at) VALUES ('baseline_tat', '2 days', 'x')")
