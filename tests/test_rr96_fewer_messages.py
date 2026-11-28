@@ -526,8 +526,9 @@ async def test_with_the_flag_on_an_answer_that_asks_for_a_person_is_not_held(con
             return AssistantReply(text="I will ask a person.", answered_by="simulated", handoff_reason="owner asked")
 
     sent = await handle_inbound(renewal_id, InboundMessage(kind="text", text="I am not sure about the price"), assistant=Handoff())
-    assert sent[0]["body"]["text"] == "I will ask a person." or "I will ask a person." in [i["body"]["text"] for i in sent]
-    assert [i["kind"] for i in sent if i["body"]["text"] == "I will ask a person."] == ["text"]  # not folded into a card
+    answers = [i for i in sent if i["body"]["text"] == "I will ask a person."]
+    assert [i["kind"] for i in answers] == ["text"]  # sent on its own, not folded into any other message
+    assert not [i for i in sent if i["body"]["text"].startswith("I will ask a person.\n")]
 
 
 def test_the_counting_script_reports_the_flag_off_and_on() -> None:
