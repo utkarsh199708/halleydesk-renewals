@@ -301,6 +301,10 @@ POLICY_END = _rx(r"\bwhen\b[^.?!]*\b(my|the)\s+(policy|insurance)\b[^.?!]*\b(end
                  r"\bend\s+date\s+of\s+(my|the)\s+(policy|insurance)\b", r"\b(my|the)\s+policy\s+end\s+date\b")
 POLICY_WHEN = _rx(r"\bwhen\b[^.?!]*\b(get|receive)\b[^.?!]*\bpolicy\b",
                   r"\bhow\s+long\b[^.?!]*\b(does|will|would)\b[^.?!]*\b(renew\w*|policy|issu\w*)\b[^.?!]*\btakes?\b")
+# A claims question that also reports something that happened to the car (FR-24, PRD 4.8): a person checks the record.
+CLAIM_EVENT = _rx(r"\b(accident|crash\w*|collision|stolen|theft|thief|dent\w*|flood\w*|fire|burnt|burned|scratch\w*)\b",
+                  r"(?<!own\s)\bdamag\w*", r"\b(broke|broken)\s+down\b", r"\b(hit|bumped|rammed)\s+(my|the|me|us|into)\b",
+                  r"\bsomeone\s+(hit|bumped|rammed|scratched)\b")
 NCB_WORDS = _rx(r"\bno[\s-]*claims?\s+bonus\b", r"\bncb\b")
 MY_PREMIUM = _rx(r"\bwhat(\s+is|\s+are|'s|s)\s+(my|the)\s+(renewal\s+)?(premium|price|cost)s?\b")
 YES_NO = _rx(r"^\s*(is|are|does|do|will|can|would|has|have)\b")
@@ -830,7 +834,7 @@ class SimulatedAssistant:
         if only_asks_about_a_change(ctx.text):
             # "Can my address be changed after renewal?": no pattern above holds it, but it is such a question, not a miss.
             return understood(render.a_person_can_answer(partner, language))
-        plain = self._plain_question(text, tools, language, ctx.state, partner)
+        plain = self._plain_question(text, tools, language, ctx.state, partner, renewal, handoff)
         if plain is not None:
             # RR-10: an everyday question that no pattern above holds gets the answer it already has elsewhere.
             return understood(plain)
@@ -919,10 +923,19 @@ class SimulatedAssistant:
             return render.compare_options(facts, language)
         return None
 
-    def _plain_question(self, text: str, tools: Any, language: str, state: str, partner: str) -> str | None:
+    def _plain_question(self, text: str, tools: Any, language: str, state: str, partner: str,
+                        renewal: dict[str, Any], handoff: Callable[[str], None]) -> str | None:
         """RR-10 (KNOWN_ISSUES item 12): plain questions that were a miss, each with a reply this assistant
         already gives elsewhere; None for anything else, which stays a miss. Reached only after every other
         pattern, so no message that was understood before is answered differently."""
+        if CLAIM_HOW.search(text) and CLAIM_EVENT.search(text):
+            # "My car was stolen, how do I make a claim?": the CLAIM_PAST route (review of 65a154f, FR-24).
+            if renewal["claims_in_term"] > 0:
+                return render.claim_on_record(renewal, tools.call("explain_price_change"), language)
+            handoff(HANDOFF_CLAIM)
+            return render.claim_not_on_record(partner, language)
+        if CLAIM_EVENT.search(text):
+            return None  # an event with no claims question: as before this branch, a miss
         key = kb.resolve(text)
         if key == "ncb" and NCB_WORDS.search(text):
             # "How does the no claim bonus work?": the bonus, not a claim (gate round 1).
