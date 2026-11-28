@@ -1,0 +1,6 @@
+{
+  "_note": "Proposed v2.0 call request_issuance, request. Synthetic sample.",
+  "renewal_id": "V2-RNW-000001",
+  "v2_quote_ref": "V2Q-000001-SBI_GENERAL-A",
+  "idempotency_key": "V2-RNW-000001-payment-1"
+}
