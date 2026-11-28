@@ -13,6 +13,12 @@ A tick and a demo reset never overlap. The seeder (``app.seed``) holds the proce
 past moments while it drives the cast through the engine, so a tick runs only while it holds the
 seeder's lock: a tick that comes during a reset is skipped, and a reset waits for a running tick.
 
+While a stop condition pauses sending (RR-25) the queue waits and nothing is sent or dropped. That
+holds for a pause that begins while a tick is running, too: the pause is looked for before every
+renewal, and a send the send path refuses because of a pause is a wait, not a channel refusal.
+The pass stops there; the queue rows stay queued and the day is not marked as dealt with, so the
+first tick after a reviewed resume does the work.
+
 Sample-history rows (``renewals.is_sample_history``, the background of the demo book) are skipped:
 the scheduler neither sends to one nor queues one on its own. A reminder a person queued for such
 a row from the console in quiet hours is still released, because the console said it would be.
@@ -34,7 +40,7 @@ from typing import Any
 
 from app import clock, db, runtime
 from app.config import get_settings
-from app.engine import reminders, state, stopguard
+from app.engine import pause, reminders, state, stopguard
 from app.engine import send as outbound
 from app.scheduler import queue
 from app.scheduler.due import Schedule, due_step
@@ -44,6 +50,8 @@ log = logging.getLogger("renewals.scheduler")
 LAST_TICK_KEY = "scheduler_last_tick"
 """The ``settings`` key that holds the last tick: when it ran and what it did, as JSON."""
 BY_SCHEDULER = "scheduler"
+_PAUSED: tuple[str, int, int] = ("paused", 0, 0)
+"""What ``_send_one`` and ``_release_one`` give back when a stop condition holds: the pass stops there."""
 
 
 @dataclass
@@ -116,6 +124,7 @@ def _tick() -> TickResult:
         result.paused = stopguard.check(conn, now=now) is not None  # RR-25: the checks run on every tick
         if not result.paused:  # while paused the queue waits, and nothing is sent or dropped
             _release_queue(conn, now, result)
+        if not result.paused:  # a pause that began during the release holds the due reminders too
             _send_due(conn, now, schedule, result)
         runtime.set(conn, LAST_TICK_KEY, json.dumps(result.as_dict()))
     finally:
@@ -145,7 +154,11 @@ def _release_queue(conn: sqlite3.Connection, now: datetime, result: TickResult) 
     for item in held:
         try:
             with db.transaction(conn):
-                result.note(_release_one(conn, int(item["id"]), now))
+                outcome = _release_one(conn, int(item["id"]), now)
+            if outcome is _PAUSED:
+                result.paused = True  # the rest of the queue waits for the resume, as it is
+                return
+            result.note(outcome)
         except Exception as error:
             log.exception("The queued reminder %s could not be released.", item["id"])
             result.errors += 1
@@ -154,6 +167,8 @@ def _release_queue(conn: sqlite3.Connection, now: datetime, result: TickResult) 
 
 def _release_one(conn: sqlite3.Connection, queue_id: int, now: datetime) -> tuple[str, int, int] | None:
     """Send one queued reminder, or drop it with the reason. Runs inside the caller's transaction."""
+    if pause.current(conn) is not None:
+        return _PAUSED  # a stop condition began since this tick started: the queue waits
     held = queue.get(conn, queue_id)
     if held is None or held["status"] != queue.QUEUED:
         return None  # another process dealt with it
@@ -181,6 +196,8 @@ def _release_one(conn: sqlite3.Connection, queue_id: int, now: datetime) -> tupl
         if sent.sent:
             queue.mark_sent(conn, queue_id, sent.message_id, now)
             return ("sent", renewal_id, number)
+        if pause.current(conn) is not None:
+            return _PAUSED  # the send path found a stop condition and refused: the row stays queued
         why = sent.reason or "The message was refused"
     queue.drop(conn, held, why, now)
     return ("dropped", renewal_id, number)
@@ -209,7 +226,11 @@ def _send_due(conn: sqlite3.Connection, now: datetime, schedule: Schedule, resul
             if step is None or reminders.blocked(renewal, now) is not None:
                 continue
             with db.transaction(conn):
-                result.note(_send_one(conn, renewal_id, now, schedule))
+                outcome = _send_one(conn, renewal_id, now, schedule)
+            if outcome is _PAUSED:
+                result.paused = True  # the renewals that are left wait for the resume; their day is not dealt with
+                return
+            result.note(outcome)
         except Exception as error:
             log.exception("The reminder for renewal %s could not be sent.", renewal_id)
             result.errors += 1
@@ -219,6 +240,8 @@ def _send_due(conn: sqlite3.Connection, now: datetime, schedule: Schedule, resul
 
 def _send_one(conn: sqlite3.Connection, renewal_id: int, now: datetime, schedule: Schedule) -> tuple[str, int, int] | None:
     """Send, or queue, the due step of one renewal. Everything is read again inside the caller's transaction."""
+    if pause.current(conn) is not None:
+        return _PAUSED  # a stop condition began since this tick started: nothing more is sent or queued
     renewal = outbound.get_renewal(conn, renewal_id)
     if renewal is None or renewal["is_sample_history"] or queue.waiting_for(conn, renewal_id) is not None:
         return None
@@ -233,6 +256,8 @@ def _send_one(conn: sqlite3.Connection, renewal_id: int, now: datetime, schedule
     sent = reminders.deliver(conn, renewal, step, "system", now=now, trail={"by": BY_SCHEDULER})
     if sent.sent:
         return ("sent", renewal_id, number)
+    if pause.current(conn) is not None:
+        return _PAUSED  # the send path found a stop condition and refused: held, not dropped
     # The channel refused it (audited by the send path). Written down, so the next tick does not try again.
     queue.record_dropped(conn, renewal_id, number, sent.reason or "The message was refused", now)
     return ("dropped", renewal_id, number)
