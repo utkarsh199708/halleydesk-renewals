@@ -77,12 +77,32 @@ def _write(conn: sqlite3.Connection, key: str, value: Any) -> None:
     runtime.set(conn, key, None if value is None else json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
 
+_HANGUL_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
+_INVISIBLE_MARKS = frozenset("\u034f\u2800") | frozenset(chr(code) for code in range(0xFE00, 0xFE10)) \
+    | frozenset(chr(code) for code in range(0xE0100, 0xE01F0))
+"""Marks that show nothing: the combining grapheme joiner, the blank Braille pattern, the variation selectors."""
+_DROPPED_CATEGORIES = ("Cf", "Cc", "Co", "Cs", "Cn")
+"""Format, control, private-use, surrogate and unassigned characters: never part of a name a person can read."""
+
+
 def _clean(text: Any, limit: int) -> str:
-    """Plain text as a person reads it: format and invisible characters (Unicode category Cf, such as
-    U+200B, U+2060, U+FEFF) removed, spaces folded, cut to ``limit``. An empty result means the field
-    was not filled in."""
-    visible = "".join(char for char in str(text or "") if unicodedata.category(char) != "Cf")
-    return " ".join(visible.split())[:limit]
+    """Plain text as a person reads it, or "" when nothing readable is left.
+
+    Format, control, private-use and unassigned characters, the Hangul fillers and the marks that show
+    nothing (U+034F, the variation selectors, the blank Braille pattern) are removed; spaces are folded;
+    the text is cut to ``limit``. What is left must hold at least one letter or digit (a character of
+    Unicode category L or N), else it counts as not filled in. Ordinary combining marks stay, so a name in
+    Devanagari or with accents is kept as written.
+    """
+    visible = "".join(
+        char for char in str(text or "")
+        if unicodedata.category(char) not in _DROPPED_CATEGORIES
+        and char not in _HANGUL_FILLERS and char not in _INVISIBLE_MARKS
+    )
+    folded = " ".join(visible.split())[:limit]
+    if not any(unicodedata.category(char)[0] in "LN" for char in folded):
+        return ""
+    return folded
 
 
 clean_text = _clean

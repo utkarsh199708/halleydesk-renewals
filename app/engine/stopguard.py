@@ -18,7 +18,7 @@ pauses (``app.engine.pause``) until a reviewer resumes:
   payment). The time is the place of the message's ``message_out`` audit row among the
   ``opted_out`` and ``opted_in`` rows; a message with no ``message_out`` row did not go through
   the send path, and is placed by its time. An opt-out recorded only in ``renewals.opted_out_at``
-  (no audit row) starts at that time, and every message is placed by its time.
+  (no audit row, also after an audited START) starts at that time, and every message is placed by its time.
 
 The fourth condition, a data incident, is reported by a person on the console (``app.api.pause``).
 
@@ -204,6 +204,20 @@ def _opted_out_renewals(conn: sqlite3.Connection, renewal_id: int | None) -> lis
     return sorted({int(row[0]) for row in rows})
 
 
+def _unaudited_opt_out(steps: list[Any], opted_out_at: Any) -> bool:
+    """Is the owner's opt-out (``opted_out_at``) missing from the audit trail?
+
+    True with no audited step at all, when the last audited step is a START (``opted_in``, which clears
+    ``opted_out_at``, so the opt-out came after it), or when ``opted_out_at`` is later than the last step.
+    """
+    if not steps:
+        return True
+    last = steps[-1]
+    if last["action"] == "opted_in":
+        return True
+    return not _not_later(opted_out_at, last["at"])
+
+
 def _not_later(first: Any, second: Any) -> bool:
     """Is the stored time ``first`` at or before ``second``? Read as times, not compared as text."""
     one, two = clock.parse(str(first)), clock.parse(str(second))
@@ -234,12 +248,15 @@ def messages_to_opted_out(conn: sqlite3.Connection, renewal_id: int | None = Non
         ).fetchall()
         steps = [row for row in trail if row["action"] != "message_out"]
         by_time = False
-        if not steps:
-            if not renewal["opted_out_at"]:
-                continue  # never opted out: nothing to check
-            # Opted out with no audit row (gate finding 2): the opt-out starts at ``opted_out_at``, and every
-            # message is placed by its time, audited or not.
-            steps = [{"id": 0, "at": renewal["opted_out_at"], "action": "opted_out"}]
+        if not steps and not renewal["opted_out_at"]:
+            continue  # never opted out: nothing to check
+        if renewal["opted_out_at"] and _unaudited_opt_out(steps, renewal["opted_out_at"]):
+            # Opted out now with no audit row for it (gate findings 2 of rounds 1 and 2): the opt-out starts
+            # at ``opted_out_at``, and every message is placed by its time, audited or not.
+            steps = sorted(
+                [*steps, {"id": 0, "at": renewal["opted_out_at"], "action": "opted_out"}],
+                key=lambda step: (clock.parse(str(step["at"])) or clock.now(), int(step["id"])),
+            )
             by_time = True
         sent = {}
         for row in trail:
