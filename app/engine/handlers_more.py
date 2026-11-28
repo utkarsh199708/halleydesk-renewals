@@ -63,15 +63,16 @@ def _is_open(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
 # --------------------------------------------------------------------------
 
 
-def snooze_moment(renewal: dict[str, Any], choice: dict[str, Any], now: Any = None) -> Any:
+def snooze_moment(renewal: dict[str, Any], choice: dict[str, Any], now: Any = None, at_time: Any = None) -> Any:
     """The moment this choice would store as ``snooze_until``, or None when the choice is not on offer now."""
     now = clock.to_ist(now) if now is not None else clock.now()
     if choice["days"] is None:
-        return reminders.day_before_end(renewal, now)
+        return reminders.day_before_end(renewal, now, at_time=at_time)
     # The day that many days on, at the schedule's time of day: a tap at ten to midnight is not a
-    # reminder at ten to midnight.
+    # reminder at ten to midnight. ``at_time`` lets a caller that already read the schedule pass it in.
+    send_at = reminders.send_time() if at_time is None else at_time
     day = (now + timedelta(days=int(choice["days"]))).date()
-    until = datetime.combine(day, reminders.send_time(), tzinfo=clock.IST)
+    until = datetime.combine(day, send_at, tzinfo=clock.IST)
     expiry = date.fromisoformat(str(renewal["expiry_date"])[:10])
     if now.date() <= expiry < until.date():
         return None  # the policy is still running, and this reminder would come after it has ended
@@ -84,9 +85,14 @@ def snooze_on_offer(renewal: dict[str, Any]) -> bool:
 
 
 def _offered(renewal: dict[str, Any]) -> list[str]:
-    """The ids of the snooze rows that are on offer for this renewal now."""
+    """The ids of the snooze rows that are on offer for this renewal now.
+
+    The schedule's time of day is read once here and handed to each choice, so the list never
+    re-reads ``reminder_schedule.json`` per row.
+    """
     now = clock.now()
-    return [choice["id"] for choice in SNOOZE_CHOICES if snooze_moment(renewal, choice, now) is not None]
+    at_time = reminders.send_time()
+    return [choice["id"] for choice in SNOOZE_CHOICES if snooze_moment(renewal, choice, now, at_time) is not None]
 
 
 @on_tap("remind_later")

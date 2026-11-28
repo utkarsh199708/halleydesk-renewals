@@ -38,6 +38,10 @@ FUNNEL_ACTIONS = (
 OTHER_ACTIONS = (
     "record_imported",
     "reminder_refused",
+    # The scheduler's quiet-hours queue (app.scheduler.queue) writes these two. A reminder that goes
+    # out is audited by the send path instead, so neither is a funnel action.
+    "reminder_queued",
+    "reminder_dropped",
     "message_in",
     "message_out",
     "send_refused",

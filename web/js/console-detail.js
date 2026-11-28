@@ -710,6 +710,7 @@ function messageView(message) {
 
 function drawNextReminder(data) {
   const preview = data.next_reminder;
+  const queued = data.queued;
   const children = [];
   if (preview) {
     children.push(
@@ -721,6 +722,11 @@ function drawNextReminder(data) {
     );
   } else {
     children.push(make("p", "muted", "No reminder is left in the schedule."));
+  }
+  if (queued) {
+    children.push(
+      make("p", "msg-warn", `A reminder (step ${queued.step}) is queued and goes out at ${formatTime(queued.release_at)}.`),
+    );
   }
   if (!data.contactable && data.reason) {
     children.push(make("p", "msg-warn", `No reminder can be sent now: ${data.reason}`));

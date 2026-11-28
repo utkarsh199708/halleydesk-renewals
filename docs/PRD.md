@@ -66,7 +66,7 @@ A reminder is sent only if all of these are true. Each failed check is audited a
 - The owner has not opted out.
 - The renewal is not issued or closed (sold, renewed elsewhere, wrong number).
 - No person holds the conversation.
-- The owner has not replied. A reply stops the schedule (section 4.3). One exception: an owner who tapped "Remind me in 3 days" and has not yet chosen an insurer gets that one reminder once the date has passed.
+- The owner has not replied. A reply stops the schedule (section 4.3). One exception: an owner who tapped a "Remind me later" choice and has not yet chosen an insurer gets that one reminder once the date has passed.
 - The reminder cap for this policy is not used up (default 5, configurable).
 - No reminder went to this owner in the last minute (a second press is a double click, not a follow-up).
 - It is outside quiet hours, when quiet hours are set. They are off by default in the demo so that a rehearsal at night works; the pilot sets them (21:00 to 09:00 India time).
@@ -84,7 +84,9 @@ The schedule is data (`app/data/reminder_schedule.json`), counted from the polic
 | 4 | 1 day before | `renewal_last_week` | "Ends tomorrow at midnight." |
 | 5 | 3 days after | `renewal_lapsed` | The car is not insured; days left to keep the No Claim Bonus. |
 
-The demo has no background scheduler. The console's **Send reminder** button sends exactly the next step for that renewal, through the same gate. A reply from the owner stops the schedule: from the first message or tap on, the gate refuses with "The owner has replied, so reminders have stopped", and the book shows that reason on the row. The same goes for a conversation a person holds. No urgency that is not a fact: "ends on 25 Dec 2026" is fine, "only today" is never used.
+The background scheduler (`RENEWALS_SCHEDULER`) is off by default in the demo, so the console's **Send reminder** button sends exactly the next step for that renewal, through the same gate. When the scheduler is on, it sends the same next step on the day the schedule gives it. A reply from the owner stops the schedule: from the first message or tap on, the gate refuses with "The owner has replied, so reminders have stopped", and the book shows that reason on the row. The same goes for a conversation a person holds. No urgency that is not a fact: "ends on 25 Dec 2026" is fine, "only today" is never used.
+
+When the scheduler is on, quiet hours (section 4.2, FR-4) queue a reminder that comes due rather than refuse it: it waits in `reminder_queue` and goes out when they end. A queued reminder is released through the same gate again, so one that is days late (the process was down, or the scheduler was off) is sent only if it is still owed and is dropped with the reason otherwise; nothing is dropped just because its release time has passed. The console shows the queued reminder, with its step and release time, even while the scheduler is off.
 
 For real WhatsApp (to confirm against Meta's current documentation before the pilot): a message sent more than 24 hours after the owner's last message must be an approved template, and Meta assigns its category and price. So every outbound message in the demo is tagged `template` or `session`, and the simulator refuses a `session` message outside the 24-hour window.
 
@@ -286,7 +288,7 @@ The assistant never claims to be a person.
 | **Pay link after the renewal is closed** | The pay page reads "This payment link is no longer valid. This renewal is closed. Nothing was charged." | A pay link takes a payment only while its renewal is waiting for one (`payment_pending`). Closing cancels an open link (audit `payment_link_cancelled`). If a signed payment event still arrives for a closed renewal, the money is recorded, nothing is issued, a person is brought in, the payer gets the receipt (rule R-13) and one plain line in place of the standard handoff message: "A payment of [amount] was confirmed after this renewal was closed, so no policy has been issued. A member of the team will contact you about the payment." |
 | **Payment link whose price hold has ended** | Any tap, Compare and See all included, gets: "The payment link for [amount] to [insurer] has expired, and that price is no longer held. To renew at today's prices, please tap Talk to a person." A typed "I have paid" gets the same facts ("I do not see a payment on this link. The link ... has expired ..."), never "it usually confirms within a few minutes". The pay page reads "This payment link has expired. The price is no longer held, and nothing was charged. To renew at today's prices, tap Talk to a person in the chat." | Nothing changes. Re-pricing from here is outside the first build (section 9.1), so the way on is a person; no card or page says the link is open, shows the old prices or points to a button or a new link that cannot help. |
 | **Pay link while a person holds the conversation** | The pay page reads "This payment is on hold. A member of the [partner] team is helping with this renewal, so payment is paused. Nothing was charged. They will reply in the chat." | No payment is taken (rule R-14). The pause is audited (`payment_link_paused`) when the handoff is raised. After the hand-back the link works until its hold ends. |
-| **Remind me later** | A short list: Remind me in 3 days · I already renewed · I sold the car · Stop reminders. | "In 3 days" stores the date and the reminder gate refuses sends before it. The two closures close the renewal with the reason, push a status to v2.0 and are not counted as failures in the funnel. |
+| **Remind me later** | A short list: Remind me in 3 days · Remind me in 7 days · A day before it ends · I already renewed · I sold the car · Stop reminders. A choice is left out when its reminder would come after the policy ends. | A choice stores the date and the reminder gate refuses sends before it; the one reminder the owner asked for goes out after it. The two closures close the renewal with the reason, push a status to v2.0 and are not counted as failures in the funnel. |
 | **Change cover** | One choice in the first build: the same prices without zero depreciation, and back. The card states the difference. If the expiring policy has no zero depreciation, the card says there is nothing to change and offers a person. | Code re-prices; a new choose tap is needed. |
 | **Help me choose** | One fixed card with the computed facts: lowest premium, which options are cashless at the dealer's workshop, highest share of claims paid, the current insurer. It ends "The choice is yours." | No re-sorting, no question. |
 | **Tap on a price whose hold has ended** | "That price is no longer held. Tap View policy details for today's prices." | Nothing changes. The hold is 7 days in the demo, so this does not come up live. |
@@ -519,9 +521,9 @@ Priority: **P0** needed for the demo call, **P1** should have, **Later** not in 
 |---|---|---|---|
 | FR-1 | A reminder is sent only when every gate in section 4.2 passes. Each refusal is audited with its reason and shown on the console. | One test per failed gate: no message is created; the reason is returned. | P0 |
 | FR-2 | The first reminder names the partner, says it is an automated assistant, names the car with a masked registration, the end date and days left, the dealer, and how to stop. | Rendered template contains all six; no real brand name. | P0 |
-| FR-3 | The schedule is data. The console's Send reminder sends exactly the next step. There is no background scheduler. | Editing the JSON changes the next step; one press creates exactly one message. | P0 |
-| FR-4 | Quiet hours are a setting, off by default in the demo. When set, they block business-started messages; replies to the owner are never delayed; the refusal names the setting. | Clock-controlled test with the setting on; a send at 22:00 with the default succeeds. | P1 |
-| FR-5 | "Remind me later" offers one snooze (3 days), "I already renewed", "I sold the car" and "Stop reminders". "Not my car" closes the renewal and shows no policy details. | One test per case; closures push a status to the adapter. | P1 |
+| FR-3 | The schedule is data. The console's Send reminder sends exactly the next step. A background scheduler, off by default, sends the same next step on its day. | Editing the JSON changes the next step; one press creates exactly one message. | P0 |
+| FR-4 | Quiet hours are a setting, off by default in the demo. When set, they hold back business-started messages (with the scheduler on, the reminder waits and goes out when they end; a console send is refused with the reason naming the setting); replies to the owner are never delayed. | Clock-controlled test with the setting on; a send at 22:00 with the default succeeds. | P1 |
+| FR-5 | "Remind me later" offers three snoozes (3 days, 7 days, a day before it ends), "I already renewed", "I sold the car" and "Stop reminders". "Not my car" closes the renewal and shows no policy details. | One test per case; closures push a status to the adapter. | P1 |
 | FR-6 | A lapsed renewal gets the lapsed template with the days left to keep the bonus (from code) and is handed to a person when the owner taps View policy details. | Kabir Sample's walkthrough. | P1 |
 
 ### The journey
@@ -631,13 +633,13 @@ Each of these is another path that can break live. They are built only after thr
 | CSV export of the book and the audit trail | FR-48 | Later. |
 | Sending a reminder to a selection of rows | Part of FR-39 | Later. One row at a time. |
 | Opting back in with START | Part of FR-32 | Built (section 4.8): START restores the messages, audited and pushed to v2.0. |
-| Three snooze choices | Part of FR-5 | One: 3 days. |
+| Three snooze choices | Part of FR-5 | Built: 3 days, 7 days, a day before it ends. |
 | Re-pricing when a price hold ends | FR-14 | The hold is 7 days; an expired tap gets a fixed line. |
 | "Help me choose" asking a question and re-sorting three ways | FR-31 | One fixed card. |
 | Change cover for every add-on and third-party-only by taps | FR-15 | One toggle: zero depreciation. |
 | Money-and-timing tiles | Part of FR-45 | Cut. The share renewed before expiry moved into the TAT panel. |
 | Sorting the dealer table | Part of FR-45 | Plain table. |
-| A queue for messages blocked by quiet hours | Never built | Refused with the reason. |
+| A queue for messages blocked by quiet hours | Never built | Built (section 4.3): with the scheduler on, held back and released when quiet hours end; with it off, refused with the reason. |
 
 ---
 
@@ -703,8 +705,8 @@ Where the drafts disagreed, or the review changed a choice, the decision and the
 | D-7 | Shortlist rule | Current insurer plus the three lowest premiums. | The journey draft picked one option by claim settlement ratio. Those ratios have no agreed source yet, so they must not decide what the owner sees first. |
 | D-8 | Service facts | Network totals and claims-paid share, each with `source` and `as_of`, printed as "sample figure" until a source is loaded. One fact from the broker's own data, cashless at the owner's dealer workshop, is added. No "near you". | The review pointed out that a broker tied up with these insurers knows the real numbers. Sourced figures can be loaded by editing one file; the workshop fact is theirs and is what makes the guidance more than a price sort. |
 | D-9 | Lapsed policies | Lapsed template, then a person. No simulated inspection. | The drafts disagreed. Inspection rules differ by insurer and are unconfirmed; a person is the honest answer and less to build. |
-| D-10 | Reminder schedule | Five steps as data, cap 5, sent from the console; no scheduler. | The journey draft had eight touches up to day 80; the pilot draft wanted two at most. Five keeps the lapsed case; the cap for the pilot is an open question. |
-| D-11 | Quiet hours | A setting, **off by default in the demo**, India time as a fixed +05:30 offset. When set, a blocked send is refused with a reason that names the setting, not queued. | The first version had them on by default against the real clock. Any rehearsal after 9 pm then failed at the first step. The pilot sets them. |
+| D-10 | Reminder schedule | Five steps as data, cap 5, sent from the console; the background scheduler (RR-16) is off by default. | The journey draft had eight touches up to day 80; the pilot draft wanted two at most. Five keeps the lapsed case; the cap for the pilot is an open question. |
+| D-11 | Quiet hours | A setting, **off by default in the demo**, India time as a fixed +05:30 offset. When set, a blocked send is refused with a reason that names the setting; with the scheduler on, it is queued and released when quiet hours end (RR-16). | The first version had them on by default against the real clock. Any rehearsal after 9 pm then failed at the first step. The pilot sets them. |
 | D-12 | Pricing code | Copy Ria's panel factors, third-party table, depreciation table and like-for-like insured value logic; write the premium formula new, with explicit own-damage, bonus, add-on, third-party and GST lines. | Ria prices by scaling a pinned reference premium, with the bonus folded into one factor. It cannot produce a breakdown, and "why is it costlier" needs lines that add up. |
 | D-13 | Last year's premium | If the IN record has no breakdown, the price-change tool prices last year from the same rate card (last year's age and bonus) and marks the result `generated`; the reply says the figures are estimated from the sample rate card. | Lets the demo explain a price change honestly; in the pilot the figures come from v2.0 or the answer is "I don't have last year's figures". |
 | D-14 | AI surface | Anthropic Messages API through the official Python SDK, model `claude-haiku-5-5`, our own tool loop in our process. Not Managed Agents. | Tools must run inside our process, bound to one renewal; every tool result feeds the grounding check; the same loop must run against a scripted fake client in tests; and the demo must run with no key. |
@@ -796,7 +798,7 @@ Audit actions that mark the funnel, with the detail each carries:
 | `payment_confirmed` | `{payment_id, provider_ref, amount}` |
 | `policy_issued` | `{policy_id, policy_number, insurer_code}` |
 
-Other actions: `record_imported`, `reminder_refused`, `message_in`, `message_out`, `send_refused`, `unknown_tap`, `tool_called`, `reply_blocked`, `assistant_fallback`, `assistant_history_reset`, `typed_claim_ignored`, `opted_out`, `opt_out_confirm_offered`, `opt_out_confirm_declined`, `opted_in`, `handoff_raised`, `operator_takeover`, `operator_reply`, `operator_release`, `payment_link_created`, `payment_link_cancelled`, `payment_link_paused`, `payment_failed`, `payment_event_rejected`, `v2_status_pushed`, `v2_policy_pushed`, `closed`, `snoozed`, `baseline_set`, `demo_reset`.
+Other actions: `record_imported`, `reminder_refused`, `reminder_queued`, `reminder_dropped`, `message_in`, `message_out`, `send_refused`, `unknown_tap`, `tool_called`, `reply_blocked`, `assistant_fallback`, `assistant_history_reset`, `typed_claim_ignored`, `opted_out`, `opt_out_confirm_offered`, `opt_out_confirm_declined`, `opted_in`, `handoff_raised`, `operator_takeover`, `operator_reply`, `operator_release`, `payment_link_created`, `payment_link_cancelled`, `payment_link_paused`, `payment_failed`, `payment_event_rejected`, `v2_status_pushed`, `v2_policy_pushed`, `closed`, `snoozed`, `baseline_set`, `demo_reset`.
 
 ### 11.6 AI design
 
@@ -1075,7 +1077,7 @@ If the model or network fails: keep going. The assistant falls back by itself, t
 - Changing the insured value or the cover type in chat (handed to a person), vehicle inspection, real KYC.
 - Two-wheelers and commercial vehicles.
 - Voice notes, photos and documents from the owner ("I can read text only for now", offer a person).
-- A background scheduler, message queue, or retry worker.
+- A retry worker for a reminder the channel refuses (it is written down and shown on the console).
 - Console login with roles, multi-tenant set-up, data export.
 - Hindi in Devanagari script.
 - Everything in section 9.1 until after three clean rehearsals.
