@@ -89,10 +89,13 @@ def bare_secrets(cmd: h.Cmd, here: str) -> bool:
 
 FIND_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
 INTERPRETER_ENV_DUMPS = {
-    "awk": r"\bin\s+ENVIRON\b", "gawk": r"\bin\s+ENVIRON\b", "mawk": r"\bin\s+ENVIRON\b", "nawk": r"\bin\s+ENVIRON\b",
-    "perl": r"%\{?\s*\$?ENV\b|\\%ENV", "node": r"process\.env(?![.\[\w])", "nodejs": r"process\.env(?![.\[\w])",
+    "awk": r"\bin\s*\(?\s*ENVIRON\b", "gawk": r"\bin\s*\(?\s*ENVIRON\b", "mawk": r"\bin\s*\(?\s*ENVIRON\b",
+    "nawk": r"\bin\s*\(?\s*ENVIRON\b",
+    "perl": r"%\{?\s*\$?(?:(?:main)?::)?ENV\b|\\%ENV",
+    "node": r"process\.env(?![.\[\w])|process\[\s*[\"']env[\"']\s*\]|\{[^}]*\benv\b[^}]*\}\s*=\s*process\b",
+    "nodejs": r"process\.env(?![.\[\w])|process\[\s*[\"']env[\"']\s*\]|\{[^}]*\benv\b[^}]*\}\s*=\s*process\b",
     "jq": r"(?<![.\w])env\b(?!\s*[.\[])|\$ENV\b(?!\s*[.\[])",
-    "ruby": r"\bENV\b(?!\s*\[|\.fetch|\.key\?|\.dig)", "php": r"getenv\(\s*\)|\$_ENV(?!\s*\[)",
+    "ruby": r"\bENV\b(?!\s*\[|\.fetch|\.key\?|\.dig)", "php": r"getenv\(\s*\)|\$_ENV(?!\s*\[)|\$_SERVER(?!\s*\[)|phpinfo\(",
 }
 
 
@@ -132,15 +135,30 @@ def as_grep(cmd: h.Cmd) -> h.Cmd:
     return cmd
 
 
+LISTING_READERS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "sed", "awk", "cut", "sort", "uniq", "strings", "od", "xxd",
+                   "hexdump", "base64", "tac", "nl", "paste", "tar", "zip", "cp", "mv", "scp", "rsync", "source", ".", "bat", "jq", "diff", "cmp",
+                   "tee", "fold", "fmt", "rev"}
+
+
 def lists_an_ancestor(cmd: h.Cmd, here: str) -> bool:
     """True for a lister that walks a directory holding secrets/ and prints file names (find, ls -R, du -a, tree, fd, rg --files)."""
     args = cmd.args
     if cmd.name == "find":
-        points = []
+        points, skip = [], False
         for a in args:
+            if skip:
+                skip = False
+                continue
+            if a in ("-H", "-L", "-P") or re.fullmatch(r"-O\d?", a):
+                continue
+            if a == "-D":
+                skip = True
+                continue
             if a.startswith(("-", "(", "!")):
                 break
             points.append(a)
+    elif cmd.name == "ls" and any(h.has_glob(a) and glob_could_match_secrets(a, here) for a in args if not a.startswith("-")):
+        return True
     elif cmd.name == "ls" and any(a in ("-R", "--recursive") or (a.startswith("-") and not a.startswith("--") and "R" in a[1:]) for a in args):
         points = [a for a in args if not a.startswith("-")]
     elif cmd.name == "du" and any(a == "--all" or (a.startswith("-") and not a.startswith("--") and "a" in a[1:]) for a in args):
@@ -158,8 +176,9 @@ def reaches_secrets(command: str, cwd: str) -> bool:
     """Operand checks per simple command, each resolved against the directory that command runs in (cd and pushd followed)."""
     listed = False
     for cmd, here in h.walk(command, cwd):
-        if listed and (cmd.stdin_args or cmd.name == "read"):
-            return True  # a listing of the key directory's parent is fed to xargs or a read loop
+        if listed and (cmd.stdin_args or cmd.name in ("read", "parallel") or (
+                (cmd.name in LISTING_READERS or cmd.name == "for") and any(h.has_unresolved(a) for a in cmd.args))):
+            return True  # a listing of the key directory's parent is fed to xargs, a read loop, a for list or a reader's operands
         listed = listed or lists_an_ancestor(cmd, here)
         here = git_dir(cmd, here)
         cmd = as_grep(cmd)
@@ -222,15 +241,19 @@ def command_blocked(command: str, cwd: str) -> bool:
             return True
         if cmd.name == "env" and (cmd.env_dump or not h.strip_redirects(cmd.args)):
             return True
-        if cmd.name in ("export", "declare", "typeset", "readonly") and (not cmd.args or any(a in ("-p", "-x", "-xp") for a in cmd.args)):
-            return True
+        if cmd.name in ("export", "declare", "typeset", "readonly") and (not cmd.args or (
+                not [a for a in cmd.args if not a.startswith("-")]
+                and any(a.startswith("-") and not a.startswith("--") and set(a[1:]) & set("px") for a in cmd.args))):
+            return True  # export -p, declare -px, typeset -x ... with no name: every variable, the key included
         if cmd.name == "set" and not cmd.args:
             return True
         if cmd.name == "compgen" and "-e" in cmd.args:
             return True
-        if cmd.name == "ps" and any(re.fullmatch(r"[A-Za-z]*e[A-Za-z]*", a) for a in cmd.args):
+        if cmd.name == "ps" and any(re.fullmatch(r"[A-Za-z]*e[A-Za-z]*", a) or (a.startswith("-") and not a.startswith("--") and "e" in a[1:] and "w" in a[1:])
+                                    for a in cmd.args):
             return True  # BSD-style ps e / ps eww / ps axe print each process's environment
-        if cmd.name in INTERPRETER_ENV_DUMPS and re.search(INTERPRETER_ENV_DUMPS[cmd.name], " ".join(cmd.args)):
+        program, program_args = (cmd.args[0], cmd.args[1:]) if cmd.name == "busybox" and cmd.args else (cmd.name, cmd.args)
+        if program in INTERPRETER_ENV_DUMPS and re.search(INTERPRETER_ENV_DUMPS[program], " ".join(program_args)):
             return True
         if cmd.name.startswith("python") and "-c" in cmd.args and re.search(r"environ(?!\.get\(|\[)", " ".join(cmd.args)):
             return True

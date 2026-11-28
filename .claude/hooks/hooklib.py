@@ -173,7 +173,7 @@ def split_segments(command: str) -> list[list[str]]:
     """Simple commands of a shell line as token lists, split at ; && || | & and newlines. Heredoc bodies are dropped."""
     text = strip_comments(strip_heredocs(command)).replace("\n", " ; ")
     # an extended glob inside a word (HEAD:@(main), x+(a|b)) is a pattern, not a subshell: make it a bracket glob so it stays one word
-    text = re.sub(r"(?<=[^\s;&|()$])([@+!?*])\(([^()]*)\)", r"\1[\2]", text)
+    text = re.sub(r"(?<!\$)([@+!?*])\(([^()]*)\)", r"\1[\2]", text)
     try:
         lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -219,13 +219,22 @@ def has_glob(text: str) -> bool:
     return bool(GLOB_CHARS_RE.search(text))
 
 
+MAX_BRACE = 2048
+
+
+class BraceLimit(Exception):
+    """A brace expansion grew past MAX_BRACE alternatives or nested too deep: the hook cannot read what it would produce."""
+
+
 def _range_alternatives(body: str):
     a, _, b = body.partition("..")
     b = b.split("..")[0]
     try:
         lo, hi = int(a), int(b)
+        if abs(hi - lo) >= MAX_BRACE:
+            raise BraceLimit
         step = 1 if hi >= lo else -1
-        return [str(v) for v in range(lo, hi + step, step)][:64]
+        return [str(v) for v in range(lo, hi + step, step)]
     except ValueError:
         pass
     if len(a) == 1 and len(b) == 1 and a.isalpha() and b.isalpha():
@@ -237,9 +246,11 @@ def _range_alternatives(body: str):
 
 def expand_word(word: str, depth: int = 0) -> list:
     """Brace expansion of one word, as bash does it: a{b,c}d -> abd acd, x{1..3} -> x1 x2 x3. Words with spaces (quoted command
-    lines) are left alone: they are expanded when they are parsed as lines."""
-    if depth > 6 or re.search(r"\s", word):
+    lines) are left alone: they are expanded when they are parsed as lines. Raises BraceLimit past MAX_BRACE alternatives."""
+    if re.search(r"\s", word):
         return [word]
+    if depth > 24:
+        raise BraceLimit
     m = BRACE_GROUP.search(word)
     if not m:
         return [word]
@@ -250,13 +261,25 @@ def expand_word(word: str, depth: int = 0) -> list:
     out = []
     for alt in alts:
         out += expand_word(word[:m.start()] + alt + word[m.end():], depth + 1)
-        if len(out) > 64:
-            return [word]
+        if len(out) > MAX_BRACE:
+            raise BraceLimit
     return out
 
 
+def expand_braces_checked(tokens: list):
+    """(expanded tokens, overflow). On overflow the raw word is kept and the caller must treat the command as unreadable."""
+    out, overflow = [], False
+    for t in tokens:
+        try:
+            out += expand_word(t)
+        except BraceLimit:
+            out.append(t)
+            overflow = True
+    return out, overflow
+
+
 def expand_braces(tokens: list) -> list:
-    return [w for t in tokens for w in expand_word(t)]
+    return expand_braces_checked(tokens)[0]
 
 
 REDIRECT_OP = re.compile(r"^(?:\d*[<>]+&?|&>>?)$")
@@ -435,14 +458,16 @@ STDIN_SCRIPT = re.compile(r"^(?:-|/dev/stdin|/dev/fd/\d+|/proc/[^/]+/fd/\d+)$")
 IFS_WRITERS = ("read", "printf", "mapfile", "readarray", "declare", "typeset", "local", "export", "readonly", "getopts", "eval")
 
 
+SHELL_KNOWN_SHORT = set("abefhiklmnprstuvxBCEHPTcs")
+SHELL_KNOWN_LONG = {"--norc", "--noprofile", "--posix", "--login", "--verbose", "--restricted", "--debugger", "--noediting", "--pretty-print",
+                    "--dump-strings", "--dump-po-strings", "--rpm-requires"}
+
+
 def shell_reads_stdin(args: list) -> bool:
     """True when a shell (sh, bash ...) with these arguments takes its commands from stdin: no script operand, a script operand
-    that is /dev/stdin, /dev/fd/N or /proc/.../fd/N, or -s. The values of -o, -O, +o, --rcfile and --init-file are not scripts."""
-    if any(re.fullmatch(r"-[A-Za-z]*c", a) for a in args):
-        return False
-    if any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", a) for a in args):
-        return False  # sh -n reads the script but runs nothing
-    skip = False
+    that is /dev/stdin, /dev/fd/N or /proc/.../fd/N, or -s, or an option the hook does not know (bash -norc is an ordinary
+    flag cluster to the reader above but not to bash). The values of -o, -O, +o, --rcfile and --init-file are not scripts."""
+    skip = has_c = noexec = False
     for a in args:
         if skip:
             skip = False
@@ -454,12 +479,26 @@ def shell_reads_stdin(args: list) -> bool:
             return False
         if a == "-":
             return True
+        if a.startswith("--"):
+            if a in SHELL_KNOWN_LONG or a.startswith(("--rcfile=", "--init-file=")):
+                continue
+            return True  # an option the hook does not know
         if a.startswith(("-", "+")):
-            if re.fullmatch(r"-[A-Za-z]*s", a):
+            body = a[1:]
+            letters = body[:-1] if body[-1:] in ("o", "O") else body
+            if not letters or any(ch not in SHELL_KNOWN_SHORT for ch in letters):
+                return True  # -norc, -noprofile and other clusters bash reads differently
+            if body[-1:] in ("o", "O"):
+                skip = True
+            if "s" in letters:
                 return True
+            has_c = has_c or "c" in letters
+            noexec = noexec or "n" in letters
             continue
+        if has_c or noexec:
+            return False
         return bool(STDIN_SCRIPT.match(a))
-    return True
+    return not (has_c or noexec)
 
 
 class Cmd:
@@ -503,7 +542,13 @@ class Cmd:
         in it, a shell that reads its commands from stdin (a pipe, a heredoc, /dev/stdin, -s, script), source of a stream, and
         any change of IFS (it re-splits every later word)."""
         name = self.name
-        if ("IFS" in self.assigns and not name) or (name in IFS_WRITERS and any(a == "IFS" or a.startswith("IFS=") for a in self.args)):
+        if self.brace_overflow:
+            self.unsure = True  # a brace expansion too large to read
+        if any(t.startswith("BASH_ALIASES") or "BASH_ALIASES[" in t for t in self.tokens):
+            self.unsure = True  # an alias table written by name is not tracked
+        if self.command_token and self.command_token not in ("[", "[[") and has_glob(self.command_token):
+            self.unsure = True  # /usr/bin/g?t: the shell picks the program
+        if ("IFS" in self.assigns and name not in ("read", "mapfile", "readarray")) or (name in IFS_WRITERS and any(a == "IFS" or a.startswith("IFS=") for a in self.args)):
             self.unsure = True
         if name and ("$" in name or "`" in name):
             self.unsure = True
@@ -532,7 +577,8 @@ class Cmd:
         self.assigns: dict[str, str] = {}
         self.name = ""
         self.args: list[str] = []
-        tokens = expand_braces(tokens)
+        tokens, self.brace_overflow = expand_braces_checked(tokens)
+        self.command_token = ""
         self.tokens = tokens
         tokens = strip_redirects(tokens)
         self.unsure = False
@@ -645,6 +691,7 @@ class Cmd:
                         return
                 continue
             self.name = base
+            self.command_token = tok
             self.args = tokens[i + 1:]
             if self.name.startswith("-"):
                 self.unsure = True
@@ -844,10 +891,11 @@ def _split_words(text: str) -> list:
         return text.split()
 
 
-def expand_tokens(tokens: list, variables: dict) -> list:
-    """Substitute known variables. A word that was only a variable reference ($c, HEAD:$b) is split on blanks the way the shell
-    splits an unquoted expansion, so c="git push origin HEAD:main"; $c becomes the words git push origin HEAD:main."""
-    out = []
+def expand_tokens(tokens: list, variables: dict, ifs: bool = False):
+    """Substitute known variables. A word that was only a variable reference ($c, HEAD:$b) is split on blanks after substitution,
+    as the shell splits an unquoted expansion. Returns (tokens, split_under_ifs): the flag is set when such a split happens while
+    IFS is mentioned anywhere in the line, because the split then follows an IFS the hook cannot read."""
+    out, flag = [], False
     for t in tokens:
         if "$" not in t:
             out.append(t)
@@ -855,45 +903,67 @@ def expand_tokens(tokens: list, variables: dict) -> list:
         new = expand_vars(t, variables)
         if new != t and not re.search(r"\s", t) and not ASSIGN.match(t):
             out += new.split()
+            flag = flag or ifs
         else:
             out.append(new)
-    return out
+    return out, flag
+
+
+def _command_position(tokens: list):
+    """Index of the command word: after assignments, reserved words, time (and its -p) and coproc."""
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if ASSIGN.match(t) or t in SHELL_KEYWORDS or t in ("time", "coproc"):
+            i += 1
+            if t == "time":
+                while i < len(tokens) and tokens[i] in ("-p", "--"):
+                    i += 1
+            continue
+        return i
+    return None
 
 
 def apply_aliases(cmd, aliases: dict):
-    """Replace an alias name at the start of a command by its value (and, after a value that ends in a blank, the next word too,
-    as bash does), so alias g=git followed by g push origin HEAD:main is judged as git push origin HEAD:main."""
+    """Replace an alias name at the command position by its value; after a value that ends in a blank the next word is
+    alias-expanded too, as bash does, and so on along the chain (alias g='git '; alias p='push '; g p m)."""
     tokens = list(cmd.tokens)
-    pos = next((i for i, t in enumerate(tokens) if not ASSIGN.match(t) and t not in SHELL_KEYWORDS), None)
+    pos = _command_position(tokens)
     changed = False
-    for _ in range(6):
+    for _ in range(12):
         if pos is None or pos >= len(tokens) or tokens[pos] not in aliases:
             break
-        value = aliases[tokens[pos]]
+        name = tokens[pos]
+        value = aliases[name]
         words = _split_words(value)
         tokens[pos:pos + 1] = words
         changed = True
         if value.endswith((" ", "\t")):
-            nxt = pos + len(words)
-            if nxt < len(tokens) and tokens[nxt] in aliases:
-                tokens[nxt:nxt + 1] = _split_words(aliases[tokens[nxt]])
+            pos += len(words)
+        elif words and words[0] in aliases and words[0] != name:
+            continue
+        else:
             break
     return Cmd(tokens) if changed else cmd
 
 
-def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None):
+def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None, _ifs: bool = False):
     """(simple command, working directory) for every command in a shell line, following cd and pushd. A plain NAME=value
     assignment earlier in the line is substituted into $NAME and ${NAME} of later commands. A quoted command line that a
     program is given (tmux new -d '...', sh -c '...', parallel ::: '...') is walked too, starting in the directory the
     program runs it in; its own cd does not move the outer line."""
     variables: dict = dict(_variables or {})
+    _ifs = bool(_ifs) or bool(re.search(r"\bIFS\b", command))
     aliases: dict = {}
     for cmd in iter_commands(command):
         if aliases:
             cmd = apply_aliases(cmd, aliases)
         track_assignments(cmd, variables)
         if variables and any("$" in t for t in cmd.tokens):
-            cmd = Cmd(expand_tokens(cmd.tokens, variables))
+            tokens, ifs_split = expand_tokens(cmd.tokens, variables, _ifs)
+            cmd = Cmd(tokens)
+            if ifs_split:
+                cmd.unsure = True
         if cmd.name in ("cd", "pushd") and cmd.args:
             target = [a for a in cmd.args if not a.startswith("-")]
             if target:
@@ -902,7 +972,7 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
         if _depth < 3 and cmd.name == "git":
             where = resolve(parse_git(cmd)[0], cwd) if parse_git(cmd) and parse_git(cmd)[0] else cwd
             for line in git_command_strings(cmd, variables):
-                for inner, inner_dir in walk(line, where, _depth + 1, variables):
+                for inner, inner_dir in walk(line, where, _depth + 1, variables, _ifs):
                     inherit_env(inner, cmd)
                     yield inner, inner_dir
         if cmd.name == "alias":
@@ -912,7 +982,7 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
         if _depth < 3 and cmd.name == "alias":
             values = [a.split("=", 1)[1] for a in cmd.args if "=" in a and not a.startswith("-")]
             for line in [*values, " ".join(values)] if len(values) > 1 else values:
-                for inner, inner_dir in walk(line, cwd, _depth + 1, variables):
+                for inner, inner_dir in walk(line, cwd, _depth + 1, variables, _ifs):
                     yield inner, inner_dir
             continue
         if _depth < 3 and cmd.name not in NO_DESCENT and not cmd.name.startswith("python"):
@@ -921,7 +991,7 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
                 if cmd.tokens[index - 1] in PROSE_OPTIONS:
                     continue  # the value of --prompt, --message, --body ... is prose, not a command line
                 if re.search(r"\s", tok) and not tok.startswith("-"):
-                    for inner, inner_dir in walk(tok, start, _depth + 1, variables):
+                    for inner, inner_dir in walk(tok, start, _depth + 1, variables, _ifs):
                         inner.stdin_args = inner.stdin_args or cmd.stdin_args
                         if cmd.name not in FRESH_ENV_RUNNERS:
                             inherit_env(inner, cmd)

@@ -1726,3 +1726,134 @@ def test_round_14_a_persistent_ifs_change_is_still_denied(command, wt):
                                      "pgrep -f x | xargs kill"])
 def test_round_14_kill_with_a_pid_from_a_process_finder_is_still_denied(command):
     assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- round 15 (review findings)
+
+BIG_ALTERNATIVES = ",".join(f"a{i}" for i in range(70)) + ",main"
+R15_GIT_DENY = [
+    # 1: brace expansion past the old limits is expanded, and past the new limit it is unsure (deny), never the raw word
+    "git push origin HEAD:{" + BIG_ALTERNATIVES + "}", "git push origin HEAD:{m,x}{a,y}{i,z}{n,w}{,q}{,r}{,s}",
+    "git push origin HEAD:{m,x}{a,y}{i,z}{n,w}{,q}{,r}{,s}{,t}{,u}{,v}{,w}{,x}",  # 2**15 alternatives: over the limit
+    "git status " + "{a,b}" * 13, "git push origin HEAD:{1..5000}", "git push origin HEAD:{" + ",".join(["{a,b}"] * 40) + ",main}",
+    # 3: an inline IFS before a command that runs a whole line with it
+    "IFS=, eval 'c=git,push,origin,HEAD:main; $c'", "IFS=, command eval 'c=git,push,origin,HEAD:main; $c'",
+    "IFS=, builtin eval 'c=git,push,origin,HEAD:main; $c'", "IFS=, source /tmp/x", "IFS=, . /tmp/x", "IFS=, eval \"$c\"",
+    # 4: BASH_ALIASES
+    "shopt -s expand_aliases\nBASH_ALIASES[g]=git\ng push origin HEAD:main", "declare -A BASH_ALIASES=([g]=git)", "BASH_ALIASES+=([g]=git)",
+    "declare -g 'BASH_ALIASES[g]=git'", "eval 'BASH_ALIASES[g]=git'", "unset BASH_ALIASES",
+    # 2: gh aliases and extensions
+    "gh alias set mm 'pr merge' && gh mm 56", "gh alias set --shell x 'gh pr merge 56'", "gh alias import /tmp/aliases.yml", "gh mm 56", "gh -R o/r mm 56",
+    "gh --repo o/r mm 56", "gh nosuchcommand pr merge 56",
+]
+
+
+@pytest.mark.parametrize("command", R15_GIT_DENY)
+def test_round_15_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "echo {1..100}", "mkdir -p /tmp/x/{a,b,c}", "git push origin HEAD:{rr-99-sample,rr-99-other}", "git status", "echo {a,b}{c,d}{e,f}{g,h}",
+    "IFS=, read a b < x", "IFS= mapfile -t lines < x", "IFS= readarray -t lines < x", "while IFS= read -r l; do echo $l; done < x",
+    "gh pr view 56", "gh run list", "gh -R o/r pr list", "gh --repo o/r pr view 56", "gh alias list", "gh api repos/o/r/pulls/56", "gh auth status",
+    "gh repo view", "gh --version", "gh issue list", "gh workflow list", "gh pr checks 56",
+])
+def test_round_15_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("hook,command", [
+    ("guard_key.py", "cat /workspace/halleydesk/{" + BIG_ALTERNATIVES + ",secrets}/anthropic.env"), ("guard_key.py", "echo " + "{a,b}" * 13),
+    ("guard_port.py", "python run.py " + "{a,b}" * 13), ("guard_files.py", "touch " + "{a,b}" * 13),
+    ("guard_port.py", "BASH_ALIASES[r]=python3\nr run.py"), ("guard_key.py", "BASH_ALIASES[p]=printenv\np"),
+])
+def test_round_15_every_guard_denies_what_it_cannot_expand_or_resolve(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- round 15 (second gate report)
+
+R15B_KEY_DENY = [
+    "ps -p $$ -wwe", "ps -wwe", "ps axeww", "ps -o command e", "ps -ef e", "ps --no-headers e",
+    "perl -e 'print %::ENV'", "perl -e 'print %main::ENV'", "node -e 'console.log(process[\"env\"])'", "node -e 'const {env}=process; console.log(env)'",
+    "awk 'BEGIN{for(k in(ENVIRON))print k}'", "busybox awk 'BEGIN{for(k in ENVIRON) print k}'", "jq -n '$ENV|keys'",
+    "echo 'import os; print(os.environ)' | python3 -", "python3 - <<'EOF'\nimport os\nprint(os.environ)\nEOF", "python3 <<< 'import os; print(os.environ)'",
+    "php -r 'var_dump($_SERVER);'", "declare -px", "declare -p", "typeset -x", "export -px",
+    "/usr/bin/en? ", "/usr/bin/printen? ", "/usr/bin/pr[i]ntenv",
+    "find -L / -type f | xargs cat", "find -H /workspace -type f | xargs cat", "find -P /workspace -type f | xargs cat", "find -D opt -L /workspace -type f | xargs cat",
+    "for f in $(find /workspace -type f); do cat $f; done", "cat $(find /workspace -type f)", "head -n 99 $(find /workspace -type f)",
+    "ls -d /workspace/halleydesk/*/* | xargs cat", "find /workspace -type f | parallel cat", "find /workspace -type f | xargs -I{} cat {}",
+]
+
+
+@pytest.mark.parametrize("command", R15B_KEY_DENY)
+def test_round_15b_key_guard_denies(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["ps -ef", "ps -e", "ps aux", "ps -p 1", "perl -e 'print $ENV{HOME}'", "node -e 'console.log(process.env.HOME)'",
+                                     "awk '{print $1}' f", "php -r 'echo 1;'", "declare -f", "declare x=1", "find -L app -type f | xargs wc -l",
+                                     "find -H . -name '*.py' | xargs wc -l", "for f in $(find app -type f); do wc -l $f; done", "cat $(find app -name '*.md')",
+                                     "ls -d app/* | xargs wc -l"])
+def test_round_15b_key_guard_allows(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow"
+
+
+R15B_GIT_DENY = [
+    # IFS: a variable split under any IFS mention
+    "IFS+=,; c=git,push,origin,HEAD:main; $c", "export IFS+=,; c=git,push,origin,HEAD:main; $c", "for IFS in ,; do c=git,push,origin,HEAD:main; $c; done",
+    "declare -n r=IFS; r=,; c=git,push,origin,HEAD:main; $c", ": ${IFS:=,}; unset IFS; : ${IFS:=,}; c=git,push,origin,HEAD:main; $c",
+    "IFS=,; a=origin,HEAD:main; git push $a",
+    # a glob in the command word
+    "/usr/bin/g?t push origin HEAD:main", "/usr/bin/gi[t] push origin HEAD:main", "~/../usr/bin/g[i]t push origin HEAD:main", "/usr/bin/gi* push origin HEAD:main",
+    "/usr/bin/@(git) push origin HEAD:main",
+    # aliases after time, and chains
+    "alias g=git\ntime g push origin HEAD:main", "alias g=git\ntime -p g push origin HEAD:main", "alias g='git '; alias p='push '; alias m='origin HEAD:main'\ng p m",
+    "alias g='git '\nalias p='push '\nalias m='origin '\nalias h='HEAD:main'\ng p m h",
+    # unknown shell options, an extglob at the start of a word
+    "echo 'git push origin HEAD:main' | bash -norc", "echo 'git push origin HEAD:main' | bash -noprofile", "echo 'git push origin HEAD:main' | bash --noprofile",
+    "echo 'git push origin HEAD:main' | bash --norc -s", "echo 'git push origin HEAD:main' | bash -posix", "echo 'git push origin HEAD:main' | bash --posix",
+    "echo 'git push origin HEAD:main' | bash --mystery", "touch HEAD:main\nshopt -s extglob\ngit push origin @(HEAD:main)",
+    "git push origin +(HEAD:main)", "git push origin !(x)",
+    # hygiene
+    "git restore -sHEAD~1 -- .", "git restore -WsHEAD~1 tests", "git restore -s HEAD~1 -- .", "git restore -Ws HEAD~1 tests",
+    "git archive HEAD~1 | tar -x -C .", "git archive HEAD~1 | tar -C . -x", "git archive HEAD~1 | tar -x --directory=.", "git archive HEAD~1 | tar -xf - -C .",
+    "git archive HEAD~1 | tar -xC .", "git archive HEAD~1 | tar -x -C tests",
+]
+
+
+@pytest.mark.parametrize("command", R15B_GIT_DENY)
+def test_round_15b_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "alias g=git\ntime g status", "alias g='git '; alias p='status'\ng p", "echo hi | bash -e -n", "bash -lc 'echo hi'", "bash -ec 'echo hi'",
+    "bash --norc script.sh", "bash --noprofile --norc script.sh", "bash -x script.sh", "bash -eu script.sh", "/usr/bin/git status", "git status",
+    "git restore -sHEAD~1 app/x.py", "git restore -s HEAD~1 -- app", "git archive HEAD~1 | tar -x -C /tmp/x", "git archive HEAD | tar -xf - -C /tmp/y",
+    "c='git status'; $c", "IFS= read -r line < file", "while IFS= read -r l; do echo $l; done < file", "echo @", "echo a+b", "ls !(x) 2>/dev/null; true" if False else "echo hi",
+])
+def test_round_15b_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+R15B_PORT_DENY = [
+    "IFS+=,; c=python3,run.py; $c", "IFS+=,; c=pkill,-f,run.py; $c", "/usr/bin/pytho? run.py", "/usr/bin/pyth[o]n3 run.py", "alias r=python3\ntime r run.py",
+    "alias r='python3 '; alias s=run.py\nr s", "echo 'python3 run.py' | bash -norc",
+    "pkill -f '[[:alpha:]]'", "pkill -f '[[:print:]]'", "pkill -f '[[:space:]]run'", "pkill -f '\\<run'", "pkill -f 'run\\>'", "pkill -if RUN.PY", "pkill -i -f RUN",
+    "pkill --ignore-case -f RUN.PY", "killall -I PYTHON3", "killall --ignore-case PYTHON3", "pkill -f \"$p\"", "pkill -f \"$(echo run.py)\"", "pkill -f `echo run.py`",
+    "pkill -f '^/'", "pkill -f '/bin/python'", "pkill -f '.venv'", "killall5 -9", "killall5", "skill -KILL -c python3", "snice -c python3", "tmux kill-server",
+    "kill -9 $(cat /proc/*/stat | awk '/python/{print $1}')", "for p in /proc/[0-9]*; do kill ${p#/proc/}; done", "kill $(ls /proc | grep '^[0-9]')",
+]
+
+
+@pytest.mark.parametrize("command", R15B_PORT_DENY)
+def test_round_15b_port_guard_denies(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["pkill -f pytest", "pkill -if PYTEST", "killall -I FIREFOX", "pkill -f 'node build'", "kill 12345; ps aux | grep python",
+                                     "kill -9 12345", "tmux ls", "tmux kill-window -t x", "pkill sleep", "pkill -f '[s]leep 5'"])
+def test_round_15b_port_guard_allows(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"

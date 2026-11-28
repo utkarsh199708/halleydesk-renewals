@@ -120,21 +120,38 @@ def is_interpreter_word(word: str, prev: str, nxt=None) -> bool:
 LAUNCHER_COMMAND_LINES = ("python run.py", "python3 run.py", "python3.10 run.py", "python3.11 run.py", "python3.12 run.py", "python3.13 run.py",
                           ".venv/bin/python run.py", ".venv/bin/python3 run.py", "python -m app", "python3 -m app", ".venv/bin/python -m app",
                           ".venv/bin/python3 -m app", "scripts/start.sh", "bash scripts/start.sh", "./start.sh", "sh start.sh", "pwsh start.ps1",
-                          "powershell start.ps1", "uvicorn app.main:app", "gunicorn app:app", "flask run")
+                          "powershell start.ps1", "uvicorn app.main:app", "gunicorn app:app", "flask run",
+                          "/usr/bin/python3 run.py", "/usr/bin/python run.py", "/usr/local/bin/python3 run.py", "/usr/bin/python3 -m app",
+                          "/usr/local/bin/python -m app", "/usr/local/bin/python3 -m app", "/home/user/.venv/bin/python -m app",
+                          "/workspace/halleydesk/.venv/bin/python -m app", "/workspace/halleydesk/renewals/.venv/bin/python3 -m app",
+                          "/bin/bash scripts/start.sh", "/usr/bin/bash scripts/start.sh")
 LAUNCHER_PROCESS_NAMES = ("python", "python3", "python3.10", "python3.11", "python3.12", "python3.13", "uvicorn", "gunicorn", "flask",
                           "hypercorn", "run.py", "start.sh")
-PID_FINDER = re.compile(r"\b(?:pgrep|pidof|ps|lsof|fuser|ss|netstat)\b")
+PID_FINDER = re.compile(r"\b(?:pgrep|pidof|ps|lsof|fuser|ss|netstat)\b|/proc\b")
 PKILL_SELECTORS = {"-u", "-U", "-s", "-P", "-g", "-G", "-t", "-T", "--euid", "--uid", "--session", "--parent", "--pgroup", "--group", "--terminal"}
+PKILL_SELECTOR_LETTERS = set("uUsPgGtT")
 KILLALL_SELECTORS = {"-u", "--user", "-g", "--process-group", "-y", "--younger-than", "-o", "--older-than", "-Z", "--context"}
+ALWAYS_KILLERS = {"killall5", "skill", "snice", "pkill5"}
+POSIX_CLASSES = {"alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z", "space": " \\t\\n\\r\\f\\v",
+                 "blank": " \\t", "punct": "!-/:-@\\[-`{-~", "print": " -~", "graph": "!-~", "xdigit": "0-9A-Fa-f", "cntrl": "\\x00-\\x1f"}
 
 
-def pattern_hits_launcher(pattern: str, regex: bool = True) -> bool:
-    """True when a pkill / killall pattern, read as a regular expression, matches a launcher command line or process name. An
-    invalid pattern counts as a hit: the hook cannot tell what it would select."""
+def posix_regex(pattern: str) -> str:
+    """Translate the parts of a POSIX extended regular expression that Python reads differently: [:class:] and \\< \\>."""
+    pattern = re.sub(r"\[:(\w+):\]", lambda m: POSIX_CLASSES.get(m.group(1), ""), pattern)
+    return pattern.replace("\\<", "\\b").replace("\\>", "\\b")
+
+
+def pattern_hits_launcher(pattern: str, regex: bool = True, ignore_case: bool = False) -> bool:
+    """True when a pkill / killall pattern, read as a regular expression, matches a launcher command line or process name. A pattern
+    that holds a variable or substitution, or is not a valid expression, counts as a hit: the hook cannot tell what it would select."""
+    if h.has_unresolved(pattern):
+        return True
     if not regex:
-        return pattern in LAUNCHER_PROCESS_NAMES
+        names = [n.lower() for n in LAUNCHER_PROCESS_NAMES] if ignore_case else LAUNCHER_PROCESS_NAMES
+        return (pattern.lower() if ignore_case else pattern) in names
     try:
-        rx = re.compile(pattern)
+        rx = re.compile(posix_regex(pattern), re.I if ignore_case else 0)
     except re.error:
         return True
     return any(rx.search(line) for line in (*LAUNCHER_COMMAND_LINES, *LAUNCHER_PROCESS_NAMES))
@@ -164,19 +181,28 @@ def kill_targets_everything(args: list) -> bool:
 
 
 def stops_the_launcher(cmd: h.Cmd, command: str) -> bool:
-    """True when a kill command could stop the demo without naming 4300: pkill / killall whose pattern, read as a regular expression,
-    matches the launcher; selection by user, session, parent, group or terminal; kill of pid 0 or a negative pid; kill or fuser -k
-    fed by a process finder."""
+    """True when a kill command could stop the demo without naming 4300: pkill / killall whose pattern, read as a regular expression
+    (case-insensitively with -i / -I), matches the launcher; selection by user, session, parent, group, terminal or age; kill of pid 0
+    or a negative pid; kill or fuser -k fed by a process finder (pgrep, ps, /proc ...); killall5, skill, snice; tmux kill-server."""
     args = cmd.args
+    if cmd.name in ALWAYS_KILLERS:
+        return True
+    if cmd.name == "tmux":
+        return "kill-server" in args
     if cmd.name == "pkill":
+        short = [a for a in args if a.startswith("-") and not a.startswith("--")]
         if any(a in PKILL_SELECTORS or a.startswith(("--parent=", "--session=", "--pgroup=", "--euid=", "--uid=", "--group=", "--terminal=")) for a in args):
             return True
-        return any(pattern_hits_launcher(a) for a in args if not a.startswith("-"))
+        if any(set(a[1:]) & PKILL_SELECTOR_LETTERS for a in short):
+            return True
+        ignore = "--ignore-case" in args or any("i" in a[1:] for a in short)
+        return any(pattern_hits_launcher(a, True, ignore) for a in args if not a.startswith("-"))
     if cmd.name == "killall":
         if any(a in KILLALL_SELECTORS for a in args):
             return True
         regex = any(a in ("-r", "--regexp") for a in args)
-        return any(pattern_hits_launcher(a, regex) for a in args if not a.startswith("-"))
+        ignore = "--ignore-case" in args or any(a.startswith("-") and not a.startswith("--") and "I" in a[1:] for a in args)
+        return any(pattern_hits_launcher(a, regex, ignore) for a in args if not a.startswith("-"))
     if cmd.name == "kill":
         unresolved = cmd.stdin_args or any(h.has_unresolved(a) for a in args)  # pids from $(...), a variable or a pipe
         return kill_targets_everything(args) or bool(unresolved and PID_FINDER.search(command))

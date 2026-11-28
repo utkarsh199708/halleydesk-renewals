@@ -112,7 +112,8 @@ def hygiene_restore(sub_name: str, args: list) -> bool:
     if sub_name == "archive":
         return any(dangerous_pathspec(a) for a in flat[1:])
     if sub_name == "restore":
-        has_source = any(a in ("-s", "--source") or a.startswith("--source=") for a in args)
+        has_source = any(a in ("-s", "--source") or a.startswith("--source=") or (a.startswith("-") and not a.startswith("--") and "s" in a[1:])
+                         for a in args)
         paths, skip, after_dd = [], False, False
         for a in args:
             if skip:
@@ -121,7 +122,7 @@ def hygiene_restore(sub_name: str, args: list) -> bool:
             if a == "--":
                 after_dd = True
                 continue
-            if not after_dd and a in ("-s", "--source"):
+            if not after_dd and (a in ("-s", "--source") or (a.startswith("-") and not a.startswith("--") and len(a) > 2 and a.endswith("s"))):
                 skip = True
                 continue
             if after_dd or not a.startswith("-"):
@@ -137,9 +138,40 @@ def hygiene_restore(sub_name: str, args: list) -> bool:
     return False
 
 
+KNOWN_GH = {"agent-task", "alias", "api", "attestation", "auth", "browse", "cache", "codespace", "completion", "config", "copilot", "extension",
+            "gist", "gpg-key", "help", "issue", "label", "licenses", "org", "pr", "preview", "project", "release", "repo", "ruleset", "run",
+            "search", "secret", "ssh-key", "status", "variable", "workflow", "version"}
+
+
+def tar_directory(args: list):
+    """The -C / --directory value of a tar command, or None."""
+    for i, a in enumerate(args):
+        if a in ("-C", "--directory") and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith("--directory="):
+            return a.split("=", 1)[1]
+        if a.startswith("-C") and len(a) > 2 and not a.startswith("--"):
+            return a[2:]
+        if a.startswith("-") and not a.startswith("--") and a.endswith("C") and i + 1 < len(args):
+            return args[i + 1]
+    return None
+
+
 def gh_message(args: list) -> bool:
     """True when a gh command merges a pull request or writes main through the API. -R/--repo and other flags may stand between
     the words, so pr ... merge is judged on the whole argument list."""
+    words, i = [], 0
+    while i < len(args):
+        if args[i] in ("-R", "--repo", "--hostname"):
+            i += 2
+            continue
+        if not args[i].startswith("-"):
+            words.append(args[i])
+        i += 1
+    if words and words[0] not in KNOWN_GH:
+        return True  # an alias or an extension: the real command is hidden
+    if words[:2] in (["alias", "set"], ["alias", "import"]):
+        return True  # a gh alias could stand for pr merge
     if "pr" in args and "merge" in args and args.index("pr") < args.index("merge"):
         return True
     if "api" not in args:
@@ -245,9 +277,12 @@ def main(data: dict) -> None:
                 h.deny(MAIN_MESSAGE)
         if cmd0.name == "gh":
             continue
-        if cmd0.name in ("tar", "bsdtar", "unzip") and archive_seen and not any(a in ("-C", "--directory") or a.startswith("--directory=") for a in cmd0.args):
-            if any(a == "x" or a == "--extract" or (a.startswith("-") and not a.startswith("--") and "x" in a) or a.startswith("x") for a in cmd0.args[:2]):
-                h.deny(HYGIENE_MESSAGE)  # git archive piped into tar -x would overwrite the working tree
+        if cmd0.name in ("tar", "bsdtar", "unzip") and archive_seen:
+            if any(a == "--extract" or (a.startswith("-") and not a.startswith("--") and "x" in a[1:]) for a in cmd0.args) or (
+                    cmd0.args[:1] and cmd0.args[0].startswith("x")):
+                target = tar_directory(cmd0.args)
+                if target is None or h.find_root(h.resolve(target, here)) is not None:
+                    h.deny(HYGIENE_MESSAGE)  # git archive piped into tar -x over a checkout would overwrite the working tree
         if cmd0.unsure:
             h.deny(MAIN_MESSAGE)
         # the command itself, then any git that an unlisted runner (parallel, fakeroot, chroot ...) would run
