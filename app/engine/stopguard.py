@@ -304,15 +304,32 @@ def check(
     return pause.current(conn)
 
 
-def refusal(conn: sqlite3.Connection, renewal_id: int, *, exempt: bool = False) -> dict[str, Any] | None:
-    """Before a send: run the checks for this renewal, then say whether the message must be held back.
+def exempt(conn: sqlite3.Connection, renewal: dict[str, Any], message: Any, purpose: str | None) -> bool:
+    """Is this one of the two replies PRD 4.8 owes an owner who opted out, which go out even while paused?
 
-    Returns ``{reason, stop_conditions}`` while a pause holds, or None. ``exempt`` is for the two
-    replies PRD 4.8 owes an owner who opted out (the opt-out confirmation and the "messages are
-    stopped" line), which go out even while sending is paused.
+    The opt-out confirmation and the "messages are stopped" line, each checked against the
+    database as the send path checks it (the fixed text, and owed now). Nothing else is: not the
+    START confirmation, not the receipt or the policy message of a payment.
     """
-    state = check(conn, renewal_id)
-    if state is None or exempt:
+    from app.engine import send as outbound
+
+    if not renewal.get("opted_out_at") or purpose not in (outbound.OPT_OUT_CONFIRMATION, outbound.MESSAGES_STOPPED):
+        return False
+    if message.meta.template_name in outbound.PAYMENT_TEMPLATES:
+        return False
+    return outbound._allowed_after_opt_out(conn, renewal, message, purpose)
+
+
+def refusal(
+    conn: sqlite3.Connection, renewal: dict[str, Any], message: Any, purpose: str | None = None
+) -> dict[str, Any] | None:
+    """Before a send: run the checks, then say whether this message must be held back.
+
+    Returns ``{reason, stop_conditions}`` while a pause holds and the message is not ``exempt``,
+    or None when it may go.
+    """
+    state = check(conn, int(renewal["id"]))
+    if state is None or exempt(conn, renewal, message, purpose):
         return None
     return {"reason": pause.refusal_reason(state), "stop_conditions": pause.conditions_of(state)}
 

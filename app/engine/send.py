@@ -187,7 +187,7 @@ def send(
     if renewal["opted_out_at"] and not _allowed_after_opt_out(conn, renewal, message, purpose):
         return _refuse(conn, renewal_id, actor, message, OPTED_OUT_REASON, purpose, detail)
     # RR-25: while a stop condition holds, nothing goes out but the two opt-out replies of PRD 4.8 (checked above).
-    held = stopguard.refusal(conn, renewal_id, exempt=bool(renewal["opted_out_at"]) and purpose in (OPT_OUT_CONFIRMATION, MESSAGES_STOPPED))
+    held = stopguard.refusal(conn, renewal, message, purpose)
     if held is not None:
         return _refuse(conn, renewal_id, actor, message, held["reason"], purpose, {**(detail or {}), "stop_conditions": held["stop_conditions"]})
 

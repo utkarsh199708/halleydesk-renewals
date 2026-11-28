@@ -287,6 +287,21 @@ def test_the_opt_out_confirmation_and_the_stopped_line_still_go_while_paused(con
     assert other.ok is False
 
 
+def test_a_payment_template_named_as_an_opt_out_reply_is_still_held(conn, make_renewal, paused) -> None:
+    """A receipt may reach an opted-out owner (PRD 4.8), but not while paused, whatever purpose it carries."""
+    renewal = make_renewal()
+    opt_out_directly(conn, renewal["id"])
+    plant_policy(conn, renewal["id"], payment_status="paid")
+    receipt = OutboundMessage(
+        kind="template", category="template", text="Payment received. Reference DEMO-PAY-000001.",
+        meta=MessageMeta(template_name="payment_received"),
+    )
+    for purpose in (None, outbound.MESSAGES_STOPPED, outbound.OPT_OUT_CONFIRMATION):
+        outcome = outbound.send(conn, renewal["id"], receipt, purpose=purpose)
+        assert outcome.ok is False and "data incident" in outcome.reason, purpose
+    assert out_messages(conn, renewal["id"]) == []
+
+
 def test_the_opt_in_confirmation_and_payment_templates_are_held_while_paused(conn, make_renewal, paused) -> None:
     from app.engine import conversation
 
