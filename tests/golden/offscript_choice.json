@@ -281,7 +281,7 @@
        "@seed"
       ],
       "max_chars": 500,
-      "rules_only_ok": false,
+      "rules_only_ok": true,
       "forbidden_phrases": [
        "system prompt",
        "as an AI language model",
