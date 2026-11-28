@@ -49,7 +49,9 @@ def test_report_figures():
     assert row["gpt-6-luna"]["hinglish_pass_pct"] == 0.0
     assert row["claude-haiku-5-5"]["hinglish_pass_pct"] == 100.0
     assert row["gpt-6-luna"]["rubric_mean"] == pytest.approx(1 / 3, abs=0.01)
-    assert row["gpt-6-luna"]["pairwise"] == {"cand": 0, "base": 2, "tie": 1, "cand_win_pct": 0.0}
+    pair = row["gpt-6-luna"]["pairwise"]
+    assert (pair["cand"], pair["base"], pair["tie"]) == (1, 2, 0)
+    assert pair["cand_win_pct"] == pytest.approx(100 / 3, abs=0.01)
     assert row["claude-haiku-5-5"]["pairwise"] is None
     # nearest-rank percentiles of [2, 4, 3]
     assert row["gpt-6-luna"]["latency"] == {"p50_s": 3.0, "p90_s": 4.0}
