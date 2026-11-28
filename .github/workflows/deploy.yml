@@ -48,7 +48,7 @@ jobs:
             --service-account "$RUNTIME_SA" \
             --allow-unauthenticated \
             --min-instances 1 --max-instances 1 --cpu 1 --memory 512Mi \
-            --set-secrets ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,RENEWALS_SECRET=RENEWALS_SECRET:latest,RENEWALS_ACCESS_CODE=RENEWALS_ACCESS_CODE:latest \
+            --set-secrets ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,RENEWALS_SECRET=RENEWALS_SECRET:latest,RENEWALS_ACCESS_CODE=RENEWALS_ACCESS_CODE:latest,RENEWALS_WA_ACCESS_TOKEN=WHATSAPP_ACCESS_TOKEN:latest,RENEWALS_WA_APP_SECRET=WHATSAPP_APP_SECRET:latest,RENEWALS_WA_VERIFY_TOKEN=WHATSAPP_VERIFY_TOKEN:latest,RENEWALS_WA_PHONE_NUMBER_ID=WHATSAPP_PHONE_NUMBER_ID:latest \
             --quiet
 
       - name: Point links at the service address
@@ -56,7 +56,7 @@ jobs:
           URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"
           echo "SERVICE_URL=$URL" >> "$GITHUB_ENV"
           gcloud run services update "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
-            --update-env-vars "RENEWALS_PUBLIC_BASE_URL=$URL" --quiet
+            --update-env-vars "RENEWALS_PUBLIC_BASE_URL=$URL,RENEWALS_WA_API_BASE=https://graph.facebook.com,RENEWALS_WA_API_VERSION=v27.0" --quiet
 
       - name: Check health
         run: |
