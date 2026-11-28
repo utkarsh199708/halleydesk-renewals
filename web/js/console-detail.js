@@ -64,6 +64,7 @@ export function button(text, className = "btn btn-small") {
 /**
  * A duration in plain words: under an hour "4 min 12 s", under two days "5 h 20 min",
  * otherwise days with one decimal ("6.0 days"). "-" when there is no figure.
+ * Seconds are always two digits ("0 min 09 s") so a live tick keeps its width (RR-24).
  */
 export function formatDuration(seconds) {
   if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) {
@@ -71,7 +72,7 @@ export function formatDuration(seconds) {
   }
   const total = Math.max(0, Math.round(Number(seconds)));
   if (total < 3600) {
-    return `${Math.floor(total / 60)} min ${total % 60} s`;
+    return `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, "0")} s`;
   }
   if (total < 2 * 86400) {
     return `${Math.floor(total / 3600)} h ${Math.floor((total % 3600) / 60)} min`;
@@ -259,7 +260,7 @@ export function initDetail(onChange) {
   });
 
   const body = make("div", "detail-body");
-  root.append(head, badges, note, actions, reply, body);
+  root.append(head, badges, actions, note, reply, body);
   panel.els = { title, sub, badges, note, actions, reply, replyInput, replySend, body };
 
   document.addEventListener("keydown", (event) => {
@@ -337,8 +338,8 @@ export async function refreshDetail() {
   draw();
 }
 
-function setNote(text, kind) {
-  panel.note = text ? { text, kind } : null;
+function setNote(text, kind, at = "top") {
+  panel.note = text ? { text, kind, at } : null;
 }
 
 function redraw() {
@@ -364,9 +365,9 @@ async function act(what) {
     const result = await postJSON(routes[what], {});
     if (what === "remind") {
       if (result && result.sent) {
-        setNote(`Reminder sent (step ${result.step}).`, "ok");
+        setNote(`Reminder sent (step ${result.step}).`, "ok", "remind");
       } else {
-        setNote(`Not sent: ${(result && result.reason) || "refused"}.`, "danger");
+        setNote(`Not sent: ${(result && result.reason) || "refused"}.`, "danger", "remind");
       }
     } else if (what === "takeover") {
       setNote("You have the conversation. The assistant stays silent until you hand back.", "ok");
@@ -374,7 +375,7 @@ async function act(what) {
       setNote("Handed back. The assistant answers the owner again.", "ok");
     }
   } catch (error) {
-    setNote(errorText(error), "danger");
+    setNote(errorText(error), "danger", what === "remind" ? "remind" : "top");
   }
   redraw();
   await refreshDetail();
@@ -455,13 +456,16 @@ function draw() {
   }
   els.badges.append(make("span", "muted mono", renewal.v2_renewal_id || ""));
 
-  els.note.hidden = !panel.note;
-  els.note.className = "detail-note" + (panel.note ? ` is-${panel.note.kind}` : "");
-  els.note.textContent = panel.note ? panel.note.text : "";
+  // A note about the reminder is drawn right under the Send reminder button instead (RR-122).
+  const topNote = panel.note && panel.note.at !== "remind" ? panel.note : null;
+  els.note.hidden = !topNote;
+  els.note.className = "detail-note" + (topNote ? ` is-${topNote.kind}` : "");
+  els.note.textContent = topNote ? topNote.text : "";
 
   els.actions.replaceChildren();
   const withPerson = renewal.handled_by === "operator";
-  if (!withPerson) {
+  // Offer Take over until a person has acted, even after an automatic handoff (RR-122).
+  if (!withPerson || data.taken_over === false) {
     const take = button("Take over");
     take.addEventListener("click", () => act("takeover"));
     els.actions.append(take);
@@ -724,6 +728,11 @@ function drawNextReminder(data) {
   const send = button("Send reminder", "btn btn-primary btn-small");
   send.addEventListener("click", () => act("remind"));
   children.push(send);
+  if (panel.note && panel.note.at === "remind") {
+    const note = make("div", `detail-note is-${panel.note.kind} remind-note`, panel.note.text);
+    note.setAttribute("role", "status");
+    children.push(note);
+  }
   return section("Next reminder", ...children);
 }
 

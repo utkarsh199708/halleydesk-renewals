@@ -69,6 +69,12 @@ def out_messages(conn, renewal_id: int) -> list[dict]:
     return [outbound.message_dict(item) for item in rows]
 
 
+def out_messages_no_rating(conn, renewal_id: int) -> list[dict]:
+    """The outbound messages without the one-tap rating card that follows the policy message (RR-85)."""
+    return [m for m in out_messages(conn, renewal_id)
+            if not any(str(r.get("id", "")).startswith("rate:") for r in m["body"].get("rows", []))]
+
+
 def actions(conn, renewal_id: int) -> list[str]:
     return [item["action"] for item in audit.list(conn, renewal_id)]
 
@@ -218,7 +224,7 @@ async def test_happy_path_ends_in_one_issued_policy(conn, make_renewal) -> None:
     assert renewed[0]["journey"]["tat_seconds"] == 5 * 60 and renewed[0]["journey"]["engaged_tat_seconds"] == 3 * 60
 
     # The receipt and the policy message are templates; the policy message carries the document.
-    receipt, issued = out_messages(conn, renewal_id)[-2:]
+    receipt, issued = out_messages_no_rating(conn, renewal_id)[-2:]
     assert (receipt["template_name"], receipt["category"]) == ("payment_received", "template")
     assert (issued["template_name"], issued["category"]) == ("policy_issued", "template")
     assert payment["amount"] and f"{payment['amount']:,}"[-3:] in receipt["body"]["text"]
@@ -255,7 +261,7 @@ async def test_the_payment_route_and_the_engine_agree(conn, journey) -> None:
     assert row(conn, renewal["id"])["state"] == "issued" and count(conn, "policies") == 1
     assert (await process_callback(headers, raw_body))["outcome"] == "duplicate"
     assert count(conn, "policies") == 1
-    assert [item["template_name"] for item in out_messages(conn, renewal["id"])[-2:]] == ["payment_received", "policy_issued"]
+    assert [item["template_name"] for item in out_messages_no_rating(conn, renewal["id"])[-2:]] == ["payment_received", "policy_issued"]
 
 
 async def test_a_failed_payment_sends_the_template_and_the_link_still_works(conn, journey) -> None:
@@ -338,7 +344,7 @@ async def test_typing_i_have_paid_gets_a_status_check_and_nothing_else(conn, jou
     assert dict(conn.execute("SELECT * FROM payments").fetchone()) == payment_before
     assert count(conn, "policies") == 0
     (ignored,) = audit.list(conn, renewal["id"], action="typed_claim_ignored")
-    assert ignored["actor"] == "owner" and ignored["detail"] == {"state": "payment_pending"}
+    assert ignored["actor"] == "owner" and ignored["detail"] == {"state": "payment_pending", "answered_by": "rules"}
 
     again = await handle_inbound(renewal["id"], tap("check_again"), assistant=stub)
     assert "I do not see a payment" in again[0]["body"]["text"] and row(conn, renewal["id"])["state"] == "payment_pending"
@@ -439,7 +445,7 @@ async def test_a_handoff_reason_from_the_assistant_raises_a_handoff(conn, journe
     assert [item["answered_by"] for item in replies] == ["simulated", "system"]
     assert "I've asked a member of the Demo Motors Insurance Broking team" in replies[1]["body"]["text"]
     raised = audit.list(conn, renewal["id"], action="handoff_raised")[-1]
-    assert raised["actor"] == "simulated_assistant" and raised["detail"] == {"reason": after["handoff_reason"]}
+    assert raised["actor"] == "simulated_assistant" and raised["detail"] == {"reason": after["handoff_reason"], "answered_by": "rules"}
     assert statuses(conn, renewal["id"])[-1] == "needs_person"
 
     summary = after["handoff_summary"].splitlines()
@@ -569,7 +575,7 @@ async def test_paying_with_the_window_closed_still_issues_and_sends_both_templat
     assert (await handle_payment_event(paid_event(conn, renewal["id"])))["outcome"] == "issued"
 
     assert row(conn, renewal["id"])["state"] == "issued" and count(conn, "policies") == 1
-    receipt, issued = out_messages(conn, renewal["id"])[-2:]
+    receipt, issued = out_messages_no_rating(conn, renewal["id"])[-2:]
     assert (receipt["template_name"], issued["template_name"]) == ("payment_received", "policy_issued")
     assert receipt["category"] == issued["category"] == "template"
     assert "send_refused" not in actions(conn, renewal["id"])
@@ -591,7 +597,7 @@ async def test_a_channel_that_refuses_every_send_cannot_undo_a_payment(conn, jou
     assert row(conn, renewal["id"])["state"] == "issued"
     assert count(conn, "policies") == 1 and dict(conn.execute("SELECT * FROM payments").fetchone())["status"] == "paid"
     assert count(conn, "messages") == sent_before  # nothing could be stored
-    refused = audit.list(conn, renewal["id"], action="send_refused")
+    refused = [r for r in audit.list(conn, renewal["id"], action="send_refused") if r["detail"].get("template_name")]  # RR-85: the rating card is refused too, without a template
     assert [item["detail"]["template_name"] for item in refused] == ["payment_received", "policy_issued"]
     assert all(item["detail"]["reason"] for item in refused)
     assert statuses(conn, renewal["id"])[-2:] == ["paid", "issued"]  # the platform still hears about it
@@ -615,7 +621,7 @@ async def test_a_failing_platform_push_cannot_undo_a_payment_either(conn, journe
     monkeypatch.setattr(app.v2, "get_adapter", lambda: Down())
     assert (await handle_payment_event(paid_event(conn, renewal["id"])))["outcome"] == "issued"
     assert row(conn, renewal["id"])["state"] == "issued" and count(conn, "policies") == 1
-    assert [item["template_name"] for item in out_messages(conn, renewal["id"])[-2:]] == ["payment_received", "policy_issued"]
+    assert [item["template_name"] for item in out_messages_no_rating(conn, renewal["id"])[-2:]] == ["payment_received", "policy_issued"]
     failed = audit.list(conn, renewal["id"], action="v2_push_failed")
     assert [item["detail"]["kind"] for item in failed] == ["status", "status", "renewed_policy"]
 
@@ -663,12 +669,12 @@ async def test_a_payment_during_a_handoff_is_recorded_and_the_policy_waits_for_t
     assert release(renewal_id)["handled_by"] == "assistant"
     after = row(conn, renewal_id)
     assert after["state"] == "issued" and count(conn, "policies") == 1
-    names = [item["template_name"] for item in out_messages(conn, renewal_id)]
+    names = [item["template_name"] for item in out_messages_no_rating(conn, renewal_id)]
     assert names.count("payment_received") == 1 and names[-1] == "policy_issued"
     assert statuses(conn, renewal_id)[-1] == "issued"
     assert count(conn, "v2_outbox") > before[1]
     release(renewal_id)
-    assert count(conn, "policies") == 1 and [m["template_name"] for m in out_messages(conn, renewal_id)] == names
+    assert count(conn, "policies") == 1 and [m["template_name"] for m in out_messages_no_rating(conn, renewal_id)] == names
 
 
 async def test_a_held_policy_that_cannot_be_issued_at_the_hand_back_brings_the_person_back(
@@ -727,7 +733,7 @@ def test_send_stores_a_message_and_audits_it(conn, make_renewal) -> None:
     assert outcome.ok is True and outcome.reason is None
     assert outbound.get_message(conn, outcome.message_id)["body"] == {"text": "Hello from the engine."}
     (audited,) = audit.list(conn, renewal["id"], action="message_out")
-    assert audited["detail"] == {"message_id": outcome.message_id, "kind": "text", "category": "session"}
+    assert audited["detail"] == {"message_id": outcome.message_id, "kind": "text", "category": "session", "answered_by": "rules"}
     assert audited["actor"] == "system"
 
 
@@ -747,7 +753,7 @@ def test_a_session_message_outside_the_window_is_refused_not_raised(conn, make_r
     assert outcome.ok is False and outcome.message_id is None and "24-hour window" in outcome.reason
     assert count(conn, "messages") == 0
     (refused,) = audit.list(conn, renewal["id"], action="send_refused")
-    assert refused["detail"] == {"reason": outcome.reason, "kind": "text", "category": "session"}
+    assert refused["detail"] == {"reason": outcome.reason, "kind": "text", "category": "session", "answered_by": "rules"}
 
 
 def test_a_message_over_a_channel_limit_is_refused_not_raised(conn, make_renewal, every_card_passes_the_channel_limits, monkeypatch) -> None:
@@ -867,7 +873,7 @@ async def test_an_opted_out_owner_who_pays_still_gets_the_receipt_and_the_policy
     renewal = await journey("payment_pending")
     await handle_inbound(renewal["id"], say("stop"), assistant=StubAssistant())
     assert (await handle_payment_event(paid_event(conn, renewal["id"])))["outcome"] == "issued"
-    assert [item["template_name"] for item in out_messages(conn, renewal["id"])[-2:]] == ["payment_received", "policy_issued"]
+    assert [item["template_name"] for item in out_messages_no_rating(conn, renewal["id"])[-2:]] == ["payment_received", "policy_issued"]
     assert row(conn, renewal["id"])["state"] == "issued"
 
 
@@ -1024,7 +1030,7 @@ async def test_an_unknown_tap_is_audited_and_answered_with_the_fixed_line(conn, 
     assert "that option is not available right now" in reply["body"]["text"]
     assert [button["id"] for button in reply["body"]["buttons"]] == ["see_options", "talk_to_person"]
     (unknown,) = audit.list(conn, renewal["id"], action="unknown_tap")
-    assert unknown["detail"] == {"tap_id": "issue_policy_now"} and unknown["actor"] == "owner"
+    assert unknown["detail"] == {"tap_id": "issue_policy_now", "answered_by": "rules"} and unknown["actor"] == "owner"
     assert stub.calls == [] and changed(before, row(conn, renewal["id"])) <= {"window_expires_at"}
 
 
@@ -1152,7 +1158,7 @@ async def test_the_pay_link_message_says_no_money_moves(conn, journey) -> None:
     from app import security
 
     token = link["body"]["link_url"].rsplit("/pay/", 1)[1]
-    assert security.verify_token(token)["payment_id"] == payment["id"]  # the link names the payment, not an amount
+    assert security.verify_row_token(token, payment["created_at"])["payment_id"] == payment["id"]  # names the payment (RR-101: row-bound)
 
 
 async def test_a_second_confirm_tap_resends_the_link_and_creates_no_second_payment(conn, journey) -> None:

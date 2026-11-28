@@ -1,0 +1,15 @@
+# Continuous backup of the product's SQLite file to an object store in the same India region (ap-south-1 = Mumbai).
+# Bucket and keys are read from environment variable names; no value is in this repository.
+dbs:
+  - path: /home/renewals/var/renewals.db
+    replicas:
+      - type: s3
+        bucket: ${LITESTREAM_BUCKET}
+        path: renewals
+        region: ap-south-1
+        access-key-id: ${LITESTREAM_ACCESS_KEY_ID}
+        secret-access-key: ${LITESTREAM_SECRET_ACCESS_KEY}
+        retention: 4320h            # 180 days
+        retention-check-interval: 1h
+        snapshot-interval: 24h
+        sync-interval: 1s

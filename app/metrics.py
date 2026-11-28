@@ -21,6 +21,7 @@ from datetime import date, datetime
 from typing import Any, Sequence
 
 from app import clock, db
+from app.config import PRICE_TABLE, get_settings
 from app.audit import FUNNEL_ACTIONS
 
 MARKS: tuple[tuple[str, str, str], ...] = (
@@ -391,4 +392,207 @@ def insurer_mix(conn: sqlite3.Connection, dealer: str | None = None) -> dict[str
         "total": total,
         "rows": rows,
         "stayed": {"count": stayed, "share": _rate(stayed, total)},
+    }
+
+
+MONEY_LABEL = "Demo data: sample renewals and simulated payments. No real money."
+
+
+def money_timing(conn: sqlite3.Connection, dealer: str | None = None) -> dict[str, Any]:
+    """The money-and-timing tiles (FR-48), all read from existing rows, nothing typed in.
+
+    * ``renewed_amount``: rupees of payments with status ``paid``.
+    * ``pending_amount``: rupees of payments with status ``pending`` (a link sent, not yet paid).
+    * ``median_days_to_renew``: median of first reminder to policy issued, in days (None until one is issued).
+    * ``renewed_before_expiry``: share of issued renewals issued on or before the policy end date (None until one is issued).
+    """
+    sql = "SELECT p.status, SUM(p.amount) AS total FROM payments p JOIN renewals r ON r.id = p.renewal_id"
+    params: list[Any] = []
+    if dealer:
+        sql += " WHERE r.dealer_code = ?"
+        params.append(dealer)
+    totals = {row["status"]: int(row["total"] or 0) for row in conn.execute(sql + " GROUP BY p.status", params)}
+    figures = tat(conn, dealer)
+    days = figures["renewal"]["median_days"]
+    return {
+        "dealer": dealer,
+        "renewed_amount": totals.get("paid", 0),
+        "pending_amount": totals.get("pending", 0),
+        "median_days_to_renew": days,
+        "renewed_before_expiry": figures["renewed_before_expiry"],
+        "issued": figures["issued"],
+        "currency": "INR",
+        "label": MONEY_LABEL,
+    }
+
+
+# --------------------------------------------------------------------------
+# Cost telemetry (RR-100): estimates from list prices, numbers only
+# --------------------------------------------------------------------------
+
+_TOKEN_PRICES = (
+    ("input_tokens", "input"), ("output_tokens", "output"),
+    ("cache_read_tokens", "cache_read"), ("cache_write_tokens", "cache_write"),
+)
+
+
+def turn_cost_usd(tokens: dict[str, Any], model: str | None = None) -> float:
+    """What one turn's token counts cost in US dollars at list price. An unknown model uses the default model's prices."""
+    prices = PRICE_TABLE["llm_usd_per_million"]
+    table = prices.get(model or "") or prices[PRICE_TABLE["default_model"]]
+    return sum(int(tokens.get(field) or 0) * table[kind] for field, kind in _TOKEN_PRICES) / 1_000_000
+
+
+def cache_read_share(tokens: dict[str, Any]) -> float | None:
+    """Cache-read tokens as a share of all prompt tokens (fresh input, cache read, cache write); None when there are none."""
+    total = sum(int(tokens.get(f) or 0) for f in ("input_tokens", "cache_read_tokens", "cache_write_tokens"))
+    return round(int(tokens.get("cache_read_tokens") or 0) / total, 4) if total else None
+
+
+def template_rate_inr(name: str) -> float:
+    """The list rate in rupees for one outbound template, from ``templates.rate_for`` (RR-94), plus the optional BSP mark-up."""
+    from app.channel import templates
+
+    try:
+        rate = templates.rate_for(str(name))
+    except KeyError:  # not a known template: priced as a utility one
+        rate = templates.CATEGORY_RATE_INR["utility"]
+    return rate + get_settings().bsp_markup_inr
+
+
+def service_rate_inr() -> float:
+    """The rupee rate of one outbound service message once the monthly free allowance is used, plus the BSP mark-up."""
+    return PRICE_TABLE["service_inr"] + get_settings().bsp_markup_inr
+
+
+def _template_category(name: str | None) -> str:
+    from app.channel import templates
+
+    try:
+        return templates.category_for(str(name))
+    except KeyError:
+        return "utility"
+
+
+def _whatsapp_cost(conn: sqlite3.Connection, dealer: str | None) -> tuple[dict[str, Any], dict[int, float], dict[str, float]]:
+    """Cost of every outbound message, oldest first: (summary, rupees per renewal, rupees per day).
+
+    Templates use the category and rate from ``app.channel.templates`` (RR-94); session messages are service
+    messages: the first 1,000 of each calendar month are free, the rest cost the service rate. Inbound is free.
+    A message that failed is not charged.
+    """
+    sql = ("SELECT m.renewal_id, m.category, m.template_name, m.at FROM messages m JOIN renewals r ON r.id = m.renewal_id"
+           " WHERE m.direction = 'out' AND m.status != 'failed'")
+    params: list[Any] = []
+    if dealer:
+        sql += " AND r.dealer_code = ?"
+        params.append(dealer)
+    counts = {"marketing": 0, "utility": 0, "service": 0}
+    per_renewal: dict[int, float] = {}
+    per_day: dict[str, float] = {}
+    used: dict[str, int] = {}
+    free_total = 0
+    total = 0.0
+    free_cap = PRICE_TABLE["free_service_messages_per_month"]
+    for row in conn.execute(sql + " ORDER BY m.at, m.id", params):
+        at = clock.parse(row["at"])
+        day = at.date().isoformat() if at else "unknown"
+        if row["category"] == "template":
+            category = _template_category(row["template_name"])
+            counts[category] += 1
+            cost = template_rate_inr(row["template_name"])
+        else:
+            counts["service"] += 1
+            month = day[:7]
+            if used.get(month, 0) < free_cap:
+                used[month] = used.get(month, 0) + 1
+                free_total += 1
+                cost = 0.0
+            else:
+                cost = service_rate_inr()
+        total += cost
+        per_renewal[row["renewal_id"]] = per_renewal.get(row["renewal_id"], 0.0) + cost
+        per_day[day] = per_day.get(day, 0.0) + cost
+    summary = {"messages": counts, "free_service_messages": free_total, "total_inr": round(total, 4)}
+    return summary, per_renewal, per_day
+
+
+def cost_summary(conn: sqlite3.Connection, dealer: str | None = None) -> dict[str, Any]:
+    """Cost per turn, per renewal, per day and per 1,000 conversations, from stored numbers only.
+
+    LLM tokens come from the ``assistant_turn_cost`` audit rows (counts and ids, never text); WhatsApp from the
+    ``messages`` rows. Everything is an estimate from list prices. The channel here is simulated: no message
+    is really sent, so the WhatsApp figure is what the messages would cost.
+    """
+    settings = get_settings()
+    rate = settings.usd_inr
+    wa, wa_renewal, wa_day = _whatsapp_cost(conn, dealer)
+
+    sql = ("SELECT a.renewal_id, a.at, a.detail FROM audit_log a JOIN renewals r ON r.id = a.renewal_id"
+           " WHERE a.action = 'assistant_turn_cost'")
+    params: list[Any] = []
+    if dealer:
+        sql += " AND r.dealer_code = ?"
+        params.append(dealer)
+    tokens = {field: 0 for field, _ in _TOKEN_PRICES}
+    llm_renewal: dict[int, float] = {}
+    llm_day: dict[str, float] = {}
+    turns = 0
+    llm_total = 0.0
+    for row in conn.execute(sql + " ORDER BY a.id", params):
+        detail = db.from_json(row["detail"], {})
+        cost = turn_cost_usd(detail, detail.get("model"))
+        for field in tokens:
+            tokens[field] += int(detail.get(field) or 0)
+        at = clock.parse(row["at"])
+        day = at.date().isoformat() if at else "unknown"
+        turns += 1
+        llm_total += cost
+        llm_renewal[row["renewal_id"]] = llm_renewal.get(row["renewal_id"], 0.0) + cost
+        llm_day[day] = llm_day.get(day, 0.0) + cost
+
+    split = {"model": 0, "rules": 0, "simulated": 0, "operator": 0}
+    sql = ("SELECT m.answered_by, m.category, COUNT(*) AS n FROM messages m JOIN renewals r ON r.id = m.renewal_id"
+           " WHERE m.direction = 'out'")
+    if dealer:
+        sql += " AND r.dealer_code = ?"
+    for row in conn.execute(sql + " GROUP BY m.answered_by, m.category", [dealer] if dealer else []):
+        if row["answered_by"] in ("model", "simulated", "operator"):
+            split[row["answered_by"]] += row["n"]
+        elif row["answered_by"] == "system":
+            split["rules"] += row["n"]
+
+    conv_sql = "SELECT COUNT(DISTINCT m.renewal_id) AS n FROM messages m JOIN renewals r ON r.id = m.renewal_id"
+    conversations = conn.execute(conv_sql + (" WHERE r.dealer_code = ?" if dealer else ""), [dealer] if dealer else []).fetchone()["n"]
+
+    def inr(usd: float, rupees: float) -> float:
+        return round(usd * rate + rupees, 4)
+
+    per_renewal = [
+        {"renewal_id": rid, "llm_usd": round(llm_renewal.get(rid, 0.0), 6), "whatsapp_inr": round(wa_renewal.get(rid, 0.0), 4),
+         "total_inr": inr(llm_renewal.get(rid, 0.0), wa_renewal.get(rid, 0.0))}
+        for rid in sorted(set(llm_renewal) | set(wa_renewal))
+    ]
+    days = sorted(set(llm_day) | set(wa_day))
+    per_day = [
+        {"date": day, "llm_usd": round(llm_day.get(day, 0.0), 6), "whatsapp_inr": round(wa_day.get(day, 0.0), 4),
+         "total_inr": inr(llm_day.get(day, 0.0), wa_day.get(day, 0.0))}
+        for day in days
+    ]
+    total_inr = inr(llm_total, wa["total_inr"])
+    return {
+        "label": PRICE_TABLE["label"],
+        "price_table": {"version": PRICE_TABLE["version"], "effective": PRICE_TABLE["effective"], "usd_inr": rate,
+                        "bsp_markup_inr": settings.bsp_markup_inr},
+        "simulated_channel": True,
+        "llm": {"turns": turns, "total_usd": round(llm_total, 6), "tokens": tokens,
+                "per_turn_usd": round(llm_total / turns, 6) if turns else None},
+        "whatsapp": wa,
+        "answered_by": split,
+        "cache_read_share": cache_read_share(tokens),
+        "conversations": conversations,
+        "total_inr": total_inr,
+        "per_1000_conversations_inr": round(total_inr / conversations * 1000, 2) if conversations else None,
+        "per_renewal": per_renewal,
+        "per_day": per_day,
     }

@@ -66,7 +66,9 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "Computed comparison facts for the same cover as today: each option's premium, its rupee difference against "
             "the lowest premium and against the current insurer, cashless at the dealer's workshop, claims-paid share and "
             "garages, plus the lowest premium, highest claims-paid share and largest network overall. With no insurers "
-            "given it compares the four shown first (the current insurer, then the three lowest premiums)."
+            "given it compares the four shown first (the current insurer, then the three lowest premiums). Give sort "
+            "(price, claims or garages) only when the owner said what matters most: the same options come back in that "
+            "fixed order, none hidden."
         ),
         "input_schema": {
             "type": "object",
@@ -75,6 +77,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Insurer names as the owner wrote them, for example 'SBI General' or 'hdfc'.",
+                },
+                "sort": {
+                    "type": "string",
+                    "enum": ["price", "claims", "garages"],
+                    "description": "What matters most: lowest price, claim service or garage network. Default: no re-order.",
                 },
             },
             "required": [],
@@ -268,6 +275,9 @@ class ToolBox:
             except (LookupError, ValueError) as exc:
                 result = {"error": f"The tool could not answer: {exc}"}
         result = _plain(result)
+        from app.engine import cards_tata  # RR-12: with RENEWALS_TATA_FIT on, no figure without a source reaches the assistant
+
+        result = cards_tata.for_the_assistant(result, self.language)
         self.calls.append({"name": str(name), "input": _plain(given), "result": result})
         audit.record(self.conn, self.renewal_id, self.actor, "tool_called",
                      {"name": str(name), "input": _plain(given), "ok": "error" not in result})
@@ -366,7 +376,7 @@ class ToolBox:
             "quotes": rows,
         }
 
-    def compare_quotes(self, insurers: list[str] | None = None) -> dict[str, Any]:
+    def compare_quotes(self, insurers: list[str] | None = None, sort: str | None = None) -> dict[str, Any]:
         """The facts of ``app.quotes.compare.compare`` for the named insurers, or the four shown first."""
         rec = self._record()
         quote_set = self._quote_set()
@@ -393,6 +403,13 @@ class ToolBox:
         facts["unknown_insurers"] = unknown
         facts["selection"] = selection
         facts["same_cover"] = True
+        if sort is not None:  # RR-15: the owner's one answer; the same options in one fixed order, none dropped
+            from app.engine import cards_choose
+
+            position = {q.insurer_code: i for i, q in enumerate(cards_choose.sort_quotes(
+                quote_set, sort, service_facts=facts["show_service_facts"]))}
+            facts["options"].sort(key=lambda option: position[option["insurer_code"]])
+            facts["sorted_by"] = sort if facts["show_service_facts"] else "price"
 
         overall = compare.compare(quote_set, rec)["options"]
         def leaders(label: str) -> list[dict[str, Any]]:
@@ -547,8 +564,11 @@ def _plain(value: Any) -> Any:
         return {str(key): _plain(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, (int, float, str)):
+        # A value that came out of a tracked result (app.ai.claims.track) goes back in as a plain one.
+        return int(value) if isinstance(value, int) else (float(value) if isinstance(value, float) else str(value))
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return str(value)

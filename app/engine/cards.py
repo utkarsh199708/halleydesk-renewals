@@ -13,6 +13,7 @@ two messages; the buttons or the list go on the last one.
 
 from __future__ import annotations
 
+import os
 from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -464,6 +465,7 @@ def _choose_row(quote: Quote, lang: str) -> ListRow:
 _EXTRA_ROWS = (
     ("compare", "row.compare"),
     ("help_me_choose", "row.help_me_choose"),
+    ("choose_for", ""),  # RR-15: only when RENEWALS_HELP_ME_CHOOSE_ROW is on (default off)
     ("see_all", "row.see_all"),
     ("change_cover", "row.change_cover"),
     ("something_wrong", "row.something_wrong"),
@@ -472,6 +474,14 @@ _EXTRA_ROWS = (
 _DROP_ORDER = ("change_cover", "help_me_choose", "see_all", "compare", "something_wrong")
 OPTIONAL_ROW_IDS = ("help_me_choose", "change_cover")
 """Rows that are shown only when a handler for them exists (they belong to the later paths)."""
+
+
+CHOOSE_FOR_TITLE = "What matters most?"  # English only; kept out of STRINGS so the language tables stay as they are
+
+
+def _choose_for_row_on() -> bool:
+    """RR-15: the 'What matters most?' row (one question, three sorts). Off unless RENEWALS_HELP_ME_CHOOSE_ROW is true."""
+    return os.environ.get("RENEWALS_HELP_ME_CHOOSE_ROW", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def option_rows(
@@ -483,6 +493,11 @@ def option_rows(
     extras: list[tuple[str, str]] = []
     for tap_id, key in _EXTRA_ROWS:
         if tap_id in OPTIONAL_ROW_IDS and tap_id not in allowed:
+            continue
+        if tap_id == "choose_for" and not _choose_for_row_on():
+            continue
+        if tap_id == "choose_for":
+            extras.append((tap_id, CHOOSE_FOR_TITLE))
             continue
         extras.append((tap_id, _title(key, lang, MAX_ROW_TITLE, count=panel if tap_id == "see_all" else len(shown))))
     for tap_id in _DROP_ORDER:
@@ -568,6 +583,10 @@ def prices_card(
     an insurer added because the owner named it. ``note`` is one extra line (a later path uses it
     to state a price difference).
     """
+    from app.engine import cards_tata  # RR-12: the four-section card, behind RENEWALS_TATA_FIT (off by default)
+
+    if cards_tata.enabled():
+        return cards_tata.prices_card(renewal_row, quote_set, shown, lang, also=also, optional_rows=optional_rows, note=note)
     facts = Facts(renewal_row)
     policy = facts.record.policy
     addons = _addon_words(policy.addons, lang)
@@ -656,6 +675,10 @@ def comparison_card(
     facts = Facts(renewal_row)
     view = compare.compare(quote_set, facts.record, [quote.insurer_code for quote in shown])
     options = view["options"]
+    from app.engine import cards_tata  # RR-12: with RENEWALS_TATA_FIT on, a figure with no source is not shown
+
+    if cards_tata.enabled():
+        options = cards_tata.sourced_only(options)
     figure_labels = {
         option[key]["label"] for option in options for key in ("claims_paid", "garages") if key in option
     }
@@ -804,12 +827,16 @@ def handoff_message(
     text = text_for("handoff.message", lang, partner=get_settings().partner_name)
     if pay_link_paused:
         text = f"{text} {text_for('handoff.pay_paused', lang)}"
-    return _messages([text])[0]
+    from app.engine import cards_tata  # RR-12: the fixed 1600-number line, only with RENEWALS_TATA_FIT on
+
+    return _messages([cards_tata.with_call_line(text)])[0]
 
 
 def lapsed_handoff(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
     """The handoff message for a lapsed policy (PRD 4.9). No prices are shown."""
-    return _messages([text_for("handoff.lapsed", lang, partner=get_settings().partner_name)])[0]
+    from app.engine import cards_tata  # RR-12: the fixed 1600-number line, only with RENEWALS_TATA_FIT on
+
+    return _messages([cards_tata.with_call_line(text_for("handoff.lapsed", lang, partner=get_settings().partner_name))])[0]
 
 
 def with_a_person(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
@@ -934,3 +961,10 @@ def no_assistant(lang: str = DEFAULT_LANGUAGE, *, offer_options: bool = True) ->
     """Typed text when no assistant can answer."""
     buttons = ([_options_button(lang)] if offer_options else []) + [_person_button(lang)]
     return _messages([text_for("line.no_assistant", lang)], buttons=buttons)[0]
+
+
+# RR-74: Hindi and Marathi tables and the choose-language card. Late import: both modules take what they need from here at call time.
+from app import i18n as _i18n  # noqa: E402
+from app.engine import cards_lang as _cards_lang  # noqa: E402,F401
+
+_i18n.register_cards(register_language)

@@ -374,3 +374,86 @@ def test_the_summary_card_and_policy_message_name_the_person(conn, make_renewal)
         person_line="Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
     )
     assert "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001" in message.text
+
+
+# ------------------------------------------------------------------ placeholder text is no person (gate round 3)
+
+PLACEHOLDERS = ["N/A", "n/a", "NA", "None", "none", "null", "NULL", "nil", "TBD", "t.b.d.", "TBA", "Unknown", "UNKNOWN",
+                "not applicable", "Not-Applicable", "nobody", "0", "-", "x", "X", " n / a "]
+
+
+def _person_with(field: str, value: str) -> dict[str, str]:
+    block = {"person_id": "POSP-DEMO-0099", "name": "Tara Placeholder (sample POSP)", "role": "POSP"}
+    block[field] = value
+    return block
+
+
+@pytest.mark.parametrize("field", ["name", "person_id"])
+@pytest.mark.parametrize("value", PLACEHOLDERS)
+def test_a_placeholder_name_or_id_refuses_the_issue(conn, make_renewal, renewal_record, field, value):
+    block = _person_with(field, value)
+    assert resolve_person(renewal_record(qualified_person=block)) is None
+    _, payment = paid_renewal(conn, make_renewal, record={"qualified_person": block})
+    with pytest.raises(PolicyRefused):
+        issue_policy(conn, payment["id"])
+    assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("field", ["name", "person_id"])
+@pytest.mark.parametrize("value", ["N/A", "None", "null", "TBD", "Unknown", "0", "NA", "nil", "TBA", "not applicable",
+                                   "nobody", "-", "x"])
+async def test_a_placeholder_person_is_flagged_through_the_engine(conn, make_renewal, field, value):
+    from app.engine.conversation import handle_payment_event
+
+    renewal = make_renewal(state="payment_pending", record={"qualified_person": _person_with(field, value)})
+    payment = make_payment(conn, renewal)
+    conn.commit()
+    provider = get_provider()
+    headers, raw = provider.build_event(payment, "paid")
+    result = await handle_payment_event(provider.verify_callback(headers, raw))
+    assert result["outcome"] == "needs a person"
+    row = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal["id"],)).fetchone())
+    assert row["state"] != "issued" and row["handled_by"] == "operator"
+    assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM v2_outbox WHERE kind = 'renewed_policy'").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("name", ["Nadia Sample (sample POSP)", "Tba Kumar (sample POSP)", "Xavier Demo (sample BQP)",
+                                  "Noneh Placeholder (sample POSP)"])
+def test_a_real_name_that_starts_like_a_placeholder_is_kept(renewal_record, name):
+    block = _person_with("name", name)
+    assert resolve_person(renewal_record(qualified_person=block))["name"] == name
+
+
+# ------------------------------------------------------------------ a loosely typed block never stops the import
+
+
+@pytest.mark.parametrize(
+    "block, expected",
+    [({"person_id": 12345, "name": "Tara Placeholder (sample POSP)", "role": "POSP"}, "12345"),
+     ("POSP-DEMO-0099", None),
+     (["POSP-DEMO-0099", "Tara Placeholder (sample POSP)"], None),
+     (12345, None),
+     ({"person_id": ["POSP-DEMO-0099"], "name": "Tara Placeholder (sample POSP)", "role": "POSP"}, None),
+     ({"person_id": "POSP-DEMO-0099", "name": {"first": "Tara"}, "role": "POSP"}, None),
+     ({"person_id": True, "name": "Tara Placeholder (sample POSP)", "role": "POSP"}, None)],
+)
+def test_a_wrongly_typed_block_is_judged_not_fatal(monkeypatch, block, expected):
+    import app.v2.mock
+
+    real = app.v2.mock.load_feed()
+    real[0]["qualified_person"] = block
+    monkeypatch.setattr(app.v2.mock, "load_feed", lambda: real)
+    items = get_adapter().fetch_renewals_due(clock.today() - timedelta(days=400), clock.today() + timedelta(days=400))["items"]
+    assert len(items) == 60
+    first = next(i for i in items if i.renewal_id == real[0]["renewal_id"])
+    person = resolve_person(first.to_record())
+    assert (person["person_id"] if person else None) == expected
+    if expected is None:  # a block was sent but names nobody: the dealer's person is never put in its place
+        assert resolve_person(first) is None
+
+
+def test_the_refusal_says_how_a_person_fixes_it():
+    from app.policy.posp import REFUSAL
+
+    assert "record" in REFUSAL.lower() and "v2.0" in REFUSAL
