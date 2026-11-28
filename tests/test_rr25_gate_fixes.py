@@ -185,3 +185,114 @@ def test_an_unreadable_pause_row_shows_as_paused_on_the_console(client, conn) ->
     body = client.get(ROUTE).json()
     assert body["paused"] is True
     assert "could not be read" in body["banner"]
+
+
+# ------------------------------------------------------------------ round 2, finding 1: blanks outside category Cf
+
+UNREADABLE_NAMES = (
+    "ㅤ", "ﾠ", "⠀",          # Hangul fillers and the blank Braille pattern (Lo, So)
+    "ᅟ", "ᅠ",                     # the two other Hangul fillers (Lo)
+    "͏", "️",                     # combining grapheme joiner, variation selector-16 (Mn)
+    "\x00", "\x07",                         # NUL and BEL (Cc)
+    "",                               # private use (Co)
+    "ㅤ⠀ ️\x07",              # a mix
+    "​᠎\U000e0020",               # category Cf, still refused
+    " 　",                         # no-break space and ideographic space, still refused
+    "---", "...", "!?",                     # punctuation only: no letter or digit
+)
+
+
+@pytest.mark.parametrize("blank", UNREADABLE_NAMES)
+def test_a_resume_needs_a_letter_or_a_digit_in_the_reviewer_and_the_note(conn, blank) -> None:
+    with db.transaction(conn):
+        pause.trigger(conn, "data_incident", detail="Test incident", by="Test Operator", actor="operator")
+    for reviewer, note in ((blank, "Checked the logs"), ("Test Reviewer", blank), (blank, blank)):
+        with pytest.raises(pause.PauseError):
+            pause.resume(conn, reviewer=reviewer, note=note)
+    assert pause.current(conn) is not None
+    assert audit.list(conn, action="sends_resumed") == []
+
+
+@pytest.mark.parametrize("blank", UNREADABLE_NAMES)
+def test_an_incident_needs_a_letter_or_a_digit_in_the_name(conn, blank) -> None:
+    with pytest.raises(pause.PauseError):
+        pause.trigger(conn, "data_incident", detail="Test incident", by=blank, actor="operator")
+    assert pause.current(conn) is None
+
+
+@pytest.mark.parametrize("blank", UNREADABLE_NAMES)
+def test_the_api_refuses_a_resume_or_an_incident_no_one_can_read(client, conn, blank) -> None:
+    for body in ({"reported_by": blank, "note": "Drill"}, {"reported_by": "Test Operator", "note": blank}):
+        assert client.post(f"{ROUTE}/incident", json=body).status_code == 422
+    assert client.get(ROUTE).json()["paused"] is False
+    assert report(client).status_code == 200
+    for body in ({"reviewer": blank, "note": "Checked"}, {"reviewer": "Test Reviewer", "note": blank},
+                 {"reviewer": blank, "note": blank}):
+        assert client.post(f"{ROUTE}/resume", json=body).status_code == 422
+    assert client.get(ROUTE).json()["paused"] is True
+    assert audit.list(conn, action="sends_resumed") == []
+
+
+def test_control_and_combining_marks_are_dropped_from_a_readable_name(conn) -> None:
+    with db.transaction(conn):
+        pause.trigger(conn, "data_incident", detail="Test incident", by="Test Operator", actor="operator")
+    record = pause.resume(conn, reviewer="Test\x07 Revi͏ewerㅤ", note="Checked\x00 the logs️")
+    assert (record["reviewer"], record["note"]) == ("Test Reviewer", "Checked the logs")
+
+
+@pytest.mark.parametrize("name", ["Ananya Deshpande", "R. Mehta", "Reviewer 2", "अनन्या", "José Núñez", "Ops-7"])
+def test_real_names_are_kept_as_written(conn, name) -> None:
+    with db.transaction(conn):
+        pause.trigger(conn, "data_incident", detail="Test incident", by="Test Operator", actor="operator")
+    assert pause.resume(conn, reviewer=name, note="Checked the logs")["reviewer"] == name
+
+
+# ------------------------------------------------------------------ round 2, finding 2: opted_out_at after an audited START
+
+
+def _opt_out_without_audit(conn, renewal_id: int) -> None:
+    conn.execute(
+        "UPDATE renewals SET opted_out_at = ?, opt_out_text = 'STOP' WHERE id = ?", (clock.iso(), renewal_id)
+    )
+
+
+def test_an_unaudited_opt_out_after_an_audited_opt_out_and_start_is_found(conn, make_renewal) -> None:
+    owner = make_renewal()
+    audit.record(conn, owner["id"], "owner", "opted_out", {})
+    clock.advance(minutes=1)
+    audit.record(conn, owner["id"], "owner", "opted_in", {})
+    clock.advance(minutes=1)
+    store_out(conn, owner["id"], "Lawful: the owner had typed START.")
+    clock.advance(minutes=1)
+    _opt_out_without_audit(conn, owner["id"])
+    clock.advance(minutes=1)
+    message_id = store_out(conn, owner["id"], "Sent after the second opt-out.")
+    (found,) = stopguard.find(conn)
+    assert found.condition == "opted_out_message"
+    assert list(found.evidence) == [{"table": "messages", "id": message_id, "renewal_id": owner["id"]}]
+
+
+def test_an_unaudited_opt_out_after_only_an_audited_start_is_found(conn, make_renewal) -> None:
+    owner, other = make_renewal(), make_renewal()
+    open_window(conn, other["id"])
+    audit.record(conn, owner["id"], "owner", "opted_in", {})
+    clock.advance(minutes=1)
+    store_out(conn, owner["id"], "Lawful: before the opt-out.")
+    clock.advance(minutes=1)
+    _opt_out_without_audit(conn, owner["id"])
+    clock.advance(minutes=1)
+    message_id = store_out(conn, owner["id"], "Sent after the opt-out.")
+    (found,) = stopguard.find(conn)
+    assert list(found.evidence) == [{"table": "messages", "id": message_id, "renewal_id": owner["id"]}]
+    assert outbound.send(conn, other["id"], text_message("Hello.")).ok is False
+
+
+def test_an_audited_opt_out_is_not_moved_by_its_own_opted_out_at(conn, make_renewal) -> None:
+    """The real path writes both; its one confirmation stays lawful and nothing is found twice."""
+    from app.engine.conversation import opt_out
+
+    owner = make_renewal()
+    open_window(conn, owner["id"])
+    with db.transaction(conn):
+        assert opt_out(conn, owner["id"], "STOP") is True
+    assert stopguard.find(conn) == []
