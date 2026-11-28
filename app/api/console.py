@@ -198,6 +198,7 @@ def summary(dealer: str | None = Query(None, max_length=40)) -> dict[str, Any]:
                 "money": metrics.money_timing(conn, dealer or None),
                 "dealers": metrics.dealer_table(conn),
                 "insurer_mix": metrics.insurer_mix(conn, dealer or None),
+                "cost": metrics.cost_summary(conn, dealer or None),
             }
         )
     finally:
@@ -370,6 +371,7 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
                 "policy": policy,
                 "audit": audit.list(conn, renewal_id),
                 "next_reminder": next_reminder,
+                "taken_over": bool(row["handoff_at"]) and metrics._taken_over(conn, renewal_id, row["handoff_at"]),
                 "contactable": book_row["contactable"],
                 "reason": book_row["reason"],
             }

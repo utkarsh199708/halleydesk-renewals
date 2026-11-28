@@ -104,7 +104,7 @@ RENEWAL_DUE: dict[str, FieldSpec] = {
     "policy.premium_total": _s(MONEY),
     "policy.premium_breakdown": _s(OBJECT),
     "policy.premium_breakdown.own_damage": _s(MONEY),
-    "policy.premium_breakdown.ncb_discount": _s(MONEY, minimum=None),
+    "policy.premium_breakdown.ncb_discount": _s(MONEY),  # a positive amount taken off, never a negative line
     "policy.premium_breakdown.addons": _s(MONEY),
     "policy.premium_breakdown.third_party": _s(MONEY),
     "policy.premium_breakdown.gst": _s(MONEY),
@@ -175,7 +175,7 @@ RENEWED_POLICY: dict[str, FieldSpec] = {
     "new_policy.addons": _s(STRLIST),
     "new_policy.premium": _s(OBJECT, R),
     **{
-        f"new_policy.premium.{line}": _s(MONEY, R, minimum=None if line == "ncb_discount" else 0)
+        f"new_policy.premium.{line}": _s(MONEY, R)  # ncb_discount too: a positive amount taken off
         for line in _PREMIUM_LINES
     },
     "payment": _s(OBJECT, R),

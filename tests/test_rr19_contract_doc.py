@@ -61,3 +61,15 @@ def test_the_old_sentence_that_extras_are_ignored_is_gone():
     text = _text()
     assert "Unknown extra fields are accepted and ignored" not in text
     assert "kept and listed" in text
+
+
+def test_the_renewed_policy_sample_adds_up_with_a_positive_bonus_discount():
+    import json
+
+    text = _text()
+    start = text.index('"idempotency_key": "V2-RNW-000123-renewed_policy-1"')
+    block = text[text.rindex("```json", 0, start) + len("```json"): text.index("```", start)]
+    premium = json.loads(block)["new_policy"]["premium"]
+    assert premium["ncb_discount"] >= 0
+    assert premium["own_damage"] - premium["ncb_discount"] + premium["addons"] + premium["third_party"] == premium["net"]
+    assert premium["net"] + premium["gst"] == premium["total"]

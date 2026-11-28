@@ -32,6 +32,10 @@ def _names(codes: set[str]) -> list[tuple[str, str | None]]:
     return [(code, known[code]["dealer_name"] if code in known else None) for code in ordered]
 
 
+class WeekOutOfRange(ValueError):
+    """The requested week is outside the dates the dealer view can report."""
+
+
 def credit_per_dealer(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Per dealer: renewals it sold, renewed (policy issued) and closed. Counts only."""
     counts: dict[str, dict[str, int]] = {}
@@ -60,7 +64,7 @@ def week_start_of(day: date | datetime | str | None = None) -> date:
     try:
         return day - timedelta(days=day.weekday())
     except OverflowError:
-        raise ValueError("That week is outside the dates the dealer view can report") from None
+        raise WeekOutOfRange("That week is outside the dates the dealer view can report") from None
 
 
 def _audited(conn: sqlite3.Connection, action: str, start: datetime, end: datetime) -> dict[int, bool]:
@@ -86,7 +90,7 @@ def weekly_summary(conn: sqlite3.Connection, week: date | datetime | str | None 
         start = datetime.combine(first, datetime.min.time(), tzinfo=clock.IST)
         end = start + timedelta(days=7)
     except OverflowError:
-        raise ValueError("That week is outside the dates the dealer view can report") from None
+        raise WeekOutOfRange("That week is outside the dates the dealer view can report") from None
     today = clock.today()
 
     dealer_of = {r["id"]: norm_code(r["dealer_code"]) for r in conn.execute("SELECT id, dealer_code FROM renewals")}
