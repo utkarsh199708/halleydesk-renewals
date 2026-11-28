@@ -995,3 +995,20 @@ def test_moving_to_another_tab_closes_the_detail_panel_and_the_script_says_when_
     script = (ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
     (pay_row,) = [line for line in script.splitlines() if line.startswith("| 6:30 |")]
     assert "press **Close** on Rohan's panel" in pay_row and pay_row.index("**Close**") < pay_row.index("funnel")
+
+
+def test_a_link_token_that_looks_like_a_field_name_is_not_an_internal_name() -> None:
+    from app.ai.grounding import find_internal_names
+    link = "https://example.com/policies/3/pdf?t=ab12ek3_i3xyz&sig=q_w9"
+    assert find_internal_names(f"Here is the document: {link}") == []
+    assert find_internal_names(f"See ({link}).") == []
+    status = _issued_status(3)
+    book = build_ledger([status], today=clock.now())
+    real = status["result"]["policy"]["document_link"]
+    assert verify(f"Here is the document: {real}", book, language="en").banned == []
+
+
+def test_a_bare_internal_name_outside_a_link_is_still_caught() -> None:
+    from app.ai.grounding import find_internal_names
+    text = "The difference_vs_current is shown at https://example.com/a?t=ek3_i3 for you."
+    assert find_internal_names(text) == ["difference_vs_current"]
