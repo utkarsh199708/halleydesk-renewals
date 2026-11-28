@@ -27,7 +27,7 @@ REASON = "paid after the hold ended"
 def paying(conn, make_renewal):
     """``paying(**renewal_columns)``: a renewal in payment_pending with a pending payment held for a day."""
 
-    def build(**columns: Any) -> tuple[dict[str, Any], dict[str, Any], str]:
+    def build(hold_days: int = 1, **columns: Any) -> tuple[dict[str, Any], dict[str, Any], str]:
         renewal = make_renewal(state="payment_pending", **columns)
         quote = Quote(
             quote_id=make_quote_id(1, "SBI_GENERAL"), insurer_code="SBI_GENERAL", insurer_name="SBI General",
@@ -36,7 +36,7 @@ def paying(conn, make_renewal):
                 own_damage=14000, ncb_discount=4900, addons=2500, third_party=2094, gst=516, total=14210
             ),
         )
-        hold = clock.now() + timedelta(days=1)
+        hold = clock.now() + timedelta(days=hold_days)
         cursor = conn.execute(
             "INSERT INTO quote_sets (renewal_id, inputs, quotes, valid_until, created_at) VALUES (?, '{}', '[]', ?, ?)",
             (renewal["id"], clock.iso(hold), clock.iso()),
@@ -144,3 +144,40 @@ async def test_the_already_paid_page_says_why_no_policy_followed(conn, client, p
     assert page.status_code == 200 and "Already paid" in page.text
     assert "No policy has been issued on this payment, because the price hold had ended before it was confirmed." in page.text
     assert "closed first" not in page.text and "Your policy is in the chat" not in page.text
+
+
+# ------------------------------------------------------------------ the gate's cases: the demo's 7-day hold
+
+
+@pytest.mark.parametrize(
+    "late", [timedelta(days=7, seconds=1), timedelta(days=8), timedelta(days=30)], ids=["7d 1s", "8 days", "30 days"]
+)
+async def test_a_seven_day_hold_paid_callback_after_it_ended_does_not_issue(conn, client, paying, late) -> None:
+    renewal, payment, _ = paying(hold_days=7)
+    clock.advance(seconds=int(late.total_seconds()))
+    headers, raw = get_provider().build_event(payment, "paid")
+    answer = client.post("/api/payments/callback", content=raw, headers=headers)
+    assert answer.status_code == 200 and answer.json()["outcome"] == "applied"
+    _assert_handed_to_a_person(conn, renewal, payment)
+
+
+async def test_a_seven_day_hold_paid_callback_in_its_last_second_still_issues(conn, client, paying) -> None:
+    renewal, payment, _ = paying(hold_days=7)
+    clock.advance(days=7, seconds=-1)  # store.hold_ended: the hold ends at link_expires_at exactly
+    headers, raw = get_provider().build_event(payment, "paid")
+    assert client.post("/api/payments/callback", content=raw, headers=headers).json()["outcome"] == "applied"
+    assert _row(conn, renewal["id"])["state"] == "issued" and _policies(conn) == 1
+
+
+async def test_a_duplicate_late_callback_changes_nothing(conn, client, paying) -> None:
+    renewal, payment, _ = paying(hold_days=7)
+    clock.advance(days=8)
+    headers, raw = get_provider().build_event(payment, "paid")
+    assert client.post("/api/payments/callback", content=raw, headers=headers).json()["outcome"] == "applied"
+    before_messages = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+    before_audit = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
+    again = client.post("/api/payments/callback", content=raw, headers=headers)
+    assert again.status_code == 200 and again.json()["outcome"] == "duplicate"
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == before_messages
+    assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == before_audit
+    assert _policies(conn) == 0 and len(audit.list(conn, renewal["id"], action="paid_after_hold")) == 1
