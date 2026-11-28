@@ -938,10 +938,11 @@ class SimulatedAssistant:
         already gives elsewhere; None for anything else, which stays a miss. Reached only after every other
         pattern, so no message that was understood before is answered differently."""
         if CLAIM_HOW.search(text) and CLAIM_EVENT.search(text):
-            # "My car was stolen, how do I make a claim?": the CLAIM_PAST route (review of 65a154f, FR-24).
-            if renewal["claims_in_term"] > 0:
-                return render.claim_on_record(renewal, tools.call("explain_price_change"), language)
+            # "My car was stolen today, how do I make a claim?": an event the record cannot show, so a person checks it
+            # (FR-24), also when the record already has a claim (review of c9d9eb0). Nothing reads as confirming it.
             handoff(HANDOFF_CLAIM)
+            if renewal["claims_in_term"] > 0:
+                return render.person(partner, language)
             return render.claim_not_on_record(partner, language)
         if CLAIM_EVENT.search(text):
             return None  # an event with no claims question: as before this branch, a miss
