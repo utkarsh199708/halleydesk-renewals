@@ -104,6 +104,7 @@ const state = {
   openJson: new Set(),    // keys of the JSON boxes opened on the Integration tab
   live: null,             // the summary's live block
   serverOffsetMs: 0,      // server clock minus this browser's clock
+  offsetSet: false,       // true once the first server-clock estimate is taken (RR-121)
   resetting: false,
   noticeFromPoll: false,
   noticeTimer: null,
@@ -225,11 +226,27 @@ function fillStates() {
 
 // ---- the "This renewal" strip ------------------------------------------------------
 
+/**
+ * The server's `now` has whole-second resolution, so a fresh estimate each poll wanders by up to a
+ * second and makes the visible stopwatch skip or stall (RR-121). Keep the first estimate and only
+ * only ever raise it (slow polls under-estimate), and start over if the clocks moved apart by 5 s.
+ */
+function nextOffset(previous, serverNow, receivedAt) {
+  const estimate = serverNow - receivedAt;
+  if (previous === null || previous === undefined || Math.abs(estimate - previous) > 5000) {
+    return estimate;
+  }
+  // `serverNow` is truncated and `receivedAt` is taken after the response, so every estimate is at
+  // or below the true offset and a slow poll only makes it lower: the largest one seen is the closest.
+  return Math.max(previous, estimate);
+}
+
 function drawStrip(live, receivedAt) {
   state.live = live && live.active ? live : null;
   const serverNow = Date.parse((live && live.now) || "");
   if (Number.isFinite(serverNow)) {
-    state.serverOffsetMs = serverNow - receivedAt;
+    state.serverOffsetMs = nextOffset(state.offsetSet ? state.serverOffsetMs : null, serverNow, receivedAt);
+    state.offsetSet = true;
   }
   const shape = state.live
     ? [live.renewal_id, live.owner_name, live.vehicle, live.registration, live.state, live.marks, live.issued,
@@ -291,9 +308,14 @@ function tickClock() {
     return;
   }
   const seconds = (Date.now() + state.serverOffsetMs - started) / 1000;
+  const shown = formatDuration(seconds);
+  if (el.stripClock.dataset.key === "ticking" && el.stripClock.dataset.shown === shown) {
+    return;  // same second: no rebuild, no layout read
+  }
   el.stripClock.dataset.key = "ticking";
+  el.stripClock.dataset.shown = shown;
   el.stripClock.replaceChildren(
-    make("span", "strip-tick", formatDuration(seconds)),
+    make("span", "strip-tick", shown),
     document.createTextNode(" since the reminder. The clock stops when the policy is issued."),
   );
   // If the strip ever changes height, keep the detail panel just under it (RR-24).
@@ -395,7 +417,7 @@ async function saveBaseline(event) {
 function drawNeeds(rows) {
   const list = rows || [];
   // The wait moves every poll; redraw only when the list itself changes, and update waits in place.
-  const shape = list.map((row) => [row.renewal_id, row.reason, row.handled_by, row.since, row.summary]);
+  const shape = list.map((row) => [row.renewal_id, row.reason, row.handled_by, row.since, row.summary, row.taken_over]);
   if (changed("needs", shape)) {
     el.needsList.replaceChildren();
     el.needsCount.textContent = list.length ? `${list.length} open` : "";
@@ -855,11 +877,11 @@ async function refresh() {
   if (state.resetting) {
     return;
   }
-  const receivedAt = Date.now();
   const [summary, book] = await Promise.all([
     getJSON("/api/console/summary" + query({ dealer: state.dealer })),
     getJSON("/api/console/renewals" + query({ dealer: state.dealer, state: state.stateFilter })),
   ]);
+  const receivedAt = Date.now();  // after the responses: a slow poll must not inflate the offset (RR-121)
   if (state.resetting) {
     return;
   }
@@ -981,7 +1003,7 @@ function boot() {
       selectTab(tab.dataset.tab);
     });
   }
-  window.setInterval(tickClock, 1000);
+  window.setInterval(tickClock, 250);
   window.addEventListener("scroll", placeDetail, { passive: true });
   window.addEventListener("resize", placeDetail);
   placeDetail();
