@@ -13,13 +13,14 @@ from typing import Any
 from app import audit, clock
 from app.db import from_json, to_json
 from app.payments.service import get_payment, stored_quote
+from app.policy.posp import REFUSAL as NO_PERSON, resolve_person
 
 PREMIUM_LINES = ("own_damage", "ncb_discount", "addons", "third_party", "net", "gst", "total")
 FIRST_SERIAL = 100
 
 
 class PolicyRefused(ValueError):
-    """The policy cannot be issued (the payment is not paid, or its records are missing)."""
+    """The policy cannot be issued (the payment is not paid, its records are missing, or no qualified person is named)."""
 
 
 def get_policy(conn: sqlite3.Connection, policy_id: int) -> dict[str, Any] | None:
@@ -70,7 +71,9 @@ def _period(inputs: dict[str, Any], record: dict[str, Any]) -> tuple[str, str]:
 def issue_policy(conn: sqlite3.Connection, payment_id: int) -> dict[str, Any]:
     """Issue the policy for a paid payment and return it. Called again, it returns the same policy.
 
-    Raises ``PolicyRefused`` unless the payment exists and is ``paid``. Writes the audit row
+    Raises ``PolicyRefused`` unless the payment exists and is ``paid``, and unless the v2.0 data
+    names the renewal's qualified person (POSP or BQP, RR-68): nobody is made up, the engine brings
+    in a person instead. The person is copied onto the policy. Writes the audit row
     ``policy_issued``. Does not commit and does not change the renewal's state.
     """
     payment = get_payment(conn, payment_id)
@@ -88,6 +91,9 @@ def issue_policy(conn: sqlite3.Connection, payment_id: int) -> dict[str, Any]:
     if renewal is None or quote is None:
         raise PolicyRefused("The renewal or the quote behind this payment is missing.")
     record = from_json(renewal["record"], {})
+    person = resolve_person(record)
+    if person is None:
+        raise PolicyRefused(NO_PERSON)
     quote_set = conn.execute("SELECT inputs FROM quote_sets WHERE id = ?", (payment["quote_set_id"],)).fetchone()
     inputs = from_json(quote_set["inputs"], {}) if quote_set is not None else {}
     start, end = _period(inputs if isinstance(inputs, dict) else {}, record)
@@ -116,6 +122,7 @@ def issue_policy(conn: sqlite3.Connection, payment_id: int) -> dict[str, Any]:
         "vehicle": {key: vehicle.get(key) for key in (
             "registration_number", "make", "model", "variant", "fuel", "manufacture_year")},
         "dealer": {key: dealer.get(key) for key in ("dealer_code", "dealer_name", "city")},
+        "qualified_person": person,
     }
     try:
         cursor = conn.execute(
