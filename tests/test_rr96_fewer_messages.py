@@ -638,3 +638,25 @@ async def test_a_policy_copy_is_sent_even_when_the_combined_message_is_the_last_
     await handle_payment_event(paid_event(conn, renewal_id))
     self_service.send_policy_copy(conn, renewal_id)  # "reason: policy_copy" is enough on its own
     assert [m["template_name"] for m in out_messages(conn, renewal_id) if m["template_name"] == "policy_issued"] != []
+
+
+def test_the_cloud_adapter_knows_the_combined_template_and_matches_its_approved_wording(make_renewal) -> None:
+    """RR-18's adapter sends only the wording it has approved: the combined template has its own, the demo lines left out."""
+    from app.channel import whatsapp_cloud as wc
+
+    assert COMBINED in wc.TEMPLATE_SPECS and COMBINED in wc.PAYMENT_TEMPLATES
+    renewal = make_renewal()
+    message = templates.render(
+        COMBINED, renewal, amount=14948, provider_ref="DEMO-PAY-0A1B2C", insurer="SBI_GENERAL",
+        policy_number="DEMO-SBI_GENERAL-2026-000101", period_start="2026-12-26", period_end="2027-12-25",
+        document_url="https://x.example/p.pdf",
+    )
+    with pytest.raises(ChannelRefused, match="approved template"):  # the demo lines keep it away from a real owner
+        wc.match_template(message)
+    lines = [re.sub(r" ?\(Demo: [^)]*\)", "", line) for line in message.text.split("\n")]
+    cleaned = message.model_copy(update={"text": "\n".join(line for line in lines if line)})
+    spec, values = wc.match_template(cleaned)
+    assert spec.name == "payment_received_policy_issued_document" and len(values) == 7
+    assert values[0] == "₹14,948" and values[1] == "DEMO-PAY-0A1B2C" and values[3] == "DEMO-SBI_GENERAL-2026-000101"
+    plain = cleaned.model_copy(update={"document_url": None, "document_name": None, "text": cleaned.text.replace(" The policy document is attached.", "")})
+    assert wc.match_template(plain)[0].name == "payment_received_policy_issued"

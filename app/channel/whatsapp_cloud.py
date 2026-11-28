@@ -112,7 +112,7 @@ TOKEN_ERROR_CODES = frozenset({190})
 
 BLOCKED_TEMPLATE_STATUSES = frozenset({"PENDING", "REJECTED", "PAUSED", "DISABLED", "PENDING_DELETION", "DELETED"})
 STATUS_RANK = {"sending": 0, "unknown": 0, "sent": 1, "delivered": 2, "read": 3}
-PAYMENT_TEMPLATES = ("payment_received", "policy_issued")
+PAYMENT_TEMPLATES = ("payment_received", "policy_issued", "payment_received_policy_issued")
 
 
 class CloudNotConfigured(ChannelRefused):
@@ -425,6 +425,10 @@ _ISSUED = "Your policy is issued. {{1}}, policy number {{2}}, valid {{3}} to {{4
 _ISSUED_PARAMS = (("insurer name", "Sample Insurer"), ("policy number", "DEMO-SAMPLE-2026-000000"),
                   ("start date", "26 Dec 2026"), ("end date", "25 Dec 2027"), _P_DEALER)
 _ISSUED_TAIL = "\nRenewed through {{5}}. Reply here any time if you need help."
+_RECEIPT = "Payment of {{1}} received. Reference {{2}}."
+_RECEIPT_PARAMS = (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"))
+_ISSUED_AFTER_RECEIPT = "Your policy is issued. {{3}}, policy number {{4}}, valid {{5}} to {{6}}."
+_ISSUED_TAIL_AFTER_RECEIPT = "\nRenewed through {{7}}. Reply here any time if you need help."
 
 TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
     "renewal_first": (
@@ -483,18 +487,17 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
         CloudTemplate("policy_issued", "policy_issued", _ISSUED + _ISSUED_TAIL, _ISSUED_PARAMS,
                       quick_replies=(("report_claim", "Report a claim"),)),
     ),
-    # RR-96: the receipt and the policy message in one, word for word, when the policy is issued at once.
-    "payment_received_policy_issued": tuple(
-        CloudTemplate(name, "payment_received_policy_issued",
-                      "Payment of {{1}} received. Reference {{2}}.\n"
-                      "Your policy is issued. {{3}}, policy number {{4}}, valid {{5}} to {{6}}." + attached + "\n"
-                      "Renewed through {{7}}. Reply here any time if you need help.",
-                      (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"), *_ISSUED_PARAMS),
-                      quick_replies=(("report_claim", "Report a claim"),), document_header=header)
-        for name, attached, header in (
-            ("payment_received_policy_issued_document", " The policy document is attached.", True),
-            ("payment_received_policy_issued", "", False),
-        )
+    # RR-96: the receipt and the policy message as one template, when the policy is issued in the same minute as the
+    # payment. The wording is the two above joined by a line break, the policy's figures renumbered {{3}} to {{7}}.
+    "payment_received_policy_issued": (
+        CloudTemplate("payment_received_policy_issued_document", "payment_received_policy_issued",
+                      _RECEIPT + "\n" + _ISSUED_AFTER_RECEIPT + " The policy document is attached." + _ISSUED_TAIL_AFTER_RECEIPT,
+                      _RECEIPT_PARAMS + _ISSUED_PARAMS,
+                      quick_replies=(("report_claim", "Report a claim"),), document_header=True),
+        CloudTemplate("payment_received_policy_issued", "payment_received_policy_issued",
+                      _RECEIPT + "\n" + _ISSUED_AFTER_RECEIPT + _ISSUED_TAIL_AFTER_RECEIPT,
+                      _RECEIPT_PARAMS + _ISSUED_PARAMS,
+                      quick_replies=(("report_claim", "Report a claim"),)),
     ),
     "payment_failed": (
         CloudTemplate("payment_failed", "payment_failed",
