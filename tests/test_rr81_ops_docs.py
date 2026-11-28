@@ -463,19 +463,19 @@ def test_citation_check_passes_real_citations(repo_facts):
 
 
 @pytest.mark.parametrize("planted", [
-    "See `scripts/restart_everything.py`.",
-    "See `app/scheduler/tick.py`.",
-    "Call `GET /api/console/scheduler`.",
-    "Look for `audit:scheduler_tick`.",
-    "Look for `audit:v2_made_up`.",
-    "Look for `audit:Bad-Name`.",
-    "Set `RENEWALS_MADE_UP`.",
-    "```bash\n.venv/bin/python scripts/not_here.py\n```\n",
+    "See `scripts/no_such_restart.py`.",
+    "See `app/no_such_dir/tick.py`.",
+    "Call `GET /api/console/no_such_route`.",
+    "Look for `audit:no_such_action`.",
+    "Look for `audit:v2_made_up_action`.",
+    "Look for `audit:Made-Up-Name`.",
+    "Set `RENEWALS_NO_SUCH_SETTING`.",
+    "```bash\n.venv/bin/python scripts/no_such_script.py\n```\n",
     "```bash\ncurl -s https://status.vendor.test/api\n```\n",
-    "```bash\ncurl -s http://127.0.0.1:4601/api/console/nope\n```\n",
+    "```bash\ncurl -s http://127.0.0.1:4601/api/console/no_such_route\n```\n",
     # Gate round 1: indented fences, every kind of external link, and the skipped citation shapes.
     "1. Run:\n\n   ```bash\n   curl -s https://status.vendor.test/api\n   ```\n",
-    "1. Run:\n\n   ```bash\n   .venv/bin/python scripts/not_here.py\n   ```\n",
+    "1. Run:\n\n   ```bash\n   .venv/bin/python scripts/no_such_script.py\n   ```\n",
     "See [status][1].\n\n[1]: https://status.vendor.test\n",
     "See [status][1].\n\n  [1]: status.vendor.test/page\n",
     "See <https://status.vendor.test>.\n",
@@ -483,20 +483,20 @@ def test_citation_check_passes_real_citations(repo_facts):
     "```bash\ncurl -s status.vendor.test/api\n```\n",
     "```\ncurl -s https://status.vendor.test/api\n```\n",
     "```text\nhttps://status.vendor.test/api\n```\n",
-    "See `app/scheduler/`.",
-    "See `app/scheduler.py:12`.",
-    "Call `PATCH /api/console/renewals/1`.",
-    "Read `/metrics`.",
-    "```bash\n./scripts/not_here.sh\n```\n",
-    "```bash\ncd scripts && python fake.py\n```\n",
-    "Set `RENEWALS_MADE_UP=1`.",
+    "See `app/no_such_dir/`.",
+    "See `app/no_such_module.py:12`.",
+    "Call `PATCH /api/console/renewals/1`.",  # a real path, but no PATCH is declared for it
+    "Read `/no_such_metrics`.",
+    "```bash\n./scripts/no_such_script.sh\n```\n",
+    "```bash\ncd scripts && python no_such_fake.py\n```\n",
+    "Set `RENEWALS_NO_SUCH_SETTING=1`.",
 ])
 def test_citation_check_catches(planted, repo_facts):
     assert citation_problems(planted, OPS / "x.md", *repo_facts), planted
 
 
 def test_link_check_catches_a_broken_and_an_external_link():
-    assert link_problems("[a](missing.md)", OPS / "README.md")
+    assert link_problems("[a](no_such_page.md)", OPS / "README.md")
     assert link_problems("[a](https://status.vendor.test)", OPS / "README.md")
 
 
