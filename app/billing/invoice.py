@@ -13,7 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from app.billing.config import load_rates
-from app.billing.usage import check_month
+from app.billing.usage import check_month, check_tenant
 
 _USAGE_KEYS = {"tenant", "month", "closed_cases", "not_renewed_closures", "billable_messages", "free_messages", "sender_numbers"}
 
@@ -39,7 +39,7 @@ def build_invoice(
         raise ValueError(f"unexpected usage fields (only counts are priced): {sorted(extra)}")
     if isinstance(flat_fee_paise, bool) or not isinstance(flat_fee_paise, int) or flat_fee_paise < 0:
         raise ValueError("flat_fee_paise must be a whole number of paise, 0 or more")
-    tenant, month = str(usage["tenant"]), check_month(usage["month"])
+    tenant, month = check_tenant(usage["tenant"]), check_month(usage["month"])
     rates = rates or load_rates()
     cases = int(usage["closed_cases"])
     numbers = max(int(usage.get("sender_numbers", 1)), 1)

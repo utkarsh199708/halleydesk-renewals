@@ -11,6 +11,13 @@ data that carries one. Money is integer paise (rates are Decimal), never floats.
   Template category comes from `app/billing/rates.json`; `RENEWALS_REMINDER_STYLE=marketing` prices the four reminders as marketing.
 - Tenant is a parameter (`demo` only for now; the tables have no tenant column, so another id reports zero).
 
+## Known limits
+- **Category is decided at report time.** The `messages` table does not store Meta's category, so the category comes from the template name
+  and `RENEWALS_REMINDER_STYLE` when the report runs. Run a month's report with the style the month was sent under; a different
+  style re-prices the four reminders. Follow-up for the owner of `app/db.py` / `app/channel`: record the category on each outbound template message.
+- Tenant ids are `[a-z0-9_]+` (anything else is refused, so one id gives one invoice number); months must be exactly `YYYY-MM`.
+- The flat fee must be whole paise (at most 2 decimal places); finer amounts are refused, not rounded.
+
 ## Rates (data: `app/billing/rates.json`)
 utility Rs 0.115, marketing Rs 0.8631 per message; first 1,000 messages per sender number per month free
 (applied chronologically: the earliest messages of the month, by time sent, are the free ones, whatever their category). Source note: *list price, 1 Oct 2026, to be re-verified*.

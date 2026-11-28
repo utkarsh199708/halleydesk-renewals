@@ -21,7 +21,7 @@ DEFAULT_RATES_PATH = Path(__file__).with_name("rates.json")
 
 
 def rupees_to_paise(value: str | int | Decimal) -> int:
-    """Rupees as text or Decimal to whole paise (half up). Floats are refused."""
+    """Rupees as text or Decimal to whole paise. Floats and amounts finer than a paisa are refused."""
     if isinstance(value, float):
         raise TypeError("money is never a float")
     try:
@@ -30,7 +30,10 @@ def rupees_to_paise(value: str | int | Decimal) -> int:
         raise ValueError(f"not an amount in rupees: {value!r}") from error
     if not amount.is_finite() or amount < 0:
         raise ValueError(f"not an amount in rupees: {value!r}")
-    return int((amount * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    paise = amount * 100
+    if paise != paise.to_integral_value():
+        raise ValueError(f"an amount in rupees has at most 2 decimal places (whole paise), got {value!r}")
+    return int(paise.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def flat_fee_paise(argument: str | int | Decimal | None = None) -> tuple[int, bool]:

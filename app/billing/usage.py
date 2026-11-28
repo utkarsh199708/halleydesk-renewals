@@ -7,6 +7,11 @@ Only counts are read: no amount, premium or brokerage column is ever selected.
 
 The tables have no tenant column yet (single tenant 'demo'). ``tenant`` is a real parameter so the
 interface will not change: an unknown tenant has no rows and so an empty report.
+
+KNOWN LIMIT: the message category (utility or marketing) is not stored per message, so it is decided
+when the report runs, from the template name and RENEWALS_REMINDER_STYLE. Run a month's report with
+the same style the month was sent under, or the pass-through is priced wrongly. Follow-up for the
+message table's owner: record the Meta category on each outbound template message.
 """
 from __future__ import annotations
 
@@ -17,7 +22,8 @@ from typing import Any
 from app.billing.config import load_rates, reminder_style
 
 KNOWN_TENANTS = ("demo",)
-_MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+_MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
+_TENANT = re.compile(r"[a-z0-9_]+")
 
 SQL_RENEWED = (
     "SELECT COUNT(*) FROM renewals r JOIN policies p ON p.renewal_id = r.id"
@@ -34,9 +40,16 @@ SQL_STATEMENTS = (SQL_RENEWED, SQL_NOT_RENEWED, SQL_MESSAGES)
 
 
 def check_month(month: str) -> str:
-    if not _MONTH.match(str(month)):
+    if not isinstance(month, str) or not _MONTH.fullmatch(month):
         raise ValueError(f"month must look like 2026-11, got {month!r}")
     return month
+
+
+def check_tenant(tenant: str) -> str:
+    """Tenant ids are lower-case letters, digits and underscores, so an id maps to one invoice number and one file name."""
+    if not isinstance(tenant, str) or not _TENANT.fullmatch(tenant):
+        raise ValueError(f"tenant id must be lower-case letters, digits and underscores, got {tenant!r}")
+    return tenant
 
 
 def template_category(name: str | None, rates: dict[str, Any]) -> str:
@@ -56,6 +69,7 @@ def allocate_free(categories_in_order: list[str], allowance: int, rates: dict[st
 def collect_usage(conn: sqlite3.Connection, tenant: str, month: str, rates: dict[str, Any] | None = None) -> dict[str, Any]:
     """Counts for ``tenant`` in ``month`` ('YYYY-MM'). Read-only."""
     check_month(month)
+    check_tenant(tenant)
     rates = rates or load_rates()
     counts = {category: 0 for category in rates["rates_inr"]}
     closed = not_renewed = senders = 0

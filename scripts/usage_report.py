@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.billing import build_invoice, collect_usage, render_csv, render_text  # noqa: E402
 from app.billing.config import flat_fee_paise  # noqa: E402
+from app.billing.usage import check_month, check_tenant  # noqa: E402
 from app.config import get_settings  # noqa: E402
 
 
@@ -34,7 +35,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default="var/billing", help="output directory")
     args = parser.parse_args(argv)
 
-    fee, demo = flat_fee_paise(args.flat_fee)
+    try:
+        check_month(args.month)
+        check_tenant(args.tenant)
+        fee, demo = flat_fee_paise(args.flat_fee)
+    except (ValueError, TypeError) as error:
+        print(f"usage_report: {error}", file=sys.stderr)
+        return 2
     db_path = get_settings().db_path
     if not db_path.exists():
         print(f"No database at {db_path}", file=sys.stderr)

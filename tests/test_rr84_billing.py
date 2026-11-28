@@ -220,3 +220,89 @@ def test_cli_writes_files(db_path, conn, seeded, tmp_path):
     r2 = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=ROOT)
     assert r2.returncode == 0 and {p.name: p.read_text() for p in out.iterdir()} == first
     assert json.loads(first["invoice-HD-DEMO-202611.json"])["demo_fee"] is True
+
+
+# ---- gate round 1 -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad", ["DEMO", "demo ", "../escaped", "a/b", "", "de mo", "demo\n"])
+def test_tenant_id_is_validated(conn, bad):
+    with pytest.raises(ValueError):
+        usage_mod.collect_usage(conn, bad, MONTH)
+    with pytest.raises(ValueError):
+        build_invoice(_usage(tenant=bad), flat_fee_paise=1)
+
+
+def test_unknown_tenant_has_its_own_invoice_number(conn, seeded):
+    a = build_invoice(usage_mod.collect_usage(conn, "acme", MONTH), flat_fee_paise=100)
+    assert a["invoice_number"] == "HD-ACME-202611" and a["total_paise"] == 0
+
+
+@pytest.mark.parametrize("bad", ["2026-11\n", "2026-11 ", " 2026-11", "2026-1", "2026-00"])
+def test_month_must_match_exactly(conn, bad):
+    with pytest.raises(ValueError):
+        usage_mod.collect_usage(conn, "demo", bad)
+    with pytest.raises(ValueError):
+        build_invoice(_usage() | {"month": bad}, flat_fee_paise=1)
+
+
+def test_cli_refuses_bad_tenant_and_month(db_path, conn, tmp_path):
+    out = tmp_path / "out"
+    env = {"PATH": "/usr/bin:/bin", "RENEWALS_DB_PATH": str(db_path)}
+    for extra in (["--tenant", "DEMO", "--month", MONTH], ["--tenant", "../x", "--month", MONTH], ["--month", "2026-11\n"]):
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "usage_report.py"), "--out", str(out), *extra],
+                           capture_output=True, text=True, env=env, cwd=ROOT)
+        assert r.returncode != 0 and "Traceback" not in r.stderr, extra
+    assert not out.exists() or not list(out.iterdir())
+
+
+def test_free_tier_through_collect_usage_mixed_and_out_of_id_order(conn, make_renewal):
+    r = make_renewal()
+    # inserted LATEST first (lowest ids): 5 late marketing, then 1000 earlier utility, then 3 earliest marketing
+    for i in range(5):
+        _msg(conn, r, f"2026-11-29T10:00:0{i}+05:30", template="renewal_first")
+    conn.execute("UPDATE messages SET template_name = 'renewal_first'")
+    for i in range(1000):
+        _msg(conn, r, f"2026-11-10T10:{i // 60:02d}:{i % 60:02d}+05:30", template="payment_received")
+    for i in range(3):
+        _msg(conn, r, f"2026-11-01T09:00:0{i}+05:30", template="renewal_first")
+    import os
+    os.environ["RENEWALS_REMINDER_STYLE"] = "marketing"
+    try:
+        u = usage_mod.collect_usage(conn, "demo", MONTH)
+    finally:
+        del os.environ["RENEWALS_REMINDER_STYLE"]
+    # marketing: the 3 earliest + 5 late = 8; utility 1000. Free = earliest 1000 = 3 marketing + 997 utility.
+    assert u["billable_messages"] == {"utility": 1000, "marketing": 8}
+    assert u["free_messages"] == {"utility": 997, "marketing": 3}
+    inv = build_invoice(u, flat_fee_paise=0)
+    assert inv["meta"]["charged_by_category"] == {"utility": 3, "marketing": 5}
+    assert inv["total_paise"] == 35 + 432  # 3*11.5=34.5->35 ; 5*86.31=431.55->432
+
+
+def test_sub_paisa_fee_refused(monkeypatch):
+    for bad in ("0.004", "1.005", "0.001"):
+        with pytest.raises(ValueError):
+            flat_fee_paise(bad)
+    monkeypatch.setenv("RENEWALS_BILLING_FLAT_FEE_INR", "0.004")
+    with pytest.raises(ValueError):
+        flat_fee_paise()
+    assert flat_fee_paise("1.50") == (150, False)
+    assert flat_fee_paise("1.500") == (150, False)
+    assert flat_fee_paise("0.01") == (1, False)
+
+
+def test_category_follows_style_at_report_time(conn, make_renewal, monkeypatch):
+    """Known limit (docs/billing.md): the category is not stored per message, so the style at report time decides."""
+    r = make_renewal()
+    _msg(conn, r, "2026-11-02T09:00:00+05:30", template="renewal_first")
+    monkeypatch.delenv("RENEWALS_REMINDER_STYLE", raising=False)
+    assert usage_mod.collect_usage(conn, "demo", MONTH)["billable_messages"] == {"utility": 1, "marketing": 0}
+    monkeypatch.setenv("RENEWALS_REMINDER_STYLE", "marketing")
+    assert usage_mod.collect_usage(conn, "demo", MONTH)["billable_messages"] == {"utility": 0, "marketing": 1}
+
+
+def test_policy_row_without_issued_state_is_not_billed(conn, make_renewal):
+    r = make_renewal()
+    _issue(conn, r, "2026-11-10T10:00:00+05:30")
+    conn.execute("UPDATE renewals SET state = 'paid' WHERE id = ?", (r["id"],))
+    assert usage_mod.collect_usage(conn, "demo", MONTH)["closed_cases"] == 0
