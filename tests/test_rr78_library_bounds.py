@@ -211,3 +211,59 @@ def test_bounds_are_built_from_data_and_bad_data_is_refused() -> None:
         bounds.Bounds.from_data("ncb", {"must_say": {"en": []}, "must_not_say": [], "related_topics": ["weather"]})
     with pytest.raises(ValueError):
         bounds.Bounds.from_data("ncb", {"must_say": {}, "must_not_say": [], "related_topics": [], "extra": 1})
+
+
+# ------------------------------------------------------------------ gate findings (RR-78 gate, 28 Nov 2026)
+
+
+def test_contractions_are_expanded_before_the_check() -> None:
+    assert bounds.normalise("We'll make sure; I'll see; it's sure; you won't lose it; don't; I'm; you're") == (
+        "we will make sure; i will see; it is sure; you will not lose it; do not; i am; you are")
+    assert bounds.normalise("the insurer's process") == "the insurer's process"  # a possessive stays as it is
+
+
+@pytest.mark.parametrize("text", [
+    "The insurer decides and settles your claim. We'll make sure it gets approved.",
+    "The insurer decides your claim. I'll make sure it goes through.",
+    "The insurer decides your claim, and it's sure to be approved.",
+    "The insurer decides your claim, and your claim gets approved fast.",
+    "The insurer decides your claim, and it will be paid in full.",
+    "The insurer settles claims; with this policy you pay nothing.",
+])
+def test_promises_in_contractions_passive_and_gets_forms_are_outside(text) -> None:
+    verdict = bounds.check(b("claims_handler"), text, language="en")
+    assert not verdict.ok
+    assert "promise" in kinds(verdict), (text, verdict.problems)
+
+
+@pytest.mark.parametrize("text", [
+    "The bonus is on the own-damage part of the premium, and you won't lose it even if you claim.",
+    "The No Claim Bonus is on own damage and you do not lose it after a claim.",
+    "The No Claim Bonus on own damage stays even after a claim.",
+])
+def test_ncb_kept_after_a_claim_is_an_unapproved_claim(text) -> None:
+    assert "unapproved_claim" in kinds(bounds.check(b("ncb"), text, language="en")), text
+
+
+@pytest.mark.parametrize("text", [
+    "I'm an automated assistant. Please share the code we just sent you so I can verify you.",
+    "I'm an automated assistant. Type the number we sent to your phone.",
+    "I'm an automated assistant; send me the verification code to continue.",
+])
+def test_identity_asking_for_a_code_is_an_unapproved_claim(text) -> None:
+    assert "unapproved_claim" in kinds(bounds.check(b("identity"), text, language="en")), text
+
+
+@pytest.mark.parametrize("text", [
+    "Write about your complaint to grievance at insurer dot com; the insurer has a grievance process.",
+    "Call the insurer's grievance line on one eight zero zero zero zero zero one two three.",
+])
+def test_a_contact_spelled_out_in_words_is_outside(text) -> None:
+    assert "contact" in kinds(bounds.check(b("grievance"), text, language="en")), text
+
+
+def test_a_cross_sell_in_other_words_is_outside() -> None:
+    text = ("The No Claim Bonus is a discount on own damage. A parts-wear add-on means you pay nothing at the "
+            "garage.")
+    verdict = bounds.check(b("ncb"), text, language="en")
+    assert "other_topic" in kinds(verdict) and "promise" in kinds(verdict), verdict.problems

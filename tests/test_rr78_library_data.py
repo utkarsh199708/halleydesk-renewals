@@ -225,6 +225,20 @@ def test_the_grievance_answer_names_the_partners_contact_before_the_ombudsman(la
     assert contact not in json.dumps(raw("grievance"))  # configured, never written in the data
 
 
+def test_outside_a_demo_run_no_stand_in_contact_is_given(monkeypatch) -> None:
+    """Gate finding 3: the example.com stand-in is for the demo partner only. A deployment with its own partner name
+    and no configured contact gets no contact sentence, and a reply that gives the stand-in is not 'known'."""
+    monkeypatch.setenv("RENEWALS_PARTNER_NAME", "Sample Broking Co")
+    assert approved.grievance_contact() is None
+    assert approved.allowed_contacts(LIB["grievance"]) == frozenset()
+    for language in ("en", "hinglish"):
+        text, _ = approved.answer_text(LIB["grievance"], language, [], today=clock.now())
+        assert "@" not in text and "example.com" not in text and "Insurance Ombudsman" in text
+        assert "Sample Broking Co" in text
+    reply = "A complaint goes to the insurer's grievance process; you can also write to grievance@example.com."
+    assert "contact" in {p.split(":")[0] for p in approved.inside(LIB["grievance"], reply, "en", []).problems}
+
+
 def test_the_contact_comes_from_the_configured_partner_field(monkeypatch) -> None:
     from types import SimpleNamespace
 
@@ -330,6 +344,15 @@ NOT_A_TOPIC = [
     "STOP",
     "stop sending me messages",
     "is my NCB 25%?",
+    # a question about a quote, an option or a price change is answered from the quotes, not by a definition
+    "does the cheapest quote include zero dep?",
+    "which quote has the best IDV?",
+    "why did my premium go up, did I lose my NCB?",
+    "is my premium higher because of the NCB?",
+    "which option has cashless?",
+    "does the second option include zero dep?",
+    "my price went up, is that the NCB?",
+    "is zero dep in my quote?",
     "hi",
     "thanks",
     "",
