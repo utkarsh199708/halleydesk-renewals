@@ -61,8 +61,7 @@ def test_every_reminder_has_the_three_neutral_buttons(make_renewal, name) -> Non
 
 def test_the_first_reminder_states_the_end_date_and_what_lapsing_means(make_renewal) -> None:
     text = _render(make_renewal, "renewal_first").text
-    assert "in 30 days" in text
-    assert "cover ends on that date" not in text and "expires on" not in text  # RR-124: the end date is stated once
+    assert "in 30 days" in text and "cover ends on that date" in text
     assert "Demo Motors" in text  # the factual dealer line stays
 
 

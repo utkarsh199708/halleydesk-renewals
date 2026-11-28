@@ -1,5 +1,5 @@
 """F25 engine bugs: taps from older cards, a mixed stop-and-renew message, the first reminder, STOP on a
-closed renewal (RR-102, RR-119, RR-124, RR-128).
+closed renewal (RR-102, RR-119, RR-128; RR-124 is deferred, see below).
 
 RR-102: while a payment link is open, a tap that would close the renewal (and cancel the link), snooze it or
 re-price it counts only when it was on the last card sent. The reminder's Not my car no longer closes a
@@ -9,7 +9,9 @@ RR-119: "dont send me reminders, I will renew now. what is the price?" says two 
 on it: the confirm card asks about the stop, and the owner's question is still answered in the same turn. A
 plain STOP, and a clear stop with no wish to renew, still opt out at once.
 
-RR-124: the first reminder states the end date once, with the days left.
+RR-124 (the end date stated twice in the first reminder) is not changed here: the sentence is part of the
+approved WhatsApp Cloud template wording (RR-18), so it moves to a change that updates the templates, the Cloud
+specs and the compliance register together, with the templates submitted to Meta again.
 
 RR-128: on a closed renewal "STOP for now, message me next week" is no longer swallowed by the closed line: the
 owner gets the confirm card (no policy details), and only the tap acts. A plain STOP is still honoured.
@@ -17,13 +19,11 @@ owner gets the confirm card (no policy details), and only the tap acts. A plain 
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Any, Callable
 
 import pytest
 
 from app import audit, clock
-from app.channel import templates
 from app.engine import consent
 
 YES = "stop_confirm:yes"
@@ -338,19 +338,6 @@ def test_rr119_a_plain_stop_still_opts_out_at_once(phone, conn, rohan, words) ->
     assert row(conn, rohan)["opted_out_at"] is not None
 
 
-# --------------------------------------------------------------------------
-# RR-124: the first reminder states the end date once
-# --------------------------------------------------------------------------
-
-
-def test_rr124_the_first_reminder_states_the_end_date_once(make_renewal) -> None:
-    renewal = make_renewal()
-    text = templates.render("renewal_first", renewal).text
-    expiry = templates.format_date(date.fromisoformat(str(renewal["expiry_date"])[:10]))
-    assert text.count(expiry) == 1, text
-    assert "in 30 days" in text
-    assert "expires on" not in text and "cover ends on that date" not in text
-
 
 # --------------------------------------------------------------------------
 # RR-128: STOP for now on a closed renewal
@@ -520,19 +507,6 @@ def test_rr106_another_tap_of_an_opted_out_owner_raises_nothing(phone, conn, roh
     phone.tap(rohan, "see_options")
     assert actions(conn, rohan, "handoff_raised") == []
 
-
-# --------------------------------------------------------------------------
-# RR-124 follow-up: the last-week reminder states the end date once too
-# --------------------------------------------------------------------------
-
-
-def test_rr124_the_last_week_reminder_states_the_end_date_once(make_renewal) -> None:
-    renewal = make_renewal()
-    text = templates.render("renewal_last_week", renewal, days_left=5).text
-    expiry = templates.format_date(date.fromisoformat(str(renewal["expiry_date"])[:10]))
-    assert text.count(expiry) == 1, text
-    assert "in 5 days" in text and "No Claim Bonus is kept only if" in text
-    assert "cover ends on that date" not in text and "expires on" not in text
 
 
 # --------------------------------------------------------------------------
