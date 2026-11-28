@@ -85,7 +85,7 @@ RENEWAL_COLUMNS = {"state", "handled_by", "handoff_reason", "handoff_at", "hando
                    "language", "llm_history", "llm_history_key"}
 AUDIT_ACTIONS = {"message_in", "message_out", "tool_called", "quotes_shown", "handoff_raised", "v2_status_pushed",
                  "v2_push_failed", "send_refused", "reply_blocked", "assistant_fallback", "assistant_history_reset",
-                 "payment_link_paused"}  # the last one: a handoff while a payment link is open pauses the link
+                 "payment_link_paused", "assistant_turn_cost"}  # RR-100 token counts; payment_link_paused: a handoff while a payment link is open pauses the link
 STATUS_EVENTS = {"quote_viewed", "needs_person"}
 
 

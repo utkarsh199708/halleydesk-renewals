@@ -102,3 +102,8 @@ def test_page_and_files_served(client):
         answer = client.get(path)
         assert answer.status_code == 200, path
     assert client.get("/js/console.js").headers["content-type"].split(";")[0] == "text/javascript"
+
+
+def test_cost_panel_is_a_section_and_stays_text_only():
+    assert 'id="cost"' in _text(HTML)
+    assert "drawCost" in _text(JS[0]) and "Estimate from list prices" in _all()
