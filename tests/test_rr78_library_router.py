@@ -465,6 +465,28 @@ def test_round_three_gate_cases_are_replaced_through_the_engine(conn, make_renew
     assert len(audit_rows(conn, renewal["id"], "reply_blocked")) == 1
 
 
+# ------------------------------------------------------------------ gate round 5: fixed topics
+
+
+@pytest.mark.parametrize("words,topic,model_text", [
+    ("who am I talking to?", "identity", "I'm Ria, an automated assistant, not a person."),
+    ("what does lapse mean?", "lapse", "A lapsed policy has ended, so the car is not insured."),
+    ("who decides my claim?", "claims_handler", "The insurer that issues your policy decides your claim."),
+    ("how do I compare IDV?", "idv", "IDV is the insured value of your car."),
+])
+def test_a_fixed_topic_always_gets_the_library_answer(conn, make_renewal, switched_on, monkeypatch, words, topic,
+                                                      model_text) -> None:
+    fake_model(monkeypatch, message(use("get_renewal"), stop="tool_use"), message(text_block(model_text)))
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], words))
+    assert reply["answered_by"] == "simulated"
+    assert reply["body"]["text"].startswith(approved.library()[topic].answer["en"].split("{")[0][:30])
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["problems"] == ["fixed"]
+    if topic in ("lapse", "idv"):  # the owner's own figure from get_renewal comes with it
+        assert any(ch.isdigit() for ch in reply["body"]["text"])
+
+
 # ------------------------------------------------------------------ what the library never touches
 
 

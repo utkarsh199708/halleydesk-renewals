@@ -300,6 +300,28 @@ def test_the_examples_of_each_question_are_read_as_that_topic(topic) -> None:
             assert approved.topic_for(words) == (None if topic == "opt_out" else topic), (topic, words)
 
 
+def test_the_high_risk_topics_take_the_library_wording_only(conn, make_renewal) -> None:
+    """Gate round 5: on identity, lapse, claims and IDV no free model text is kept. Any reply but the library's own
+    answer is outside the bounds, however harmless; the library answer itself (with the owner's figure) is inside."""
+    assert approved.FIXED == ("identity", "lapse", "claims_handler", "idv")
+    assert set(approved.FIXED) <= set(approved.BOUNDED)
+    renewal = make_renewal(state="quotes_shown")
+    calls = tool_calls_for(conn, renewal)
+    harmless = {"identity": "I'm Ria, an automated assistant, not a person.",
+                "lapse": "A lapsed policy has ended, so the car is not insured.",
+                "claims_handler": "The insurer that issues your policy decides your claim.",
+                "idv": "IDV is the insured value of your car."}
+    for topic in approved.FIXED:
+        verdict = approved.inside(LIB[topic], harmless[topic], "en", calls, today=clock.now())
+        assert not verdict.ok and verdict.problems[0].startswith("fixed:"), (topic, verdict.problems)
+        for language in ("en", "hinglish"):
+            own, _ = approved.answer_text(LIB[topic], language, calls, today=clock.now())
+            assert approved.inside(LIB[topic], own, language, calls, today=clock.now()).ok, (topic, language)
+    for topic in set(approved.BOUNDED) - set(approved.FIXED):
+        text, _ = approved.answer_text(LIB[topic], "en", calls, today=clock.now())
+        assert approved.inside(LIB[topic], text, "en", calls, today=clock.now()).ok, topic
+
+
 def test_the_opt_out_topic_is_never_bounded() -> None:
     """Consent and opt-out paths stay untouched, as in RR-93: the library holds the opt-out answer as a draft for the
     compliance team, and no model reply to an opt-out question is ever checked or replaced."""
