@@ -474,33 +474,6 @@ def _messages(
     return messages
 
 
-# --------------------------------------------------------------------------
-# An answer and a card in one message
-# --------------------------------------------------------------------------
-
-
-def merge_lead(lead: OutboundMessage, card: Sequence[OutboundMessage]) -> list[OutboundMessage] | None:
-    """The answer ``lead`` and the ``card`` that follows it as one message fewer, or None when they do not fit.
-
-    The answer's text goes in front of the first message of the card, on its own line. The first message of
-    the card may be a plain text (up to 4,096 characters) or the one that carries the controls (up to 1,024),
-    and the merge is made only when the joined text is within that limit, so nothing is cut and nothing is
-    added. The merged message keeps the answer's labels (``answered_by``, tool calls, sources), so the
-    console still shows that a model wrote part of it. Only a plain session text can lead.
-    """
-    if not card or lead.kind != "text" or lead.category != "session" or not lead.text:
-        return None
-    first = card[0]
-    if first.category != "session" or first.kind not in ("text", "list", "buttons", "link_button"):
-        return None
-    limit = MAX_TEXT if first.kind == "text" else MAX_BODY
-    text = f"{lead.text}\n{first.text}"
-    if len(text) > limit:
-        return None
-    merged = first.model_copy(update={"text": text, "meta": lead.meta})
-    return [merged, *card[1:]]
-
-
 def _button(tap_id: str, key: str, lang: str) -> Button:
     return Button(id=tap_id, title=_title(key, lang, MAX_BUTTON_TITLE))
 

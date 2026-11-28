@@ -10,8 +10,7 @@
   the opt-out confirmation and the "messages are stopped" line;
 * audits ``message_out`` for a stored message;
 * sends the receipt and the policy message as one combined utility message when the policy was issued
-  in the same minute as the payment was confirmed (RR-96), and holds an answer so that the card that
-  follows it can go in the same message (``lead_with``), where the two fit one WhatsApp message;
+  in the same minute as the payment was confirmed (RR-96);
 * turns a channel refusal (the 24-hour window, a size limit, or any other failure) into a
   result with ``ok=False`` and a ``send_refused`` audit row. It never raises for one, so a
   refused message can never undo the step that came before it.
@@ -23,7 +22,6 @@ from __future__ import annotations
 
 import itertools
 import logging
-import os
 import sqlite3
 from contextlib import contextmanager
 from typing import Any, Iterator
@@ -44,15 +42,6 @@ MESSAGES_STOPPED = "messages_stopped"
 COMBINED_TEMPLATE = "payment_received_policy_issued"
 PAYMENT_TEMPLATES = ("payment_received", "policy_issued", COMBINED_TEMPLATE)
 """Templates that still go to an opted-out owner, and only for a confirmed payment."""
-
-MERGE_ANSWER_CARD_FLAG = "RENEWALS_MERGE_ANSWER_CARD"
-
-
-def merge_answer_card_enabled() -> bool:
-    """Is the assistant's answer sent in the same message as the prices card that follows it? Off unless the
-    environment variable ``RENEWALS_MERGE_ANSWER_CARD`` is 1, true, yes or on. Read at each use, so it can change."""
-    return os.environ.get(MERGE_ANSWER_CARD_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
-
 
 INSTANT_ISSUE_SECONDS = 60
 """A policy issued within this many seconds of the payment confirmation counts as issued at once."""
@@ -264,48 +253,6 @@ def _already_sent_combined(
     return None
 
 
-_waiting: dict[int, tuple[int, OutboundMessage]] = {}
-"""An answer held for the card that may follow it: ``id(conn)`` to ``(renewal_id, answer)``."""
-
-
-@contextmanager
-def lead_with(conn: sqlite3.Connection, renewal_id: int, lead: OutboundMessage) -> Iterator[None]:
-    """Hold the answer ``lead`` for the block, so that the card sent in it can carry the answer too (RR-96).
-
-    The first message sent in the block takes the answer in front of its own text when that message is an
-    interactive card of the system (a list, buttons or a link button) and the two fit one WhatsApp message
-    (``cards.merge_lead``). When they do not fit, or the message is anything else (a plain line, a card that
-    goes in two messages), the answer goes first and alone, as it always did. When nothing is sent in the block the
-    answer is sent when the block ends. If the block raises, the answer is not sent: the caller's
-    transaction undoes the step.
-    """
-    key = id(conn)
-    _waiting[key] = (renewal_id, lead)
-    try:
-        yield
-    except BaseException:
-        _waiting.pop(key, None)
-        raise
-    waiting = _waiting.pop(key, None)
-    if waiting is not None:
-        send(conn, renewal_id, lead)
-
-
-def _take_lead(conn: sqlite3.Connection, renewal_id: int, message: OutboundMessage) -> OutboundMessage:
-    """Fold a held answer into ``message`` when they fit, else send the answer now; returns what is still to be sent."""
-    waiting = _waiting.get(id(conn))
-    if waiting is None or waiting[0] != renewal_id:
-        return message
-    _waiting.pop(id(conn), None)
-    lead = waiting[1]
-    if message.meta.answered_by == "system" and message.kind in ("list", "buttons", "link_button"):
-        merged = cards.merge_lead(lead, [message])
-        if merged is not None:
-            return merged[0]
-    send(conn, renewal_id, lead)
-    return message
-
-
 def send(
     conn: sqlite3.Connection,
     renewal_id: int,
@@ -324,7 +271,6 @@ def send(
     renewal = get_renewal(conn, renewal_id)
     if renewal is None:
         return SendOutcome(ok=False, reason="There is no such renewal.")
-    message = _take_lead(conn, renewal_id, message)
     skipped = _already_sent_combined(conn, renewal_id, message, detail)
     if skipped is not None:
         return skipped
