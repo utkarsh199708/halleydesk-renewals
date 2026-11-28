@@ -384,6 +384,7 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
                 "audit": audit.list(conn, renewal_id),
                 "next_reminder": next_reminder,
                 "queued": queued,
+                "taken_over": bool(row["handoff_at"]) and metrics._taken_over(conn, renewal_id, row["handoff_at"]),
                 "contactable": book_row["contactable"],
                 "reason": book_row["reason"],
             }
