@@ -11,7 +11,8 @@ SQLite                          PostgreSQL                                      
 ==============================  ===============================================  ==================================
 ``?``                           ``%s``                                           psycopg's placeholder
 ``%``                           ``%%``                                           a literal percent sign
-``BEGIN IMMEDIATE``             ``BEGIN``                                        row locks do the rest
+``BEGIN IMMEDIATE``/            ``BEGIN`` + one app-wide advisory lock           one writer at a time, as on
+``EXCLUSIVE``                   (taken by ``PgConnection``, 5 s wait)            SQLite (``takes_write_lock``)
 ``PRAGMA ...``                  nothing (``None``)                               ``table_info`` reads the catalogue
 ``sqlite_master``               a view over ``information_schema`` / pg_indexes  tables and indexes only
 ``INSERT OR IGNORE``            ``INSERT ... ON CONFLICT DO NOTHING``
@@ -37,7 +38,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["UnsupportedSQL", "insert_table", "split_statements", "to_postgres"]
+__all__ = ["UnsupportedSQL", "insert_table", "split_statements", "takes_write_lock", "to_postgres"]
 
 
 class UnsupportedSQL(ValueError):
@@ -59,6 +60,7 @@ _MARK = "\x00{}\x00"
 _MARK_RE = re.compile("\x00(\\d+)\x00")
 
 _BEGIN = re.compile(r"^\s*BEGIN(?:\s+(?:IMMEDIATE|EXCLUSIVE|DEFERRED))?(?:\s+TRANSACTION)?\s*$", re.IGNORECASE)
+_WRITE_BEGIN = re.compile(r"^\s*BEGIN\s+(?:IMMEDIATE|EXCLUSIVE)(?:\s+TRANSACTION)?\s*;?\s*$", re.IGNORECASE)
 _PRAGMA = re.compile(r"^\s*PRAGMA\b", re.IGNORECASE)
 _TABLE_INFO = re.compile(r"^\s*PRAGMA\s+table_info\b", re.IGNORECASE)
 _TABLE_INFO_ARG = re.compile(r"^\s*PRAGMA\s+table_info\s*\(\s*(?:(\w+)|\x00(\d+)\x00)\s*\)\s*;?\s*$", re.IGNORECASE)
@@ -120,6 +122,12 @@ def _without_leading_comments(sql: str) -> str:
         if match is None:
             return sql.lstrip()
         sql = sql[match.end():]
+
+
+def takes_write_lock(sql: str) -> bool:
+    """True for ``BEGIN IMMEDIATE`` / ``BEGIN EXCLUSIVE``: on SQLite that is the one write lock, and every
+    check-then-write path of the app (the reminder cap, the one-minute gap, a state change) relies on it."""
+    return _WRITE_BEGIN.match(_without_leading_comments(sql)) is not None
 
 
 def insert_table(sql: str) -> str | None:

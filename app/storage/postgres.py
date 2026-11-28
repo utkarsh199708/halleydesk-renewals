@@ -8,6 +8,8 @@
 * ``in_transaction``, ``executescript`` and ``db.transaction`` (BEGIN / COMMIT / ROLLBACK, savepoints) behave alike;
 * driver errors are raised as ``sqlite3.IntegrityError`` / ``sqlite3.OperationalError`` / ..., so the app's
   ``except sqlite3.IntegrityError`` still catches a duplicate key;
+* ``BEGIN IMMEDIATE`` (what ``db.transaction`` sends) takes one app-wide advisory lock, so write transactions run
+  one at a time as on SQLite: the check-then-write paths (reminder cap, one-minute gap, state changes) rely on it;
 * inside a transaction each statement runs in its own savepoint: on PostgreSQL an error aborts the whole
   transaction, on SQLite it does not, and code that catches an error and goes on relies on SQLite's behaviour.
 
@@ -34,6 +36,7 @@ from app.storage import dialect
 IDLE = 0  # psycopg's TransactionStatus.IDLE
 _CONTROL = ("BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE")
 _savepoints = itertools.count(1)
+BUSY_TIMEOUT_MS = 5000  # as app.db.BUSY_TIMEOUT_MS: how long a writer waits for the write lock
 _DELETE_ALL = re.compile(r'^\s*DELETE\s+FROM\s+"?(\w+)"?\s*$', re.IGNORECASE)
 _ROLLBACK_TO = re.compile(r"^\s*ROLLBACK\s+(?:WORK\s+|TRANSACTION\s+)?TO\b", re.IGNORECASE)
 
@@ -273,6 +276,8 @@ class PgConnection:
             self._id_tables = None
         if not guarded:
             raw = self._run(text, values)
+            if first == "BEGIN" and dialect.takes_write_lock(sql):
+                self._take_write_lock()
         else:
             name = f"rr21_stmt_{next(_savepoints)}"
             self._run(f"SAVEPOINT {name}", ()).close()
@@ -294,6 +299,24 @@ class PgConnection:
             lastrowid = int(row[0]) if row is not None else None
             return PgCursor(lastrowid=lastrowid, rows=[], rowcount=rowcount)
         return PgCursor(raw, rowcount=rowcount, description=description)
+
+    def _take_write_lock(self) -> None:
+        """SQLite's BEGIN IMMEDIATE: wait (at most the busy timeout) for the one app-wide write lock.
+
+        Without it two transactions at READ COMMITTED both read the old row and both pass a check such as the
+        reminder cap. The lock is held until COMMIT or ROLLBACK. Reads outside such a transaction, and
+        ``connect_readonly`` sessions, never take it.
+        """
+        try:
+            self._run(f"SET LOCAL lock_timeout = '{BUSY_TIMEOUT_MS}ms'", ()).close()
+            self._run(f"SELECT pg_advisory_xact_lock({WRITE_LOCK_KEY})", ()).close()
+        except sqlite3.Error as error:
+            if self.in_transaction:
+                self._run("ROLLBACK", ()).close()
+            cause = error.__cause__
+            if cause is not None and type(cause).__name__ in ("LockNotAvailable", "QueryCanceled"):
+                raise sqlite3.OperationalError("database is locked") from None
+            raise
 
     def _after(self, text: str) -> None:
         """Keep SQLite's ids: a table emptied by ``DELETE FROM t`` starts again at max(id) + 1, as a rowid does.
@@ -386,6 +409,9 @@ class _CursorFactory:
 
 # --------------------------------------------------------------------------- the backend
 
+
+WRITE_LOCK_KEY = 2021_0001
+"""The advisory lock every write transaction (``BEGIN IMMEDIATE``) takes on PostgreSQL: one writer at a time."""
 
 ADVISORY_LOCK_KEY = 2021_0021
 """The advisory lock the migration runner takes on PostgreSQL, so two runners never apply at once."""

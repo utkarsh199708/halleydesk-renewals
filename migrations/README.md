@@ -36,5 +36,9 @@ provider is assumed here.
     python -m app.runtime worker --with-scheduler   # also runs the reminder scheduler's tick
     python -m app.runtime status                    # outbox counts as JSON
 
-Run as many workers as you like against one database: a row is leased to one worker at a time.
+Run as many workers as you like against one database: a row is leased to one worker at a time, and every write
+transaction (`BEGIN IMMEDIATE`) runs one at a time on both backends (SQLite's write lock; on PostgreSQL one
+app-wide advisory lock), so a worker, the scheduler and the console can never both pass the reminder cap or the
+one-minute gap. A founder who prefers SERIALIZABLE with retries on PostgreSQL can change that in
+`app/storage/postgres.py` (`_take_write_lock`).
 If the worker runs the scheduler (`--with-scheduler`), leave `RENEWALS_SCHEDULER` off in the web process.

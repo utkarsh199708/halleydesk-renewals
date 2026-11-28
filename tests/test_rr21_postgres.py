@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import uuid
 from collections import Counter
+from datetime import timedelta
 from pathlib import Path
 from typing import Iterator
 from urllib.parse import quote
@@ -278,3 +279,98 @@ def test_the_review_readers_use_postgres_read_only_not_a_leftover_file(pg_url: s
             first_id = conn.execute("SELECT MIN(id) FROM renewals").fetchone()[0]
         first = client.get(f"/api/review/transcripts/{first_id}")
         assert first.status_code == 200, first.text
+
+
+# ---------------------------------------------------------------- review round: write transactions are serialised
+
+
+def _race(monkeypatch: pytest.MonkeyPatch, *calls) -> list:
+    """Run ``calls`` in threads at once, each held at a barrier in ``reminders.next_step`` (after it has read the
+    renewal). Without a write lock both read the old row; with one, the second waits and the barrier times out."""
+    from app.engine import reminders
+
+    barrier = threading.Barrier(len(calls), timeout=2)
+    real = reminders.next_step
+
+    def held(row):
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            pass  # the other caller is waiting for the write lock: the behaviour SQLite has
+        return real(row)
+
+    monkeypatch.setattr(reminders, "next_step", held)
+    results: list = [None] * len(calls)
+
+    def run(index, call):
+        try:
+            results[index] = call()
+        except Exception as error:  # reported by the assertions
+            results[index] = error
+
+    threads = [threading.Thread(target=run, args=(n, call)) for n, call in enumerate(calls)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    return results
+
+
+def _sent_so_far(pconn, renewal_id: int, sent: int) -> None:
+    pconn.execute("UPDATE renewals SET state = 'reminded', reminders_sent = ?, last_reminder_at = ? WHERE id = ?",
+                  (sent, clock.iso(clock.now() - timedelta(days=2)), renewal_id))
+
+
+def _outbound(pconn, renewal_id: int) -> int:
+    return pconn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND direction = 'out'",
+                         (renewal_id,)).fetchone()[0]
+
+
+def test_two_console_sends_at_once_send_one_reminder(pconn, make_pg_renewal, monkeypatch) -> None:
+    from app.engine.reminders import send_reminder
+
+    renewal = make_pg_renewal()
+    _sent_so_far(pconn, renewal["id"], 1)
+    results = _race(monkeypatch, lambda: send_reminder(renewal["id"], "operator"),
+                    lambda: send_reminder(renewal["id"], "operator"))
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert sorted(r.sent for r in results) == [False, True]
+    assert _outbound(pconn, renewal["id"]) == 1
+    assert pconn.execute("SELECT reminders_sent FROM renewals WHERE id = ?", (renewal["id"],)).fetchone()[0] == 2
+
+
+def test_two_sends_at_the_cap_never_pass_it(pconn, make_pg_renewal, monkeypatch) -> None:
+    from app.engine.reminders import send_reminder
+
+    renewal = make_pg_renewal()
+    _sent_so_far(pconn, renewal["id"], 4)  # the cap is 5
+    results = _race(monkeypatch, lambda: send_reminder(renewal["id"], "operator"),
+                    lambda: send_reminder(renewal["id"], "operator"))
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert sorted(r.sent for r in results) == [False, True]
+    assert pconn.execute("SELECT reminders_sent FROM renewals WHERE id = ?", (renewal["id"],)).fetchone()[0] == 5
+    assert _outbound(pconn, renewal["id"]) == 1
+
+
+def test_the_first_reminder_twice_is_a_refusal_not_an_error(pconn, make_pg_renewal, monkeypatch) -> None:
+    from app.engine.reminders import send_reminder
+
+    renewal = make_pg_renewal()  # state due: the second caller used to hit IllegalTransition
+    results = _race(monkeypatch, lambda: send_reminder(renewal["id"], "operator"),
+                    lambda: send_reminder(renewal["id"], "operator"))
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert sorted(r.sent for r in results) == [False, True]
+    assert _outbound(pconn, renewal["id"]) == 1
+
+
+def test_an_outbox_worker_and_the_console_send_one_reminder(pconn, make_pg_renewal, monkeypatch) -> None:
+    from app.engine.reminders import send_reminder
+
+    renewal = make_pg_renewal()
+    _sent_so_far(pconn, renewal["id"], 1)
+    runtime.enqueue_reminder(pconn, renewal["id"], step=2)
+    results = _race(monkeypatch, lambda: runtime.Dispatcher().run_once(),
+                    lambda: send_reminder(renewal["id"], "operator"))
+    assert not [r for r in results if isinstance(r, Exception)], results
+    assert _outbound(pconn, renewal["id"]) == 1
+    assert pconn.execute("SELECT reminders_sent FROM renewals WHERE id = ?", (renewal["id"],)).fetchone()[0] == 2

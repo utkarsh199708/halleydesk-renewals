@@ -277,7 +277,8 @@ def test_transactions_and_statement_savepoints(wrapped: PgConnection, fake: Fake
         wrapped.execute("UPDATE renewals SET state = ? WHERE id = ?", ("reminded", 1))
     sent = _sql(fake)
     assert sent[0] == "BEGIN" and sent[-1] == "COMMIT"
-    middle = sent[1:-1]
+    assert sent[2].startswith("SELECT pg_advisory_xact_lock(")  # the write lock (see the review-round tests)
+    middle = sent[3:-1]
     assert middle[0].startswith("SAVEPOINT ") and middle[1].startswith("UPDATE renewals")
     assert middle[2].startswith("RELEASE ")
     assert wrapped.in_transaction is False
@@ -387,3 +388,42 @@ def test_other_table_info_forms_are_refused() -> None:
 def test_is_with_a_parameter_without_a_space(text: str) -> None:
     out = pg(text)
     assert "DISTINCT FROM %s" in out and "IS%s" not in out
+
+
+# ---------------------------------------------------------------- review round: one writer at a time, as on SQLite
+
+
+def test_begin_immediate_takes_the_app_wide_write_lock(wrapped: PgConnection, fake: FakeDriver) -> None:
+    """SQLite's BEGIN IMMEDIATE is the one write lock every check-then-write path relies on (the reminder cap,
+    the one-minute gap). On PostgreSQL the same BEGIN takes one advisory transaction lock, with SQLite's 5 s wait."""
+    from app.storage.postgres import WRITE_LOCK_KEY
+
+    with db.transaction(wrapped):
+        pass
+    sent = _sql(fake)
+    assert sent[:3] == ["BEGIN", "SET LOCAL lock_timeout = '5000ms'", f"SELECT pg_advisory_xact_lock({WRITE_LOCK_KEY})"]
+    assert sent[-1] == "COMMIT"
+
+
+@pytest.mark.parametrize("text", ["BEGIN EXCLUSIVE", "begin immediate transaction"])
+def test_exclusive_takes_it_too(wrapped: PgConnection, fake: FakeDriver, text: str) -> None:
+    from app.storage.postgres import WRITE_LOCK_KEY
+
+    wrapped.execute(text)
+    assert f"SELECT pg_advisory_xact_lock({WRITE_LOCK_KEY})" in _sql(fake)
+
+
+@pytest.mark.parametrize("text", ["BEGIN", "BEGIN DEFERRED", "BEGIN TRANSACTION"])
+def test_a_deferred_begin_takes_no_write_lock(wrapped: PgConnection, fake: FakeDriver, text: str) -> None:
+    wrapped.execute(text)
+    assert not any("pg_advisory_xact_lock" in sql for sql in _sql(fake))
+
+
+def test_a_lock_timeout_is_sqlites_database_is_locked(wrapped: PgConnection, fake: FakeDriver) -> None:
+    class LockNotAvailable(Exception):
+        pass
+
+    fake.fail_on, fake.fail_with = "pg_advisory_xact_lock", LockNotAvailable
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        wrapped.execute("BEGIN IMMEDIATE")
+    assert _sql(fake)[-1] == "ROLLBACK" and wrapped.in_transaction is False
