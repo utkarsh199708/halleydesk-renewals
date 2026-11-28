@@ -1,0 +1,24 @@
+{
+  "_about": "The broker's ranking rule file (RR-71). Rules decide: this file is the only thing that orders insurers besides price. The broker's compliance team edits and approves it; the product applies the highest-numbered approved version whose effective_from (and approved_at) has come. A version is approved only when approval.rules_sha256 equals the SHA-256 of its rules written as canonical JSON (sorted keys, no spaces) and the approver is not the author; an edit after sign-off voids the approval. Never change an approved version: add a new one with a higher number. Only the rules listed in docs/ranking-rules.md are allowed, and no rule may use money paid to the broker. People named here are sample roles, not real people. Check the file with: python -m app.quotes.ranking_rules",
+  "broker": "Demo Motors Insurance Broking",
+  "versions": [
+    {
+      "version": 1,
+      "effective_from": "2026-11-01T00:00:00+05:30",
+      "change_note": "First version: writes down the order the product has always used. The current insurer first, then every other insurer by premium from low to high (equal premiums by insurer code); the card shows the current insurer and the three lowest premiums of the rest.",
+      "rules": {
+        "current_insurer_first": true,
+        "order_rest_by": "premium_low_to_high",
+        "equal_premium_tie_break": "insurer_code",
+        "shortlist_lowest_count": 3
+      },
+      "drafted_by": {"name": "Operations lead (sample)", "role": "Operations"},
+      "approval": {
+        "approved_by": "Compliance officer (sample)",
+        "role": "Principal Officer (sample)",
+        "approved_at": "2026-10-30T16:00:00+05:30",
+        "rules_sha256": "5df2b93e2644d1dbe266236538faa72a053d16c88056abe95086769a0d46205d"
+      }
+    }
+  ]
+}
