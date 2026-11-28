@@ -24,7 +24,7 @@ def result() -> Any:
     return drill
 
 
-@pytest.mark.parametrize("check_id", ["M1", "M2", "M3", "M4", "M5", "C1", "C4", "V1", "V2", "V3", "V4", "V5"])
+@pytest.mark.parametrize("check_id", ["M1", "M2", "M3", "M4", "M5", "C1", "C4", "V1", "V1b", "V2", "V3", "V4", "V5"])
 def test_failure_check_passes(result: Any, check_id: str) -> None:
     expect_pass(result, check_id)
 
@@ -32,7 +32,6 @@ def test_failure_check_passes(result: Any, check_id: str) -> None:
 @pytest.mark.parametrize(("check_id", "finding"), [
     known_defect("C2", "F-FAIL-1", "a channel failure at the scheduled time drops the day's reminder"),
     known_defect("C3", "F-FAIL-2", "a refused receipt or policy message is never sent again"),
-    known_defect("V1b", "F-FAIL-3", "no receipt when the policy cannot be issued after payment"),
 ])
 def test_failure_known_defect(result: Any, check_id: str, finding: str) -> None:
     expect_known(result, check_id, finding)
@@ -41,6 +40,7 @@ def test_failure_known_defect(result: Any, check_id: str, finding: str) -> None:
 def test_the_payment_stands_in_every_known_defect(result: Any) -> None:
     """The defects are about messages; the money rule (R-13) holds in each of them."""
     assert "paid 1" in by_id(result, "C3").observed and "policies 1" in by_id(result, "C3").observed
+    # F-FAIL-3 is fixed (RR-133): V1b now passes, with no policy, the payment standing and a receipt sent.
     assert "paid 1" in by_id(result, "V1b").observed and "policies 0" in by_id(result, "V1b").observed
 
 
@@ -51,4 +51,4 @@ def test_v2_pricing_and_issuance_is_skipped_with_its_reason(result: Any) -> None
 
 def test_every_failure_is_explained(result: Any) -> None:
     assert_findings_explain_failures(result)
-    assert {f.finding_id for f in result.findings} == {"F-FAIL-1", "F-FAIL-2", "F-FAIL-3"}
+    assert {f.finding_id for f in result.findings} == {"F-FAIL-1", "F-FAIL-2"}
