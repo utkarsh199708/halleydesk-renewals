@@ -13,7 +13,7 @@ data that carries one. Money is integer paise (rates are Decimal), never floats.
 
 ## Rates (data: `app/billing/rates.json`)
 utility Rs 0.115, marketing Rs 0.8631 per message; first 1,000 messages per sender number per month free
-(applied to marketing first, then utility). Source note: *list price, 1 Oct 2026, to be re-verified*.
+(applied chronologically: the earliest messages of the month, by time sent, are the free ones, whatever their category). Source note: *list price, 1 Oct 2026, to be re-verified*.
 Rounding: per line, half up to whole paise.
 
 ## Flat fee (private)

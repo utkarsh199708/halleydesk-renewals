@@ -15,8 +15,7 @@ from typing import Any
 from app.billing.config import load_rates
 from app.billing.usage import check_month
 
-_USAGE_KEYS = {"tenant", "month", "closed_cases", "not_renewed_closures", "billable_messages", "sender_numbers"}
-_FREE_ORDER = ("marketing", "utility")  # the free allowance covers the dearest category first
+_USAGE_KEYS = {"tenant", "month", "closed_cases", "not_renewed_closures", "billable_messages", "free_messages", "sender_numbers"}
 
 
 def invoice_number(tenant: str, month: str) -> str:
@@ -46,14 +45,14 @@ def build_invoice(
     numbers = max(int(usage.get("sender_numbers", 1)), 1)
     counts = {c: int(usage["billable_messages"].get(c, 0)) for c in rates["rates_inr"]}
 
-    free_left = int(rates["free_messages_per_number_per_month"]) * numbers
-    free_total = min(free_left, sum(counts.values()))
-    charged: dict[str, int] = {}
-    order = [c for c in _FREE_ORDER if c in counts] + [c for c in counts if c not in _FREE_ORDER]
-    for category in order:
-        used = min(free_left, counts[category])
-        free_left -= used
-        charged[category] = counts[category] - used
+    allowance = int(rates["free_messages_per_number_per_month"]) * numbers
+    free = {c: int(usage.get("free_messages", {}).get(c, 0)) for c in counts}
+    if any(free[c] < 0 or free[c] > counts[c] for c in counts) or sum(free.values()) > allowance:
+        raise ValueError("free_messages does not fit the counts or the free allowance")
+    if sum(free.values()) < min(allowance, sum(counts.values())):
+        raise ValueError("free_messages must cover the earliest messages up to the allowance (use collect_usage)")
+    free_total = sum(free.values())
+    charged = {c: counts[c] - free[c] for c in counts}
 
     lines = [{
         "item": "Flat fee per renewed case",

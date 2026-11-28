@@ -91,8 +91,12 @@ def test_bad_month_rejected(conn):
         usage_mod.collect_usage(conn, "demo", "2026-13")
 
 
-def _usage(utility=0, marketing=0, cases=0, tenant="demo", numbers=1):
-    return {"tenant": tenant, "month": MONTH, "closed_cases": cases, "not_renewed_closures": 0,
+def _usage(utility=0, marketing=0, cases=0, tenant="demo", numbers=1, order=None):
+    """Usage dict; ``order`` is the chronological list of categories (default: utility first, then marketing)."""
+    sequence = order if order is not None else ["utility"] * utility + ["marketing"] * marketing
+    utility, marketing = sequence.count("utility"), sequence.count("marketing")
+    free = usage_mod.allocate_free(sequence, 1000 * numbers, load_rates())
+    return {"free_messages": free, "tenant": tenant, "month": MONTH, "closed_cases": cases, "not_renewed_closures": 0,
             "billable_messages": {"utility": utility, "marketing": marketing}, "sender_numbers": numbers}
 
 
@@ -105,11 +109,31 @@ def test_free_tier_per_number():
     assert inv2["total_paise"] == 0
 
 
-def test_free_tier_applied_to_dearest_category_first():
-    # pinned rule: the free allowance covers marketing first, then utility (never worse for the client)
-    inv = build_invoice(_usage(utility=1000, marketing=10), flat_fee_paise=0)
+def test_free_tier_is_chronological():
+    # the earliest 1000 messages are free, whatever their category
+    inv = build_invoice(_usage(order=["marketing"] * 10 + ["utility"] * 1000), flat_fee_paise=0)
     assert inv["meta"]["charged_by_category"] == {"utility": 10, "marketing": 0}
-    assert inv["total_paise"] == 115  # 10 * 0.115 rupees = 1.15 rupees
+    assert inv["total_paise"] == 115
+    inv = build_invoice(_usage(order=["utility"] * 1000 + ["marketing"] * 10), flat_fee_paise=0)
+    assert inv["meta"]["charged_by_category"] == {"utility": 0, "marketing": 10}
+    assert inv["total_paise"] == 863  # 8.631 rupees -> 863 paise
+
+
+def test_collect_usage_free_tier_uses_message_time(conn, seeded, make_renewal):
+    r = make_renewal()
+    for i in range(1000):
+        _msg(conn, r, f"2026-11-05T10:{i // 60:02d}:{i % 60:02d}+05:30", template="renewal_first")
+    _msg(conn, r, "2026-11-30T10:00:00+05:30", template="renewal_first")  # latest: the only one charged
+    u = usage_mod.collect_usage(conn, "demo", MONTH)
+    assert u["billable_messages"]["utility"] == 1003
+    assert u["free_messages"] == {"utility": 1000, "marketing": 0}
+    assert build_invoice(u, flat_fee_paise=0)["total_paise"] == 35  # 3 charged * 11.5 paise -> 34.5 -> 35
+
+
+def test_inconsistent_free_allocation_refused():
+    bad = {**_usage(utility=1500), "free_messages": {"utility": 0, "marketing": 0}}
+    with pytest.raises(ValueError):
+        build_invoice(bad, flat_fee_paise=0)
 
 
 def test_rounding_half_up_on_line_total():
