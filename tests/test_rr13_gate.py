@@ -7,7 +7,8 @@
    set of the same inputs made after the expired one instead of pricing again.
 2. The re-priced card mixed English into a Hinglish card (FR-26).
 a. ``confirm_pay`` read the clock twice; a tap at the last instant could raise instead of the fixed line.
-b. The restart from an expired payment link is on: ``("payment_pending", "reprice") -> "quotes_shown"``.
+b. The restart from an expired payment link works once ``("payment_pending", "reprice") -> "quotes_shown"`` is
+   in app/engine/state.py (a founder decision, not on this branch); the tests here patch that row in.
 """
 
 from __future__ import annotations
@@ -228,17 +229,27 @@ async def test_a_confirm_that_loses_the_race_with_the_hold_gets_the_fixed_line(c
     assert conn.execute("SELECT state FROM renewals WHERE id = ?", (renewal["id"],)).fetchone()[0] == "insurer_chosen"
 
 
-# ------------------------------------------------------------------ b. the state row is on
+# ------------------------------------------------------------------ b. the restart, with the state row patched in
 
 
-def test_the_restart_row_is_in_the_state_table() -> None:
-    assert state.TABLE[("payment_pending", reprice.REPRICE_EVENT)] == "quotes_shown"
-    assert state.ACTORS_FOR[reprice.REPRICE_EVENT] == ("owner",)
-    assert state.AUDIT_FOR[reprice.REPRICE_EVENT] == ("choice_cleared", ("payment_id",))
+@pytest.fixture
+def restart_row(monkeypatch):
+    """The state-table row the restart needs (a founder decision, not on this branch), patched in for one test."""
+    monkeypatch.setitem(state.TABLE, ("payment_pending", reprice.REPRICE_EVENT), "quotes_shown")
+    monkeypatch.setitem(state.ACTORS_FOR, reprice.REPRICE_EVENT, ("owner",))
+    monkeypatch.setitem(state.AUDIT_FOR, reprice.REPRICE_EVENT, ("choice_cleared", ("payment_id",)))
+
+
+def test_the_restart_needs_the_state_row(restart_row) -> None:
     assert reprice.restart_after_payment_allowed() is True
 
 
-async def test_an_expired_payment_link_restarts_from_the_chat(phone, conn, client, rohan) -> None:
+def test_without_the_state_row_the_restart_is_dormant() -> None:
+    assert ("payment_pending", reprice.REPRICE_EVENT) not in state.TABLE
+    assert reprice.restart_after_payment_allowed() is False
+
+
+async def test_an_expired_payment_link_restarts_from_the_chat(phone, conn, client, rohan, restart_row) -> None:
     assert phone.remind(rohan)["sent"] is True
     phone.tap(rohan, "see_options")
     choose = next(
