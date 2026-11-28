@@ -840,4 +840,23 @@ class ClaudeAssistant:
             ctx.renewal_id, outcome, reason, stats.requests, stats.tool_rounds, stats.input_tokens,
             stats.output_tokens, stats.cache_read_tokens, stats.cache_write_tokens, latency_ms,
         )
+        self._store_cost(ctx, stats, outcome)
         return reply
+
+    @staticmethod
+    def _store_cost(ctx: TurnContext, stats: _Stats, outcome: str) -> None:
+        """Keep the turn's token counts for the console cost panel (RR-100): numbers and a model name, no text."""
+        conn = ctx.conn
+        if conn is None or not stats.requests:
+            return
+        try:
+            if conn.in_transaction:
+                return
+            with db.transaction(conn):
+                audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "assistant_turn_cost", {
+                    "model": stats.model, "outcome": outcome, "requests": stats.requests,
+                    "input_tokens": stats.input_tokens, "output_tokens": stats.output_tokens,
+                    "cache_read_tokens": stats.cache_read_tokens, "cache_write_tokens": stats.cache_write_tokens,
+                })
+        except Exception:
+            log.exception("The cost of a turn could not be stored for renewal %s.", ctx.renewal_id)
