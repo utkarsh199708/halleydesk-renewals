@@ -265,7 +265,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="print JSON instead of tables")
     args = parser.parse_args(argv)
 
-    with tempfile.TemporaryDirectory() as workdir:
+    # ignore_cleanup_errors: on Windows an open SQLite file cannot be deleted while a connection still holds it.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workdir:
         _prepare_environment(workdir)
         off = measure(args.golden)  # the product as it ships: the flag is off
         os.environ["RENEWALS_MERGE_ANSWER_CARD"] = "1"
