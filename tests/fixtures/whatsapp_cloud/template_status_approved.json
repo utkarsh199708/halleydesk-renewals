@@ -1,0 +1,20 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "000000000000002",
+      "changes": [
+        {
+          "field": "message_template_status_update",
+          "value": {
+            "event": "APPROVED",
+            "message_template_id": 1001,
+            "message_template_name": "renewal_first",
+            "message_template_language": "en",
+            "reason": "NONE"
+          }
+        }
+      ]
+    }
+  ]
+}

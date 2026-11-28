@@ -1,0 +1,38 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "000000000000002",
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "910000000199",
+              "phone_number_id": "000000000000001"
+            },
+            "statuses": [
+              {
+                "id": "wamid.MOCK-000001",
+                "status": "failed",
+                "timestamp": "1795581010",
+                "recipient_id": "910000000101",
+                "biz_opaque_callback_data": "msg:1",
+                "errors": [
+                  {
+                    "code": 131050,
+                    "title": "Unable to deliver message: the user has stopped receiving these messages (synthetic)",
+                    "error_data": {
+                      "details": "synthetic"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
