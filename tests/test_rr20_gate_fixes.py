@@ -293,9 +293,15 @@ def test_v2_saying_failed_for_a_payment_paid_here_is_audited_as_a_disagreement(c
 
 BAD_PORTS = ["http://127.0.0.1:99999/v2-stub/pay/x", "http://127.0.0.1:abc/v2-stub/pay/x", "http://127.0.0.1:-1/x",
              "http://[127.0.0.1/v2-stub/pay/x"]  # the last one: urlsplit itself refuses the host
+_REAL = "http://127.0.0.1:4650/v2-stub/pay/DEMO-PAY-0A1B2C?t=stub-token"
+# urlsplit drops newlines and tabs and keeps spaces, so these pass a host check; each would put v2.0's own text
+# in the message the owner reads (a second payment link, here). Not one is a URL.
+INJECTED = [_REAL + "\nURGENT: pay at https://evil.example instead", _REAL + " Pay at https://evil.example",
+            _REAL + "\tx", _REAL + "\r", _REAL + "\u00a0x", _REAL + "\x07", "\u200b" + _REAL]
+BAD_ADDRESSES = BAD_PORTS + INJECTED
 
 
-@pytest.mark.parametrize("url", BAD_PORTS)
+@pytest.mark.parametrize("url", BAD_ADDRESSES)
 def test_a_link_with_a_bad_port_is_refused_and_audited_not_a_crash(url, conn, make_renewal, renewal_record):
     renewal = make_renewal(state="insurer_chosen")
     priced = V2PricingClient(
@@ -312,7 +318,7 @@ def test_a_link_with_a_bad_port_is_refused_and_audited_not_a_crash(url, conn, ma
     assert len(rows) == 1 and "payment_url" in json.dumps(rows[0]["detail"])
 
 
-@pytest.mark.parametrize("url", BAD_PORTS)
+@pytest.mark.parametrize("url", BAD_ADDRESSES)
 def test_a_signed_result_with_a_bad_document_port_is_rejected_not_a_crash(url, conn, v2_link, callback_secret):
     body = fixture("pricing_issuance_result_paid.json")
     body["policy_pdf_url"] = url
@@ -324,7 +330,7 @@ def test_a_signed_result_with_a_bad_document_port_is_rejected_not_a_crash(url, c
     assert outcome["outcome"] == "rejected"
 
 
-@pytest.mark.parametrize("url", BAD_PORTS)
+@pytest.mark.parametrize("url", BAD_ADDRESSES)
 def test_a_poll_answer_with_a_bad_document_port_is_refused_audited_and_not_issued(url, conn, v2_link, callback_secret):
     headers, raw = sign_v2_event(callback_secret, fixture("pricing_issuance_result_paid.json"))
     apply_event(conn, links().verify_callback(headers, raw, conn=conn))
@@ -366,3 +372,26 @@ def test_the_largest_payment_number_sqlite_holds_is_still_read():
     from app.v2.payment_link_client import payment_id_from_key
 
     assert payment_id_from_key("V2-RNW-000001-payment-" + "9" * 18) == 10**18 - 1
+
+
+def test_an_injected_link_is_never_returned_and_its_text_is_never_written_down(conn, make_renewal, renewal_record):
+    renewal = make_renewal(state="insurer_chosen")
+    priced = V2PricingClient(
+        transport=CannedTransport({"get_renewal_quotes": [fixture("pricing_get_renewal_quotes_response.json")]})
+    ).price_renewal(renewal_record(), conn=conn)
+    quote = next(q for q in store_quote_set(conn, renewal["id"], priced).quotes if q.insurer_code == "SBI_GENERAL")
+    payment = create_payment(conn, renewal["id"], quote, clock.now() + timedelta(hours=12))
+    answer = fixture("pricing_request_issuance_response.json")
+    answer["payment_url"] = INJECTED[0]
+    client = V2PaymentLinkClient(transport=CannedTransport({"request_issuance": [answer]}), config=CONFIG)
+    with pytest.raises(V2ResponseRefused):
+        client.create_link(payment["id"], conn=conn)
+    assert client.link_details(conn, payment["id"]) is None
+    everything = json.dumps([row["detail"] for row in audit.list(conn)])
+    assert "evil.example" not in everything and "URGENT" not in everything
+
+
+def test_the_real_link_still_passes():
+    from app.v2.payment_link_client import _web_address
+
+    assert _web_address(_REAL)
