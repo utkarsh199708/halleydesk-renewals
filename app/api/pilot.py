@@ -28,7 +28,7 @@ def _report(week: str | None) -> dict:
         raise HTTPException(status_code=422, detail="week is outside the dates the pilot report can cover") from None
 
 
-WeekParam = Query(default=None, max_length=10)
+WeekParam = Query(default=None, max_length=10, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 @router.get("/pilot-weekly")

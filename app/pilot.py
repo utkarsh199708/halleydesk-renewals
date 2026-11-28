@@ -44,6 +44,13 @@ JOURNEY = (
     ("policy_issued", 0.97, 1, 15, 1.0),
 )
 
+START_WINDOW = timedelta(days=7, hours=9)
+"""A reminder is sent from 09:00 on the Monday up to the end of the week."""
+EXPIRY_WINDOW = timedelta(days=31)
+"""The policy end date is at most this long after the reminder (3 days plus up to 28 more)."""
+LATEST_EVENT = START_WINDOW + max(EXPIRY_WINDOW, sum((timedelta(minutes=step[3]) for step in JOURNEY), timedelta()))
+"""How far past its Monday a week's last journey event or policy end date can fall, from JOURNEY and the two windows."""
+
 CSV_HEADER = (
     "week_start", "week_end", "assignment_group", "assigned", "reminded", "issued", "completion_rate",
     "renewed_before_expiry", "engaged_tat_median_hours", "engaged_tat_p90_hours",
@@ -63,7 +70,7 @@ def _unit(name: str, participant: str) -> float:
 
 def holdout_size(share: float = HOLDOUT_SHARE, cohort_size: int = COHORT_SIZE) -> int:
     """How many of the cohort keep today's process."""
-    if not 0 < share < 1:
+    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share < 1:
         raise ValueError("The hold-out share must be above 0 and below 1.")
     return max(1, min(cohort_size - 1, round(cohort_size * share)))
 
@@ -193,9 +200,12 @@ def weekly_report(week: date | datetime | str | None = None, holdout_share: floa
     """The synthetic cohort of one week, split into assistant and hold-out, measured from its events."""
     first = _first_day(week)
     holdout_size(holdout_share)  # refuse a share outside 0 and 1 before building anything
-    if first > date.max - timedelta(days=6):
+    if first > date.max - LATEST_EVENT:
         raise ValueError("That week is outside the dates the pilot report can cover.")
-    return copy.deepcopy(_cached_report(first, holdout_share))
+    try:
+        return copy.deepcopy(_cached_report(first, holdout_share))
+    except OverflowError:  # a date past 9999 that LATEST_EVENT did not foresee: the same answer as the bound
+        raise ValueError("That week is outside the dates the pilot report can cover.") from None
 
 
 def _csv_safe(value: Any) -> Any:

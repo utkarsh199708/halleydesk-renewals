@@ -168,8 +168,14 @@ def test_report_is_repeatable_and_leaves_the_database_alone(client):
 def test_engine_tells_a_format_error_from_an_out_of_range_week():
     with pytest.raises(ValueError, match="like 2026-11-23"):
         pilot.weekly_report("2026-11-23T03:00")
-    with pytest.raises(ValueError, match="outside the dates"):
-        pilot.weekly_report(date(9999, 12, 31))
+    # Late 9999 weeks: a journey and its expiry run past 9999-12-31, so these are out of range too.
+    for last in (date(9999, 12, 31), date(9999, 12, 20), date(9999, 11, 29)):
+        with pytest.raises(ValueError, match="outside the dates"):
+            pilot.weekly_report(last)
+    assert pilot.weekly_report(date(9999, 11, 22))["groups"]  # the last week that still fits
+    for bad in ("0.2", None, True):
+        with pytest.raises(ValueError):
+            pilot.weekly_report(WEEK, holdout_share=bad)
 
 
 # ---- exports ---------------------------------------------------------------------------------
@@ -231,15 +237,19 @@ def test_a_refused_week_is_not_audited_as_a_download(client):
 
 def test_missing_week_means_the_clocks_current_week(client):
     expected = (clock.today() - timedelta(days=clock.today().weekday())).isoformat()
-    for path in ("/api/console/pilot-weekly",):
-        assert client.get(path).json()["week_start"] == expected
-    assert f"pilot-weekly-{expected}.csv" in client.get("/api/console/pilot-weekly.csv").headers["content-disposition"]
+    assert client.get("/api/console/pilot-weekly").json()["week_start"] == expected
+    for kind in ("csv", "html"):
+        header = client.get(f"/api/console/pilot-weekly.{kind}").headers["content-disposition"]
+        assert f"pilot-weekly-{expected}.{kind}" in header
 
 
 def test_pilot_week_rejects_bad_long_and_out_of_range_dates(client):
     for path in ("/api/console/pilot-weekly", "/api/console/pilot-weekly.csv", "/api/console/pilot-weekly.html"):
         assert client.get(path, params={"week": "not-a-date"}).status_code == 422
-        assert client.get(path, params={"week": "9999-12-31"}).status_code == 422
+        for late in ("9999-12-31", "9999-12-20", "9999-11-29"):
+            assert client.get(path, params={"week": late}).status_code == 422, (path, late)
+        for loose in ("20261123", "2026-W48-1", "2026-11-23T03:00"):  # not the YYYY-MM-DD the message names
+            assert client.get(path, params={"week": loose}).status_code == 422, (path, loose)
         assert client.get(path, params={"week": "2" * 5000}).status_code == 422
 
 
