@@ -6,6 +6,8 @@
   confirmation of each opt-out, the fixed "messages are stopped" line in answer to an owner
   who writes again, and the receipt and policy templates of a payment that is confirmed;
   after START the owner is no longer opted out, and messages go through as before;
+* refuses every message while a stop condition holds (RR-25, ``app.engine.stopguard``), except
+  the opt-out confirmation and the "messages are stopped" line;
 * audits ``message_out`` for a stored message;
 * sends the receipt and the policy message as one combined utility message when the policy was issued
   in the same minute as the payment was confirmed (RR-96), and holds an answer so that the card that
@@ -31,7 +33,7 @@ from app import clock
 from app.channel import get_channel, templates
 from app.channel.limits import validate
 from app.db import from_json, transaction
-from app.engine import cards
+from app.engine import cards, stopguard
 from app.interfaces import ChannelLimitError, ChannelRefused
 from app.models import OutboundMessage, SendOutcome
 
@@ -334,6 +336,10 @@ def _deliver(
     actor = _ACTOR_FOR.get(message.meta.answered_by, "system")
     if renewal["opted_out_at"] and not _allowed_after_opt_out(conn, renewal, message, purpose):
         return _refuse(conn, renewal_id, actor, message, OPTED_OUT_REASON, purpose, detail)
+    # RR-25: while a stop condition holds, nothing goes out but the two opt-out replies of PRD 4.8 (checked above).
+    held = stopguard.refusal(conn, renewal, message, purpose)
+    if held is not None:
+        return _refuse(conn, renewal_id, actor, message, held["reason"], purpose, {**(detail or {}), "stop_conditions": held["stop_conditions"]})
 
     try:
         with savepoint(conn):
@@ -350,6 +356,7 @@ def _deliver(
     audit.record(
         conn, renewal_id, actor, "message_out", {"message_id": message_id, **_describe(message, purpose, detail)}
     )
+    stopguard.after_send(conn, renewal_id)  # RR-25: the checks read the message just sent, too
     return SendOutcome(ok=True, message_id=int(message_id))
 
 
