@@ -1,0 +1,41 @@
+{
+  "_note": "Proposed v2.0 call get_renewal_quotes, response. Synthetic sample: every premium is a fake placeholder, not a real price.",
+  "renewal_id": "V2-RNW-000001",
+  "priced_at": "2026-11-25T09:59:30+05:30",
+  "quotes": [
+    {
+      "v2_quote_ref": "V2Q-000001-HDFC_ERGO-A",
+      "insurer_code": "HDFC_ERGO",
+      "cover_type": "comprehensive",
+      "idv": 743750,
+      "addons": ["zero_dep", "roadside_assistance"],
+      "ncb_percent": 35,
+      "premium": {"own_damage": 11000, "ncb_discount": -3850, "addons": 2850, "third_party": 3416,
+                  "net": 13416, "gst": 2415, "total": 15831},
+      "valid_until": "2026-11-26T10:00:00+05:30"
+    },
+    {
+      "v2_quote_ref": "V2Q-000001-SBI_GENERAL-A",
+      "insurer_code": "SBI_GENERAL",
+      "cover_type": "comprehensive",
+      "idv": 743750,
+      "addons": ["zero_dep", "roadside_assistance"],
+      "ncb_percent": 35,
+      "premium": {"own_damage": 10500, "ncb_discount": -3675, "addons": 2850, "third_party": 3416,
+                  "net": 13091, "gst": 2356, "total": 15447},
+      "valid_until": "2026-11-26T10:00:00+05:30"
+    },
+    {
+      "v2_quote_ref": "V2Q-000001-ICICI_LOMBARD-A",
+      "insurer_code": "ICICI_LOMBARD",
+      "cover_type": "comprehensive",
+      "idv": 743750,
+      "addons": ["roadside_assistance", "zero_dep"],
+      "ncb_percent": 35,
+      "premium": {"own_damage": 11500, "ncb_discount": -4025, "addons": 2850, "third_party": 3416,
+                  "net": 13741, "gst": 2473, "total": 16214},
+      "valid_until": "2026-11-25T22:00:00+05:30"
+    }
+  ],
+  "unanswered": ["DIGIT_GENERAL"]
+}
