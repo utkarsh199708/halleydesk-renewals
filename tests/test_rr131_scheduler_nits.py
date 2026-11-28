@@ -85,6 +85,10 @@ def test_the_docs_describe_the_three_snooze_choices() -> None:
     assert "A background scheduler, message queue, or retry worker" not in prd
     assert "sent from the console; no scheduler" not in prd
     assert "not queued" not in next(line for line in prd.splitlines() if line.startswith("| D-11 |"))
+    # Section 4.3, which the "what is not in the first build" table points to, describes the queue.
+    assert "quiet hours (section 4.2, FR-4) queue a reminder" in prd
+    assert "nothing is dropped just because its release time has passed" in prd
+    assert "even while the scheduler is off" in prd
 
 
 # ------------------------------------------------------------------ nit 3: queued reminders in the console, and a late release
@@ -139,6 +143,21 @@ def test_a_release_days_after_release_at_still_goes_out_through_the_gate(
     (sent,) = audit.list(conn, renewal["id"], action="reminder_sent")
     assert sent["detail"]["queued_by"] == "scheduler"
     assert row(conn, renewal["id"])["reminders_sent"] == 1
+
+
+def test_the_console_timeline_shows_the_operator_who_queued_the_reminder(
+    conn, make_renewal, client, quiet_nights
+) -> None:
+    """The release is audited as the operator, so the console timeline names them, not 'system'."""
+    renewal = make_renewal()
+    clock.set_fixed(at(25, 22, 0))
+    assert send_reminder(renewal["id"], "operator").sent is False
+
+    clock.set_fixed(at(26, 9, 0))
+    assert tick().sent == [(renewal["id"], 1)]
+    body = client.get(f"/api/console/renewals/{renewal['id']}").json()
+    timeline = [item for item in body["audit"] if item["action"] == "reminder_sent"]
+    assert timeline and timeline[-1]["actor"] == "operator"
 
 
 # ------------------------------------------------------------------ nit 4: prune, bound, read once
@@ -196,6 +215,33 @@ def test_last_queued_reads_only_the_newest_rows(conn, make_renewal, quiet_nights
         reminder_queue.hold(conn, renewal, 1, by="scheduler", reason="Quiet hours", now=when)
 
     assert set(reminder_queue.last_queued(conn)) == {renewals[1]["id"], renewals[2]["id"]}
+
+
+def test_the_bounded_first_look_is_corrected_inside_the_send_transaction(
+    conn, make_renewal, quiet_nights, monkeypatch
+) -> None:
+    """A renewal the bounded first look misses is re-read exactly before anything is sent, so it is not sent twice."""
+    renewal = make_renewal()
+    clock.set_fixed(at(25, 10, 0))
+    held = reminder_queue.hold(conn, renewal, 1, by="scheduler", reason="Quiet hours", now=at(25, 10, 0))
+    reminder_queue.mark_sent(conn, held["id"], None, now=at(25, 10, 0))  # dealt with today, outside the bound
+    closed = make_renewal(state="closed")
+    reminder_queue.record_dropped(conn, closed["id"], 1, "refused", now=at(25, 10, 0))  # a newer row
+
+    monkeypatch.setattr(reminder_queue, "LAST_QUEUED_LIMIT", 1)
+    result = tick()
+    assert (renewal["id"], 1) not in result.sent and (renewal["id"], 1) not in result.queued
+
+
+def test_the_tick_prunes_sent_rows_past_the_keep_days(conn, make_renewal) -> None:
+    renewal = make_renewal(state="closed")
+    clock.set_fixed(at(25, 10, 0))
+    held = reminder_queue.hold(conn, renewal, 1, by="scheduler", reason="Quiet hours", now=at(25, 10, 0))
+    reminder_queue.mark_sent(conn, held["id"], None, now=at(25, 11, 0))
+
+    clock.set_fixed(at(30, 10, 0))
+    tick()
+    assert conn.execute("SELECT COUNT(*) FROM reminder_queue").fetchone()[0] == 0
 
 
 def test_offered_reads_the_schedule_once(conn, make_renewal, monkeypatch) -> None:
