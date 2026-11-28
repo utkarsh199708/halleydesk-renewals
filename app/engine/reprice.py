@@ -8,14 +8,16 @@ and the assistant's request for the price card (rule R-1) then come here:
 * ``ended_hold`` finds the quote set of the last card with Choose rows (or of the open payment) and
   returns it only when its hold has ended. A card of a set that is still held is never re-priced, so
   a double tap prices once.
-* ``reprice`` prices the renewal again through the standard quote path into a NEW quote set with a new
-  hold (``store.fresh_quote_set``); the expired set is never reused or changed, and its rows stay
-  refused. It sends the standard prices card with one extra line that gives the earlier figure and
+* ``reprice`` gives today's prices in a set other than the expired one (``store.fresh_quote_set``): the
+  held set of the same inputs that the assistant's price tools already stored after it, if there is one,
+  else a new set priced through the standard quote path with a new hold. So one ended hold leads to one
+  new set, and the assistant's figures and the card's rows come from it. The expired set is never reused
+  or changed, and its rows stay refused. It sends the standard prices card with one extra line that gives the earlier figure and
   today's (``cards_reprice.price_change_note``), and audits ``quotes_shown`` with ``repriced_from``.
   The state does not move: a choice is still made with a new Choose tap.
 * ``restart_after_payment`` is the same from an open payment whose link ran out with its hold. It moves
-  ``payment_pending`` back to ``quotes_shown`` with the ``reprice`` event, so it runs only when the
-  state table has that row (``restart_after_payment_allowed``); until then the way on stays a person.
+  ``payment_pending`` back to ``quotes_shown`` with the ``reprice`` event of the state table (owner only);
+  without that row (``restart_after_payment_allowed``) the way on would be a person.
   The old payment row is left as it was and its link stays refused (``payments.service.link_refusal``);
   the platform is told ``quote_viewed``. A signed payment that still arrives on the old link is recorded
   (the money has moved) and a person takes the renewal; no policy is issued on that price.
