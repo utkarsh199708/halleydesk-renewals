@@ -300,6 +300,30 @@ def test_a_devangari_name_is_drawn_not_a_question_mark(conn, make_renewal):
     value = "अनुराग शर्मा  |  ID POSP-DEMO-0099"
     assert f"<{value.encode('utf-16-be').hex().upper()}>".encode() in data
     assert b"Mukta-Regular" in data
+    # The font must actually map every code point drawn: each is in /W and has a non-zero CIDToGIDMap entry.
+    import re
+
+    widths = {code for code, _width in re.findall(rb"(\d+) \[(\d+)\]", re.search(rb"/W \[(.*?)\] /CIDToGIDMap", data).group(1))}
+    cid_obj = int(re.search(rb"/CIDToGIDMap (\d+) 0 R", data).group(1))
+    body = data.split(f"\n{cid_obj} 0 obj\n".encode())[1].split(b"stream\n", 1)[1].split(b"\nendstream")[0]
+    for char in set(value):
+        code = ord(char)
+        assert str(code).encode() in widths, hex(code)
+        assert body[2 * code : 2 * code + 2] != b"\x00\x00", hex(code)
+
+
+def test_a_latin_only_policy_does_not_embed_the_font(conn, make_renewal):
+    _, payment = paid_renewal(conn, make_renewal)
+    data = build_policy_pdf(issue_policy(conn, payment["id"]))
+    assert b"Mukta" not in data and b"/F3" not in data
+    assert len(data) < 20_000
+
+
+def test_a_devanagari_policy_embeds_the_font_deflated(conn, make_renewal):
+    person = {"person_id": "POSP-DEMO-0099", "name": "अनुराग शर्मा", "role": "POSP"}
+    _, payment = paid_renewal(conn, make_renewal, record={"qualified_person": person})
+    data = build_policy_pdf(issue_policy(conn, payment["id"]))
+    assert b"Mukta-Regular" in data and len(data) < 250_000  # deflated; no subsetting library is a dependency
 
 
 def test_the_person_is_captured_at_issue_and_kept(conn, make_renewal, monkeypatch):
