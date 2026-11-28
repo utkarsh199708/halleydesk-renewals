@@ -574,7 +574,26 @@ _NEITHER = re.compile(r"\b(?:neither|none\s+of|na\s+toh?|na|except|other\s+than|
 # Words that turn a sentence without denying what it says of its own subject: "Only A is cashless", "Unlike B, A is"
 _TURNS_ONLY = _rx(r"\bbut\b", r"\blekin\b", r"\bonly\b", r"\bsirf\b", r"\bunlike\b", r"\binstead\b", r"\brather\b",
                   r"\bhowever\b", r"\bthough\b", r"\balthough\b", r"\bwhile\b", r"\bwhereas\b")
-_WITH_NAME = re.compile(r"[^.;:,?]{0,70}?\b(?:with|through|ke\s+saath)\s+(?:the\s+)?", re.I)
+_WITH_NAME = re.compile(
+    r"[^.;:,?]{0,70}?\b(?:with|through|ke\s+saath|"
+    # RR-111: "You keep cashless if you switch to SBI General", "... if you pick SBI General"
+    r"(?:switch(?:es|ing)?|mov(?:e|es|ing)|go(?:es|ing)?|chang(?:e|es|ing)|shift(?:s|ing)?)\s+(?:over\s+)?to|"
+    r"pick(?:s|ing)?|choos(?:e|es|ing)|opt(?:s|ing)?\s+for)\s+(?:the\s+)?", re.I,
+)
+# RR-111: "a tie-up with your dealer" says the same as "cashless at your dealer's workshop"
+_CASHLESS_ANY = re.compile(
+    r"\bcashless\b(?!\s+(?:garages?|network|claims?|means)\b)(?!\s+(?:\w+\s+){0,2}network)"
+    r"|\btie[\s-]?ups?\b(?=[^.;]{0,30}\bdealer)|\bdealer\b[^.;]{0,25}?\btie[\s-]?ups?\b", re.I,
+)
+# RR-111: the shapes of a list item and of a clause that hangs on the name: "SBI General: cashless ...",
+# "- SBI General (₹14,948, cashless ...)", "SBI General, which is cashless ...", "SBI General is cheaper and cashless"
+_LIST_GAP = re.compile(r"\s*(?:[:(–—]|-(?=\s))[^:();]{0,90}")
+_ITEM_BREAK = re.compile(r",|\b(?:and|but|lekin|yet)\b", re.I)
+_RELATIVE_GAP = re.compile(r"\s*,\s*(?:which|that|who)\b[^,;:()]{0,50}", re.I)
+_AND_GAP = re.compile(r"[^,;:()]{0,70}\b(?:and|aur|but|lekin|yet)\s+(?:(?:is|are|also|still|hai)\s+)*(?:not\s+|no\s+|non[\s-]?)?$", re.I)
+_SET_AGAINST_NAME = re.compile(
+    r"\b(?:than|against|over|versus|vs\.?|compared\s+(?:with|to)|se)\s+(?:the\s+|your\s+)?(?:current\s+)?$", re.I,
+)
 _MISSING = _rx(r"\bmissing\b", r"\bnot\s+available\b", r"\bunavailable\b", r"\bnot\s+offered\b", r"\bnahi\b")
 _SAME_CLAUSE = r"(?:(?!\band\b|\bbut\b|\baur\b)[^.;:?,])"
 _ALL_CASHLESS = re.compile(
@@ -587,15 +606,27 @@ _NONE_CASHLESS = re.compile(
     + _SAME_CLAUSE + r"{0,50}\bcashless\b", re.I,
 )
 _HOW_MANY_CASHLESS = re.compile(
-    r"\b(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+(?:of\s+(?:them|the\s+(?:ten|10)(?:\s+insurers)?)|insurers?)\s+"
-    r"(?:on\s+the\s+(?:panel|list)\s+)?(?:is|are)\s+cashless\b", re.I,
+    r"\b(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+(?:of\s+(?:them|the\s+(?:ten|10)(?:\s+insurers)?)|insurers?|"
+    r"insurance\s+companies)\s+(?:on\s+the\s+(?:panel|list)\s+)?"
+    # RR-111: "There are 10 insurers cashless ...", "3 insurers have a tie-up ...", "6 insurers are not cashless"
+    r"(?:(?:is|are)\s+(?P<not>not\s+)?|(?:have|has|offer)\s+(?:a\s+)?)?(?:cashless|tie[\s-]?ups?)\b", re.I,
+)
+_HOW_MANY_ON_CARD = re.compile(
+    r"\b(?P<n>\d+|one|two|three|four|five|six)\s+of\s+the\s+(?P<m>\d+|two|three|four|five|six)\s+(?:options\s+|insurers\s+)?"
+    r"(?:on\s+(?:the|your)\s+(?:price\s+)?card|shown|listed)\s+(?:(?:is|are)\s+(?P<not>not\s+)?|(?:have|has)\s+(?:a\s+)?)"
+    r"(?:cashless|tie[\s-]?ups?)\b", re.I,
+)
+_NONE_OF_GROUP = re.compile(
+    r"\b(?:none\s+of\s+(?:them|these|those|the\s+(?:options|insurers|quotes|\w+\s+on\s+the\s+(?:price\s+)?card))|"
+    r"neither\s+of\s+(?:them|these|those|the\s+two))\b" + _SAME_CLAUSE + r"{0,40}\b(?:cashless|tie[\s-]?ups?)\b", re.I,
 )
 _ALL_ON_CARD = re.compile(
-    r"\b(?:all|sabhi|saare)\s+(?:the\s+|of\s+the\s+)?(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+"
-    r"(?:insurers?|options|of\s+them)\b" + _SAME_CLAUSE + r"{0,40}?\b(?:is|are|hain)\s+cashless\b", re.I,
+    r"\b(?:all|sabhi|saare)\s+(?:of\s+)?(?:the\s+)?(?:(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+)?"
+    r"(?:insurers?|options|of\s+them|quotes)?\b" + _SAME_CLAUSE + r"{0,40}?\b(?:(?:is|are|hain)\s+cashless|"
+    r"ha(?:ve|s)\s+(?:a\s+)?(?:cashless|tie[\s-]?ups?)|offer\s+cashless)\b", re.I,
 )
 _CARD_SCOPE = _rx(r"\b(?:price\s+)?card\b", r"\bshortlist\b", r"\bshown\b", r"\blisted\b", r"\boptions\b")
-_NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 _SET_ASIDE = re.compile(r"\b(?:unlike|compared\s+(?:with|to)|as\s+opposed\s+to|in\s+contrast\s+to|besides|than)\s+(?:the\s+)?$", re.I)
 _CLAUSE_END = re.compile(r"[,;:]|\s(?:but|lekin|while|whereas|though|although|jabki)\s", re.I)
 _DENIES = _rx(r"\bnot\b", r"n't\b", r"\bno\b", r"\bnon\b", r"\bnahi\b", r"\bnahin\b", r"\bnhi\b", r"\bnever\b", r"\bwithout\b",
@@ -2337,16 +2368,27 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
 
 def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
     """"A is cashless at your dealer's workshop", "A is not cashless", "Cashless at your dealer's workshop: A and B",
-    "with A you lose cashless", "neither A nor B is cashless"."""
+    "with A you lose cashless", "neither A nor B is cashless". RR-111 adds the list item ("A: cashless ...",
+    "- A (₹14,948, cashless ...)"), the clause that hangs on the name ("A, which is cashless ...", "A is cheaper and
+    cashless ..."), "you keep cashless if you switch to A", and "a tie-up with your dealer" for "cashless"."""
     text = sentence.text
     if not sentence.named or sentence.is_question:
         return []
-    for found in _CASHLESS.finditer(text):
+    for found in _CASHLESS_ANY.finditer(text):
         subjects: list[str] = []
         denied = False
         before = sentence.last_before(found.start())
         gap = text[before[2]:found.start()] if before is not None else ""
-        if before is not None and _SUBJECT_GAP.fullmatch(gap) and not _JOINS.search(gap):
+        plain = before is not None and _SUBJECT_GAP.fullmatch(gap) and not _JOINS.search(gap)
+        hangs = None
+        if before is not None and not plain:
+            if _LIST_GAP.fullmatch(gap):
+                hangs = _ITEM_BREAK.split(gap)[-1]                       # the item that holds the claim
+            elif _RELATIVE_GAP.fullmatch(gap):
+                hangs = gap.split(",", 1)[1]
+            elif _AND_GAP.fullmatch(gap):
+                hangs = _ITEM_BREAK.split(gap)[-1]
+        if plain:
             # "A [and B] is/are (not) cashless ..."
             subjects = [before[0]]
             item = before
@@ -2366,6 +2408,19 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
             closes = min([m.start() for m in _CLAUSE_END.finditer(text) if m.start() >= found.end()] + [len(text)])
             if not denied and _NEGATIVE.search(_TURNS_ONLY.sub(" ", text[opens:closes])):
                 continue
+        elif hangs is not None:
+            subject = before
+            if _AND_GAP.fullmatch(gap) and not _LIST_GAP.fullmatch(gap) and not _RELATIVE_GAP.fullmatch(gap) \
+                    and _SET_AGAINST_NAME.search(text[:before[1]]):
+                # "A is ₹406 cheaper than B and cashless": said of A, the subject, not of B
+                subject = sentence.last_before(before[1])
+                if subject is None or _CHAIN.fullmatch(text[subject[2]:before[1]]):
+                    continue
+            subjects = [subject[0]]
+            denied = bool(_DENIES.search(hangs) or _LOSES.search(hangs) or _DENIED_TAIL.match(text[found.end():]))
+            closes = min([m.start() for m in _CLAUSE_END.finditer(text) if m.start() >= found.end()] + [len(text)])
+            if not denied and _NEGATIVE.search(_TURNS_ONLY.sub(" ", hangs + text[found.start():closes])):
+                continue
         else:
             after = sentence.first_after(found.end())
             if after is not None and _WITH_NAME.fullmatch(text[found.end():after[1]]):
@@ -2373,7 +2428,7 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
                 opens = max([m.end() for m in _CLAUSE_END.finditer(text) if m.end() <= found.start()] + [0])
                 subjects = [after[0]]
                 denied = bool(_DENIES.search(text[opens:found.start()]) or _LOSES.search(text[opens:found.start()])
-                              or _MISSING.search(text[found.end():after[1]]))
+                              or _MISSING.search(text[found.end():after[1]]) or _DENIES.search(text[found.end():after[1]]))
             else:
                 # "Cashless at your dealer's workshop: A, B and C."
                 if after is None or not _LIST_AFTER.fullmatch(text[found.end():after[1]]) or _NEGATIVE.search(text):
@@ -2392,36 +2447,68 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
     return []
 
 
-def _cashless_many(sentence: _Sentence, panel: Panel) -> list[Problem]:
+def _said_number(word: str | None) -> int | None:
+    if not word:
+        return None
+    word = word.lower()
+    return int(word) if word.isdigit() else _NUMBER_WORDS.get(word)
+
+
+def _cashless_many(sentence: _Sentence, panel: Panel, context: list[str] | None = None) -> list[Problem]:
     """"All ten insurers are cashless at your dealer's workshop", "No insurer on the panel is", "3 insurers are":
-    said of the whole panel, it must be what the dealer record says."""
+    said of the whole panel, it must be what the dealer record says. RR-111 adds the card ("All four on the card
+    are cashless", "Three of the four on the card are"), a count with no verb or with "not" ("There are 10 insurers
+    cashless ...", "6 insurers are not cashless"), "a tie-up with your dealer", and "None of them is cashless",
+    said of the insurers the reply was last speaking of (the card, or the panel, when it spoke of none)."""
     text = sentence.text
     known = [code for code, flag in panel.cashless.items() if isinstance(flag, bool)]
-    if len(known) < 2 or sentence.is_question or not _CASHLESS.search(text):
+    if len(known) < 2 or sentence.is_question or not _CASHLESS_ANY.search(text):
         return []
     have = sum(1 for code in known if panel.cashless[code])
     if _ALL_CASHLESS.search(text) and have < len(known):
         return [Problem("cashless", f"The tool results say that {have} of the insurers are cashless at the dealer's workshop, not all.")]
     if _NONE_CASHLESS.search(text) and have:
         return [Problem("cashless", f"The tool results say that {have} of the insurers are cashless at the dealer's workshop.")]
+    none_of = _NONE_OF_GROUP.search(text)
+    if none_of is not None and not sentence.named and not _DENIES.search(none_of.group()[4:]):
+        group = [code for code in (context or []) if code in panel.cashless] or (
+            panel.card if panel.card and (_CARD_SCOPE.search(text) or not context) else known)
+        with_tie_up = [code for code in group if panel.cashless.get(code)]
+        if with_tie_up:
+            return [Problem(
+                none_of.group(), f"The tool results say that {_names(with_tie_up)} {'is' if len(with_tie_up) == 1 else 'are'} "
+                "cashless at the dealer's workshop.",
+            )]
     on_card = _ALL_ON_CARD.search(text)
-    if on_card is not None and panel.card and not sentence.named and _CARD_SCOPE.search(on_card.group()):
+    if on_card is not None and panel.card and not sentence.named and _CARD_SCOPE.search(on_card.group()) \
+            and not re.search(r"\bnot\s+$", text[:on_card.start()], re.I):
         # "All four insurers on the price card are cashless", "All four options are": said of the options on the card
-        word = on_card.group("n").lower()
-        said = int(word) if word.isdigit() else _NUMBER_WORDS.get(word)
+        said = _said_number(on_card.group("n"))
         with_tie_up = [code for code in panel.card if panel.cashless.get(code)]
-        if said == len(panel.card) and len(with_tie_up) < len(panel.card):
+        if said in (None, len(panel.card)) and len(with_tie_up) < len(panel.card):
             return [Problem(
                 on_card.group(), f"The tool results say that {len(with_tie_up)} of the {len(panel.card)} options on the price "
                 "card are cashless at the dealer's workshop, not all.",
             )]
+    count = _HOW_MANY_ON_CARD.search(text)
+    if count is not None and panel.card and _said_number(count.group("m")) == len(panel.card):
+        with_tie_up = sum(1 for code in panel.card if panel.cashless.get(code))
+        real = len(panel.card) - with_tie_up if count.group("not") else with_tie_up
+        said = _said_number(count.group("n"))
+        if said is not None and said != real:
+            return [Problem(
+                count.group(), f"The tool results say that {with_tie_up} of the {len(panel.card)} options on the price card "
+                f"are cashless at the dealer's workshop, not {said if not count.group('not') else len(panel.card) - said}.",
+            )]
+        return []
     count = _HOW_MANY_CASHLESS.search(text)
     if count is not None:
-        said = _NUMBER_WORDS.get(count.group("n").lower()) or int(count.group("n")) if count.group("n").isdigit() \
-            or count.group("n").lower() in _NUMBER_WORDS else None
-        if said is not None and said != have:
+        said = _said_number(count.group("n"))
+        real = len(known) - have if count.group("not") else have
+        if said is not None and said != real:
             return [Problem(
-                count.group(), f"The tool results say that {have} of the insurers are cashless at the dealer's workshop, not {said}.",
+                count.group(), f"The tool results say that {have} of the {len(known)} insurers are cashless at the dealer's "
+                f"workshop{', and ' + str(len(known) - have) + ' are not' if count.group('not') else ''}, not as the sentence says.",
             )]
     return []
 
@@ -2818,7 +2905,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
             report(_length_of_time(sentence, position, figure, source, reply))
             report(_counts(sentence, position, figure, source, reply))
         for found in (_topic_and_time(sentence, reply), _start_or_end(sentence, reply), _rankings(sentence, panel),
-                      _cashless(sentence, panel), _cashless_many(sentence, panel), _current_insurer(sentence, panel),
+                      _cashless(sentence, panel), _cashless_many(sentence, panel, reply.context), _current_insurer(sentence, panel),
                       _advice(sentence, panel),
                       _pressure(sentence), _set_against(sentence, panel)):
             for problem in found:
