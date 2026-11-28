@@ -51,6 +51,13 @@ PURE_QUESTIONS = [
     "I wonder if you can have someone explain whether the bank's name comes off by itself?",
     "I was wondering if you could have a word with the team about whether my address can be changed later?",
     "I wonder if you can get me an answer: can my address be changed after renewal?",
+    # gate round 5: "have a look" and "get back to me" do not become "get it changed" because a participle comes later
+    "I wonder if someone could have a look if my address is updated already?",
+    "I wonder if you could have a look whether the name was changed?",
+    "I wonder if you can have a look whether the bank's name gets removed after renewal?",
+    "I wonder if you could get back to me once the bank's name is removed?",
+    "I wonder if you could have someone confirm the bank's name is removed?",
+    "Does the insurer take the bank off automatically?",
 ]
 
 # Plain requests for a change: handed over by code, with the reason that says what was asked for (RR-116).
@@ -63,6 +70,9 @@ BANK_REQUESTS = [
     "Bank name removal from policy.",
 ]
 ADDRESS_REQUESTS = [
+    "I don't want my old address so have it changed please.",
+    "I don't want the old address there so get it updated.",
+    "I don't want this address on it so get it changed.",
     "I wonder if you could have my address changed after renewal?",
     "I wonder if you can update my address after renewal?",
     "I'd like my address updated on the policy.",
@@ -71,6 +81,12 @@ ADDRESS_REQUESTS = [
 ]
 # A clear request stays one whatever "later", "after renewal", a trailing "?" or "wonder" says next to it (gate finding 1).
 BANK_REQUESTS += [
+    # gate round 5: "I don't want X ... so get it removed" is a request, not a wish to keep X
+    "I don't want the bank's name on it so get it removed.",
+    "I don't want the bank on the policy so get it taken off.",
+    "We don't want the financier on it now so have it removed.",
+    "I don't want the bank any more so please get it removed.",
+    "Don't touch my address, but remove the bank's name.",
     "I wonder if you could get the bank's name removed later?",
     "I wonder if you can have the bank's name taken off after renewal?",
     "I don't want the bank's name on my policy anymore since the loan is paid off.",     # "off" in "paid off" keeps nothing
@@ -264,6 +280,12 @@ KEEP_THE_BANK = [
     "I really don't want the bank's name removed.",
     "I don't want anyone to remove the bank's name.",
     "I don't want the bank's name on the policy changed or removed.",
+    # gate round 5
+    "Please don't have the bank's name removed.",
+    "Don't have the bank's name taken off.",
+    "I'd rather you didn't remove the bank's name.",
+    "Please do not have my address changed.",
+    "I don't want the bank's name to be removed from my policy.",
 ]
 
 

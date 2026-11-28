@@ -64,6 +64,15 @@ def _rx(*patterns: str) -> re.Pattern[str]:
     return re.compile("|".join(f"(?:{p})" for p in patterns), re.I)
 
 
+# The words that may stand between "get / have" (or "don't want ...") and the participle of the change ("get THE BANK'S NAME
+# removed", "have MY ADDRESS changed"): plain words. A clause joiner ends the stretch ("I don't want it so get it removed") and so
+# does a word that makes a clause of its own ("have a look WHETHER the name WAS changed", "get back to me ONCE it's removed").
+_JOINERS = r"so|and|then|please|pls|plz|kindly|but|get|have|if|whether|when|once|because|since|while|therefore|hence"
+_FINITE = r"is|was|are|were|be|been|being|gets?|got|can|could|will|would|has|had|does|did|it['’]s|that|as"
+_W_JOIN = rf"(?!(?:{_JOINERS})\b)[\w'’]+"
+_W_PLAIN = rf"(?!(?:{_JOINERS}|{_FINITE})\b)[\w'’]+"
+
+
 # A request for a person is matched by ``app.engine.consent.wants_person``, the same check the engine
 # runs first. These are softer forms only this assistant reads. A question that merely mentions a
 # person ("Are you a real person?") is answered, not handed off.
@@ -145,6 +154,9 @@ OTHER_CHANGE = _rx(r"\bendorsement\b", r"\bchange\s+(my\s+|the\s+)?(address|name
                    r"(?:^\W*(?:(?:and|but|so|ok|okay|hi|hello|hey|also|ria)\W+)*(?:(?:please|pls|plz|kindly)\W+)?(?:help\s+me\s+(?:to\s+)?)?"
                    r"|\bwonder\w*\s+(?:if|whether)\s+(?:you|u|the\s+team|someone|somebody|anyone)\s+(?:could|can|would|will)\s+)"
                    r"(?:get|have)\s+(?:my|the|our)\s+(?:\w+\s+)?(?:address|name|nominee)\s+"
+                   r"(?:updated|changed|corrected|modified|amended|fixed|transferred)\b",
+                   # the address named first, then "get it changed": "I don't want my old address so have it changed please"
+                   r"\b(?:address|nominee)\b[^.?!]*\b(?:so|and|then|please)\s+(?:get|have)\s+it\s+"
                    r"(?:updated|changed|corrected|modified|amended|fixed|transferred)\b")
 CLAIM_PAST = _rx(r"\b(i|we)\s+(had|have\s+had|made|filed|raised|lodged|took|claimed|got)\s+(a\s+|one\s+|an\s+)?"
                  r"(insurance\s+)?claim", r"\bclaim\s+(last|this|in)\s+(month|year|week)\b",
@@ -329,12 +341,12 @@ _ASKS_FOR = _rx(
     # the same wish with no "I" before it, where a sentence or a clause opens: "Need an address change on my policy",
     # "Hi, want the bank's name removed", "Requesting an address change", "Looking for a refund" (RR-70)
     _OPENING_WORDS + _BARE_WISH, r"[,;:]\s*" + _BARE_WISH,
-    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|modify|"
+    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now|but|also|just)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|modify|"
     r"edit|drop|endorse|take\s+off)\b",
     # an instruction that does not open with the verb: "Take the bank's name off my policy", "Get the bank's name removed",
     # "Help me remove the bank's name" (RR-116)
-    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)(?:take\s+(?:[\w'’]+\s+){0,5}?off\b|"
-    r"(?:get|have)\s+(?:[\w'’]+\s+){0,6}?(?:removed|deleted|taken\s+off|changed|updated|corrected|cancel\w*|transferred|dropped|fixed|"
+    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now|but|also|just)\s+)(?:take\s+(?:[\w'’]+\s+){0,5}?off\b|"
+    r"(?:get|have)\s+(?:" + _W_PLAIN + r"\s+){0,6}?(?:removed|deleted|taken\s+off|changed|updated|corrected|cancel\w*|transferred|dropped|fixed|"
     r"modified|endorsed|amended)\b|help\s+me\s+(?:to\s+)?(?:remove|delete|change|update|correct|cancel|transfer|fix|modify|edit|drop)\b|"
     r"let['’]?s\s+(?:remove|delete|change|update|correct|cancel|transfer|fix|modify|edit|drop)\b)",
     # the removal of the bank's name named and nothing else: "Bank name removal from policy." (RR-116). Other bare nouns ("Address
@@ -346,9 +358,9 @@ _ASKS_FOR = _rx(
     # "I wonder if you could remove ...": the wish for information goes on to ask us (gate finding 1)
     r"\b(?:if|whether)\s+(?:you|u|(?:the\s+|your\s+|our\s+)?team|someone|somebody|anyone)\s+(?:could|can|would|will)\s+"
     r"(?:(?:please|kindly)\s+)?(?:(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|take\s+off)\b|"
-    rf"(?:get|have)\s+(?:[\w'’]+\s+){{0,6}}?{_PARTICIPLE}\b)",     # not "get back to me", "have a look", "have someone explain"
+    rf"(?:get|have)\s+(?:{_W_PLAIN}\s+){{0,6}}?{_PARTICIPLE}\b)",     # not "get back to me", "have a look", "have someone explain"
     # "Help me get the bank's name removed", "Don't forget to remove ...", "Remember to ...", "Make sure you remove ..." (gate finding 2)
-    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)help\s+me\s+(?:to\s+)?(?:get|have)\s+(?:[\w'’]+\s+){0,6}?"
+    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)help\s+me\s+(?:to\s+)?(?:get|have)\s+(?:" + _W_PLAIN + r"\s+){0,6}?"
     r"(?:removed|deleted|taken\s+off|changed|updated|corrected|cancell?ed|transferred|dropped|fixed|modified|endorsed|amended)\b",
     r"\b(?:don['’]?t\s+forget\s+to|do\s+not\s+forget\s+to|dont\s+forget\s+to|remember\s+to|make\s+sure(?:\s+you|\s+to)?)"
     r"\s*(?:remov|delet|chang|updat|correct|cancel|modif|endors|amend|transfer|drop|fix)\w*",
@@ -367,6 +379,7 @@ _CHANGE_VERB = _rx(r"\b(remov\w+|delet\w+|chang\w+|updat\w+|correct\w*|cancel\w*
 CHANGE_TOPIC = _rx(
     r"\b(loan|hypothecation|financier|lender|noc|endorsement)\b", r"\bbank\b[^.?!]*\b(name|naam|policy)\b",
     r"\brefund\w*", r"\bcancel\w*",
+    r"\btake\b[^.?!]*\b(bank|financier|hypothecation|lender)\b[^.?!]*\boff\b",
     r"\b(address|name|naam|nominee|owner|ownership)\b[^.?!]*\b(chang\w+|updat\w+|correct\w*|transfer\w*|badal\w*)\b",
     r"\b(chang\w+|updat\w+|correct\w*|transfer\w*|badal\w*)\b[^.?!]*\b(address|name|naam|nominee|owner|ownership)\b",
 )
@@ -388,7 +401,7 @@ _REQUEST_OF_US = _rx(
 _WONDER_ASK = re.compile(
     r"\bwonder\w*\s+(?:if|whether)\s+(?:you|u|(?:the\s+|your\s+|our\s+)?team|someone|somebody|anyone)\s+(?:could|can|would|will)\s+"
     r"(?:(?:please|kindly)\s+)?(?:(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|take\s+off)\b|"
-    rf"(?:get|have)\s+(?:[\w'’]+\s+){{0,6}}?{_PARTICIPLE}\b)", re.I)
+    rf"(?:get|have)\s+(?:{_W_PLAIN}\s+){{0,6}}?{_PARTICIPLE}\b)", re.I)
 _IMPERATIVE = re.compile(
     _OPENING_WORDS + r"(?:(?:please|pls|plz|kindly)\W+)?(?:(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer)\s+"
     r"(?:the|my|our|this|that|it|bank|hypothecation|financier|address|name|nominee)\b|take\s+(?:[\w'’]+\s+){0,5}?off\b)", re.I)
@@ -428,13 +441,16 @@ _REFUSAL = re.compile(
     r"\b(?:do\s*n[o']?t|don['’]?t|dont|never|no\s+need\s+to|not\s+to)\s+(?:(?:really|just|ever)\s+)?"
     r"(?:(?:want|need|wish|like|have|got)\s+to\s+|(?:please|pls|plz|kindly)\s+|ask\s+(?:you\s+|them\s+)?to\s+|let\s+(?:them|anyone)\s+)?"
     # "don't take the bank's name off", "don't take off the bank's name", "don't get the bank's name removed"
-    rf"(?:take\s+(?:[\w'’]+\s+){{0,5}}?off\b|get\s+(?:[\w'’]+\s+){{0,6}}?{_PART}\b|touch\b|{_CHANGE_STEM})"
+    rf"(?:take\s+(?:[\w'’]+\s+){{0,5}}?off\b|(?:get|have)\s+(?:{_W_PLAIN}\s+){{0,6}}?{_PART}\b|touch\b|{_CHANGE_STEM})"
     rf"|\b(?:mat|nahi|nahin)\s+{_CHANGE_STEM}|\b{_CHANGE_STEM}\s+(?:mat|nahi|nahin)\b"
     # "I don't want the bank's name removed from my policy", "I really don't want the bank removed": the owner says to keep it,
     # "I don't want you / them / anyone to remove the bank's name": nobody is to do it
     r"|\b(?:i|we)\s+(?:(?:really|just|actually)\s+)?(?:do\s*n[o']?t|don['’]?t|dont)\s+(?:really\s+)?want\s+"
     rf"(?:(?:you|them|anyone|anybody|someone|the\s+team)\s+to\s+(?:take\s+(?:[\w'’]+\s+){{0,5}}?off\b|{_CHANGE_STEM})|"
-    rf"(?:[\w'’]+\s+){{1,8}}?{_PART}(?:\s*(?:,|or|and)\s*{_PART})*\b)",
+    rf"(?:{_W_JOIN}\s+){{1,8}}?{_PART}(?:\s*(?:,|or|and)\s*{_PART})*\b)"
+    # "I'd rather you didn't remove the bank's name"
+    rf"|\bi['’]?d\s+rather\s+(?:you|they|them|the\s+team|someone)\s+(?:did\s*n[o']?t|didn['’]t|would\s*n[o']?t|wouldn['’]t)\s+"
+    rf"(?:take\s+(?:[\w'’]+\s+){{0,5}}?off\b|{_CHANGE_STEM})",
     re.I,
 )
 
