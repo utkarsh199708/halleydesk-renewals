@@ -215,6 +215,12 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - With a source revision, `git checkout`, `restore` and `reset` are denied for a pathspec that is `.`, `..`, `tests`, `:/`, a magic pathspec, a pattern, a substitution, `--pathspec-from-file` or a hygiene file; `checkout-index -a` is denied; `git archive` of a hygiene file or of `tests`, and `git archive` piped into `tar -x` without `-C`, are denied.
 - A listing of a directory that holds `secrets/` (`find`, `ls -R`, `du -a`, `tree`, `fd`, `locate`, `rg --files`) followed by `xargs` or a `read` loop is denied.
 
+### 4.q Round 14 rules
+
+- Findings 1 to 9 of the gate's carried-over list are covered by 4.r (round 13). New here: environment dumps by `ps e` / `ps eww` / `ps axe` (BSD style, each process's environment), by `jq` (`env`, `$ENV` without a key), and by a bare `python`, `node`, `perl`, `ruby` or `php` that has no code argument and no script file (it runs what is piped or heredoc'd into it, so it is unsure and every guard denies it). `python -V`, `python script.py`, `python -m ...` and `-c` / `-e` code are unaffected.
+- False positives removed: an inline `IFS=` before one command (`IFS= read -r line`, `IFS=, read a b`) no longer counts, because it only changes that command; a bare `IFS=...` line, `export IFS=`, `read IFS`, `printf -v IFS` still do. `sh -n` / `bash -n` only check syntax and are allowed. `kill` is judged by its own operands: a numeric pid is fine even when `ps` or `pgrep` appears elsewhere on the line; a pid from `$(...)`, a variable, a read loop or `xargs` is denied only when a process finder is on the line.
+- A quoted word is not walked as a command line when it is the value of `-p`, `--prompt`, `-m`, `--message`, `--body`, `--title`, `--description`, `--text`, `--subject`, `--comment` or `--notes`, or an argument of `claude`, `codex`, `gemini`, `aider`, `llm` or `sgpt`. A prompt that mentions `git commit` or `git push` no longer starts the hygiene run or a push check; `tmux new -d 'git commit ...'` and `sh -c 'git commit ...'` still do.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:

@@ -340,7 +340,8 @@ def embedded(cmd, wanted, skip=()):
 
 FRESH_ENV_RUNNERS = {"tmux", "screen"}  # a running tmux or screen server does not hand its client's exported variables on
 NO_DESCENT = NON_RUNNERS | {"git", "gh", "cd", "pushd", "popd", "export", "declare", "typeset", "readonly", "pytest", "curl", "wget",
-                            "jq", "node", "perl", "ruby", "php"}
+                            "jq", "node", "perl", "ruby", "php", "claude", "codex", "gemini", "aider", "llm", "sgpt"}
+PROSE_OPTIONS = {"-p", "--prompt", "-m", "--message", "--body", "--title", "--description", "--text", "--subject", "--comment", "--notes"}
 
 
 # Wrapper programs that run another command: (options that take a value, options without one, positional words to skip).
@@ -439,6 +440,8 @@ def shell_reads_stdin(args: list) -> bool:
     that is /dev/stdin, /dev/fd/N or /proc/.../fd/N, or -s. The values of -o, -O, +o, --rcfile and --init-file are not scripts."""
     if any(re.fullmatch(r"-[A-Za-z]*c", a) for a in args):
         return False
+    if any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", a) for a in args):
+        return False  # sh -n reads the script but runs nothing
     skip = False
     for a in args:
         if skip:
@@ -500,7 +503,7 @@ class Cmd:
         in it, a shell that reads its commands from stdin (a pipe, a heredoc, /dev/stdin, -s, script), source of a stream, and
         any change of IFS (it re-splits every later word)."""
         name = self.name
-        if "IFS" in self.assigns or (name in IFS_WRITERS and any(a == "IFS" or a.startswith("IFS=") for a in self.args)):
+        if ("IFS" in self.assigns and not name) or (name in IFS_WRITERS and any(a == "IFS" or a.startswith("IFS=") for a in self.args)):
             self.unsure = True
         if name and ("$" in name or "`" in name):
             self.unsure = True
@@ -509,10 +512,21 @@ class Cmd:
                 self.unsure = True
             if self.stdin_args and self.args and re.fullmatch(r"-[A-Za-z]*c", self.args[-1]):
                 self.unsure = True  # xargs sh -c: the command string comes from stdin
+        if re.fullmatch(r"python[\d.]*|node|nodejs|perl|ruby|php", name or "") and self._interpreter_reads_stdin():
+            self.unsure = True  # python / node / perl ... with no code and no script file runs what is piped or heredoc'd into it
         if name == "script" and not any(re.fullmatch(r"-[A-Za-z]*c|--command(?:=.*)?", a) for a in self.args):
             self.unsure = True  # script starts $SHELL, which reads the pipe
         if name in ("source", ".") and any(a.startswith(("/dev/", "/proc/")) for a in self.args):
             self.unsure = True
+
+    def _interpreter_reads_stdin(self) -> bool:
+        args = self.args
+        if any(a in ("-V", "--version", "-v", "-h", "--help", "-?", "--eval", "--print") for a in args):
+            return False
+        if any(re.fullmatch(r"-[A-Za-z]*[cemEprC]", a) for a in args):
+            return False  # -c, -e, -m, -E, -p, -r: code is on the command line
+        positional = [a for a in args if not a.startswith("-")]
+        return not positional or "-" in args
 
     def _parse(self, tokens: list[str]) -> None:
         self.assigns: dict[str, str] = {}
@@ -903,7 +917,9 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
             continue
         if _depth < 3 and cmd.name not in NO_DESCENT and not cmd.name.startswith("python"):
             start = _runner_dir(cmd, cwd)
-            for tok in cmd.tokens[1:]:
+            for index, tok in enumerate(cmd.tokens[1:], 1):
+                if cmd.tokens[index - 1] in PROSE_OPTIONS:
+                    continue  # the value of --prompt, --message, --body ... is prose, not a command line
                 if re.search(r"\s", tok) and not tok.startswith("-"):
                     for inner, inner_dir in walk(tok, start, _depth + 1, variables):
                         inner.stdin_args = inner.stdin_args or cmd.stdin_args

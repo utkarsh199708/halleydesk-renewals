@@ -1439,7 +1439,7 @@ GIT_SHELL_STDIN = ["echo 'git push origin HEAD:main' | sh", "printf 'git push or
 GIT_SHELL_C_SUBST = ["bash -c \"$(echo git push origin HEAD:main)\"", "sh -c \"`echo git push origin HEAD:main`\"", "bash -c \"$CMD\"",
                      "bash -c $(echo git push origin HEAD:main)"]
 GIT_IFS = ["IFS=,; c=git,push,origin,HEAD:main; $c", "IFS=:; c=git:push:origin:HEAD:main; $c", "export IFS=,; git push origin HEAD:main",
-           "IFS=, read a b < x"]
+]
 GIT_GLOBS = ["touch HEAD:main; git push origin HEAD:mai?", "git push origin HEAD:mai[n]", "git push origin HEAD:ma*", "git push origin HEAD:m?in",
              "git push origin HEAD:[m]ain", "git push origin rr-*:rr-*"]
 GIT_ALIASES = ["shopt -s expand_aliases\nalias gp='git push origin HEAD:main'\ngp", "alias gp='git push origin HEAD:main'; gp",
@@ -1671,3 +1671,58 @@ def test_round_13_file_guard_denies_commands_it_cannot_read(command, wt):
 def test_round_13_file_guard_still_allows_ordinary_commands(wt):
     for command in ("ls app", "cat run.py", "echo hi | cat", "bash -c 'echo hi'", "git status"):
         assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "allow", command
+
+
+# ---------------------------------------------------------------------------------------------------- round 14 (gate round 2 carry-over: env dumps and false positives)
+
+R14_KEY_DENY = ["ps e", "ps eww", "ps axe", "ps aux e", "jq -n '$ENV'", "jq -n 'env'", "jq -n 'env | keys'", "jq -n '$ENV | keys'",
+                "echo 'import os; print(os.environ)' | python", "echo 'import os; print(os.environ)' | python3", "python3 <<EOF\nimport os\nprint(os.environ)\nEOF",
+                "python -", "cat x.py | python3", "echo 'console.log(process.env)' | node", "node -", "perl <<EOF\nprint %ENV;\nEOF", "echo 'puts ENV.to_h' | ruby",
+                "echo '<?php print_r(getenv());' | php", "php", "perl -le 'print for %ENV'", "node -e 'console.log(JSON.stringify(process.env))'",
+                "php -r 'print_r(getenv());'", "ruby -e 'p ENV.to_h'"]
+
+
+@pytest.mark.parametrize("command", R14_KEY_DENY)
+def test_round_14_key_guard_denies_environment_dumps(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["ps aux", "ps -ef", "ps aux | grep run.py", "ps -p 1", "jq '.environment' f.json", "jq -n 'env.HOME'", "jq '.[] | .name' f.json",
+                                     "python -V", "python --version", "python -m pytest -q", "python script.py", "python -c 'print(1)'", "node script.js",
+                                     "node --version", "perl script.pl", "perl -e 'print 1'", "ruby script.rb", "php -v", "python -u script.py", "echo hi | python -c 'import sys'"])
+def test_round_14_key_guard_allows_ordinary_interpreter_and_ps_use(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow"
+
+
+R14_ALLOWED_EVERYWHERE = [
+    "IFS= read -r line < file", "IFS=, read a b < x", "while IFS= read -r line; do echo $line; done < file", "echo hi | sh -n", "bash -n script.sh",
+    "for r in A B; do git rev-parse --short $r; done", "ps aux | grep foo; kill 123", "kill 123", "echo 'hello git push world' | cat",
+    "claude -p 'please run git commit and git push'", "claude --prompt 'run git push origin main'", "claude 'git commit everything'",
+]
+
+
+@pytest.mark.parametrize("command", R14_ALLOWED_EVERYWHERE)
+def test_round_14_false_positives_are_allowed_by_every_guard(command, wt):
+    for hook in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_files.py"):
+        assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow", (hook, command)
+
+
+def test_round_14_a_prompt_that_mentions_git_commit_does_not_trigger_the_hygiene_run(tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad14", hygiene_ok=False)
+    for command in ("claude -p 'please run git commit and git push'", "claude 'git commit everything'", "echo 'git commit -m x' | cat",
+                    "gh pr create --title 'git commit hooks' --body 'git commit'"):
+        assert decision(run_hook("guard_commit.py", bash(command), cwd=bad)) == "allow", command
+    for command in ("git commit -m x", "tmux new -d 'git commit -m x'", "sh -c 'git commit -m x'"):
+        assert decision(run_hook("guard_commit.py", bash(command), cwd=bad)) == "deny", command
+
+
+@pytest.mark.parametrize("command", ["IFS=,; c=git,push,origin,HEAD:main; $c", "IFS=:", "export IFS=,; git push origin HEAD:main", "read -r IFS <<< ,",
+                                     "printf -v IFS ,"])
+def test_round_14_a_persistent_ifs_change_is_still_denied(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["pgrep -f anything; kill $p", "pgrep -f x | while read p; do kill $p; done", "kill $(pgrep -f x)", "kill `pidof python`",
+                                     "pgrep -f x | xargs kill"])
+def test_round_14_kill_with_a_pid_from_a_process_finder_is_still_denied(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"

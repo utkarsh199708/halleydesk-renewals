@@ -178,7 +178,8 @@ def stops_the_launcher(cmd: h.Cmd, command: str) -> bool:
         regex = any(a in ("-r", "--regexp") for a in args)
         return any(pattern_hits_launcher(a, regex) for a in args if not a.startswith("-"))
     if cmd.name == "kill":
-        return kill_targets_everything(args) or bool(PID_FINDER.search(command))
+        unresolved = cmd.stdin_args or any(h.has_unresolved(a) for a in args)  # pids from $(...), a variable or a pipe
+        return kill_targets_everything(args) or bool(unresolved and PID_FINDER.search(command))
     if cmd.name == "fuser":
         return any(a == "--kill" or (a.startswith("-") and not a.startswith("--") and "k" in a[1:]) for a in args)
     return False

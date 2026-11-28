@@ -91,6 +91,7 @@ FIND_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-f
 INTERPRETER_ENV_DUMPS = {
     "awk": r"\bin\s+ENVIRON\b", "gawk": r"\bin\s+ENVIRON\b", "mawk": r"\bin\s+ENVIRON\b", "nawk": r"\bin\s+ENVIRON\b",
     "perl": r"%\{?\s*\$?ENV\b|\\%ENV", "node": r"process\.env(?![.\[\w])", "nodejs": r"process\.env(?![.\[\w])",
+    "jq": r"(?<![.\w])env\b(?!\s*[.\[])|\$ENV\b(?!\s*[.\[])",
     "ruby": r"\bENV\b(?!\s*\[|\.fetch|\.key\?|\.dig)", "php": r"getenv\(\s*\)|\$_ENV(?!\s*\[)",
 }
 
@@ -227,6 +228,8 @@ def command_blocked(command: str, cwd: str) -> bool:
             return True
         if cmd.name == "compgen" and "-e" in cmd.args:
             return True
+        if cmd.name == "ps" and any(re.fullmatch(r"[A-Za-z]*e[A-Za-z]*", a) for a in cmd.args):
+            return True  # BSD-style ps e / ps eww / ps axe print each process's environment
         if cmd.name in INTERPRETER_ENV_DUMPS and re.search(INTERPRETER_ENV_DUMPS[cmd.name], " ".join(cmd.args)):
             return True
         if cmd.name.startswith("python") and "-c" in cmd.args and re.search(r"environ(?!\.get\(|\[)", " ".join(cmd.args)):
