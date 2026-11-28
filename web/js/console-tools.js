@@ -116,8 +116,40 @@ function renderBookRows(rows, bodyNode) {
   updateCount();
 }
 
+/** Forget picks for renewals no longer in the shown book (a dealer change), so a send never reaches hidden rows. */
+function prunePicked(rows) {
+  const shown = new Set(rows.map((row) => row.id));
+  let removed = 0;
+  for (const id of [...picked]) {
+    if (!shown.has(id)) {
+      picked.delete(id);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+let drawnKey = "";
+
+/** Redraw only when the rows or sort changed (the checkboxes already show the picks), and never
+ * while a bulk checkbox has keyboard focus, unless picks were just pruned and the table must catch up. */
+function bulkRedrawNeeded(rows, pruned) {
+  const key = JSON.stringify([rows, sortState.book.sort, sortState.book.order]);
+  if (key === drawnKey && !pruned) return false;
+  const active = document.activeElement;
+  const focused = !!(active && active.matches && active.matches("input[type=checkbox]") && active.closest && active.closest("#bulk-tools"));
+  if (focused && !pruned) return false;
+  drawnKey = key;
+  return true;
+}
+
 function renderBulk(book) {
   const rows = book && book.rows ? book.rows : [];
+  const pruned = prunePicked(rows);
+  if (!bulkRedrawNeeded(rows, pruned)) {
+    updateCount();
+    return;
+  }
   const { sort, order } = sortState.book;
   const sorted = sortedBookRows(rows, sort, order);
   const head = document.getElementById("bulk-head");
@@ -185,6 +217,7 @@ export async function sendBulk() {
   }
   out.append(list);
   picked.clear();
+  drawnKey = "";
   updateCount();
   // Reload the book outside the send's try: a failed refresh after a successful send must not
   // replace the "Sent" line with "Could not send".
