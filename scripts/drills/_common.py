@@ -555,8 +555,8 @@ class LiveServer:
 def raw_http(port: int, method: str, target: str, *, headers: dict[str, str] | None = None,
              body: bytes | None = None, chunks: list[bytes] | None = None, timeout: float = 10.0) -> tuple[int, dict[str, str], bytes]:
     """One HTTP/1.1 request on a raw socket, with the target sent exactly as given (no normalising of ``..``)."""
-    if port == FORBIDDEN_PORT:
-        raise ValueError("never port 4300")
+    if port == FORBIDDEN_PORT or not PORT_RANGE[0] <= port <= PORT_RANGE[1]:
+        raise ValueError("Drill requests go to 127.0.0.1 ports 4650-4699 only (never 4300).")
     lines = [f"{method} {target} HTTP/1.1", f"Host: 127.0.0.1:{port}", "Connection: close"]
     for name, value in (headers or {}).items():
         lines.append(f"{name}: {value}")
@@ -680,3 +680,18 @@ def load_drill(name: str) -> Any:
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def exit_code(results: "list[DrillResult] | DrillResult") -> int:
+    """0: the drills ran, and every FAIL is a known product defect with a finding (defects are reported, not an
+    error). 1: a check failed with no finding (the drill broke, or a new problem nobody has explained yet)."""
+    items = results if isinstance(results, list) else [results]
+    return 1 if any(check.status == FAIL and not check.finding for r in items for check in r.checks) else 0
+
+
+def outcome_line(result: DrillResult) -> str:
+    counts = result.counts()
+    defects = sorted({check.finding for check in result.checks if check.status == FAIL and check.finding})
+    errors = [check.check_id for check in result.checks if check.status == FAIL and not check.finding]
+    return (f"{result.name}: {counts[PASS]} PASS, {counts[FAIL]} FAIL, {counts[SKIPPED]} SKIPPED; "
+            f"defects found: {', '.join(defects) or 'none'}; drill errors: {', '.join(errors) or 'none'}")

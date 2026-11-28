@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from conftest import assert_findings_explain_failures, by_id, expect_pass, known_defect, load_drill
+from conftest import assert_findings_explain_failures, by_id, expect_known, expect_pass, known_defect, load_drill
 
 
 @pytest.fixture(scope="module")
@@ -29,13 +29,13 @@ def test_failure_check_passes(result: Any, check_id: str) -> None:
     expect_pass(result, check_id)
 
 
-@pytest.mark.parametrize("check_id", [
+@pytest.mark.parametrize(("check_id", "finding"), [
     known_defect("C2", "F-FAIL-1", "a channel failure at the scheduled time drops the day's reminder"),
     known_defect("C3", "F-FAIL-2", "a refused receipt or policy message is never sent again"),
     known_defect("V1b", "F-FAIL-3", "no receipt when the policy cannot be issued after payment"),
 ])
-def test_failure_known_defect(result: Any, check_id: str) -> None:
-    expect_pass(result, check_id)
+def test_failure_known_defect(result: Any, check_id: str, finding: str) -> None:
+    expect_known(result, check_id, finding)
 
 
 def test_the_payment_stands_in_every_known_defect(result: Any) -> None:

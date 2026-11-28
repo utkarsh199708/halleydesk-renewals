@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from conftest import assert_findings_explain_failures, by_id, expect_pass, known_defect, load_drill
+from conftest import assert_findings_explain_failures, by_id, expect_known, expect_pass, known_defect, load_drill
 
 
 @pytest.fixture(scope="module")
@@ -24,12 +24,12 @@ def test_security_check_passes(result: Any, check_id: str) -> None:
     expect_pass(result, check_id)
 
 
-@pytest.mark.parametrize("check_id", [
+@pytest.mark.parametrize(("check_id", "finding"), [
     known_defect("S6", "F-SEC-5", "a deeply nested JSON body makes /login and the payment callback answer 500"),
     known_defect("S11", "F-SEC-1", "with no access code, another site can post to the demo"),
 ])
-def test_security_known_defect(result: Any, check_id: str) -> None:
-    expect_pass(result, check_id)
+def test_security_known_defect(result: Any, check_id: str, finding: str) -> None:
+    expect_known(result, check_id, finding)
 
 
 def test_the_route_table_lists_every_route_with_its_rule(result: Any) -> None:

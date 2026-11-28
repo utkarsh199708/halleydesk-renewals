@@ -314,7 +314,8 @@ def main(argv: list[str] | None = None) -> int:
         return _child(*args.child)
     result = run(fast=args.fast)
     print(c.render_drill(result))
-    return 0 if result.counts()[c.FAIL] == 0 else 1
+    print(c.outcome_line(result))
+    return c.exit_code(result)  # 0 when every FAIL is a listed defect; 1 for a drill error
 
 
 if __name__ == "__main__":

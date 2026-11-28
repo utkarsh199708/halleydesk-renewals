@@ -29,6 +29,8 @@ def test_drill_ports_are_4650_to_4699_and_never_4300() -> None:
         _common.LiveServer(Path("."), port=4601)
     with pytest.raises(ValueError):
         _common.raw_http(4300, "GET", "/healthz")
+    with pytest.raises(ValueError):
+        _common.raw_http(8080, "GET", "/healthz")
 
 
 def test_the_sandbox_restores_the_environment_and_the_clock(fixed_now) -> None:
@@ -73,3 +75,14 @@ def test_run_all_writes_one_report_and_explains_every_failure(tmp_path: Path) ->
 
 def test_run_all_refuses_an_unknown_drill(tmp_path: Path) -> None:
     assert load_drill("run_all").main(["--only", "nonsense", "--out", str(tmp_path)]) == 2
+
+
+def test_a_known_defect_is_a_result_and_an_unexplained_fail_is_a_drill_error() -> None:
+    result = _common.DrillResult("demo", "demo", "fast")
+    result.add(_common.Check("A", "a", "-", "-", "-")).judge(True, "fine")
+    result.add(_common.Check("B", "b", "-", "-", "-")).judge(False, "known", finding="F-X")
+    assert _common.exit_code(result) == 0
+    assert "defects found: F-X; drill errors: none" in _common.outcome_line(result)
+    result.add(_common.Check("C", "c", "-", "-", "-")).judge(False, "broken")
+    assert _common.exit_code(result) == 1
+    assert "drill errors: C" in _common.outcome_line(result)

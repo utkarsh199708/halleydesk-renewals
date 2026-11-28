@@ -40,9 +40,29 @@ def expect_pass(result: Any, check_id: str) -> None:
     assert check.status == _common.PASS, f"{check_id} {check.title}: {check.status}. Observed: {check.observed}"
 
 
+class KnownDefect(Exception):
+    """Raised (and expected by the xfail marker) only when a check fails with exactly its pinned finding."""
+
+
 def known_defect(check_id: str, finding: str, why: str) -> Any:
-    """A check the product fails today, pinned to its finding (strict: it must start failing once fixed)."""
-    return pytest.param(check_id, marks=pytest.mark.xfail(strict=True, reason=f"{finding}: {why}"), id=check_id)
+    """A check the product fails today, pinned to its finding.
+
+    The marker expects ``KnownDefect`` only, and is strict: a check that starts to pass (the defect is
+    fixed) fails the test until the marker is removed, and a check that fails in any other way (the drill
+    broke, or fails with another finding) is an ordinary test failure, never hidden as expected.
+    """
+    return pytest.param(check_id, finding, id=check_id,
+                        marks=pytest.mark.xfail(strict=True, raises=KnownDefect, reason=f"{finding}: {why}"))
+
+
+def expect_known(result: Any, check_id: str, finding: str) -> None:
+    """Pass if the check passes (strict xfail then reports XPASS); raise KnownDefect only for this finding."""
+    check = by_id(result, check_id)
+    if check.status == _common.PASS:
+        return
+    assert check.status == _common.FAIL and check.finding == finding, (
+        f"{check_id} should fail only with {finding}; it is {check.status} with {check.finding}: {check.observed}")
+    raise KnownDefect(f"{check_id} still shows {finding}: {check.observed}")
 
 
 def assert_findings_explain_failures(result: Any) -> None:

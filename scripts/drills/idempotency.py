@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import time
@@ -349,13 +350,146 @@ def run(fast: bool = False) -> DrillResult:
                             "one opt-out, one confirmation; the repeats get the fixed 'messages are stopped' line at "
                             "most; no reminder afterwards"), stop_twice)
 
-    result.add(Check(
-        "I13", "The channel delivers the same inbound message twice (webhook redelivery)", "-", "-",
-        "the second delivery of the same channel message id is ignored",
-    ).skip("SKIPPED: the simulated channel's inbound route carries no channel message id, so there is nothing to "
-           "dedupe on; redelivery dedup belongs to the real channel adapter (RR-18, PRs #67/#71), not on main."))
+    _cloud_channel(result)
     result.seconds = time.perf_counter() - started
     return result
+
+
+# --------------------------------------------------------------------------
+# The WhatsApp Cloud channel (RR-18): webhook redelivery and status events out of order
+# --------------------------------------------------------------------------
+
+APP_SECRET = "drill-app-secret-placeholder"  # throwaway values, set only for the length of a check
+CLOUD_TOKEN = "drill-token-placeholder"
+
+
+def _webhook(value: dict[str, Any]) -> bytes:
+    """A Cloud API webhook body in the shape of the recorded fixtures (tests/fixtures/whatsapp_cloud)."""
+    return json.dumps({"object": "whatsapp_business_account", "entry": [{"id": "000000000000002", "changes": [
+        {"field": "messages", "value": {"messaging_product": "whatsapp",
+                                        "metadata": {"display_phone_number": "910000000199",
+                                                     "phone_number_id": "000000000000001"}, **value}}]}]},
+                      separators=(",", ":")).encode("utf-8")
+
+
+def _signed(body: bytes) -> dict[str, str]:
+    import hashlib
+    import hmac
+
+    return {"X-Hub-Signature-256": "sha256=" + hmac.new(APP_SECRET.encode(), body, hashlib.sha256).hexdigest()}
+
+
+def _deliver_webhook(body: bytes) -> tuple[Any, list[list[dict[str, Any]]]]:
+    """``process_webhook`` (RR-18), then each new owner message to the engine, as a webhook route would do."""
+    from app.channel import whatsapp_cloud as wc
+    from app.engine.conversation import handle_inbound
+
+    conn = c.connect()
+    try:
+        outcome = wc.process_webhook(conn, _signed(body), body)
+    finally:
+        conn.close()
+    answers = [c.run(handle_inbound(event.renewal_id, event.message)) for event in outcome.inbound if event.message]
+    return outcome, answers
+
+
+def timedelta_hours(hours: float) -> Any:
+    from datetime import timedelta
+
+    return timedelta(hours=hours)
+
+
+def _cloud_channel(result: DrillResult) -> None:
+    from app import clock
+
+    env = {**ENV, "RENEWALS_WA_APP_SECRET": APP_SECRET}
+
+    def redelivery(check: Check) -> None:
+        with c.sandbox(env):
+            conn = c.connect()
+            renewal_id = c.insert_renewal(conn, 1)
+            number = conn.execute("SELECT mobile FROM renewals WHERE id = ?", (renewal_id,)).fetchone()[0].lstrip("+")
+            conn.close()
+            from app.engine import reminders
+
+            reminders.send_reminder(renewal_id, "operator")
+            at = str(int(clock.now().timestamp()))
+            text = _webhook({"contacts": [{"profile": {"name": "Drill Owner"}, "wa_id": number}],
+                             "messages": [{"from": number, "id": "wamid.DRILL-IN-000001", "timestamp": at,
+                                           "type": "text", "text": {"body": "what is zero depreciation cover?"}}]})
+            tap = _webhook({"messages": [{"from": number, "id": "wamid.DRILL-IN-000002", "timestamp": at,
+                                          "type": "button", "button": {"payload": "see_options",
+                                                                       "text": "View policy details"}}]})
+            first, first_answers = _deliver_webhook(text)
+            again, again_answers = _deliver_webhook(text)
+            tapped, _ = _deliver_webhook(tap)
+            late, late_answers = _deliver_webhook(text)  # out of order: the old message comes back after the tap
+            conn = c.connect()
+            try:
+                inbound = conn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND direction = 'in'",
+                                       (renewal_id,)).fetchone()[0]
+            finally:
+                conn.close()
+            ok = (len(first.inbound) == 1 and bool(first_answers and first_answers[0])
+                  and not again.inbound and again.duplicates == 1 and not again_answers
+                  and len(tapped.inbound) == 1 and not late.inbound and late.duplicates == 1 and inbound == 2)
+            check.judge(ok, f"first delivery: {len(first.inbound)} new, {len(first_answers[0]) if first_answers else 0} "
+                            f"replies; again: {len(again.inbound)} new, {again.duplicates} duplicate; the tap: "
+                            f"{len(tapped.inbound)} new; the first message once more after the tap: {len(late.inbound)} "
+                            f"new, {late.duplicates} duplicate; owner messages stored {inbound}")
+
+    c.guarded(result, Check(
+        "I13", "The Cloud API webhook delivers the same owner message again, also after a later one",
+        "One renewal after its first reminder; RR-18's webhook handling (app.channel.whatsapp_cloud.process_webhook) "
+        "with a throwaway app secret; each new message handed to the engine as a webhook route would.",
+        "deliver a signed text message, the same delivery again, a button tap, then the first delivery once more",
+        "each channel message id reaches the engine once: two owner messages stored, one answer each; the "
+        "redeliveries are counted as duplicates and answered nothing",
+    ), redelivery)
+
+    def statuses(check: Check) -> None:
+        from app import db
+        from app.channel import whatsapp_cloud as wc
+        from app.channel.mock_cloud_server import MockCloudServer
+        from app.models import OutboundMessage
+
+        port = c.free_drill_port()
+        with c.sandbox(env), MockCloudServer(port=port, expected_token=CLOUD_TOKEN) as server:
+            os.environ.update({wc.TOKEN_ENV: CLOUD_TOKEN, wc.PHONE_NUMBER_ID_ENV: "000000000000001",
+                               wc.BUSINESS_ACCOUNT_ID_ENV: "000000000000002", wc.API_BASE_ENV: server.base_url,
+                               wc.API_VERSION_ENV: "vTEST", wc.TIMEOUT_ENV: "2",
+                               "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"})
+            conn = c.connect()
+            renewal_id = c.insert_renewal(conn, 1, window_expires_at=clock.iso(clock.now() + timedelta_hours(5)))
+            number = conn.execute("SELECT mobile FROM renewals WHERE id = ?", (renewal_id,)).fetchone()[0].lstrip("+")
+            with db.transaction(conn):
+                message_id = wc.WhatsAppCloudChannel().send(conn, renewal_id, OutboundMessage(text="Hello"))
+            wamid = conn.execute("SELECT wamid FROM wa_cloud_outbound WHERE message_id = ?", (message_id,)).fetchone()[0]
+            conn.close()
+            base = int(clock.now().timestamp())
+
+            def status(name: str, offset: int) -> bytes:
+                return _webhook({"statuses": [{"id": wamid, "status": name, "timestamp": str(base + offset),
+                                               "recipient_id": number, "biz_opaque_callback_data": f"msg:{message_id}"}]})
+
+            seen = []
+            for name, offset in (("delivered", 20), ("sent", 10), ("read", 30), ("read", 30), ("delivered", 20)):
+                outcome, _ = _deliver_webhook(status(name, offset))
+                conn = c.connect()
+                current = conn.execute("SELECT status FROM messages WHERE id = ?", (message_id,)).fetchone()[0]
+                conn.close()
+                seen.append((name, outcome.statuses, outcome.duplicates, current))
+            final = seen[-1][3]
+            ok = [row[3] for row in seen] == ["delivered", "delivered", "read", "read", "read"] and seen[3][2] == 1
+            check.judge(ok, f"(event, new, duplicate, message status after): {seen}; final {final}; mock port {port}")
+
+    c.guarded(result, Check(
+        "I14", "Cloud API delivery statuses out of order and repeated",
+        "One session message sent through RR-18's WhatsAppCloudChannel to the Cloud mock server "
+        "(app.channel.mock_cloud_server) on 127.0.0.1:4650-4699; throwaway token and app secret.",
+        "status webhooks: delivered, then a late sent, read, read again, then a late delivered",
+        "the message status only moves forward (delivered, delivered, read, read, read); the repeated read is a duplicate",
+    ), statuses)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -364,7 +498,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     result = run(fast=args.fast)
     print(c.render_drill(result))
-    return 0 if result.counts()[c.FAIL] == 0 else 1
+    print(c.outcome_line(result))
+    return c.exit_code(result)  # 0 when every FAIL is a listed defect; 1 for a drill error
 
 
 if __name__ == "__main__":

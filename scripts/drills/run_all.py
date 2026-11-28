@@ -8,8 +8,9 @@ Everything runs against throwaway databases in temporary folders, with the simul
 API key; nothing is sent to any other host. The product code is not changed: a defect a drill finds is
 written into the report with a repro and a suggested ticket title.
 
-Exit code: 0 when every FAIL is explained by a listed finding, 1 when a check failed with no finding
-(an unexplained failure: look at it), 2 for a bad argument.
+Exit code: 0 when the drills ran and every FAIL is a known product defect with a listed finding (the
+defects are the drills' result, reported, not an error); 1 for a drill error: a check that failed with
+no finding (the drill broke, or a new problem nobody has explained yet); 2 for a bad argument.
 """
 
 from __future__ import annotations
@@ -84,7 +85,9 @@ def render(results: list[c.DrillResult], fast: bool, started_at: datetime) -> st
         f"{'fast (in-process, no server; what the test suite runs)' if fast else 'full'}",
         f"* Checks: {totals[c.PASS]} PASS, {totals[c.FAIL]} FAIL, {totals[c.SKIPPED]} SKIPPED; "
         f"findings: {len(findings)} ({', '.join(f'{sum(1 for f in findings if f.severity == s)} {s}' for s in c.SEVERITIES)})",
-        f"* Unexplained failures (a FAIL with no finding): {', '.join(unexplained(results)) or 'none'}",
+        f"* Defects found (each FAIL below names its finding): "
+        f"{', '.join(sorted({ch.finding for r in results for ch in r.checks if ch.status == c.FAIL and ch.finding})) or 'none'}",
+        f"* Drill errors (a FAIL with no finding): {', '.join(unexplained(results)) or 'none'}",
         "",
         "## Summary",
         "",
@@ -137,14 +140,14 @@ def main(argv: list[str] | None = None) -> int:
         (out / f"{stem}.json").write_text(redact(json.dumps(data, indent=2, ensure_ascii=False, default=str)) + "\n",
                                           encoding="utf-8")
         print(f"Wrote {out / (stem + '.md')} and .json ({time.perf_counter() - begun:.1f} s).")
-    failed = unexplained(results)
     for result in results:
-        counts = result.counts()
-        print(f"  {result.name}: {counts[c.PASS]} PASS, {counts[c.FAIL]} FAIL, {counts[c.SKIPPED]} SKIPPED")
+        print("  " + c.outcome_line(result))
+    defects = sorted({f.finding_id for r in results for f in r.findings})
+    print(f"Defects and observations found (reported, not an error): {', '.join(defects) or 'none'}")
+    failed = unexplained(results)
     if failed:
-        print(f"Unexplained failures: {', '.join(failed)}", file=sys.stderr)
-        return 1
-    return 0
+        print(f"Drill errors (a FAIL with no finding): {', '.join(failed)}", file=sys.stderr)
+    return c.exit_code(results)
 
 
 if __name__ == "__main__":
