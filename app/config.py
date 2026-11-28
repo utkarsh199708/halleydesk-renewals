@@ -26,6 +26,24 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 4300
 DEFAULT_DB_PATH = "var/renewals.db"
 
+PRICE_TABLE = {
+    "version": "2026-10-01.1",
+    "effective": "2026-10-01",
+    "label": "Estimate from list prices",
+    "default_model": DEFAULT_MODEL,
+    # US dollars per million tokens.
+    "llm_usd_per_million": {
+        "claude-haiku-5-5": {"input": 0.10, "cache_read": 0.01, "cache_write": 0.125, "output": 0.50},
+    },
+    # Rupees per message (the template rates come from app/channel/templates.py, not from here).
+    "whatsapp_inr": {"marketing": 0.8631, "utility": 0.115, "service": 0.115},
+    "free_service_messages_per_month": 1000,
+    # Used only to show one total in rupees; the dollar and rupee parts are always shown apart.
+    "usd_inr_assumed": 88.0,
+}
+"""The versioned price table behind the console cost panel. List prices, not a bill. Change a price by adding a
+new version with a new effective date."""
+
 LLM_CHOICES = ("auto", "claude", "simulated")
 
 _QUIET_HOURS = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
@@ -37,6 +55,16 @@ _request_base: ContextVar[str | None] = ContextVar("renewals_request_base", defa
 
 class ConfigError(RuntimeError):
     """A setting is wrong, or the app must not start with these settings."""
+
+
+def _non_negative_float(name: str, default: float, *, minimum: float = 0.0) -> float:
+    """A float from the environment; the default when it is missing, not a number or below ``minimum``."""
+    raw = os.environ.get(name, "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value >= minimum and value == value and value != float("inf") else default
 
 
 @dataclass(frozen=True)
@@ -61,6 +89,8 @@ class Settings:
     show_service_facts: bool
     baseline_tat: str | None
     reminder_style: str = "utility"
+    bsp_markup_inr: float = 0.0
+    usd_inr: float = 88.0
 
     @property
     def var_dir(self) -> Path:
@@ -214,6 +244,8 @@ def get_settings() -> Settings:
         show_service_facts=_bool("RENEWALS_SHOW_SERVICE_FACTS", True),
         baseline_tat=_text("RENEWALS_BASELINE_TAT"),
         reminder_style=style,
+        bsp_markup_inr=_non_negative_float("RENEWALS_BSP_MARKUP_INR", 0.0),
+        usd_inr=_non_negative_float("RENEWALS_USD_INR", 88.0, minimum=1.0),
     )
 
 
