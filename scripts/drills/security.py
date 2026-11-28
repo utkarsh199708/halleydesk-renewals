@@ -307,7 +307,7 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
                   "yes" if row["gate_open"] == row["open"] else "NO",
                   observed_unauth.get(row["path"], "").strip("; ")] for row in rows]
         result.tables.append(("Every route and its access rule (RENEWALS_ACCESS_CODE set). Without an access code "
-                              "(the default on 127.0.0.1) the gate is off and every route is open: see S11.",
+                              "(the default on 127.0.0.1) the gate is off and every route is open: see S11a and S11b.",
                               ["Route", "Methods", "Module", "Access rule", "Own check", "Gate agrees",
                                "Observed with no cookie"],
                               table))
@@ -682,59 +682,86 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
 
 
 def _local_mode(result: DrillResult, app: Any, ctx: dict[str, Any]) -> None:
-    """S11: no access code (the default on 127.0.0.1): a page on another site posts to the demo."""
-    def cross_site(check: Check) -> None:
-        del os.environ["RENEWALS_ACCESS_CODE"]
-        try:
-            local = AsgiTransport(app)
-            conn = c.connect()
-            target = c.insert_renewal(conn, 3)
-            conn.close()
-            hostile = {"Origin": "http://attacker.invalid", "Content-Type": "application/x-www-form-urlencoded",
-                       "Referer": "http://attacker.invalid/page"}
-            remind = local.send("POST", f"/api/console/renewals/{target}/remind", hostile, b"")
-            takeover = local.send("POST", f"/api/console/conversations/{target}/takeover", hostile, b"")
-            release = local.send("POST", f"/api/console/conversations/{target}/release", hostile, b"")
-            plain = local.send("POST", "/api/console/reminders/bulk",
-                               {**hostile, "Content-Type": "text/plain"}, json.dumps({"renewal_ids": [target]}).encode())
-            rebound = local.send("GET", "/api/console/renewals", {"Host": "attacker.invalid:4300"})
-            sent = c.audit_actions(target, "reminder_sent")
-            took = c.audit_actions(target, "operator_takeover")
-        finally:
-            os.environ["RENEWALS_ACCESS_CODE"] = ctx["code"]
-        accepted = remind[0] == 200 and bool(sent)
-        check.judge(not accepted and takeover[0] != 200,
-                    f"remind from another origin: {remind[0]} (reminder sent: {bool(sent)}); takeover: {takeover[0]} "
-                    f"(audited: {bool(took)}); release: {release[0]}; bulk as text/plain: {plain[0]} (refused: FastAPI "
-                    f"reads JSON only with a JSON content type); console data with a foreign Host header: {rebound[0]}",
-                    finding="F-SEC-1")
-        if accepted:
-            result.findings.append(Finding(
-                "F-SEC-1", "medium",
-                "With no access code (the default on 127.0.0.1), any web page open in the presenter's browser can post "
-                "to the demo's no-body routes: send a reminder, take over or release a conversation (and, by the same "
-                "route shape, reset the demo); a foreign Host header is answered too (DNS rebinding)",
-                "Security follow-up: refuse state-changing requests whose Origin (or Referer) is not this server, and "
-                "answer only Host headers for 127.0.0.1/localhost and the configured public address",
-                "Start the demo with no access code and, from a page on another origin, submit a form "
-                "(application/x-www-form-urlencoded, no body) to POST /api/console/renewals/<id>/remind: 200 and a "
-                "reminder_sent row. The same for /takeover and /release (both exercised). POST /api/demo/reset has the same "
-                "shape (no body, no check) and would go through the same way; the drill does not run it, because a "
-                "reset rebuilds the book. A form post with no body needs no CORS preflight. Routes that read a JSON "
-                "body (bulk reminders, reply) refuse a text/plain body (422). GET /api/console/renewals with Host: attacker.invalid "
-                "answers 200. The access gate is off when no code is set (`AccessGateMiddleware`), by design for a "
-                "machine-only demo; there is no Origin or Host check behind it. The data is synthetic, but a reset or a "
-                "reminder in the middle of a call is visible. `python scripts/drills/security.py` check S11.",
-                "app/security.py (AccessGateMiddleware), app/main.py",
-            ))
+    """S11a and S11b: no access code (the default on 127.0.0.1). A page on another site posts to the demo (S11a);
+    a request arrives with a foreign Host header, as after DNS rebinding (S11b). Two checks, so each half of
+    F-SEC-1 closes on its own and neither can be reported closed while the other is open."""
+    seen: dict[str, Any] = {}
 
-    c.guarded(result, Check("S11", "Cross-site requests and a foreign Host header when no access code is set",
-                            "The same app with RENEWALS_ACCESS_CODE unset (the default for a run on this machine).",
-                            "POST remind, takeover and release with Origin http://attacker.invalid and a form content "
-                            "type; POST "
-                            "bulk reminders as text/plain; GET the console data with Host: attacker.invalid:4300",
-                            "state-changing requests from another origin are refused; a foreign Host is refused"),
-              cross_site)
+    def without_code(body: Any) -> Any:
+        def run(check: Check) -> None:
+            del os.environ["RENEWALS_ACCESS_CODE"]
+            try:
+                body(check, AsgiTransport(app))
+            finally:
+                os.environ["RENEWALS_ACCESS_CODE"] = ctx["code"]
+        return run
+
+    def cross_origin(check: Check, local: Any) -> None:
+        conn = c.connect()
+        target = c.insert_renewal(conn, 3)
+        conn.close()
+        hostile = {"Origin": "http://attacker.invalid", "Content-Type": "application/x-www-form-urlencoded",
+                   "Referer": "http://attacker.invalid/page"}
+        remind = local.send("POST", f"/api/console/renewals/{target}/remind", hostile, b"")
+        takeover = local.send("POST", f"/api/console/conversations/{target}/takeover", hostile, b"")
+        release = local.send("POST", f"/api/console/conversations/{target}/release", hostile, b"")
+        plain = local.send("POST", "/api/console/reminders/bulk",
+                           {**hostile, "Content-Type": "text/plain"}, json.dumps({"renewal_ids": [target]}).encode())
+        sent = c.audit_actions(target, "reminder_sent")
+        took = c.audit_actions(target, "operator_takeover", "operator_release")
+        answers = {"remind": remind[0], "takeover": takeover[0], "release": release[0], "bulk as text/plain": plain[0]}
+        went_through = [name for name, status in answers.items() if 200 <= status < 300]
+        seen["origin"] = bool(went_through or sent or took)
+        check.judge(not seen["origin"],
+                    f"from Origin http://attacker.invalid: {answers}; went through: {went_through or 'none'}; reminder "
+                    f"sent: {bool(sent)}; takeover or release audited: {bool(took)} (bulk as text/plain is refused "
+                    "with 422 because FastAPI reads JSON only with a JSON content type)",
+                    finding="F-SEC-1")
+
+    def foreign_host(check: Check, local: Any) -> None:
+        reads = {target: local.send("GET", target, {"Host": "attacker.invalid:4300"})[0]
+                 for target in ("/api/console/renewals", "/api/console/summary", "/api/console/audit")}
+        answered = [target for target, status in reads.items() if 200 <= status < 300]
+        seen["host"] = bool(answered)
+        check.judge(not answered, f"GET with Host: attacker.invalid:4300: {reads}; answered: {answered or 'none'}",
+                    finding="F-SEC-1")
+
+    c.guarded(result, Check(
+        "S11a", "Cross-site requests when no access code is set",
+        "The same app with RENEWALS_ACCESS_CODE unset (the default for a run on this machine).",
+        "POST remind, takeover and release with Origin http://attacker.invalid and a form content type, no body; POST "
+        "bulk reminders as text/plain",
+        "every state-changing request from another origin is refused (no 2xx), and no reminder, takeover or release "
+        "is recorded",
+    ), without_code(cross_origin))
+    c.guarded(result, Check(
+        "S11b", "A foreign Host header when no access code is set (DNS rebinding)",
+        "As S11a.", "GET the console renewals, summary and audit with Host: attacker.invalid:4300",
+        "a request for a Host that is not this machine (127.0.0.1, localhost) is refused (no 2xx)",
+    ), without_code(foreign_host))
+    if seen.get("origin") or seen.get("host"):
+        halves = [name for name, key in (("cross-site posts (S11a)", "origin"), ("a foreign Host (S11b)", "host"))
+                  if seen.get(key)]
+        result.findings.append(Finding(
+            "F-SEC-1", "medium",
+            "With no access code (the default on 127.0.0.1), any web page open in the presenter's browser can post "
+            "to the demo's no-body routes: send a reminder, take over or release a conversation (and, by the same "
+            "route shape, reset the demo); a foreign Host header is answered too (DNS rebinding). Open today: "
+            + ", ".join(halves),
+            "Security follow-up: refuse state-changing requests whose Origin (or Referer) is not this server, and "
+            "answer only Host headers for 127.0.0.1/localhost and the configured public address",
+            "Start the demo with no access code and, from a page on another origin, submit a form "
+            "(application/x-www-form-urlencoded, no body) to POST /api/console/renewals/<id>/remind: 200 and a "
+            "reminder_sent row. The same for /takeover and /release (both exercised). POST /api/demo/reset has the same "
+            "shape (no body, no check) and would go through the same way; the drill does not run it, because a "
+            "reset rebuilds the book. A form post with no body needs no CORS preflight. Routes that read a JSON "
+            "body (bulk reminders, reply) refuse a text/plain body (422). GET /api/console/renewals (or summary, audit) "
+            "with Host: attacker.invalid answers 200. The access gate is off when no code is set "
+            "(`AccessGateMiddleware`), by design for a machine-only demo; there is no Origin or Host check behind it. "
+            "The data is synthetic, but a reset or a reminder in the middle of a call is visible. The two halves are "
+            "checked apart: `python scripts/drills/security.py` checks S11a (Origin) and S11b (Host).",
+            "app/security.py (AccessGateMiddleware), app/main.py",
+        ))
 
 
 def main(argv: list[str] | None = None) -> int:

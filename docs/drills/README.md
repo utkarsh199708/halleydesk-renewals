@@ -64,7 +64,7 @@ Exit codes of `run_all.py` and of each drill script:
 | 2. Failures | `failures.py` | The model down (connection error, timeout, 500, 429, no assistant); the channel down (scheduled reminders, a payment, an assistant reply); v2.0 down (the mock adapter raising, and RR-19's real client over its contract stub: outbox, retry, lost answer, the feed) | M1-M5, C1-C4, V1-V6 |
 | 3. Idempotency | `idempotency.py` | The same paid event again and at once; two references for one payment; a late failure after the payment; a stale capture; a late retry; a payment after the price hold; a double click on Pay; repeated and out-of-turn taps; STOP three times; WhatsApp Cloud webhook redelivery and delivery statuses out of order (RR-18) | I1-I14 |
 | 4. Restart | `restart.py` | A child process dies (`os._exit`) after the payment commit, inside the issue transaction, and after the issue; then a restart, a tick, the provider's retry, the pay page and "I have paid". The full run also kills a real server with SIGKILL between the pay link and the payment | R1a-R3b, R4 |
-| 5. Security | `security.py` | Every route without the cookie; forged, tampered, expired and borrowed cookies and tokens; replay; oversize bodies (declared and chunked); malformed JSON on every route that reads a body; path traversal (raw, `%2e`, `%2f`, `%5c`, NUL); a burst of bad requests and the login lockout; safety headers; cookie flags; cross-site posts and a foreign Host with no access code. Prints the table of every route and its access rule. The routes that may answer without the cookie are pinned in the drill (`EXPECTED_OPEN`), not read from the product's `is_open_path`: S1 flags any route the gate treats differently. S6 posts its bad bodies to the pay button of a renewal kept for it (the simulated button defaults to Pay) and reads the other renewals before and after | S1-S11 |
+| 5. Security | `security.py` | Every route without the cookie; forged, tampered, expired and borrowed cookies and tokens; replay; oversize bodies (declared and chunked); malformed JSON on every route that reads a body; path traversal (raw, `%2e`, `%2f`, `%5c`, NUL); a burst of bad requests and the login lockout; safety headers; cookie flags; cross-site posts and a foreign Host with no access code. Prints the table of every route and its access rule. The routes that may answer without the cookie are pinned in the drill (`EXPECTED_OPEN`), not read from the product's `is_open_path`: S1 flags any route the gate treats differently. S6 posts its bad bodies to the pay button of a renewal kept for it (the simulated button defaults to Pay) and reads the other renewals before and after. The cross-site hole is checked in two halves, S11a (a post from another Origin) and S11b (a foreign Host header), so each can close on its own | S1-S10, S11a, S11b |
 
 The fast versions (`--fast`) are the same checks, smaller: 60 renewals instead of 1,200, no
 book-size curve (L7), no real-server kill (R4), and the security requests handed straight to the
@@ -100,7 +100,7 @@ model fixes are not proposals for the product code and are never written to it.
 | V1b | F-FAIL-3 | the receipt is sent on the "paid but not issued" path |
 | I8 | F-IDEM-1 | a payment made after the price hold ended is held for a person |
 | S6 | F-SEC-5 | RecursionError is caught where /login and the callback parse a body |
-| S11 | F-SEC-1 | with no access code, a foreign Host, and a state-changing request from another Origin, get 403 |
+| S11a, S11b | F-SEC-1 | with no access code, a foreign Host, and a state-changing request from another Origin, get 403. Two half fixes are also run: with only the Origin half, S11a passes and S11b must still fail, and the other way round |
 
 The same module runs one **mutation**: the access gate wrongly lets `/api/console/` through. The
 security drill must fail S1, and the test checks that it does.
@@ -139,7 +139,7 @@ refused; no 5xx from a burst of 600 bad requests; no file reachable by path trav
   (`+9100000001NN`) does not allow beyond 100. The webhook checks (I13, I14) use one renewal.
 * **Timings are wall-clock on whatever machine runs them** (the report names the commit and the
   time). They are reported, not asserted, except that a whole tick must fit inside the 60 s interval.
-* **S11 (cross-site) runs in process** in both modes: the server's access code is fixed at start-up,
+* **S11a and S11b (cross-site, foreign Host) run in process** in both modes: the server's access code is fixed at start-up,
   and the check needs the gate off. The middleware decides the same way in both.
 * **No load through HTTP.** The load drill drives the scheduler and the send path directly; the HTTP
   layer is exercised by the security drill's burst of bad requests (600 in the full run).

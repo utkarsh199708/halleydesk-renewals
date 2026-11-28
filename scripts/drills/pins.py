@@ -58,8 +58,9 @@ def fix_sec5() -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def fix_sec1() -> Iterator[None]:
-    """F-SEC-1: with no access code, refuse a foreign Host, and a state-changing request from another Origin."""
+def _gate_fix(*, origin: bool, host: bool) -> Iterator[None]:
+    """With no access code, refuse (403) a foreign Host (``host``), and a state-changing request from another
+    Origin (``origin``)."""
     from starlette.datastructures import Headers
     from starlette.responses import JSONResponse
 
@@ -72,15 +73,37 @@ def fix_sec1() -> Iterator[None]:
     async def gate(self: Any, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] == "http" and not get_settings().access_code:
             headers = Headers(scope=scope)
-            host = (headers.get("host") or "").rsplit(":", 1)[0]
-            origin = headers.get("origin")
-            foreign_origin = origin is not None and origin.split("//", 1)[-1].rsplit(":", 1)[0] not in allowed
-            if host not in allowed or (scope.get("method") not in ("GET", "HEAD") and foreign_origin):
+            name = (headers.get("host") or "").rsplit(":", 1)[0]
+            sender = headers.get("origin")
+            foreign_origin = sender is not None and sender.split("//", 1)[-1].rsplit(":", 1)[0] not in allowed
+            if (host and name not in allowed) or (
+                    origin and scope.get("method") not in ("GET", "HEAD") and foreign_origin):
                 await JSONResponse({"detail": "Refused."}, status_code=403)(scope, receive, send)
                 return
         await real_call(self, scope, receive, send)
 
     with c.replaced(security.AccessGateMiddleware, "__call__", gate):
+        yield
+
+
+@contextlib.contextmanager
+def fix_sec1() -> Iterator[None]:
+    """F-SEC-1, both halves: a foreign Host and a cross-site state-changing request are refused."""
+    with _gate_fix(origin=True, host=True):
+        yield
+
+
+@contextlib.contextmanager
+def fix_sec1_origin() -> Iterator[None]:
+    """Only the Origin half of F-SEC-1 (S11a). S11b must still fail: the drill must not see the finding as closed."""
+    with _gate_fix(origin=True, host=False):
+        yield
+
+
+@contextlib.contextmanager
+def fix_sec1_host() -> Iterator[None]:
+    """Only the Host half of F-SEC-1 (S11b). S11a must still fail."""
+    with _gate_fix(origin=False, host=True):
         yield
 
 
@@ -189,7 +212,8 @@ PINS: list[tuple[str, str, str, list[Callable[[], Any]]]] = [
     ("restart", "R2b", "F-RESTART-1", [fix_recovery]),
     ("restart", "R3b", "F-RESTART-1", [fix_recovery]),
     ("security", "S6", "F-SEC-5", [fix_sec5]),
-    ("security", "S11", "F-SEC-1", [fix_sec1]),
+    ("security", "S11a", "F-SEC-1", [fix_sec1]),
+    ("security", "S11b", "F-SEC-1", [fix_sec1]),
 ]
 
 

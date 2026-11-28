@@ -26,7 +26,8 @@ def test_security_check_passes(result: Any, check_id: str) -> None:
 
 @pytest.mark.parametrize(("check_id", "finding"), [
     known_defect("S6", "F-SEC-5", "a deeply nested JSON body makes /login and the payment callback answer 500"),
-    known_defect("S11", "F-SEC-1", "with no access code, another site can post to the demo"),
+    known_defect("S11a", "F-SEC-1", "with no access code, another site can post to the demo"),
+    known_defect("S11b", "F-SEC-1", "with no access code, a foreign Host header is answered (DNS rebinding)"),
 ])
 def test_security_known_defect(result: Any, check_id: str, finding: str) -> None:
     expect_known(result, check_id, finding)

@@ -1,13 +1,13 @@
 {
-  "started_at": "2026-11-28T18:10:51",
+  "started_at": "2026-11-28T19:17:10",
   "mode": "full",
-  "commit": "29f0be8",
+  "commit": "0aefdae",
   "drills": [
     {
       "name": "load",
       "title": "Drill 1: load (scheduler and send path, simulated channel)",
       "mode": "full",
-      "seconds": 35.7,
+      "seconds": 35.45,
       "counts": {
         "PASS": 7,
         "FAIL": 0,
@@ -17,20 +17,20 @@
         "renewals": 1400,
         "eligible in the main book": 1104,
         "reminders sent (deliver calls)": 5720,
-        "deliver p50 ms": 4.19,
-        "deliver p90 ms": 4.97,
-        "deliver max ms": 17.31,
+        "deliver p50 ms": 4.16,
+        "deliver p90 ms": 4.9,
+        "deliver max ms": 15.43,
         "stop-condition checks per send": 2.0,
         "stop-condition check p50 ms": 1.44,
-        "stop-condition check p90 ms": 1.71,
+        "stop-condition check p90 ms": 1.62,
         "share of send time in stop-condition checks": "70%",
-        "slowest tick s": "5.94 (step 5, 1104 sent)",
-        "tick time per reminder p50 ms": 4.87,
+        "slowest tick s": "5.92 (step 5, 1104 sent)",
+        "tick time per reminder p50 ms": 4.74,
         "scheduler interval s": 60,
         "tick errors": 0,
-        "deliver p50 growth, 100 to 1,200 renewals": "3.6x",
-        "projected whole-book tick at 1,200 / 5,000 / 10,000 renewals": "2.7 s / 40 s / 155 s",
-        "book size where one whole-book tick passes 60 s (projected)": 6500
+        "deliver p50 growth, 100 to 1,200 renewals": "4.5x",
+        "projected whole-book tick at 1,200 / 5,000 / 10,000 renewals": "2.8 s / 43 s / 167 s",
+        "book size where one whole-book tick passes 60 s (projected)": 6000
       },
       "checks": [
         {
@@ -107,11 +107,11 @@
           "setup": "All the ticks above.",
           "action": "wall time around tick(), deliver() and the stop checks",
           "expected": "the slowest tick is shorter than RENEWALS_SCHEDULER_INTERVAL_SECONDS (60 s); p50/p90 reported",
-          "observed": "slowest tick 5.94 s for 1104 reminders (interval 60 s); deliver p50 4.19 ms, p90 4.97 ms",
+          "observed": "slowest tick 5.92 s for 1104 reminders (interval 60 s); deliver p50 4.16 ms, p90 4.9 ms",
           "status": "PASS",
           "evidence": [
-            "deliver: {'count': 5720, 'p50_ms': 4.19, 'p90_ms': 4.97, 'max_ms': 17.31, 'mean_ms': 4.18}",
-            "stop checks: {'count': 11440, 'p50_ms': 1.44, 'p90_ms': 1.71, 'max_ms': 12.95, 'mean_ms': 1.45}"
+            "deliver: {'count': 5720, 'p50_ms': 4.16, 'p90_ms': 4.9, 'max_ms': 15.43, 'mean_ms': 4.13}",
+            "stop checks: {'count': 11440, 'p50_ms': 1.44, 'p90_ms': 1.62, 'max_ms': 9.08, 'mean_ms': 1.44}"
           ],
           "finding": null
         },
@@ -121,12 +121,12 @@
           "setup": "Three fresh books of 100, 400 and 1,200 renewals; step 1 sent to all, then step 2 timed.",
           "action": "tick() on day -15; wall time of each deliver(); a straight line through the per-send times",
           "expected": "at the ticket's load (1,000+ renewals) a whole-book tick fits inside the 60 s interval",
-          "observed": "p50 0.63 ms per send at 100 renewals, 2.28 ms at 1,200 (3.6x): the per-send cost grows with the book. Projected whole-book tick: 2.7 s at 1,200, 155 s at 10,000; past 60 s from about 6500 renewals.",
+          "observed": "p50 0.51 ms per send at 100 renewals, 2.31 ms at 1,200 (4.5x): the per-send cost grows with the book. Projected whole-book tick: 2.8 s at 1,200, 167 s at 10,000; past 60 s from about 6000 renewals.",
           "status": "PASS",
           "evidence": [
-            "book 100: p50 0.63 ms, p90 0.96 ms",
-            "book 400: p50 0.84 ms, p90 1.13 ms",
-            "book 1200: p50 2.28 ms, p90 2.47 ms"
+            "book 100: p50 0.51 ms, p90 0.58 ms",
+            "book 400: p50 0.65 ms, p90 0.86 ms",
+            "book 1200: p50 2.31 ms, p90 3.31 ms"
           ],
           "finding": "F-LOAD-1"
         }
@@ -135,7 +135,7 @@
         {
           "finding_id": "F-LOAD-1",
           "severity": "observation",
-          "title": "Every send re-reads the whole book for the stop conditions, so a whole-book tick grows with the square of the book (fine at 1,200; projected past the 60 s interval from about 6500 renewals)",
+          "title": "Every send re-reads the whole book for the stop conditions, so a whole-book tick grows with the square of the book (fine at 1,200; projected past the 60 s interval from about 6000 renewals)",
           "ticket": "RR-25 follow-up: scope the per-send stop-condition checks to the renewal being sent to, or run them once per tick",
           "repro": "Run `python scripts/drills/load.py` and read L6 ('share of send time in stop-condition checks') and L7. `app.engine.send.send` calls `stopguard.refusal` before and `stopguard.after_send` after each message; the payment and opt-out checks read every renewal (the module docstring of app/engine/stopguard.py says so). Not a defect at pilot volume; it decides how far one process can go.",
           "where": "app/engine/stopguard.py (refusal, after_send), called from app/engine/send.py"
@@ -153,7 +153,7 @@
           "rows": [
             [
               "step 1",
-              "4.16",
+              "4.04",
               1104,
               0
             ],
@@ -165,25 +165,25 @@
             ],
             [
               "step 2, two at once",
-              "5.37",
+              "5.24",
               1104,
               0
             ],
             [
               "step 3",
-              "5.27",
+              "5.18",
               1104,
               0
             ],
             [
               "step 4",
-              "5.47",
+              "5.55",
               1104,
               0
             ],
             [
               "step 5",
-              "5.94",
+              "5.92",
               1104,
               0
             ],
@@ -213,20 +213,20 @@
             [
               100,
               100,
-              0.63,
-              0.96
+              0.51,
+              0.58
             ],
             [
               400,
               400,
-              0.84,
-              1.13
+              0.65,
+              0.86
             ],
             [
               1200,
               1200,
-              2.28,
-              2.47
+              2.31,
+              3.31
             ]
           ]
         }
@@ -237,7 +237,7 @@
       "name": "failures",
       "title": "Drill 2: model down, channel down, v2.0 down",
       "mode": "full",
-      "seconds": 1.63,
+      "seconds": 1.69,
       "counts": {
         "PASS": 12,
         "FAIL": 3,
@@ -489,7 +489,7 @@
       "name": "idempotency",
       "title": "Drill 3: duplicate and out-of-order payment and channel events",
       "mode": "full",
-      "seconds": 1.26,
+      "seconds": 1.29,
       "counts": {
         "PASS": 13,
         "FAIL": 1,
@@ -593,7 +593,7 @@
           "setup": "One synthetic renewal driven through the real engine to payment_pending (simulated provider).",
           "action": "two POST /pay/<token>/submit at the same instant, then one more (TestClient)",
           "expected": "every page answers 200 with 'Payment received' or 'Already paid'; paid once, one policy, one payment_confirmed and policy_issued row, one receipt, one policy message, one renewed-policy push",
-          "observed": "HTTP [200, 200, 200]; pages ['Already paid', 'Payment received', 'Already paid']; {\"failure_messages\": 0, \"messages_out\": 7, \"paid_payments\": 1, \"payment_confirmed\": 1, \"payments\": 1, \"policies\": 1, \"policy_issued\": 1, \"policy_messages\": 1, \"receipts\": 1, \"renewed_policy_pushes\": 1, \"state\": \"issued\"}",
+          "observed": "HTTP [200, 200, 200]; pages ['Payment received', 'Already paid', 'Already paid']; {\"failure_messages\": 0, \"messages_out\": 7, \"paid_payments\": 1, \"payment_confirmed\": 1, \"payments\": 1, \"policies\": 1, \"policy_issued\": 1, \"policy_messages\": 1, \"receipts\": 1, \"renewed_policy_pushes\": 1, \"state\": \"issued\"}",
           "status": "PASS",
           "evidence": [],
           "finding": null
@@ -678,7 +678,7 @@
       "name": "restart",
       "title": "Drill 4: restart mid-payment",
       "mode": "full",
-      "seconds": 2.83,
+      "seconds": 2.89,
       "counts": {
         "PASS": 4,
         "FAIL": 3,
@@ -795,16 +795,16 @@
       "name": "security",
       "title": "Drill 5: endpoint security review",
       "mode": "full",
-      "seconds": 3.9,
+      "seconds": 3.72,
       "counts": {
         "PASS": 9,
-        "FAIL": 2,
+        "FAIL": 3,
         "SKIPPED": 0
       },
       "metrics": {
         "bad requests in the burst": 600,
-        "burst p50 ms": 1.37,
-        "burst p90 ms": 4.25,
+        "burst p50 ms": 1.18,
+        "burst p90 ms": 3.65,
         "audit rows written by unsigned callbacks": 120,
         "wrong login codes before 429": 10
       },
@@ -896,7 +896,7 @@
             "/api/sim/conversations/1/inbound: [400, 422]",
             "/api/payments/callback: [400, 500]",
             "/login: [401, 500]",
-            "/pay/eyJleHAiOjE3OTY0OTQyOTMsInBheW1lbnRfaWQiOjN9.9LG5xfO4BBozDm_KGnkFAbxMgPlADBGKDobw6VFDYzk/submit: [200]"
+            "/pay/eyJleHAiOjE3OTY0OTgyNzIsInBheW1lbnRfaWQiOjN9.oYMp0qMA9cfOnhmmZquKyxqdSBpurXOsswHI2f5wFJI/submit: [200]"
           ],
           "finding": "F-SEC-5"
         },
@@ -911,12 +911,12 @@
           "evidence": [
             "/api/policies/..%2F..%2Fapp%2Fconfig.py/pdf (no cookie): 401",
             "/api/policies/..%2F..%2Fapp%2Fconfig.py/pdf (with cookie): 404",
-            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (no cookie): 401",
-            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (with cookie): 404",
-            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (no cookie): 401",
-            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (with cookie): 422",
-            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (no cookie): 401",
-            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTQyOTMsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.gKb_kLdTEhyMRcmJfSNSf_zqbDu1VZt-nVrU2BKPBNI (with cookie): 404",
+            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (no cookie): 401",
+            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (with cookie): 404",
+            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (no cookie): 401",
+            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (with cookie): 422",
+            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (no cookie): 401",
+            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (with cookie): 404",
             "/api/policies/../../../../etc/passwd (no cookie): 401",
             "/api/policies/../../../../etc/passwd (with cookie): 404",
             "/css/../../app/config.py (no cookie): 303",
@@ -948,7 +948,7 @@
           "setup": "As S1.",
           "action": "bad pay tokens, bad document tokens, unsigned callbacks, unauthenticated API calls and malformed JSON, in turn; then 12 wrong access codes and the right one",
           "expected": "no 5xx, the server stays healthy; every bad request refused; after 10 wrong codes in a minute, 429",
-          "observed": "600 bad requests: statuses {'bad pay token': [400], 'bad pdf token': [403], 'unsigned callback (with cookie)': [400], 'no cookie, console API': [401], 'malformed JSON (with cookie)': [422]}; 5xx in none; p50 1.37 ms, p90 4.25 ms; health after 200; 12 wrong codes: [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429, 429]; then the right code: 429; unsigned callbacks wrote 120 audit rows (one each)",
+          "observed": "600 bad requests: statuses {'bad pay token': [400], 'bad pdf token': [403], 'unsigned callback (with cookie)': [400], 'no cookie, console API': [401], 'malformed JSON (with cookie)': [422]}; 5xx in none; p50 1.18 ms, p90 3.65 ms; health after 200; 12 wrong codes: [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429, 429]; then the right code: 429; unsigned callbacks wrote 120 audit rows (one each)",
           "status": "PASS",
           "evidence": [],
           "finding": "F-SEC-2"
@@ -976,12 +976,23 @@
           "finding": null
         },
         {
-          "check_id": "S11",
-          "title": "Cross-site requests and a foreign Host header when no access code is set",
+          "check_id": "S11a",
+          "title": "Cross-site requests when no access code is set",
           "setup": "The same app with RENEWALS_ACCESS_CODE unset (the default for a run on this machine).",
-          "action": "POST remind, takeover and release with Origin http://attacker.invalid and a form content type; POST bulk reminders as text/plain; GET the console data with Host: attacker.invalid:4300",
-          "expected": "state-changing requests from another origin are refused; a foreign Host is refused",
-          "observed": "remind from another origin: 200 (reminder sent: True); takeover: 200 (audited: True); release: 200; bulk as text/plain: 422 (refused: FastAPI reads JSON only with a JSON content type); console data with a foreign Host header: 200",
+          "action": "POST remind, takeover and release with Origin http://attacker.invalid and a form content type, no body; POST bulk reminders as text/plain",
+          "expected": "every state-changing request from another origin is refused (no 2xx), and no reminder, takeover or release is recorded",
+          "observed": "from Origin http://attacker.invalid: {'remind': 200, 'takeover': 200, 'release': 200, 'bulk as text/plain': 422}; went through: ['remind', 'takeover', 'release']; reminder sent: True; takeover or release audited: True (bulk as text/plain is refused with 422 because FastAPI reads JSON only with a JSON content type)",
+          "status": "FAIL",
+          "evidence": [],
+          "finding": "F-SEC-1"
+        },
+        {
+          "check_id": "S11b",
+          "title": "A foreign Host header when no access code is set (DNS rebinding)",
+          "setup": "As S11a.",
+          "action": "GET the console renewals, summary and audit with Host: attacker.invalid:4300",
+          "expected": "a request for a Host that is not this machine (127.0.0.1, localhost) is refused (no 2xx)",
+          "observed": "GET with Host: attacker.invalid:4300: {'/api/console/renewals': 200, '/api/console/summary': 200, '/api/console/audit': 200}; answered: ['/api/console/renewals', '/api/console/summary', '/api/console/audit']",
           "status": "FAIL",
           "evidence": [],
           "finding": "F-SEC-1"
@@ -1023,15 +1034,15 @@
         {
           "finding_id": "F-SEC-1",
           "severity": "medium",
-          "title": "With no access code (the default on 127.0.0.1), any web page open in the presenter's browser can post to the demo's no-body routes: send a reminder, take over or release a conversation (and, by the same route shape, reset the demo); a foreign Host header is answered too (DNS rebinding)",
+          "title": "With no access code (the default on 127.0.0.1), any web page open in the presenter's browser can post to the demo's no-body routes: send a reminder, take over or release a conversation (and, by the same route shape, reset the demo); a foreign Host header is answered too (DNS rebinding). Open today: cross-site posts (S11a), a foreign Host (S11b)",
           "ticket": "Security follow-up: refuse state-changing requests whose Origin (or Referer) is not this server, and answer only Host headers for 127.0.0.1/localhost and the configured public address",
-          "repro": "Start the demo with no access code and, from a page on another origin, submit a form (application/x-www-form-urlencoded, no body) to POST /api/console/renewals/<id>/remind: 200 and a reminder_sent row. The same for /takeover and /release (both exercised). POST /api/demo/reset has the same shape (no body, no check) and would go through the same way; the drill does not run it, because a reset rebuilds the book. A form post with no body needs no CORS preflight. Routes that read a JSON body (bulk reminders, reply) refuse a text/plain body (422). GET /api/console/renewals with Host: attacker.invalid answers 200. The access gate is off when no code is set (`AccessGateMiddleware`), by design for a machine-only demo; there is no Origin or Host check behind it. The data is synthetic, but a reset or a reminder in the middle of a call is visible. `python scripts/drills/security.py` check S11.",
+          "repro": "Start the demo with no access code and, from a page on another origin, submit a form (application/x-www-form-urlencoded, no body) to POST /api/console/renewals/<id>/remind: 200 and a reminder_sent row. The same for /takeover and /release (both exercised). POST /api/demo/reset has the same shape (no body, no check) and would go through the same way; the drill does not run it, because a reset rebuilds the book. A form post with no body needs no CORS preflight. Routes that read a JSON body (bulk reminders, reply) refuse a text/plain body (422). GET /api/console/renewals (or summary, audit) with Host: attacker.invalid answers 200. The access gate is off when no code is set (`AccessGateMiddleware`), by design for a machine-only demo; there is no Origin or Host check behind it. The data is synthetic, but a reset or a reminder in the middle of a call is visible. The two halves are checked apart: `python scripts/drills/security.py` checks S11a (Origin) and S11b (Host).",
           "where": "app/security.py (AccessGateMiddleware), app/main.py"
         }
       ],
       "tables": [
         {
-          "title": "Every route and its access rule (RENEWALS_ACCESS_CODE set). Without an access code (the default on 127.0.0.1) the gate is off and every route is open: see S11.",
+          "title": "Every route and its access rule (RENEWALS_ACCESS_CODE set). Without an access code (the default on 127.0.0.1) the gate is off and every route is open: see S11a and S11b.",
           "columns": [
             "Route",
             "Methods",
