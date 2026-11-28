@@ -157,3 +157,41 @@ def test_a_question_outside_the_renewal_still_gets_the_out_of_scope_reply(phone,
     phone.drive_to(rohan, "quotes_shown")
     replies = _ask(phone, rohan, text)
     assert "didn't follow" not in _first_text(replies)
+
+
+# --------------------------------------------------------------------------------------------- gate round 1
+LAPSE_OPENING = "A lapsed policy has ended without renewal"
+
+
+def test_the_end_date_comes_first_in_the_answer_about_the_policy_end(phone, conn, rohan) -> None:
+    """Gate nit: the end date opens the reply; the general lapse sentence follows it."""
+    phone.drive_to(rohan, "quotes_shown")
+    text = _first_text(_ask(phone, rohan, "When does my policy end?"))
+    assert text.startswith("Your policy ends on 25 Dec 2026.") and LAPSE_OPENING in text
+
+
+NOT_THE_POLICY_END = ["Is zero dep cover valid for glass?", "Is the engine protect cover valid in floods?",
+                      "Is my insurance valid in Nepal?", "how long is the policy valid?",
+                      "Is my policy still active? I sold the car"]
+
+
+@pytest.mark.parametrize("text", NOT_THE_POLICY_END)
+def test_a_question_about_what_a_cover_is_valid_for_is_not_read_as_the_policy_end(phone, conn, rohan, text) -> None:
+    """Gate finding 1: these got the lapse note ("the car is not insured"). They are not about the end date."""
+    phone.drive_to(rohan, "quotes_shown")
+    said = " ".join(item["body"].get("text", "") for item in _ask(phone, rohan, text))
+    assert LAPSE_OPENING not in said and "Your policy ends on" not in said
+    assert "how to pay" not in said.lower() and "Confirm and pay" not in said
+
+
+NCB_QUESTIONS = ["How does the no claim bonus work?", "how do I keep my no claim bonus", "how will a claim affect my ncb"]
+
+
+@pytest.mark.parametrize("text", NCB_QUESTIONS)
+def test_a_question_about_the_no_claim_bonus_gets_the_ncb_note(phone, conn, rohan, text) -> None:
+    """Gate finding 2: the claims rule read "no claim bonus" as a claims question and said it was outside scope."""
+    phone.drive_to(rohan, "quotes_shown")
+    replies = _ask(phone, rohan, text)
+    _assert_understood(conn, rohan, replies)
+    assert _first_text(replies).startswith(kb.explain("ncb", "en")["text"])
+    assert _first_text(replies) != render.a_person_can_answer(PARTNER, "en")
