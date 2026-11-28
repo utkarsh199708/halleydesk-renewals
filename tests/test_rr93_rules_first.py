@@ -491,7 +491,8 @@ def test_a_router_error_never_ends_the_turn(conn, make_renewal, claude_mode, mon
     monkeypatch.setattr(router, "classify", broken)
     renewal = make_renewal(state="quotes_shown")
 
-    sent = _engine_turn(renewal["id"], "who are you?")
+    # A routable message that is not an answer-library topic (RR-78 replaces a model reply on "who are you?").
+    sent = _engine_turn(renewal["id"], "show me Tata AIG")
 
     assert len(client.requests) == 1
     assert _texts(sent)[0]["answered_by"] == "model"
