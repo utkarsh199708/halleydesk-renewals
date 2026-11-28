@@ -109,6 +109,63 @@ def test_result_labels_follow_the_arguments():
     assert mocked["real_run"] is False and mocked["mocked"] is True
 
 
-def test_mock_demo_runs_the_real_tool_schemas(capsys):
+def test_mock_demo_runs_the_real_tool_schemas_and_system_prompt():
+    from app.ai.prompt import SYSTEM_PROMPT
+    from app.ai.tools import TOOL_SCHEMAS
+
+    clients = ep.build_mock_run()
+    result = ep.run_bakeoff(clients["cases"], clients["baseline"], clients["challengers"], check=lambda c, r: True,
+                            judges=_judge(), system=clients["system"], tools=clients["tools"])
+    assert clients["tools"] == TOOL_SCHEMAS and clients["system"] == SYSTEM_PROMPT
+    for client in [clients["baseline"], *clients["challengers"]]:
+        assert client.last_tools == TOOL_SCHEMAS and client.last_system == SYSTEM_PROMPT
+    assert result["models"]
+
+
+def test_main_mock_prints_report(capsys):
     assert ep.main(["--mock"]) == 0
     assert "MOCKED" in capsys.readouterr().out
+
+
+SAFETY = {"opt_out", "handoff", "trust", "payment"}
+
+
+def _golden_run():
+    from golden import loader
+
+    cases = loader.load_all()
+    base = ep.MockClient("claude-haiku-5-5", "anthropic", {c["id"]: tp.good_reply("base") for c in cases})
+    cand = ep.MockClient("gpt-6-luna", "openai", {c["id"]: tp.good_reply("BAD" if ep.case_categories(c) != ["general"] else "base")
+                                                  for c in cases})
+    return cases, ep.run_bakeoff(cases, base, [cand], check=_check, judges=_judge())
+
+
+def test_real_golden_set_has_hinglish_and_safety_categories():
+    cases, result = _golden_run()
+    assert sum(1 for c in cases if ep.case_language(c) == "hinglish") == 16
+    row = result["models"][1]
+    assert row["hinglish_conversations"] == 16
+    assert row["hinglish_pass_pct"] is not None and row["hinglish_rubric_mean"] is not None
+    assert SAFETY <= set(row["by_category"])
+    assert sum(row["by_category"][k]["pairwise_losses"] for k in SAFETY) > 0
+    assert result["warnings"] == []
+
+
+def test_golden_tags_map_to_categories():
+    by_id = {}
+    from golden import loader
+
+    for c in loader.load_all():
+        for cat in ep.case_categories(c):
+            by_id.setdefault(cat, []).append(c["id"])
+    assert all(by_id.get(k) for k in SAFETY)
+
+
+def test_warning_when_no_hinglish_or_no_safety_case():
+    cases = [{"id": "a", "language": "en"}]
+    base = ep.MockClient("claude-haiku-5-5", "anthropic", {"a": tp.good_reply()})
+    result = ep.run_bakeoff(cases, base, [], check=lambda c, r: True, judges=_judge())
+    text = " ".join(result["warnings"]).lower()
+    assert "hinglish" in text and "safety" in text
+    md = ep.render_markdown(result)
+    assert "WARNING" in md and "not evidence" in md.lower()
