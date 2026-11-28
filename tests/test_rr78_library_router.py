@@ -234,6 +234,21 @@ def test_fail_closed_on_each_kind_of_topic(conn, make_renewal, switched_on, monk
 # ------------------------------------------------------------------ what the library never touches
 
 
+def test_a_reply_to_an_opt_out_question_is_never_checked(conn, make_renewal, switched_on, monkeypatch) -> None:
+    """Orchestrator decision: the opt-out path stays untouched, as in RR-93."""
+    words = "I have stopped your messages."
+    fake_model(monkeypatch, message(text_block(words)))
+    renewal = make_renewal(state="quotes_shown")
+    sent = engine_turn(renewal["id"], "how do I stop these messages?")
+    replies = texts(sent)
+    assert all(reply["answered_by"] != "simulated" or words not in reply["body"]["text"] for reply in replies)
+    assert approved.library_status()["checked"] == 0
+    assert audit_rows(conn, renewal["id"], "reply_blocked") == []
+    ctx = ctx_for(conn, renewal, "how can I opt out?")
+    reply = AssistantReply(text=words, language="en", answered_by="model")
+    assert approved.bound(ctx, reply) is reply
+
+
 def test_a_reply_that_asks_for_a_person_is_never_replaced(conn, make_renewal, switched_on, monkeypatch) -> None:
     renewal = make_renewal(state="quotes_shown")
     ctx = ctx_for(conn, renewal, "how do I complain?")

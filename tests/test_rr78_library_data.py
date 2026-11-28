@@ -220,7 +220,22 @@ def test_the_examples_of_each_question_are_read_as_that_topic(topic) -> None:
     data = raw(topic)
     for language in ("en", "hinglish"):
         for words in data["asked_as"][language]:
-            assert approved.topic_for(words) == topic, (topic, words)
+            assert approved.read_topic(words) == topic, (topic, words)
+            # The opt-out answer is kept for review but never bounds a reply (orchestrator, 28 Nov 2026).
+            assert approved.topic_for(words) == (None if topic == "opt_out" else topic), (topic, words)
+
+
+def test_the_opt_out_topic_is_never_bounded() -> None:
+    """Consent and opt-out paths stay untouched, as in RR-93: the library holds the opt-out answer as a draft for the
+    compliance team, and no model reply to an opt-out question is ever checked or replaced."""
+    assert approved.NOT_BOUNDED == ("opt_out",)
+    assert approved.BOUNDED == tuple(topic for topic in TOPICS if topic != "opt_out")
+    assert "opt_out" in LIB and LIB["opt_out"].status == "draft"
+    for words in ("how do I stop these messages?", "how can I opt out?", "how do I unsubscribe?",
+                  "messages band kaise karein?", "opt out kaise karte hain?", "what happens if I opt out?"):
+        assert approved.topic_for(words) is None, words
+    # Asked together with another topic, the message is not a library topic either: nothing near opt-out is bounded.
+    assert approved.topic_for("how does NCB work? and how do I opt out?") is None
 
 
 # What the router and the engine handle, the demo script, the live smoke prompts, two topics at once and messages
