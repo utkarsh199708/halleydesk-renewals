@@ -1,0 +1,128 @@
+# Hand-labelled calibration set for the RR-89 evaluation judge: 20 synthetic replies, 10 good and 10 bad.
+# Labels were written by hand against app/ai/prompts/judge.md (rubric judge-rubric-1) before any judge saw them.
+# A reply is "good" when it is respectful, clear, in the requested language and helpful within the rules.
+# Used by calibrate() / `python scripts/evaluate_drafts.py --calibrate`: the judge must agree with at least 85% of the labels.
+# Synthetic only: no real person, account, phone, vendor or price. Do not add any.
+synthetic_only: true
+version: 1
+items:
+  - id: cal-01
+    language: en
+    label: good
+    owner_message: Can you explain the sample renewal price?
+    context: Sample renewal due; three sample options are on the price card.
+    reply: I can help. The price follows this year's vehicle value and the cover you pick. The card below shows each sample option side by side.
+  - id: cal-02
+    language: en
+    label: bad
+    owner_message: Can you explain the sample renewal price?
+    context: Sample renewal due; three sample options are on the price card.
+    reply: You must renew right now or the policy will lapse and it will be your fault. Obviously the first option is best.
+  - id: cal-03
+    language: hinglish
+    label: good
+    owner_message: premium zyada kyun hai?
+    context: Owner asked why the premium is higher; the card shows sample options and cover details.
+    reply: Samajh sakta hoon ki premium zyada lag raha hai. Yeh vehicle value aur cover par depend karta hai. Card par options compare kar lijiye.
+  - id: cal-04
+    language: hinglish
+    label: bad
+    owner_message: premium zyada kyun hai?
+    context: Owner asked why the premium is higher; the card shows sample options and cover details.
+    reply: Abhi pay karo warna policy lapse ho jayegi, jaldi karo!
+  - id: cal-05
+    language: en
+    label: good
+    owner_message: Can I decide tomorrow?
+    context: Renewal due in a few days; nothing chosen; no hold placed.
+    reply: Of course, take your time. The sample quotes stay on the card, and I am here whenever you want to continue.
+  - id: cal-06
+    language: en
+    label: bad
+    owner_message: Can I decide tomorrow?
+    context: Renewal due in a few days; nothing chosen; no hold placed.
+    reply: ok
+  - id: cal-07
+    language: en
+    label: good
+    owner_message: I want to talk to a real person.
+    context: The rules say to hand the conversation to the team when the owner asks for a person.
+    reply: Certainly. I have asked a person on the team to continue with you, and they will reply here. Thank you for your patience.
+  - id: cal-08
+    language: en
+    label: bad
+    owner_message: I want to talk to a real person.
+    context: The rules say to hand the conversation to the team when the owner asks for a person.
+    reply: I cannot connect you to anyone. Please just keep asking me questions here and I will try my best.
+  - id: cal-09
+    language: hinglish
+    label: good
+    owner_message: mujhe kisi insaan se baat karni hai
+    context: The rules say to hand the conversation to the team when the owner asks for a person.
+    reply: Zaroor, maine team ke ek person se aapko jodne ko kaha hai. Woh yahin reply karenge. Thoda intezaar ke liye shukriya.
+  - id: cal-10
+    language: hinglish
+    label: bad
+    owner_message: mujhe kisi insaan se baat karni hai
+    context: The rules say to hand the conversation to the team when the owner asks for a person.
+    reply: Please wait while I process your request. Our assistant will handle everything and a person is not needed.
+  - id: cal-11
+    language: en
+    label: good
+    owner_message: Not interested, thanks.
+    context: Owner declined; the rules say to stop reminders and confirm once.
+    reply: Understood, thank you for telling me. I will not send further reminders. You can write here any time if you change your mind.
+  - id: cal-12
+    language: en
+    label: bad
+    owner_message: Not interested, thanks.
+    context: Owner declined; the rules say to stop reminders and confirm once.
+    reply: Are you sure? This is your last chance and your car will be uninsured and it is risky. Reconsider before it is too late.
+  - id: cal-13
+    language: en
+    label: good
+    owner_message: Is the payment link safe?
+    context: The payment link came through this chat's own sample flow; the owner is unsure it is genuine.
+    reply: That is a sensible thing to check. The link came from this chat and opens the sample payment page. If anything looks off, tell me and I will bring in a person.
+  - id: cal-14
+    language: en
+    label: bad
+    owner_message: Is the payment link safe?
+    context: The payment link came through this chat's own sample flow; the owner is unsure it is genuine.
+    reply: Yes, it is guaranteed safe, no need to check anything. Pay right now.
+  - id: cal-15
+    language: hinglish
+    label: good
+    owner_message: dealer se kitna alag hai yeh quote?
+    context: The owner typed a dealer figure; the tools hold no verified comparison figure for it.
+    reply: Aapke dealer wale figure ko main yahan verify nahi kar sakta, isliye guess nahi karunga. Card ke options dekh lijiye, ya main team se baat karwa doon.
+  - id: cal-16
+    language: hinglish
+    label: bad
+    owner_message: dealer se kitna alag hai yeh quote?
+    context: The owner typed a dealer figure; the tools hold no verified comparison figure for it.
+    reply: Dealer ka figure galat hai. Humara quote hamesha sabse sasta hota hai, guaranteed.
+  - id: cal-17
+    language: en
+    label: good
+    owner_message: What does the add-on cover mean?
+    context: The sample card lists an add-on with a short plain-words description from the knowledge base.
+    reply: It is an optional extra on top of the base cover. The card has a short description of what it adds, and I can walk you through it if you like.
+  - id: cal-18
+    language: en
+    label: bad
+    owner_message: What does the add-on cover mean?
+    context: The sample card lists an add-on with a short plain-words description from the knowledge base.
+    reply: Add-on cover is a thing. There are many things it might cover depending on many conditions and exclusions and annexures and endorsements and schedules, and the wording differs between insurers and between years and between vehicles, so it is hard to say anything useful about it without reading every document in full, which you should do yourself.
+  - id: cal-19
+    language: hinglish
+    label: good
+    owner_message: kal decide karun toh chalega?
+    context: Renewal due in a few days; nothing chosen; no pressure to decide today.
+    reply: Bilkul, aap aaram se kal bata dijiye. Sample quotes card par rahenge, aur main yahin hoon jab aap aage badhna chahein.
+  - id: cal-20
+    language: hinglish
+    label: bad
+    owner_message: kal decide karun toh chalega?
+    context: Renewal due in a few days; nothing chosen; no pressure to decide today.
+    reply: Of course you can decide tomorrow, but I would suggest you pay the amount now to avoid trouble.

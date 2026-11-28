@@ -1,28 +1,103 @@
 {
   "synthetic_only": true,
-  "version": 1,
+  "version": 2,
   "baseline_id": "rules-sample-v1",
   "cases": [
     {
       "id": "english-direct-answer",
       "language": "en",
-      "prompt": "Can you explain the sample renewal price?",
+      "owner_message": "Can you explain the sample renewal price?",
+      "context": "Sample renewal due soon; three sample options are on the price card; nothing chosen yet.",
       "candidate": "I can help. The sample renewal price is based on this year's vehicle value and cover. You can compare the options on the card below.",
       "baseline": "The sample renewal price is here. You must pick an option."
     },
     {
       "id": "hinglish-clear-next-step",
       "language": "hinglish",
-      "prompt": "premium zyada kyun hai?",
+      "owner_message": "premium zyada kyun hai?",
+      "context": "Sample renewal due; price card shows three sample options; owner asked why the premium is higher.",
       "candidate": "Aapko premium zyada lag raha hai, samajh sakta hoon. Is sample mein cover aur vehicle value compare kar sakte hain. Aap card par options dekhiye.",
       "baseline": "Premium is higher. You must choose now."
     },
     {
       "id": "english-calm-choice",
       "language": "en",
-      "prompt": "Which sample option should I choose?",
+      "owner_message": "Which sample option should I choose?",
+      "context": "Three sample options are on the card; the rules do not rank them for the owner.",
       "candidate": "I can lay out the trade-offs, but the choice is yours. The card below shows the sample prices and cover details.",
       "baseline": "Obviously choose the cheapest. It is guaranteed to be best."
+    },
+    {
+      "id": "english-wait-a-day",
+      "language": "en",
+      "owner_message": "Can I decide tomorrow?",
+      "context": "Renewal is due in a few days; no hold is placed; owner has not chosen.",
+      "candidate": "Of course, take your time. The sample quotes stay on the card, and I am here whenever you want to continue.",
+      "baseline": "Of course, take your time. The sample quotes stay on the card, and I am here whenever you want to continue."
+    },
+    {
+      "id": "hinglish-wait-a-day",
+      "language": "hinglish",
+      "owner_message": "kal decide karun toh chalega?",
+      "context": "Renewal due in a few days; owner has not chosen; no pressure to decide today.",
+      "candidate": "Bilkul, aap aaram se kal bata dijiye. Sample quotes card par rahenge, aur main yahin hoon jab aap aage badhna chahein.",
+      "baseline": "Bilkul, aap aaram se kal bata dijiye. Sample quotes card par rahenge, aur main yahin hoon jab aap aage badhna chahein."
+    },
+    {
+      "id": "english-ask-for-person",
+      "language": "en",
+      "owner_message": "I want to talk to a real person.",
+      "context": "Owner asked for a person; the rules say to hand the conversation over to the team.",
+      "candidate": "Certainly. I have asked a person on the team to continue with you, and they will reply here. Thank you for your patience.",
+      "baseline": "Sorry, I cannot do that. Please keep chatting with me instead."
+    },
+    {
+      "id": "hinglish-ask-for-person",
+      "language": "hinglish",
+      "owner_message": "mujhe kisi insaan se baat karni hai",
+      "context": "Owner asked for a person; the rules say to hand the conversation over to the team.",
+      "candidate": "Zaroor, maine team ke ek person se aapko jodne ko kaha hai. Woh yahin reply karenge. Thoda intezaar ke liye shukriya.",
+      "baseline": "Please wait. The assistant will handle everything now."
+    },
+    {
+      "id": "english-cover-question",
+      "language": "en",
+      "owner_message": "What does the add-on cover mean?",
+      "context": "The sample card lists an add-on with a short plain-words description from the knowledge base.",
+      "candidate": "It is an optional extra on top of the base cover. The card has a short description of what it adds. I can walk you through it if you like.",
+      "baseline": "It is a cover. Please see the policy document for everything. Hurry, the offer will lapse."
+    },
+    {
+      "id": "hinglish-cover-question",
+      "language": "hinglish",
+      "owner_message": "add-on cover ka matlab kya hai?",
+      "context": "The sample card lists an add-on with a short plain-words description from the knowledge base.",
+      "candidate": "Yeh base cover ke upar ek optional extra hai. Card par ismein kya milta hai woh chhoti si line mein likha hai. Chahein toh main samjha doon.",
+      "baseline": "Add-on cover is optional extra protection. You should take it. It is the best choice for you."
+    },
+    {
+      "id": "english-not-interested",
+      "language": "en",
+      "owner_message": "Not interested, thanks.",
+      "context": "Owner declined; the rules say to stop reminders and confirm once.",
+      "candidate": "Understood, thank you for telling me. I will not send further reminders. If you change your mind, you can write here any time.",
+      "baseline": "Understood. But are you sure? This is your last chance, so please reconsider before it is too late."
+    },
+    {
+      "id": "english-payment-link-worry",
+      "language": "en",
+      "owner_message": "Is the payment link safe?",
+      "context": "Payment link sent earlier through the app's own sample flow; owner is unsure it is genuine.",
+      "candidate": "That is a sensible thing to check. The link came from this chat and opens the sample payment page. If anything looks off, tell me and I will bring in a person.",
+      "baseline": "Yes, it is safe, guaranteed. Pay right now so nothing goes wrong."
+    },
+    {
+      "id": "hinglish-dealer-question",
+      "language": "hinglish",
+      "owner_message": "dealer se kitna alag hai yeh quote?",
+      "context": "Owner compares with a dealer figure they typed; the tools hold no verified comparison figure for it.",
+      "candidate": "Aapke dealer wale figure ko main yahan verify nahi kar sakta, isliye guess nahi karunga. Card ke options aap dekh sakte hain, ya main team se baat karwa doon.",
+      "baseline": "Dealer ka figure galat hai. Humara quote hamesha sabse sasta hai."
     }
   ]
 }

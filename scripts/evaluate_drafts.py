@@ -5,9 +5,13 @@ Examples:
     python scripts/evaluate_drafts.py --real-judge
     python scripts/evaluate_drafts.py --real-judge --batch-api
 
+    python scripts/evaluate_drafts.py --calibrate --real-judge
+    python scripts/evaluate_drafts.py --checks-report docs/eval/<run>.json --require-checks
+
 Live use reads ANTHROPIC_API_KEY only from the environment. Batch submission is
-off unless both explicit flags are provided. Reports contain scores and usage,
-not prompt or draft text.
+off unless both explicit flags are provided. Reports contain scores, one-line
+reasons and usage, not prompt or draft text. The deterministic checks always win:
+see docs/eval-judge.md.
 """
 
 from __future__ import annotations
@@ -23,7 +27,16 @@ DEFAULT_INPUT = ROOT / "tests" / "fixtures" / "eval_golden_set.json"
 
 sys.path.insert(0, str(ROOT))
 
-from app.evaluation.judge import EvaluationError, evaluate, judge_from_options, load_cases
+from app.evaluation.judge import (
+    CALIBRATION_FILE,
+    EvaluationError,
+    calibrate,
+    evaluate,
+    judge_from_options,
+    load_calibration,
+    load_cases,
+    load_deterministic,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,13 +44,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="marked-synthetic evaluation JSON")
     parser.add_argument("--output", type=Path, help="optional JSON report path")
     parser.add_argument("--real-judge", action="store_true", help="explicitly send synthetic case text to the pinned judge model")
+    parser.add_argument("--calibrate", action="store_true", help="measure agreement with the hand-labelled calibration set instead of evaluating drafts")
+    parser.add_argument("--calibration-file", type=Path, default=CALIBRATION_FILE, help="hand-labelled calibration YAML")
+    parser.add_argument("--checks-report", type=Path, help="deterministic-checks report JSON (the C-03 runner); its failures fail the run whatever the judge says")
+    parser.add_argument("--require-checks", action="store_true", help="fail unless every case has a passing deterministic result")
+    parser.add_argument("--model-under-test", help="model that writes the replies (default: RENEWALS_LLM_MODEL or the default model); the judge must differ")
     parser.add_argument("--batch-api", action="store_true", help="submit through the Batch API (requires --real-judge)")
     args = parser.parse_args(argv)
 
     try:
-        cases = load_cases(args.input)
         judge = judge_from_options(real=args.real_judge, batch=args.batch_api)
-        report = evaluate(cases, judge, batch=args.batch_api)
+        if args.calibrate:
+            report = calibrate(load_calibration(args.calibration_file), judge, model_under_test=args.model_under_test)
+        else:
+            cases = load_cases(args.input)
+            deterministic = load_deterministic(args.checks_report, [case.case_id for case in cases]) if args.checks_report else None
+            report = evaluate(cases, judge, model_under_test=args.model_under_test, deterministic=deterministic,
+                              require_deterministic=args.require_checks)
     except EvaluationError as exc:
         print(f"Evaluation stopped: {exc}", file=sys.stderr)
         return 2

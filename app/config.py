@@ -34,6 +34,8 @@ PRICE_TABLE = {
     # US dollars per million tokens.
     "llm_usd_per_million": {
         "claude-haiku-5-5": {"input": 0.10, "cache_read": 0.01, "cache_write": 0.125, "output": 0.50},
+        # The eval judge's model (RR-89), a list-price assumption like the row above: verify before quoting.
+        "claude-sonnet-5-5": {"input": 2.00, "cache_read": 0.10, "cache_write": 2.50, "output": 10.00},
     },
     # Template rates (marketing, utility) are NOT here: they live in app/channel/templates.py (RR-94).
     # Only the service rate lives here, because templates.py prices service at 0.0 (inside the window).
