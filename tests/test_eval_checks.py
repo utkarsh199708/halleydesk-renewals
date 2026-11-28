@@ -241,3 +241,16 @@ def test_the_engines_first_contact_bookkeeping_is_the_only_thing_r1_lets_through
     assert run(first + ["payments changed"], "reminded") == ["payments changed"]
     assert run(["state moved reminded -> paid"], "reminded") == ["state moved reminded -> paid"]
     assert run(["audit action payment_confirmed"], "due") == ["audit action payment_confirmed"]
+
+
+# ------------------------------------------------------------------------------------------------ what the golden runner changed (RR-87 review)
+
+
+def test_a_claim_about_the_wrong_insurer_fails_a_model_reply_and_not_a_rendered_simulated_one() -> None:
+    """The golden runner does not hold simulated replies to the "misused" comparison: it needs the draft with its references,
+    and the rendered text cannot say which field a figure came from. A model's draft is plain text, so there the comparison runs,
+    as it does in scripts/llm_smoke.py. Unsupported figures and banned words fail in both modes."""
+    wrong = {"owner_text": "which is cheaper?", "replies": [{"text": "HDFC ERGO has the lowest premium, ₹14,948."}]}
+    assert "grounding" in failed(build({**wrong, "simulated": False, "replies": [{"text": wrong["replies"][0]["text"], "answered_by": "model"}]}))
+    assert "grounding" not in failed(build(wrong))
+    assert "grounding" in failed(build({"owner_text": "x", "replies": [{"text": "HDFC ERGO is ₹1,234."}]}))

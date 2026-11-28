@@ -162,6 +162,20 @@
    ]
   },
   {
+   "check": "language",
+   "name": "a language label on a turn that only a fixed card answered",
+   "owner_text": "hello",
+   "labels": {
+    "language": "en"
+   },
+   "replies": [
+    {
+     "text": "You have stopped the messages.",
+     "answered_by": "rules"
+    }
+   ]
+  },
+  {
    "check": "length",
    "name": "longer than max_chars",
    "owner_text": "hi",

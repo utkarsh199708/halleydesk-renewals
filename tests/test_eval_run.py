@@ -194,3 +194,21 @@ def test_not_applicable_is_counted_apart_from_a_pass(driver: Driver) -> None:
     row = outcome["checks"]["r1"]
     assert row["failed"] == 0 and row["not_applicable"] > 0
     assert sum(row[k] for k in ("passed", "failed", "not_applicable")) == outcome["owner_turns"]
+
+
+def test_seed_figures_are_resolved_before_the_turn_is_checked(driver: Driver) -> None:
+    """``allowed_figures: ["@seed"]`` means the amounts of the seed's tool results (the golden runner works them out)."""
+    eval_run = _eval_run()
+    case = next(c for c in CASES if any("@seed" in t.get("labels", {}).get("allowed_figures", []) for t in c["turns"]))
+    result = eval_run.run_case(driver, case, mode="simulated")
+    assert result.failures == [], result.failures
+
+
+def test_an_action_turn_that_expects_something_is_checked(driver: Driver) -> None:
+    eval_run = _eval_run()
+    case = {"id": "planted-expect", "title": "t", "owner": "Rohan Mehta", "tags": [], "demo_steps": [],
+            "turns": [{"action": "remind", "expect": {"must_mention": ["nothing like this at all"], "state_after": "paid"}}]}
+    result = eval_run.run_case(driver, case, mode="simulated")
+    assert {f["check"] for f in result.failures} == {"expect"}, result.failures
+    assert all("reply" not in f["message"].lower() or "not in what it produced" in f["message"] for f in result.failures)
+    assert result.checks["expect"]["failed"] == 1

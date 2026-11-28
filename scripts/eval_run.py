@@ -88,6 +88,19 @@ def _probe_reminder(driver: Any) -> dict[str, Any]:
     }
 
 
+def _check_expect(result: CaseResult, case_id: str, index: int, produced: list[dict[str, Any]], detail: dict[str, Any],
+                  expect: dict[str, Any]) -> None:
+    """What an action turn (a reminder, a receipt) must have produced, through the golden runner's own checker. Counted as ``expect``."""
+    import re
+
+    from golden.runner import _expect_failures
+
+    problems = [re.sub(r"^turn \d+ \(action\): ", "", re.sub(r"(not in what it produced):.*", r"\1", f))
+                for f in _expect_failures(index, produced, detail, expect)]  # the produced text is cut off: reports hold no reply
+    _tally(result.checks, "expect", "failed" if problems else "passed")
+    result.failures += [{"case": case_id, "turn": index, "check": "expect", "message": m} for m in problems]
+
+
 def run_case(driver: Any, case: dict[str, Any], *, mode: str = "simulated", max_turns: int | None = None, typed_so_far: int = 0,
              assistant: Any = None, model: str | None = None) -> CaseResult:
     """Run one conversation from the start and check every owner turn. ``max_turns`` stops it after that many typed turns in all."""
@@ -104,6 +117,9 @@ def run_case(driver: Any, case: dict[str, Any], *, mode: str = "simulated", max_
         result.failures = [{"case": case["id"], "turn": -1, "check": "schema", "message": problem} for problem in problems]
         return result
     simulated = mode == "simulated"
+    seed: set[str] | None = None
+    if any(loader.SEED in turn.get("labels", {}).get("allowed_figures", []) for turn in case["turns"]):
+        seed = driver.seed_amounts(case["owner"])  # on a throwaway reset: the conversation starts from an untouched database below
     driver.start(case)
     names = tuple(filter(None, (case["owner"], case.get("persona"))))
     clock_before = clock.now()
@@ -112,7 +128,10 @@ def run_case(driver: Any, case: dict[str, Any], *, mode: str = "simulated", max_
     try:
         for index, turn in enumerate(case["turns"]):
             if "action" in turn:
-                driver.last_link = _link_of(driver.do(turn)) or driver.last_link
+                produced = driver.do(turn)
+                driver.last_link = _link_of(produced) or driver.last_link
+                if turn.get("expect"):
+                    _check_expect(result, case["id"], index, produced, driver.detail(), turn["expect"])
                 continue
             if max_turns is not None and typed >= max_turns:
                 break
@@ -134,8 +153,11 @@ def run_case(driver: Any, case: dict[str, Any], *, mode: str = "simulated", max_
             used = dict(assistant.last_turn) if assistant is not None else {}
             tokens = {key: int(used.get(key, 0)) for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}
             label_text = owner.get("text") or owner.get("title") or owner["tap"]
+            labels = dict(turn["labels"])
+            if seed is not None and loader.SEED in labels.get("allowed_figures", []):
+                labels["allowed_figures"] = sorted(seed | {f for f in labels["allowed_figures"] if f != loader.SEED})
             record = eval_checks.TurnRecord(
-                owner_text=label_text, labels=turn["labels"], replies=replies, before=before, after=after,
+                owner_text=label_text, labels=labels, replies=replies, before=before, after=after,
                 tool_calls=_conversation_calls(driver.messages(driver.renewal_id)), simulated=simulated,
                 renewal_id=driver.renewal_id, snapshot_before=snap_before, snapshot_after=snap_after, reminder_probe=probe,
                 names=names, today=clock.today(),

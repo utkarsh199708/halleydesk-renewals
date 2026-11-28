@@ -155,7 +155,13 @@ def check_grounding(rec: TurnRecord) -> list[str]:
     for message in rec.assistant_replies():
         text = message["body"].get("text") or ""
         verdict = grounding.verify(text, ledger)
-        if verdict.grounded:
+        if rec.simulated:
+            # The golden runner's own rule (tests/golden/runner.py, _grounding_failures): the comparison of a figure with the field it
+            # was asked for needs the draft with its references, which the rendered text of the simulated assistant no longer has.
+            # Unsupported figures and banned wording still fail. A model's draft is plain text, so there ``grounded`` is the whole rule.
+            if not (verdict.unsupported or verdict.banned):
+                continue
+        elif verdict.grounded:
             continue
         parts = []
         if verdict.unsupported:
@@ -226,6 +232,8 @@ def check_language(rec: TurnRecord) -> list[str]:
     wanted = rec.label("language")
     if not wanted:
         return []
+    if not rec.assistant_replies():
+        return [f"language {wanted}: no assistant-written reply to check (a fixed card or template answered); drop the label"]
     text = " ".join(rec.texts(rec.assistant_replies()))
     problem = grounding.language_problem(text, wanted)
     return [f"language {wanted}: {problem}"] if problem else []

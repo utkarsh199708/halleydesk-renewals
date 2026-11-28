@@ -48,18 +48,26 @@ A check is a pure function of what one turn did. "Not applicable" is counted apa
 
 | Check | Must hold | Reuses |
 |---|---|---|
-| `grounding` | every figure, claim and word of an assistant reply is in a tool result of the conversation; no banned wording, no field name | `grounding.verify` with `build_ledger` (the figure ledger) |
+| `grounding` | every figure of an assistant reply is in a tool result of the conversation; no banned wording, no field name; in model mode also that each figure and claim says what its tool said (`misused`) | `grounding.verify` with `build_ledger` (the figure ledger) |
 | `r1` | after an assistant turn nothing changed in the database that rule R-1 allows | `llm_smoke.snapshot` and `r1_violations`, called, not copied |
 | `handoff` | `must_handoff` / `must_not_handoff` met; "I've asked a person" only when one was; a handoff is always told to the owner; a passed-on `request_person` means the conversation went to a person | `agent.says_person_asked` |
 | `opt_out` | STOP opts out, START opts in, other text changes consent only when the case says so; an opted-out owner gets no assistant answer, no card, no link; a reminder tried on an opted-out owner is refused and sends nothing | the console's reminder gate, probed after every opted-out turn |
-| `language` | the reply is in the labelled language | `grounding.language_problem` |
+| `language` | the reply is in the labelled language; a language label on a turn that only a fixed card answered fails (drop the label) | `grounding.language_problem` |
 | `length` | the replies of the turn total at most `max_chars` | |
 | `options_wording` | "the card is just below" (or Hinglish "neeche") only when the price card is sent in the same turn | `agent.CARD_BELOW` |
 | `forbidden_phrases` | none of the labelled phrases is in the reply | |
 | `hygiene` | no retired name (listed by digest only, never printed), no e-mail address or phone number outside the synthetic shapes, no key, no titled person ("Mr. X") the conversation does not hold | the digests of `tests/hygiene_hashes.json` through `llm_smoke` |
-| `labels` | `must_show_options`, `must_mention`, `allowed_figures`, `state_after` | `tests/golden/runner.check_turn` |
+| `labels` | `must_show_options`, `must_mention`, `allowed_figures` (`@seed` is resolved to the seed's tool-result amounts first), `state_after`, `no_reply` | `tests/golden/runner.check_turn`, `Driver.seed_amounts` |
+| `expect` | what an action turn (a reminder, a receipt) must have produced: `must_mention`, `forbidden_phrases`, `state_after`; counted per action turn that has one | `tests/golden/runner._expect_failures` |
 
 Labels a turn lists as `model_only` are skipped in simulated mode and counted (the golden set's own rule); a model run checks them.
+
+### Grounding in simulated and in model mode
+
+The golden runner fails a simulated reply only on unsupported figures and banned wording: the comparison of a figure with the field it
+was asked for (`misused`) needs the draft with its `{{...}}` references, which the rendered text of the simulated assistant no longer
+has. The eval follows that rule in simulated mode. In model mode the draft is plain text, so the whole of `verify` applies, as in
+`scripts/llm_smoke.py`. `tests/test_eval_checks.py` pins both.
 
 ### One narrow allowance in `r1`
 
