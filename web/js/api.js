@@ -47,7 +47,7 @@ if (window.self !== window.top) {
   root.classList.add("embedded");
 }
 
-async function request(method, url, body) {
+async function request(method, url, body, withHeaders = false) {
   const options = {
     method,
     credentials: "same-origin",
@@ -89,12 +89,17 @@ async function request(method, url, body) {
     }
     throw new ApiError(message, response.status, data);
   }
-  return data;
+  return withHeaders ? { data, headers: response.headers } : data;
 }
 
 /** GET a JSON document. Throws ApiError when the server answers with an error. */
 export function getJSON(url) {
   return request("GET", url);
+}
+
+/** GET a JSON document and the response headers: {data, headers}. Throws ApiError like getJSON. */
+export function getJSONWithHeaders(url) {
+  return request("GET", url, undefined, true);
 }
 
 /** POST a JSON body (default {}) and return the JSON answer. Throws ApiError on an error. */

@@ -197,10 +197,10 @@ Both `demo_check.py` and the reminder it sends change the demo (Rohan's renewal 
 
 ```
 docker build -t ria-renewals .
-docker run --rm -p 8080:8080 -e RENEWALS_ACCESS_CODE ria-renewals
+RENEWALS_ACCESS_CODE=your-code docker run --rm -p 127.0.0.1:8080:8080 -e RENEWALS_ACCESS_CODE ria-renewals
 ```
 
-The second line passes the access code from your environment into the container (the container will not start without one, because it listens on all addresses); open <http://127.0.0.1:8080> and type the code. For Google Cloud Run, which must run exactly one instance, follow [docs/deploy-cloud-run.md](docs/deploy-cloud-run.md): it covers the three secrets, the deploy command and the public address.
+The access code must be set to a non-empty value and passed into the container (the container will not start without one, because it listens on all addresses). The `-p 127.0.0.1:8080:8080` form publishes only on the loopback address; open <http://127.0.0.1:8080> and type the code. `/healthz` answers 200 without the code. These two commands were run successfully on 28 November 2026 (Debian 13, Docker 26.1.5; `/healthz` returned 200). For Google Cloud Run, which must run exactly one instance, follow [docs/deploy-cloud-run.md](docs/deploy-cloud-run.md): it covers the three secrets, the deploy command and the public address. A Cloud Run address has not been deployed.
 
 ## Map of the code
 
@@ -250,6 +250,6 @@ Each of these is another path that can break live, so it is built only after thr
 - Seeded history is sample data. The turnaround time of a live run is a stopwatch on a simulated payment and issue, so it is **not** evidence of the pilot's turnaround time. Say so on every call.
 - The assistant gives information, not advice. It can ask for the standard price card or for a person, and nothing else: it cannot choose, confirm, pay, issue, opt out or change a price.
 - Customer data goes to the model provider when Claude is on (conversation text and tool results, processed outside India; mobile numbers are not sent).
-- The Docker commands above were written from the Dockerfile and have not been run: Docker Desktop did not start on the build machine, at the time this page was written or in the final rehearsal of 26 November 2026. Run the two lines once before relying on them (see [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)).
-- The start commands and the whole test suite were run on Windows. The Linux and macOS lines are the same program and were not run on those systems, for the same reason.
+- The Docker commands above were run on 28 November 2026 on Linux (Debian 13, Docker 26.1.5): the image built, the container started behind an access code, and `/healthz` answered 200. A Cloud Run address has not been deployed. GitHub Actions has not run, because the account's Actions billing refused the jobs (see [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) item 1).
+- The start commands and the test suite were run on Windows and, on 28 November 2026, on Linux: `sh scripts/start.sh --check` passed, and the suite was green inside `python:3.11-slim` (1,975 passed; the five browser-smoke tests skipped, because that image has no browser). On a Linux host that has Chrome installed, the browser half of `scripts/ui_smoke.py` was not green: `chrome --dump-dom` did not finish. The macOS lines have not been run.
 - More, each with its effect on the demo and a workaround: [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
