@@ -13,6 +13,7 @@ two messages; the buttons or the list go on the last one.
 
 from __future__ import annotations
 
+import os
 from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -463,6 +464,7 @@ def _choose_row(quote: Quote, lang: str) -> ListRow:
 _EXTRA_ROWS = (
     ("compare", "row.compare"),
     ("help_me_choose", "row.help_me_choose"),
+    ("choose_for", ""),  # RR-15: only when RENEWALS_HELP_ME_CHOOSE_ROW is on (default off)
     ("see_all", "row.see_all"),
     ("change_cover", "row.change_cover"),
     ("something_wrong", "row.something_wrong"),
@@ -471,6 +473,14 @@ _EXTRA_ROWS = (
 _DROP_ORDER = ("change_cover", "help_me_choose", "see_all", "compare", "something_wrong")
 OPTIONAL_ROW_IDS = ("help_me_choose", "change_cover")
 """Rows that are shown only when a handler for them exists (they belong to the later paths)."""
+
+
+CHOOSE_FOR_TITLE = "What matters most?"  # English only; kept out of STRINGS so the language tables stay as they are
+
+
+def _choose_for_row_on() -> bool:
+    """RR-15: the 'What matters most?' row (one question, three sorts). Off unless RENEWALS_HELP_ME_CHOOSE_ROW is true."""
+    return os.environ.get("RENEWALS_HELP_ME_CHOOSE_ROW", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def option_rows(
@@ -482,6 +492,11 @@ def option_rows(
     extras: list[tuple[str, str]] = []
     for tap_id, key in _EXTRA_ROWS:
         if tap_id in OPTIONAL_ROW_IDS and tap_id not in allowed:
+            continue
+        if tap_id == "choose_for" and not _choose_for_row_on():
+            continue
+        if tap_id == "choose_for":
+            extras.append((tap_id, CHOOSE_FOR_TITLE))
             continue
         extras.append((tap_id, _title(key, lang, MAX_ROW_TITLE, count=panel if tap_id == "see_all" else len(shown))))
     for tap_id in _DROP_ORDER:
