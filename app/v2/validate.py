@@ -61,6 +61,7 @@ class FieldSpec:
     minimum: int | None = None
     maximum: int | None = None
     pattern: str | None = None
+    shape: str | None = None  # the pattern in words, for the document
     allow_empty: bool = False
     consent: bool = False  # a missing or wrong value is reported as a consent problem
 
@@ -74,9 +75,12 @@ class FieldSpec:
         elif self.minimum is not None or self.maximum is not None:
             words.append(f"{self.minimum if self.minimum is not None else ''} to "
                          f"{self.maximum if self.maximum is not None else ''}".strip())
-        if self.pattern:
-            words.append(f"shape `{self.pattern}`")
-        words.append("required" if self.required else "optional")
+        if self.shape:
+            words.append(self.shape)
+        if self.required:
+            words.append("required")
+        else:
+            words.append("required when `customer.whatsapp_opt_in` is true" if self.consent else "optional")
         return ", ".join(words)
 
 
@@ -107,7 +111,7 @@ RENEWAL_DUE: dict[str, FieldSpec] = {
     "policy.ncb_percent": _s(INT, R, minimum=0, maximum=100),
     "policy.addons": _s(STRLIST, R),
     "policy.claims_in_term": _s(INT, R, minimum=0),
-    "policy.last_claim_month": _s(STR, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    "policy.last_claim_month": _s(STR, pattern=r"^\d{4}-(0[1-9]|1[0-2])$", shape="`YYYY-MM`"),
     "policy.financier": _s(STR),
     "vehicle": _s(OBJECT, R),
     "vehicle.registration_number": _s(STR, R),
@@ -123,7 +127,7 @@ RENEWAL_DUE: dict[str, FieldSpec] = {
     "customer": _s(OBJECT, R),
     "customer.customer_id": _s(STR, R),
     "customer.full_name": _s(STR, R),
-    "customer.mobile_e164": _s(STR, R, pattern=r"^\+[0-9]{8,15}$"),
+    "customer.mobile_e164": _s(STR, R, pattern=r"^\+[0-9]{8,15}$", shape="`+` and 8 to 15 numerals"),
     "customer.email": _s(STR),
     "customer.preferred_language": _s(STR, enum=("en", "hi")),
     "customer.whatsapp_opt_in": _s(BOOL, R, consent=True),
@@ -141,7 +145,7 @@ RENEWAL_DUE: dict[str, FieldSpec] = {
 
 PAGE: dict[str, FieldSpec] = {
     "items": _s("list of RenewalDue", R),
-    "next_cursor": _s(STR),  # null on the last page
+    "next_cursor": _s(STR, shape="null on the last page, and the key is always there"),
 }
 
 STATUS_UPDATE: dict[str, FieldSpec] = {

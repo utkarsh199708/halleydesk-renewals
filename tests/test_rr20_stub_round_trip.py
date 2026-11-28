@@ -179,7 +179,7 @@ def test_the_contract_document_names_every_setting_and_lists_the_open_items():
     from app.v2 import pricing_client
 
     text = (Path(__file__).resolve().parent.parent / "docs" / "v2-adapter-contract.md").read_text(encoding="utf-8")
-    section = text.split("## How the product would use the two proposed calls", 1)[1]
+    section = text.split("the two proposed calls (built, off by default)", 1)[1]
     for name in (pricing_client.PRICE_SOURCE_ENV, pricing_client.BASE_URL_ENV, pricing_client.TOKEN_ENV,
                  pricing_client.TIMEOUT_ENV, pricing_client.LINK_MAX_MINUTES_ENV, pricing_client.CALLBACK_SECRET_ENV,
                  "RENEWALS_V2_WEBHOOK_SECRET"):
