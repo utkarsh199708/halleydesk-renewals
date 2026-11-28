@@ -528,11 +528,13 @@ def _before_the_assistant(
     if intent == consent.STOP and consent.wants_to_renew(text):
         # "dont send me reminders, I will renew now. what is the price?" (RR-119): two wishes in one message.
         # Nothing is stopped on the typed words: the confirm card asks about the stop (its tap acts), and the
-        # rest of the message is answered below as it would be without the stop. A plain STOP never gets here.
+        # wish to renew gets the standard price card, built in code, so the answer does not depend on how an
+        # assistant reads the stop clause. A plain STOP never gets here, nor a renewal "elsewhere".
         if not offer_opt_out_confirm(conn, renewal_id):
             opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
-            return inbound_id, None
-        intent = None
+        elif renewal["handled_by"] != "operator":
+            _show_price_card(conn, renewal_id, via="mixed_stop_and_renew", actor="owner")
+        return inbound_id, None
     elif intent == consent.STOP or (inbound.is_tap and inbound.id == STOP_TAP_ID):
         opt_out(conn, renewal_id, text or inbound.id or "")
         return inbound_id, None
@@ -689,9 +691,14 @@ def _after_the_assistant(conn: sqlite3.Connection, renewal_id: int, text: str, r
     if reply.handoff_reason:
         raise_handoff(conn, renewal_id, reply.handoff_reason, actor=actor)
     elif reply.show_options:
-        from app.engine import handlers
+        _show_price_card(conn, renewal_id, via="assistant", actor=actor, also=catalog.insurer_by_alias(text))
 
-        handlers.show_options(conn, renewal_id, via="assistant", actor=actor, also=catalog.insurer_by_alias(text))
+
+def _show_price_card(conn: sqlite3.Connection, renewal_id: int, **keywords: Any) -> bool:
+    """The standard price card, the one thing typed text may bring up besides information and a person (R-1)."""
+    from app.engine import handlers  # late import: handlers imports this module
+
+    return handlers.show_options(conn, renewal_id, **keywords)
 
 
 async def handle_inbound(

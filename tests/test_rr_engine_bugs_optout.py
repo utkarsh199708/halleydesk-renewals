@@ -205,6 +205,50 @@ def test_rr119_a_mixed_message_stops_nothing_asks_and_still_answers(phone, conn,
     assert row(conn, rohan)["opted_out_at"] is not None
 
 
+ELSEWHERE = [
+    "stop messaging me, I will renew elsewhere",
+    "unsubscribe me. I'll renew with another insurer",
+    "stop texting me I am renewing with ICICI myself",
+    "dont send me reminders, i will renew when i want",
+    "stop sending reminders, I will renew with a different company",
+    "band karo, main kahin aur se renew karunga",
+    "message mat bhejo, dusri company se renew karna hai",
+]
+
+
+@pytest.mark.parametrize("words", ELSEWHERE)
+def test_rr119_renewing_elsewhere_is_no_wish_to_renew_with_us(words) -> None:
+    assert consent.wants_to_renew(words) is False
+
+
+@pytest.mark.parametrize("words", ELSEWHERE + ["dont message me, I will not renew", "stop sending messages, i already renewed"])
+def test_rr119_a_clear_stop_next_to_renewing_elsewhere_still_opts_out_at_once(phone, conn, rohan, words) -> None:
+    phone.drive_to(rohan, "reminded")
+    phone.say(rohan, words)
+    assert row(conn, rohan)["opted_out_at"] is not None
+    assert actions(conn, rohan, "opt_out_confirm_offered") == []
+
+
+PLAIN_WISH = MIXED + [
+    "stop reminders, I'll renew today. price?", "dont send me reminders. I will renew now",
+    "stop sending reminders, I will renew with you",
+]
+
+
+@pytest.mark.parametrize("words", PLAIN_WISH)
+def test_rr119_a_plain_wish_to_renew_gets_the_card_and_the_price_card_in_code(phone, conn, rohan, words) -> None:
+    """The reply does not depend on how the assistant reads the stop clause: the standard price card follows
+    the confirm card, built in code (R-1 allows typed text to bring up the price card)."""
+    phone.drive_to(rohan, "reminded")
+    replies = phone.say(rohan, words)
+    assert row(conn, rohan)["opted_out_at"] is None
+    assert is_confirm_card(replies[0])
+    assert any(row_["id"].startswith("choose:") for item in replies[1:] for row_ in item["body"].get("rows", []))
+    assert not any("I have not stopped anything" in text or "didn't follow" in text for text in texts(replies[1:]))
+    assert all(item["answered_by"] == "system" for item in replies)
+    assert actions(conn, rohan, "handoff_raised") == []
+
+
 @pytest.mark.parametrize("words", ["STOP", "stop messaging me now", "dont send me reminders"])
 def test_rr119_a_plain_stop_still_opts_out_at_once(phone, conn, rohan, words) -> None:
     phone.drive_to(rohan, "reminded")

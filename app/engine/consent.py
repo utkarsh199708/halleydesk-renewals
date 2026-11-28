@@ -528,14 +528,26 @@ _NOT_RENEW = re.compile(
 )
 
 
+# "I will renew elsewhere", "with another insurer", "with ICICI myself", "when I want", "kahin aur se", "dusri
+# company se": the renewal is not with us, or not now. Next to a stop the stop stays a stop (RR-119 gate).
+_ELSEWHERE = re.compile(
+    r"\b(?:elsewhere|somewhere else|some other|another|other|others|different|someone else|somebody else|myself|"
+    r"by myself|on my own|my own|directly|direct|when i want|whenever|when i like|if i want|later|some day|someday|"
+    r"kahin aur|kahi aur|kahin or|kahi or|aur kahin|dusr\w*|doosr\w*|dusre|khud|apne aap|baad me|baad mein)\b"
+    r"|\bwith (?!you\b|u\b|ria\b|this (?:chat|number|dealer)\b|the same\b|my (?:current|same)\b)\w+"
+)
+
+
 def wants_to_renew(text: str | None) -> bool:
     """Does the owner say they mean to renew ("I will renew now", "I want to renew")? Read only.
 
     The engine uses this for one case only (RR-119): a message that also tells us to stop the messages. It
-    then stops nothing on the typed words, asks with the confirm card, and still answers the owner.
+    then stops nothing on the typed words, asks with the confirm card, and sends the standard price card. A
+    renewal somewhere else, with someone else or at some later time ("I will renew elsewhere", "with another
+    insurer", "when I want", "kahin aur se") is no such wish, so the stop next to it stays a stop.
     """
     plain = normalise(text)
-    if not plain:
+    if not plain or _ELSEWHERE.search(plain):
         return False
     return any(
         _WANTS_TO_RENEW.search(part) and not _NOT_RENEW.search(part)
