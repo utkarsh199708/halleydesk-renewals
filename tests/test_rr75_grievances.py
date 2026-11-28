@@ -63,6 +63,19 @@ COMPLAINTS = [
     "Is this fraud? I paid 12000 and no policy", "I'm going to report this to the police",
     "I complained earlier and nothing happened", "Pure fraud", "such a scam", "you cheated me, I will file a complaint",
     "I will go to court against you", "main court jaaunga", "you guys are crooks",
+    "I complained twice and it is still not resolved", "I complained 3 times and nothing is fixed",
+    "I complained last week, why is it not sorted yet?", "I complained and you closed it without fixing anything",
+    "This is a scam, my friend also got cheated", "My father paid 12000 and got cheated, no policy yet",
+    "the other agent cheated me", "I paid twice, this is a scam, my colleague had the same problem",
+    "Total fraud, same thing happened to my brother",
+    "Refund by Monday or I will go to court", "I will go to court tomorrow if you don't refund my money",
+    "kal court jaunga agar refund nahi mila", "If my money is not back today I am going to court",
+    "meri shikayat nahi sunte aap log", "aap meri complaint nahi sun rahe", "complaint nahi li aapne, ab IRDAI jaunga",
+    "Don't cheat me", "My complaint number is 1234, still no reply after 20 days",
+    "That's a scam!", "That is fraud", "This whole thing is a scam", "aapne fraud kiya hai",
+    "Bima Bharosa pe complaint dalunga", "Is this a scam? Answer me now!!", "I will file an FIR against you",
+    "I will file an FIR", "complaint nahi suni aapne", "my father was cheated by your agent",
+    "still no refund, I will go to court if not done by Friday", "you scammed my brother and me",
 ]
 NOT_COMPLAINTS = [
     "What is the renewal price?",
@@ -115,6 +128,13 @@ NOT_COMPLAINTS = [
     "I complained last year, but you fixed it",
     "I'll report back after checking the IRDAI rules",
     "I'll check the IRDAI website", "I'm not complaining, just asking",
+    "I need to file an FIR for the accident, which documents do you need for the claim?",
+    "Thieves broke the lock last night, does insurance cover it?", "my bike was stolen by thieves, claim kaise karu?",
+    "Is cheating by a garage covered under the policy?",
+    "I was worried it is a scam but the policy arrived, thanks", "I thought it was a scam at first, sorry, please renew",
+    "I complained to my brother about the price, he said renew anyway",
+    "I will complain to my wife if you send messages at night haha", "cheat code",
+    "I am going to court tomorrow for a hearing, will pay after",
 ]
 
 
