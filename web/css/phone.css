@@ -408,7 +408,8 @@
   cursor: pointer;
 }
 
-.composer-send:disabled {
+.composer-send:disabled,
+.composer-send[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
 }
