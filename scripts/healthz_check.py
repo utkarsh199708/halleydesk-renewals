@@ -18,7 +18,7 @@ import urllib.request
 def check(url: str, timeout: float) -> tuple[bool, str]:
     """(ok, one-line reason)."""
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 - scheme checked in main()
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
             code = resp.status
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:

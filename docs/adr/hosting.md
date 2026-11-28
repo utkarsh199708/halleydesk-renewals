@@ -13,7 +13,7 @@ One small VM in the Mumbai region of a major cloud: **SMALL_VM_MUMBAI (to be con
 - Docker, using the existing root `Dockerfile` unchanged (it runs as a non-root user and reads `PORT`).
 - The product's standard-library SQLite stays. No database server.
 - Litestream runs as a sidecar and replicates the database continuously to an object store in the same Mumbai region.
-- Caddy terminates TLS in front of the app. The app enforces `RENEWALS_ACCESS_CODE` (console is bound to the access code); `/healthz` stays open for the uptime check.
+- Caddy terminates TLS in front of the app. It keeps no access log (see Residency). The app enforces `RENEWALS_ACCESS_CODE` (console is bound to the access code); `/healthz` stays open for the uptime check.
 - The model key arrives only as the environment variable `ANTHROPIC_API_KEY`, rendered into `/etc/renewals/env` from the host's secret store. It is never in the image, the compose file or the repository.
 - A hosted-demo option on a no-cost Mumbai tier is possible later; it is a separate decision and is not specified here.
 
@@ -29,7 +29,7 @@ Files: `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/renewals.service
 ## Consequences
 
 - Fixed cost, small, and independent of volume; the per-conversation share falls as volume grows.
-- One host to patch and watch. A reboot or a failed disk is a short outage, not data loss, because of continuous replication.
+- One host to patch and watch. A reboot or a failed disk is a short outage with no loss of the database, because `renewals.db` is replicated continuously. The var directory holds two more files that Litestream does not cover (see Residency): the ranking log and, unless `RENEWALS_SECRET` is set, the signing key.
 - Litestream turns on WAL mode for the database on first run; the app does not need to change. Only one process may write the file, which the app already assumes.
 - Caddy gets and renews certificates itself; the domain name is supplied through `RENEWALS_DOMAIN`.
 
@@ -37,21 +37,33 @@ Files: `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/renewals.service
 
 - Database, backups and logs live in the Mumbai region only. The replica bucket is created in the same region (`ap-south-1` in `litestream.yml` is the Mumbai region code; change it with the provider if the customer picks another).
 - Retention: **180 days** proposed. Litestream `retention: 4320h` keeps 180 days of restore points; host and Caddy logs are shipped to a log store in the same region with the same 180-day retention (RR-23 wires this).
-- Application logs carry no message text, as today. The server runs with access logging off because request paths can contain signed link tokens. Caddy's access log records method, path and status but no bodies; if a signed link path must be hidden, RR-23 drops the path field.
+- Application logs carry no message text, as today. The server runs with access logging off because request paths can contain signed link tokens (`/pay/<token>`, `...?t=<token>`). Caddy keeps **no access log** for the same reason: its log would record the full URI. Anything logged later must filter the URI out before it is retained for 180 days.
+- The var directory (`/home/renewals/var`, one Docker volume) holds three things:
+  1. `renewals.db`: replicated by Litestream to the Mumbai bucket, 180-day retention.
+  2. `ranking_log.jsonl`: the append-only ranking decision log. **Litestream does not back it up.** Gap until RR-23 adds a copy of this file to a bucket in the same Mumbai region with the same 180-day rule; until then a lost disk loses this log. RR-23 owns that item explicitly.
+  3. `secret`: the signing key the app generates when `RENEWALS_SECRET` is blank. **`RENEWALS_SECRET` is mandatory** here (see `env.template`); with it set from the host's secret store the file is never created, and a rebuilt VM keeps every signed link and session valid. Never back the key up into the bucket.
 - Open point for RR-23: the model call goes from the VM to a model endpoint. Whether that endpoint is outside India or an India endpoint changes what personal data crosses the border. This ADR does not decide it.
 
 ## Restore drill
 
-Run monthly, and after any change to the backup config, on a scratch directory (never over the live file):
+There is no Litestream on the host and no Python in the Litestream image, so the drill runs the Litestream container through compose and verifies the result on the host with the app's Python. Run it monthly, and after any change to the backup config, into a scratch directory (never over the live file). From `/opt/renewals/deploy`:
 
-1. `python deploy/restore_drill.py --output /var/tmp/drill/restored.db --table renewals --table messages`
-2. It runs `litestream restore` into a new file, runs `PRAGMA integrity_check`, and prints a row count per table. Add `--expect-rows N` to compare with a known count.
-3. Record the date, the replica generation restored, the result and the time taken in the ops log.
-4. Delete the restored copy. It contains personal data.
+1. `mkdir -p /var/tmp/drill`
+2. `python3 restore_drill.py --output /var/tmp/drill/restored.db --container-output /drill/restored.db --table renewals --table messages --litestream-bin docker compose run --rm --no-deps -u root -v /var/tmp/drill:/drill litestream`
 
-The script's logic is tested locally with a synthetic SQLite file and a fake replica directory (`tests/test_rr98_deploy_files.py`). A real restore against the object store has not been run: nothing is provisioned.
+   The script appends `restore -config /etc/litestream.yml -o /drill/restored.db /home/renewals/var/renewals.db` to that command, so Litestream runs inside its own container (where `/etc/litestream.yml` and the bucket keys exist) and writes into the mounted scratch directory. It then runs `PRAGMA integrity_check` on the host copy and counts rows per table. At least one `--table` is required, a missing table is named, and `--expect-rows N` compares with a known count.
+3. Record the date, the result and the time taken in the ops log.
+4. Delete `/var/tmp/drill/restored.db`. It contains personal data.
 
-Recovery from loss of the VM: provision a new VM, install Docker, place `/etc/renewals/env`, run the same restore into `/home/renewals/var/renewals.db` (volume), then start the stack. Recovery point is seconds (sync interval 1s); recovery time is the provisioning time, TBD.
+The script's logic is tested locally with a synthetic SQLite file and a stand-in for the Litestream command (`tests/test_rr98_deploy_files.py`). A real restore against the object store has not been run: nothing is provisioned. The gate ran the script with the real binary on a host and found the logic sound; the compose form above is untested until a VM exists.
+
+Recovery from loss of the VM: provision a new VM, install Docker, place `/etc/renewals/env` (with `RENEWALS_SECRET`), then from `/opt/renewals/deploy`:
+
+1. `docker compose run --rm --no-deps -u root --entrypoint chown litestream -R 10001:10001 /home/renewals/var` (new volume is root-owned)
+2. `docker compose run --rm --no-deps litestream restore -config /etc/litestream.yml /home/renewals/var/renewals.db`
+3. `docker compose up -d --build`
+
+Recovery point for the database is seconds (sync interval 1s); recovery time is the provisioning time, TBD. `ranking_log.jsonl` is not restored until RR-23 adds its backup.
 
 ## Uptime check
 
@@ -71,5 +83,5 @@ Move when any holds: sustained write contention (database-locked errors in more 
 
 ## Follow-ups for other tickets
 
-- RR-23: wire logging, monitoring and 180-day log retention; decide the model endpoint region.
+- RR-23: wire logging, monitoring and 180-day log retention; decide the model endpoint region; **back up `ranking_log.jsonl`** to a same-region bucket with 180-day retention.
 - RR-21: if the image changes (for example a different run user), update the compose volume and Litestream `user`.
