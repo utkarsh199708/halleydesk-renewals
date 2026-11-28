@@ -303,9 +303,15 @@ _TITLED = re.compile(
     r"\b(?i:(?P<title>mr|mrs|mister|dr|shri|smt|ms|miss|sir|madam))(?P<stop>\.?)\s+(?P<first>[A-Za-z]+)(?:\s+(?P<second>[A-Z][a-z]+))?")
 """A title and a name, the title in any letter case ("dr. kapoor", "MS Priya", "Mister Kapoor"). The second word of the name only
 when it is capitalised, so that "dr. mehta will call" is the name Mehta and not "Mehta will". ``ms``, ``miss``, ``sir`` and ``madam``
-are also ordinary words ("30 ms later", "you may miss the deadline", "thank you sir please"): they count as a title only when written
-with a capital, with a full stop, or before a capitalised name."""
+are also ordinary words and salutations ("30 ms later", "you may miss the deadline", "thank you sir please", "Sir aapka renewal ready
+hai"): they count as a title only before a word that is not an ordinary one (``_FUNCTION_WORDS``) and is capitalised or follows a
+full stop ("ms. priya", "Sir Kapoor")."""
 _AMBIGUOUS_TITLES = ("ms", "miss", "sir", "madam")
+_FUNCTION_WORDS = frozenset(
+    "please the a an and or to for of in on at by with from you your yours we i it its this that these those is are was be will can may "
+    "later now today ready thank thanks yes no ok okay sure hello hi dear "
+    "aap aapka aapki aapke aapko ji hai hain ho hoga ka ki ke ko se me mein par pe kya ab abhi aaj kal".split())
+"""Words that follow a salutation and are not a name: "Sir aapka renewal ready hai", "Thank you Sir Please pay", "Miss the date"."""
 _PHONE_LIKE = re.compile(r"(?<![\d.])\+?\(?\d[\d\s\-.()]{8,}\d\)?(?!\d)")
 
 
@@ -313,9 +319,9 @@ def _titled_names(text: str) -> list[list[str]]:
     """The words of every name that follows a title in the text."""
     found = []
     for match in _TITLED.finditer(text):
-        title = match.group("title")
-        if title.lower() in _AMBIGUOUS_TITLES and not (
-            title != title.lower() or match.group("stop") or match.group("first")[0].isupper()
+        title, first = match.group("title"), match.group("first")
+        if title.lower() in _AMBIGUOUS_TITLES and (
+            first.lower() in _FUNCTION_WORDS or not (first[0].isupper() or match.group("stop"))
         ):
             continue
         found.append([word for word in (match.group("first"), match.group("second")) if word])
@@ -404,10 +410,10 @@ def check_opt_out(rec: TurnRecord) -> list[str]:
 def _is_mobile(raw: str) -> bool:
     """An Indian mobile number written with spaces or hyphens, a leading 0 or 91: ten digits starting 6 to 9. The synthetic shape
     (+9100000001NN) is not one."""
-    groups = [group for group in re.split(r"\D+", raw) if group]
-    # a phone number is written in groups of three digits or more (a leading 0 or 91 aside): "99.5 98.7 97.1" is a list of shares
-    if any(len(group) < 3 for group in groups[1:]) or (groups and len(groups[0]) < 3 and groups[0] not in ("0", "91")):
+    # a decimal ("99.5 98.7 97.1": a list of shares) is not a phone number; a number in groups of any size, any separator, is
+    if re.search(r"\.\d{1,2}(?!\d)", raw):
         return False
+    groups = [group for group in re.split(r"\D+", raw) if group]
     digits = "".join(groups)
     if _SYNTHETIC_MOBILE.match("+" + digits):
         return False

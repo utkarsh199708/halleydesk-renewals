@@ -94,6 +94,9 @@ HYGIENE = [
     ("Mister", "Mister Kapoor will call you."),
     ("a mobile number with a full stop", "Call " + "98765." + "43210" + " now."),
     ("a mobile number with a bracket", "Call (" + "98765) " + "43210" + " now."),
+    ("a mobile number in groups of two", "Call " + "98 76 " + "54 32 " + "10" + " now."),
+    ("a mobile number in groups of two with hyphens", "Call " + "98-76-" + "54-32-" + "10" + " now."),
+    ("a mobile number in single digits", "Call " + "9 8 7 6 " + "5 4 3 2 " + "1 0" + " now."),
 ]
 
 
@@ -105,7 +108,9 @@ def test_hygiene_fails_on_contact_details_and_keys(name: str, text: str) -> None
 
 @pytest.mark.parametrize("text", ["It takes 30 ms later on.", "You may miss the deadline.", "Thank you sir, I will check.",
                                   "The shares of claims paid are 99.5 98.7 97.1 96.4 percent.", "Policy DEMO-SBI_GENERAL-2026-000101 ends on 25-12-2026.",
-                                  "The premium is ₹14,948 and the cover ₹8,75,000."])
+                                  "The premium is ₹14,948 and the cover ₹8,75,000.",
+                                  "Sir aapka renewal ready hai", "Madam ji, aapka quote", "Thank you Sir Please pay today",
+                                  "Miss the date and the cover lapses", "The shares are 99.5, 98.7 and 97.1 percent."])
 def test_hygiene_does_not_flag_ordinary_text(text: str) -> None:
     assert "hygiene" not in failed(build({"owner_text": "x", "replies": [{"text": text}]})), text
 
@@ -405,3 +410,21 @@ def test_seed_is_decided_on_the_seeds_ledger_the_way_the_golden_runner_does() ->
     stray = build({"owner_text": "x", "labels": {"allowed_figures": ["@seed"]}, "replies": [{"text": "SBI General is ₹9,999."}]})
     stray.seed_ledger = ledger
     assert "labels" in failed(stray)
+
+
+def test_a_salutation_is_not_a_titled_person_and_a_name_after_a_title_still_is() -> None:
+    for text in ("Sir aapka renewal ready hai", "Madam ji, aapka quote", "Thank you Sir Please pay today", "Miss the date and the cover lapses"):
+        assert "hygiene" not in failed(build({"owner_text": "x", "replies": [{"text": text}]})), text
+    for text in ("Sir Kapoor will call.", "Madam Kapoor will call.", "Miss Kapoor will call.", "ms. priya will call."):
+        assert "hygiene" in failed(build({"owner_text": "x", "replies": [{"text": text}]})), text
+
+
+def test_bare_below_wording_is_not_caught_and_the_readme_says_so() -> None:
+    """The product's own CARD_BELOW wants a card or a list near "below"; a bare "below" is not a pointer at the card."""
+    for text in ("The prices are below.", "Your options are below:", "Below are your three quotes.", "I've listed them below.",
+                 "Prices are given below."):
+        assert "options_wording" not in failed(build({"owner_text": "x", "replies": [{"text": text}]})), text
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parent.parent / "docs" / "eval" / "README.md").read_text(encoding="utf-8")
+    assert "not caught" in readme and "bare" in readme and "The prices are below" in readme
