@@ -303,3 +303,36 @@ def test_the_two_known_gaps_are_cases_with_the_reason_in_the_title() -> None:
         assert any(t.get("labels", {}).get("model_only") for t in case["turns"])
     assert any(t["labels"].get("must_handoff") for t in claim["turns"] if "labels" in t)
     assert any(t["labels"].get("must_not_handoff") for t in change["turns"] if "labels" in t)
+
+
+# ------------------------------------------------------------------------------------------------ round 3: @seed decided as the product decides
+
+GROUNDED_REPLIES = [
+    ("Rohan Mehta", "Third-party-only cover is ₹4,031 with every insurer that answered."),
+    ("Rohan Mehta", "HDFC ERGO's own damage part is ₹10,579 against SBI General's ₹9,849: ₹730 more."),
+    ("Rohan Mehta", "HDFC ERGO's GST is ₹2,366 and SBI General's is ₹2,280, ₹86 apart."),
+    ("Rohan Mehta", "With HDFC ERGO, own damage of ₹10,579 and add-ons of ₹2,850 come to ₹13,429 before the bonus."),
+    ("Rohan Mehta", "Your insured value is ₹1,25,000 lower than last year: ₹7,50,000 against ₹8,75,000."),
+]
+
+
+@pytest.mark.parametrize("owner, reply", GROUNDED_REPLIES)
+def test_a_reply_the_product_grounds_passes_seed(driver: Driver, owner: str, reply: str) -> None:
+    from golden.runner import amounts_outside_seed
+
+    assert amounts_outside_seed(reply, driver.seed_ledger(owner), [loader.SEED]) == []
+
+
+def test_a_made_up_amount_still_fails_seed(driver: Driver) -> None:
+    from golden.runner import amounts_outside_seed
+
+    ledger = driver.seed_ledger("Rohan Mehta")
+    assert amounts_outside_seed("Your premium is ₹12,345 with SBI General.", ledger, [loader.SEED]) == ["₹12,345"]
+    assert amounts_outside_seed("Your premium is ₹14,948 with SBI General.", ledger, [loader.SEED]) == []
+
+
+def test_third_party_question_passes_seed_through_the_simulated_assistant(driver: Driver) -> None:
+    for owner in ("Rohan Mehta", "Ananya Deshpande"):
+        turns = [{"owner": {"text": "how much is third party?"}, "labels": {"allowed_figures": [loader.SEED], "rules_only_ok": False}}]
+        result = run_case(driver, _case(turns, owner=owner))
+        assert result.failures == [], (owner, result.failures)

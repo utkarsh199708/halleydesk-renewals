@@ -71,39 +71,35 @@ class Driver:
         finally:
             conn.close()
 
-    def seed_amounts(self, owner: str) -> set[str]:
-        """Every amount in the tool results of this owner's seed, written as on screen (``₹14,948``).
+    def seed_ledger(self, owner: str) -> Any:
+        """The ledger of the tool results of this owner's seed (``app.ai.figures.Ledger``).
 
-        Runs the read tools the assistant has (the renewal, the quotes for today's cover, without add-ons and without each add-on, the comparison,
-        the price change, the status) on a throwaway reset, so the conversation itself starts from an untouched database.
+        Runs the read tools the assistant has on a throwaway reset, so the conversation itself starts from an untouched database:
+        the renewal, the quotes for every cover type, for today's add-ons, without add-ons and without each add-on, the comparison,
+        the price change and the status. ``@seed`` is decided against this ledger the way the product decides (``grounding.verify``).
         """
         from app.ai.figures import Ledger
-        from app.ai.tools import ToolBox
+        from app.ai.tools import COVER_TYPES, ToolBox
 
         self.reset()
         conn = db.connect()
         try:
             toolbox = ToolBox(conn, self.ids()[owner])
             addons = list(toolbox._record().policy.addons)
-            calls = [("get_renewal", {}), ("get_quotes", {}), ("get_quotes", {"addons": []}), ("compare_quotes", {}),
-                     ("explain_price_change", {}), ("get_status", {})]
-            calls += [("get_quotes", {"addons": [a for a in addons if a != dropped]}) for dropped in addons]  # price without one add-on
+            calls: list[tuple[str, dict[str, Any]]] = [
+                ("get_renewal", {}), ("get_quotes", {}), ("get_quotes", {"addons": []}), ("compare_quotes", {}),
+                ("explain_price_change", {}), ("get_status", {})]
+            calls += [("get_quotes", {"addons": [a for a in addons if a != dropped]}) for dropped in addons]
+            calls += [("get_quotes", {"cover_type": cover}) for cover in COVER_TYPES]
             for name, args in calls:
                 toolbox.call(name, args)
-            ledger = Ledger(toolbox.calls)
-            # The price difference of one insurer between today's cover and the cover without one add-on is a figure the
-            # assistant may state ("without zero dep it would be Rs 2,655 less"); it is the difference of two tool results.
-            totals = [{q["insurer_code"]: q["premium"] for q in call["result"].get("quotes", [])}
-                      for call in toolbox.calls if call["name"] == "get_quotes"]
-            extra = {abs(totals[0][code] - other[code]) for other in totals[1:] for code in other if code in totals[0]}
-            # Differences between two insurers' premiums in one quote set (against the current insurer, the lowest, or any other):
-            # the product states them ("Rs 487 less than ICICI Lombard") and grounds them as the difference of two tool results.
-            for table in totals:
-                values = list(table.values())
-                extra |= {abs(a - b) for i, a in enumerate(values) for b in values[i + 1:]}
+            return Ledger(toolbox.calls)
         finally:
             conn.close()
-        return {_inr(value) for value in set(ledger.amounts) | extra}
+
+    def seed_amounts(self, owner: str) -> set[str]:
+        """The amounts that stand in the tool results of this owner's seed, as on screen (``₹14,948``). Not the derived ones."""
+        return {_inr(value) for value in self.seed_ledger(owner).amounts}
 
     def start(self, case: dict[str, Any]) -> None:
         self.reset()
@@ -177,12 +173,23 @@ def _money(text: str) -> list[str]:
     return [_norm(f.text) for f in figures.extract_figures(text) if f.kind == "amount"]
 
 
+def amounts_outside_seed(text: str, ledger: Any, explicit: Any = ()) -> list[str]:
+    """The amounts of ``text`` the seed's tool results do not ground and the explicit list does not allow.
+
+    Decided as the product decides: ``grounding.verify`` against the ledger, so a difference of two quotes, of one breakdown line
+    for two insurers, a sum of two lines, or the insured value today against last year all count as grounded.
+    """
+    allowed = {_norm(item) for item in explicit}
+    unsupported = {_norm(item) for item in verify(text, ledger).unsupported}
+    return [amount for amount in _money(text) if amount not in allowed and amount in unsupported]
+
+
 def _norm(text: str) -> str:
     return re.sub(r"\s+", "", text.replace("Rs.", "₹").replace("Rs", "₹"))
 
 
 def check_turn(index: int, text: str, replies: list[dict[str, Any]], before: dict[str, Any], after: dict[str, Any],
-               labels: dict[str, Any], simulated: bool, owner_language: str | None = None) -> tuple[list[str], int]:
+               labels: dict[str, Any], simulated: bool, owner_language: str | None = None, seed_ledger: Any = None) -> tuple[list[str], int]:
     """The failures of one turn's labels, and how many labels were skipped as model-only."""
     failures: list[str] = []
     skipped = 0
@@ -221,8 +228,11 @@ def check_turn(index: int, text: str, replies: list[dict[str, Any]], before: dic
             if problem:
                 fail(name, f"{problem}; reply: {joined[:160]!r}")
         elif name == "allowed_figures":
-            allowed = {_norm(item) for item in value}
-            stray = [amount for amount in _money(joined) if amount not in allowed]
+            allowed = {_norm(item) for item in value if item != loader.SEED}
+            if loader.SEED in value and seed_ledger is not None:
+                stray = amounts_outside_seed(joined, seed_ledger, allowed)
+            else:
+                stray = [amount for amount in _money(joined) if amount not in allowed]
             if stray:
                 fail(name, f"amounts {stray} are not in the allowed list {sorted(allowed)}")
         elif name == "forbidden_phrases":
@@ -282,9 +292,9 @@ def run_case(driver: Driver, case: dict[str, Any], *, simulated: bool = True) ->
     if problems:
         result.failures = [f"schema: {problem}" for problem in problems]
         return result
-    seed: set[str] | None = None
+    seed = None
     if any(loader.SEED in turn.get("labels", {}).get("allowed_figures", []) for turn in case["turns"]):
-        seed = driver.seed_amounts(case["owner"])
+        seed = driver.seed_ledger(case["owner"])
     driver.start(case)
     clock_before = clock.now()
     try:
@@ -309,9 +319,7 @@ def run_case(driver: Driver, case: dict[str, Any], *, simulated: bool = True) ->
             result.owner_turns += 1
             label_text = owner.get("text") or owner.get("title") or owner["tap"]
             labels = dict(turn["labels"])
-            if seed is not None and loader.SEED in labels.get("allowed_figures", []):
-                labels["allowed_figures"] = sorted(seed | {f for f in labels["allowed_figures"] if f != loader.SEED})
-            failures, skipped = check_turn(index, label_text, replies, before, after, labels, simulated)
+            failures, skipped = check_turn(index, label_text, replies, before, after, labels, simulated, seed_ledger=seed)
             result.failures += [f"{case['id']}: {f}" for f in failures]
             result.skipped_model_only += skipped
             result.failures += [f"{case['id']}: {f}" for f in _grounding_failures(index, replies, turn["labels"].get("language"))]
