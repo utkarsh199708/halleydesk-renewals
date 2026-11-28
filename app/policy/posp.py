@@ -43,14 +43,34 @@ def _as_mapping(value: Any) -> Mapping[str, Any] | None:
         return None
 
 
-def _visible(value: Any) -> str:
-    """The text with format and control characters (zero-width spaces, joiners, marks) dropped and spaces squeezed.
+# Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt): code points that render as nothing.
+# Some are letters (the Hangul fillers are category Lo and pass isalnum), so the category check alone misses them.
+_IGNORABLE_RANGES = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
 
-    A control character that is a space (tab, line end) becomes a space; any other is removed.
+
+def _ignorable(char: str) -> bool:
+    """True for a format or control character, or any Default_Ignorable code point (renders blank)."""
+    if unicodedata.category(char) in ("Cc", "Cf"):
+        return True
+    point = ord(char)
+    return any(low <= point <= high for low, high in _IGNORABLE_RANGES)
+
+
+def _visible(value: Any) -> str:
+    """The text with invisible characters dropped and spaces squeezed.
+
+    Dropped: format and control characters and every Default_Ignorable code point (zero-width
+    spaces, joiners, marks, variation selectors, Hangul fillers). A control character that is a
+    space (tab, line end) becomes a space.
     """
     kept = []
     for char in str(value or ""):
-        if unicodedata.category(char) in ("Cc", "Cf"):
+        if _ignorable(char):
             if char.isspace():
                 kept.append(" ")
             continue
