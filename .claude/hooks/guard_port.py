@@ -31,6 +31,8 @@ def is_launcher(cmd: h.Cmd) -> bool:
     if not (cmd.name.startswith("python") or cmd.name in INTERPRETERS):
         return False
     args = cmd.args
+    if cmd.stdin_args and not any(a == "-m" or a == "-c" or not a.startswith("-") for a in args):
+        return True  # xargs python: the script name comes from stdin and could be run.py
     if any(os.path.basename(a) in LAUNCHER_FILES for a in args[:5]):
         return True
     for i, a in enumerate(args[:-1]):

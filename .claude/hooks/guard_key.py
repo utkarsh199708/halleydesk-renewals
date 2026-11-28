@@ -34,7 +34,8 @@ def reads_key_path(command: str, cwd: str) -> bool:
                 return True
         elif "secrets" in w.lower():
             resolved = h.resolve(w, cwd)
-            if h.is_key_path(resolved) and (w.startswith(("/", "~", ".")) or "/" in w.strip("/") or os.path.isdir(resolved)):
+            if h.is_key_path(resolved) and (w.startswith(("/", "~", ".")) or "/" in w.strip("/") or os.path.isdir(resolved)
+                                            or resolved == BOX_SECRETS):
                 return True
     return False
 
@@ -62,16 +63,22 @@ def glob_could_match_secrets(pattern: str, cwd: str) -> bool:
     return any(h.is_key_path(m) for m in glob.glob(absolute))
 
 
+LISTERS = {"ls", "stat", "du", "file", "dir", "vdir", "tree"}  # show names or sizes, never contents: a glob is harmless
+
+
 def reaches_secrets(command: str, cwd: str) -> bool:
-    for cmd in h.iter_commands(command):
+    """Operand checks per simple command, each resolved against the directory that command runs in (cd and pushd followed)."""
+    for cmd, here in h.walk(command, cwd):
         operands = [a for a in cmd.args if not a.startswith("-")]
         recursive = is_recursive(cmd)
         for op in operands:
-            if GLOB_CHARS.search(op) and glob_could_match_secrets(op, cwd):
+            if GLOB_CHARS.search(op) and cmd.name not in LISTERS and glob_could_match_secrets(op, here):
                 return True
-            if recursive and holds_secrets(h.resolve(op, cwd)):
+            if recursive and holds_secrets(h.resolve(op, here)):
                 return True
-        if recursive and not operands and holds_secrets(cwd):
+        if recursive and not operands and holds_secrets(here):
+            return True
+        if cmd.name not in ("cd", "pushd") and (h.is_key_path(here) or h.is_key_path(here.rstrip("/") + "/x")):
             return True
     return False
 
@@ -79,6 +86,9 @@ def reaches_secrets(command: str, cwd: str) -> bool:
 def command_blocked(command: str, cwd: str) -> bool:
     if KEY_VALUE.search(command) or PROC_ENV.search(command) or reads_key_path(command, cwd) or reaches_secrets(command, cwd):
         return True
+    for cmd, here in h.walk(command, cwd):
+        if here != cwd and reads_key_path(" ".join(cmd.tokens), here):
+            return True
     scan = h.strip_heredocs(command, quoted_only=True)
     if re.search(r"\$\{?" + VAR, scan):
         return True
@@ -125,8 +135,7 @@ def main(data: dict) -> None:
         return
     if tool in ("Bash", "Monitor"):
         command = str(inp.get("command") or "")
-        in_secrets = h.is_key_path(cwd) or h.is_key_path(cwd.rstrip("/") + "/x")
-        if command_blocked(command, cwd) or (in_secrets and any(c.name != "cd" for c in h.iter_commands(command))):
+        if command_blocked(command, cwd):
             h.deny(MESSAGE)
 
 

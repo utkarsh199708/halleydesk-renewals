@@ -102,6 +102,8 @@ def main(data: dict) -> None:
         if parsed is None:
             continue
         cdir, sub, args = parsed
+        if cmd.stdin_args and sub == "push":
+            h.deny(MAIN_MESSAGE)  # xargs supplies the refspec from stdin: it could be main
         where = h.resolve(cdir, here) if cdir else here
         repo = h.find_root(where)
         key = str(repo) if repo else None

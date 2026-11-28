@@ -605,3 +605,121 @@ def test_hooks_survive_garbage_input_without_crashing(wt):
     for script in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):
         proc = subprocess.run([sys.executable, str(HOOKS / script)], input="not json", capture_output=True, text=True, cwd=str(wt))
         assert proc.returncode == 0 and proc.stdout.strip() == ""
+
+
+# ---------------------------------------------------------------------------------------------------- round 4
+
+@pytest.fixture()
+def box(tmp_path):
+    """A box-like tree: <box>/secrets/k.txt and a worktree beside it, the way /workspace/halleydesk holds both."""
+    base = tmp_path / "halleydesk"
+    (base / "secrets").mkdir(parents=True)
+    (base / "secrets" / "k.txt").write_text("x\n", encoding="utf-8")
+    return base, make_checkout(base / "wt")
+
+
+def test_a_bare_secrets_operand_is_judged_in_the_directory_the_command_runs_in(box):
+    base, work = box
+    for command in (f"cd {base}; cd secrets; cat *", f"cd {base} && grep -r sk- secrets", f"cd {base} && tar cf - secrets",
+                    f"cd {base} && rg sk-ant- secrets", "cd .. && grep -r sk- secrets", f"cd {base} && cat secrets/*",
+                    "cd ..; cat secrets/*", "pushd ../secrets; cat ./*", "cd ../secrets && cat *",
+                    f"pushd {base}; cd secrets; cat *"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
+    # the same commands started from the directory itself, with no cd
+    for command in ("grep -r sk- secrets", "tar cf - secrets", "cat secrets/*"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env={"CLAUDE_PROJECT_DIR": str(work)})) == "deny", command
+    assert decision(run_hook("guard_key.py", bash("cat *"), cwd=base / "secrets", extra_env={"CLAUDE_PROJECT_DIR": str(work)})) == "deny"
+
+
+def test_the_fixed_box_path_is_a_key_path_without_the_directory_existing(wt):
+    for command in ("cd /workspace/halleydesk; cd secrets; cat *", "cd /workspace/halleydesk && grep -r sk- secrets",
+                    "cd /workspace/halleydesk && tar cf - secrets", "cd /workspace/halleydesk && rg sk-ant- secrets",
+                    "pushd /workspace/halleydesk; cd secrets; cat *"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny", command
+
+
+def test_a_cd_that_does_not_reach_secrets_leaves_the_word_alone(box):
+    base, work = box
+    for command in (f"cd {work}/app && grep -rn secrets .", "cd app; grep -rn secrets ../docs", "cd docs && cat KNOWN_ISSUES.md"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
+
+
+def test_listing_commands_may_use_a_glob_over_the_secrets_parent_but_readers_may_not(box):
+    base, work = box
+    for command in (f"ls {base}/*", "ls ../*", "stat ../*", "du -sh ../*", "file ../*"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
+    for command in (f"cat {base}/*/k.txt", "cat ../*/k.txt", "cat ../sec*/*", "head ../*"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
+
+
+ENV_SPLIT = ["env -S 'git push origin HEAD:main'", "env -Sgit\\ push\\ origin\\ HEAD:main", "env --split-string='git push origin main'",
+             "env -i -S 'git push origin main'"]
+
+
+@pytest.mark.parametrize("command", ENV_SPLIT)
+def test_env_split_string_is_parsed_as_a_command_for_git(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["env -S 'python run.py'", "env --split-string='python run.py'", "env -Spython\\ run.py",
+                                     "env -S 'nice -n 10 python run.py'"])
+def test_env_split_string_is_parsed_as_a_command_for_the_port_guard(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["env -S printenv", "env -Sprintenv", "env --split-string=printenv", "env -S 'cat .env'"])
+def test_env_split_string_is_parsed_as_a_command_for_the_key_guard(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("hook,command", [("guard_git.py", "env -S 'git status'"), ("guard_port.py", "env -S 'python -m pytest -q'"),
+                                          ("guard_key.py", "env -S 'git status'")])
+def test_env_split_string_with_an_everyday_command_is_allowed(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"
+
+
+RUNNER_GIT = [
+    "chrt -i 0 git push origin HEAD:main", "chrt --idle 0 git push origin main", "taskset -c 0 git push origin HEAD:main",
+    "taskset 0x1 git push origin main", "flock /tmp/l git push origin HEAD:main", "flock -w 5 /tmp/l git push origin main",
+    "flock /tmp/l -c 'git push origin HEAD:main'", "echo HEAD:main | xargs git push origin", "xargs -n1 git push origin",
+    "doas git push origin main", "doas -u root git push origin main", "unbuffer git push origin main",
+    "nsenter -t 1 -m git push origin main", "systemd-run --user -p Nice=5 git push origin main",
+    "systemd-run --scope git push origin main", "script -qc 'git push origin main' /dev/null",
+    "script --command='git push origin main' /dev/null",
+]
+RUNNER_PORT = [
+    "chrt -i 0 python run.py", "taskset -c 0 python run.py", "flock /tmp/l python run.py", "flock /tmp/l -c 'python run.py'",
+    "echo run.py | xargs python", "doas python run.py", "unbuffer python run.py", "nsenter -t 1 -m python run.py",
+    "systemd-run --user python run.py", "script -qc 'python run.py' /dev/null",
+]
+RUNNER_KEY = ["chrt -i 0 printenv", "taskset -c 0 printenv", "flock /tmp/l printenv", "xargs printenv", "doas printenv",
+              "unbuffer printenv", "nsenter -t 1 -m printenv", "systemd-run --user printenv", "script -qc printenv /dev/null"]
+
+
+@pytest.mark.parametrize("command", RUNNER_GIT)
+def test_git_guard_sees_through_other_command_runners(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", RUNNER_PORT)
+def test_port_guard_sees_through_other_command_runners(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", RUNNER_KEY)
+def test_key_guard_sees_through_other_command_runners(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("hook,command", [
+    ("guard_git.py", "chrt -i 0 git status"), ("guard_git.py", "taskset -c 0 git fetch origin"),
+    ("guard_git.py", "flock /tmp/l git push origin rr-99-sample"), ("guard_git.py", "xargs grep -n foo"),
+    ("guard_git.py", "find . -name '*.py' | xargs wc -l"), ("guard_port.py", "xargs grep -n foo"),
+    ("guard_port.py", "find . -name '*.py' | xargs wc -l"), ("guard_port.py", "flock /tmp/l .venv/bin/python -m pytest -q"),
+    ("guard_port.py", "taskset -c 0 python -m pytest -q"), ("guard_port.py", "xargs python -m pytest -q"),
+    ("guard_port.py", "systemd-run --user python -m pytest -q"), ("guard_key.py", "xargs grep -n foo"),
+    ("guard_key.py", "find . -name '*.py' | xargs wc -l"), ("guard_key.py", "flock /tmp/l .venv/bin/python -m pytest -q"),
+    ("guard_key.py", "flock /tmp/l git status"), ("guard_key.py", "script -q /tmp/typescript"),
+])
+def test_everyday_use_of_command_runners_is_allowed(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"

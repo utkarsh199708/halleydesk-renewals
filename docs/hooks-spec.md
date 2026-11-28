@@ -133,6 +133,13 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - RR-24 is split across several worktrees; ownership is per item, not "all of RR-24". The manifest must list each split branch.
 - Shared files (`docs/KNOWN_ISSUES.md`, README) will otherwise generate constant false blocks if 3.7 is a hard deny.
 
+### 4.x Round 4 parsing rules
+
+- guard_key resolves each simple command's operands (a bare word for the secrets directory, globs, recursive readers) against the directory that command runs in, following `cd` and `pushd` (`hooklib.walk`). A command running inside that directory is blocked unless it is `cd` or `pushd`. The box path counts even when the directory does not exist locally.
+- The glob check applies to readers only; `ls`, `stat`, `du`, `file`, `dir`, `vdir` and `tree` may glob over a parent of the directory because they show names or sizes, not contents.
+- `env -S` / `--split-string` (also `-Sstring`, `--split-string=string`) is parsed as a command.
+- Command runners `chrt`, `taskset`, `flock` (also `-c`), `xargs`, `doas`, `unbuffer`, `nsenter`, `systemd-run` and `script -c` are looked through like `nice`. `xargs` takes its arguments from stdin, so `xargs git push` is denied outright and `xargs python` with no script or module is treated as starting the launcher.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:

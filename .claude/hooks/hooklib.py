@@ -181,16 +181,86 @@ WRAPPER_SPECS = {
     "nohup": (set(), set(), 0),
     "exec": ({"-a"}, {"-c", "-l"}, 0),
     "builtin": (set(), set(), 0),
+    "chrt": ({"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
+             {"-b", "-f", "-i", "-o", "-r", "-d", "-R", "-m", "-v", "-a", "-p", "--batch", "--fifo", "--idle", "--other", "--rr",
+              "--deadline", "--reset-on-fork", "--max", "--verbose", "--all-tasks", "--pid"}, 1),
+    "taskset": (set(), {"-c", "-a", "-p", "--cpu-list", "--all-tasks", "--pid"}, 1),
+    "flock": ({"-w", "-E", "--timeout", "--wait", "--conflict-exit-code"},
+              {"-s", "-x", "-e", "-n", "-u", "-o", "-F", "--shared", "--exclusive", "--nonblock", "--nb", "--unlock", "--close",
+               "--no-fork", "--verbose"}, 1),
+    "xargs": ({"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a", "--replace", "--max-args", "--max-lines", "--max-procs",
+               "--delimiter", "--eof", "--max-chars", "--arg-file"},
+              {"-0", "-t", "-r", "-p", "-x", "-o", "-i", "-l", "-e", "--null", "--verbose", "--no-run-if-empty", "--interactive",
+               "--open-tty", "--exit", "--show-limits"}, 0),
+    "doas": ({"-u", "-C"}, {"-n", "-s"}, 0),
+    "unbuffer": (set(), {"-p"}, 0),
+    "nsenter": ({"-t", "-S", "-G", "-N", "--target", "--setuid", "--setgid", "--wd", "--wdns", "--root"},
+                {"-a", "-m", "-u", "-i", "-n", "-p", "-C", "-T", "-U", "-F", "-r", "-e", "-Z", "-c",
+                 "--all", "--mount", "--uts", "--ipc", "--net", "--pid", "--cgroup", "--time", "--user", "--preserve-credentials",
+                 "--no-fork", "--follow-context", "--keep-caps"}, 0),
+    "systemd-run": ({"-p", "-E", "-u", "-M", "-H", "-G", "--property", "--setenv", "--unit", "--description", "--slice", "--uid",
+                     "--gid", "--working-directory", "--machine", "--host", "--on-calendar", "--on-active", "--on-boot",
+                     "--on-startup", "--on-unit-active", "--on-unit-inactive", "--service-type", "--nice"},
+                    {"--user", "--system", "--scope", "--pty", "--pipe", "--wait", "-t", "-d", "-q", "-P", "-S", "--quiet",
+                     "--collect", "--no-block", "--no-ask-password", "--send-sighup", "--remain-after-exit", "--shell",
+                     "--same-dir", "--no-pager", "--no-wall"}, 0),
 }
+# Programs that read the real command's arguments from stdin (xargs): the hooks judge them as if any argument could follow.
+STDIN_ARG_RUNNERS = {"xargs"}
 JOINED_FLAG = {"nice": re.compile(r"^-\d+$|^--adjustment=\S+$"), "stdbuf": re.compile(r"^-[oei]\S+$|^--(?:output|error|input)=\S+$"),
                "ionice": re.compile(r"^-[cnpPu]\S+$|^--\w+=\S+$"), "timeout": re.compile(r"^-[sk]\S+$|^--(?:signal|kill-after)=\S+$"),
-               "sudo": re.compile(r"^--\w[\w-]*=\S+$"), "time": re.compile(r"^-[fo]\S+$|^--(?:format|output)=\S+$")}
-ENV_VALUE_OPTS = {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}
+               "sudo": re.compile(r"^--\w[\w-]*=\S+$"), "chrt": re.compile(r"^--[\w-]+=\S+$"), "flock": re.compile(r"^-[wE]\S+$|^--[\w-]+=\S+$"),
+               "xargs": re.compile(r"^-[InLPdEsa]\S+$|^-[ile]\S*$|^--[\w-]+=\S*$"), "doas": re.compile(r"^-[uC]\S+$"),
+               "nsenter": re.compile(r"^-[tSGN]\S+$|^--[\w-]+(?:=\S*)?$"), "taskset": re.compile(r"^--[\w-]+=\S+$"),
+               "systemd-run": re.compile(r"^-[pEuMHG]\S+$|^--[\w-]+=\S*$"), "time": re.compile(r"^-[fo]\S+$|^--(?:format|output)=\S+$")}
+ENV_VALUE_OPTS = {"-u", "-C", "--unset", "--chdir"}
+SHELL_STRING_OPTS = {"flock": ("-c", "--command"), "script": ("-c", "--command")}
+
+
+def _split_string(cur: str, nxt):
+    """For an env -S / --split-string option word: (the command string, tokens used), else None."""
+    if cur in ("-S", "--split-string"):
+        return (nxt, 2) if nxt is not None else ("", 1)
+    if cur.startswith("--split-string="):
+        return cur.split("=", 1)[1], 1
+    if re.match(r"^-[A-Za-z]*S", cur) and not re.match(r"^-[A-Za-z]*[uC]", cur):
+        rest = cur.partition("S")[2]
+        return (rest, 1) if rest else ((nxt, 2) if nxt is not None else ("", 1))
+    return None
+
+
+def _shell_string(base: str, cur: str, nxt):
+    """The command string given to flock -c / script -c (also joined -cCMD and --command=CMD), else None."""
+    if cur in SHELL_STRING_OPTS[base]:
+        return nxt
+    if cur.startswith("--command="):
+        return cur.split("=", 1)[1]
+    if base == "script" and re.match(r"^-[A-Za-z]*c$", cur):
+        return nxt
+    if base == "script" and re.match(r"^-[A-Za-z]*c.+", cur) and not cur.startswith("--"):
+        return cur.split("c", 1)[1]
+    return None
 
 
 class Cmd:
     """One simple command: env assignments, the program name and its arguments. Wrappers such as nice, timeout, sudo and env
     are skipped together with their own options. unsure is set when a wrapper option is not understood."""
+
+    def _delegate(self, value, rest: list[str]) -> None:
+        """Adopt the command that a shell string (env -S, flock -c, script -c) plus the words after it stands for."""
+        try:
+            words = shlex.split(value or "")
+        except ValueError:
+            words = []
+            self.unsure = True
+        if not (words or rest):
+            self.name, self.args, self.unsure = "env", [], True
+            return
+        sub = Cmd(words + rest)
+        self.assigns.update(sub.assigns)
+        self.name, self.args = sub.name, sub.args
+        self.unsure = self.unsure or sub.unsure
+        self.stdin_args = self.stdin_args or sub.stdin_args
 
     def __init__(self, tokens: list[str]):
         self.assigns: dict[str, str] = {}
@@ -198,6 +268,7 @@ class Cmd:
         self.args: list[str] = []
         self.tokens = tokens
         self.unsure = False
+        self.stdin_args = False
         i, n = 0, len(tokens)
         while i < n:
             tok = tokens[i]
@@ -215,6 +286,11 @@ class Cmd:
                     if cur == "--":
                         i += 1
                         break
+                    split = _split_string(cur, tokens[i + 1] if i + 1 < n else None)
+                    if split is not None:
+                        value, used = split
+                        self._delegate(value, tokens[i + used:])
+                        return
                     if ASSIGN.match(cur):
                         k, v = cur.split("=", 1)
                         self.assigns[k] = v
@@ -243,7 +319,20 @@ class Cmd:
                         self.unsure = True
                     i += 1
                 i += positional
+                if base in STDIN_ARG_RUNNERS:
+                    self.stdin_args = True
+                if base in SHELL_STRING_OPTS and i + 1 < n:
+                    value = _shell_string(base, tokens[i], tokens[i + 1])
+                    if value is not None:
+                        self._delegate(value, tokens[i + 2:])
+                        return
                 continue
+            if base == "script":
+                for j in range(i + 1, n):
+                    value = _shell_string(base, tokens[j], tokens[j + 1] if j + 1 < n else None)
+                    if value is not None:
+                        self._delegate(value, [])
+                        return
             self.name = base
             self.args = tokens[i + 1:]
             if self.name.startswith("-"):
