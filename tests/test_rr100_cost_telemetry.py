@@ -13,7 +13,9 @@ from app.config import PRICE_TABLE, get_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The totals of the 22-prompt run in docs/llm-smoke.md ("Behind the numbers").
+# The RR-20b live gate, 22 prompts (logs/renewals/cost-reduction.md section 1.1): the ticket's $0.0357.
+RR20B = {"input_tokens": 299533, "output_tokens": 5979, "cache_read_tokens": 207864, "cache_write_tokens": 5774}
+# The totals of the 22-prompt run in the current docs/llm-smoke.md ("Behind the numbers").
 SMOKE = {"input_tokens": 375982, "output_tokens": 9869, "cache_read_tokens": 268213, "cache_write_tokens": 7249}
 
 
@@ -39,7 +41,12 @@ def test_turn_cost_from_each_token_class() -> None:
     assert metrics.turn_cost_usd({}) == 0.0
 
 
-def test_the_22_turn_smoke_run_totals() -> None:
+def test_the_rr20b_22_turn_run_is_0357() -> None:
+    # 299533*0.10 + 5979*0.50 + 207864*0.01 + 5774*0.125, per million = 0.035743
+    assert round(metrics.turn_cost_usd(RR20B), 4) == 0.0357
+
+
+def test_the_current_smoke_log_totals() -> None:
     # 0.0376 input + 0.0049 output + 0.0027 cache read + 0.0009 cache write, from the list prices.
     assert round(metrics.turn_cost_usd(SMOKE), 4) == 0.0461
 
@@ -57,21 +64,25 @@ def test_cache_read_share() -> None:
 
 
 def test_whatsapp_rates_and_markup(monkeypatch) -> None:
-    assert metrics.whatsapp_rate_inr("marketing") == 0.8631
-    assert metrics.whatsapp_rate_inr("utility") == 0.115
-    assert metrics.whatsapp_rate_inr("service") == 0.115
+    assert metrics.template_rate_inr("renewal_first") == 0.115
+    assert metrics.service_rate_inr() == 0.115
     monkeypatch.setenv("RENEWALS_BSP_MARKUP_INR", "0.05")
-    assert metrics.whatsapp_rate_inr("utility") == pytest.approx(0.165)
+    assert metrics.template_rate_inr("renewal_first") == pytest.approx(0.165)
+    assert metrics.service_rate_inr() == pytest.approx(0.165)
     monkeypatch.setenv("RENEWALS_BSP_MARKUP_INR", "junk")
-    assert metrics.whatsapp_rate_inr("utility") == 0.115
+    assert metrics.template_rate_inr("renewal_first") == 0.115
 
 
 def test_template_rate_reuses_the_template_table(monkeypatch) -> None:
     from app.channel import templates
 
-    assert metrics.whatsapp_rate_inr(templates.category_for("renewal_first")) == 0.115
+    # No second marketing/utility table: the price table holds only the service rate.
+    assert set(PRICE_TABLE) .isdisjoint({"whatsapp_inr"}) and "marketing" not in str(PRICE_TABLE)
     monkeypatch.setenv("RENEWALS_REMINDER_STYLE", "marketing")
-    assert metrics.whatsapp_rate_inr(templates.category_for("renewal_first")) == 0.8631
+    assert metrics.template_rate_inr("renewal_first") == templates.rate_for("renewal_first") == 0.8631
+    # Changing the one table moves the metric with it.
+    monkeypatch.setitem(templates.CATEGORY_RATE_INR, "marketing", 1.0)
+    assert metrics.template_rate_inr("renewal_first") == 1.0
 
 
 def _message(conn, renewal_id, *, direction="out", category="session", template=None, by="system", at=None, status="sent"):

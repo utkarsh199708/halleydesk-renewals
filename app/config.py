@@ -35,8 +35,9 @@ PRICE_TABLE = {
     "llm_usd_per_million": {
         "claude-haiku-5-5": {"input": 0.10, "cache_read": 0.01, "cache_write": 0.125, "output": 0.50},
     },
-    # Rupees per message (the template rates come from app/channel/templates.py, not from here).
-    "whatsapp_inr": {"marketing": 0.8631, "utility": 0.115, "service": 0.115},
+    # Template rates (marketing, utility) are NOT here: they live in app/channel/templates.py (RR-94).
+    # Only the service rate lives here, because templates.py prices service at 0.0 (inside the window).
+    "service_inr": 0.115,
     "free_service_messages_per_month": 1000,
     # Used only to show one total in rupees; the dollar and rupee parts are always shown apart.
     "usd_inr_assumed": 88.0,

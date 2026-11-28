@@ -418,9 +418,20 @@ def cache_read_share(tokens: dict[str, Any]) -> float | None:
     return round(int(tokens.get("cache_read_tokens") or 0) / total, 4) if total else None
 
 
-def whatsapp_rate_inr(category: str) -> float:
-    """The list rate in rupees for one outbound message of a category, plus the optional BSP mark-up."""
-    return PRICE_TABLE["whatsapp_inr"][category] + get_settings().bsp_markup_inr
+def template_rate_inr(name: str) -> float:
+    """The list rate in rupees for one outbound template, from ``templates.rate_for`` (RR-94), plus the optional BSP mark-up."""
+    from app.channel import templates
+
+    try:
+        rate = templates.rate_for(str(name))
+    except KeyError:  # not a known template: priced as a utility one
+        rate = templates.CATEGORY_RATE_INR["utility"]
+    return rate + get_settings().bsp_markup_inr
+
+
+def service_rate_inr() -> float:
+    """The rupee rate of one outbound service message once the monthly free allowance is used, plus the BSP mark-up."""
+    return PRICE_TABLE["service_inr"] + get_settings().bsp_markup_inr
 
 
 def _template_category(name: str | None) -> str:
@@ -458,7 +469,7 @@ def _whatsapp_cost(conn: sqlite3.Connection, dealer: str | None) -> tuple[dict[s
         if row["category"] == "template":
             category = _template_category(row["template_name"])
             counts[category] += 1
-            cost = whatsapp_rate_inr(category)
+            cost = template_rate_inr(row["template_name"])
         else:
             counts["service"] += 1
             month = day[:7]
@@ -467,7 +478,7 @@ def _whatsapp_cost(conn: sqlite3.Connection, dealer: str | None) -> tuple[dict[s
                 free_total += 1
                 cost = 0.0
             else:
-                cost = whatsapp_rate_inr("service")
+                cost = service_rate_inr()
         total += cost
         per_renewal[row["renewal_id"]] = per_renewal.get(row["renewal_id"], 0.0) + cost
         per_day[day] = per_day.get(day, 0.0) + cost
