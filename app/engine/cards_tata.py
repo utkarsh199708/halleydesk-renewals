@@ -31,6 +31,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from app import clock
 from app.channel.limits import MAX_BUTTON_TITLE
 from app.channel.templates import HANDOFF_CALL_LINE, format_date, rupees
+from app.config import get_settings
 from app.engine import cards
 from app.models import OutboundMessage, Quote, QuoteSet
 from app.quotes import catalog, compare
@@ -77,6 +78,7 @@ NO_SOURCED_FIGURE = {
 """The line the assistant is given (and the simulated reply states) when the flag hides every service figure."""
 
 _SERVICE_FIGURES = ("claims_paid", "garages")
+_SORT_KINDS = {"claims": "claims_paid", "garages": "garages"}
 _SERVICE_RANKINGS = {"claims_paid": ("highest_claims_paid_overall", compare.LABEL_CLAIMS),
                      "garages": ("largest_network_overall", compare.LABEL_GARAGES)}
 
@@ -247,6 +249,10 @@ def for_the_assistant(result: Any, language: str = cards.DEFAULT_LANGUAGE) -> An
 
     cleaned = unrank(cleaned)
     if isinstance(cleaned, dict):
+        if _SORT_KINDS.get(cleaned.get("sorted_by")) in removed and isinstance(cleaned.get("options"), list):
+            # The order was read from sample figures: give the options in price order instead.
+            cleaned["options"] = sorted(cleaned["options"], key=lambda o: (o.get("premium") or 0, str(o.get("insurer_code"))))
+            cleaned["sorted_by"] = "price"
         cleaned["service_figures_hidden"] = True
         cleaned["service_figures_note"] = NO_SOURCED_FIGURE.get(language, NO_SOURCED_FIGURE["en"])
     return cleaned
@@ -262,6 +268,70 @@ def sourced_only(options: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 del copy[key]
         kept.append(copy)
     return kept
+
+
+def sourced_quote_set(quote_set: QuoteSet) -> QuoteSet:
+    """A copy of the quote set with every claims-paid or garage figure that ``is_sourced`` rejects set to None.
+    The quote set itself is not changed."""
+    copy = quote_set.model_copy(deep=True)
+    for quote in copy.quotes:
+        for attr in _SERVICE_FIGURES:
+            figure = getattr(quote, attr)
+            if figure is not None and not is_sourced({"value": figure.value, "label": figure.label}):
+                setattr(quote, attr, None)
+    return copy
+
+
+def tap_handler(tap_id: str, handler: Any) -> Any:
+    """The handler ``app.engine.registry.dispatch`` returns. Flag off, or any tap but two: ``handler`` itself.
+
+    Flag on: "Help me choose" and the "sort:" answers of RR-15 run on the prices the owner is looking at with every
+    figure that has no source taken out, so they never show a sample figure or an order read from one. A sort with
+    no sourced figure of its kind is sent in price order, saying so (``cards_choose`` wording)."""
+    if not enabled():
+        return handler
+    from app.engine import cards_choose, handlers_more
+
+    if handler is handlers_more.help_me_choose:
+        return _help_me_choose
+    if handler is cards_choose.answer:
+        return _sorted_answer
+    return handler
+
+
+def _help_me_choose(conn: Any, renewal_id: int, tap_id: str) -> None:
+    """``handlers_more.help_me_choose`` on quotes with no unsourced figure. It changes no state and picks nothing."""
+    from app.engine import cards_more, handlers, handlers_more
+    from app.engine import send as outbound
+
+    renewal = handlers_more._renewal(conn, renewal_id)
+    if not handlers_more._is_open(conn, renewal) or handlers._hand_off_if_lapsed(conn, renewal):
+        return
+    quote_set, _ = handlers._current_view(conn, renewal)
+    record = handlers_more._record(renewal)
+    facts = compare.help_me_choose(sourced_quote_set(quote_set), record)
+    outbound.send_all(conn, renewal_id, cards_more.help_me_choose_card(facts, record.dealer.dealer_name, cards.language_of(renewal)))
+
+
+def _sorted_answer(conn: Any, renewal_id: int, tap_id: str) -> None:
+    """``cards_choose.answer`` on quotes with no unsourced figure. No state changes."""
+    from app.engine import cards_choose, handlers
+    from app.engine import send as outbound
+
+    sort = tap_id[len(cards_choose.SORT_PREFIX):]
+    renewal = cards_choose._ready(conn, renewal_id)
+    if renewal is None:
+        return
+    lang = cards.language_of(renewal)
+    if sort not in cards_choose.SORTS:
+        outbound.send_all(conn, renewal_id, cards_choose.question_card(lang))
+        return
+    quote_set, _ = handlers._current_view(conn, renewal)
+    cleaned = sourced_quote_set(quote_set)
+    attr = _SORT_KINDS.get(sort)
+    facts = get_settings().show_service_facts and (
+        attr is None or any(getattr(quote, attr) is not None for quote in cleaned.quotes))
+    outbound.send_all(conn, renewal_id, cards_choose.sorted_card(cleaned, sort, lang, service_facts=facts))
 
 
 def _text(key: str, **params: Any) -> str:

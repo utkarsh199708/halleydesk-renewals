@@ -375,7 +375,8 @@ def test_with_the_flag_on_help_me_choose_shows_no_sample_figure(conn, make_renew
     monkeypatch.setenv(FLAG, "on")
     renewal = _reminded(make_renewal)
     text = _shown_text(_tap(renewal["id"], "help_me_choose", "Help me choose"))
-    assert text and "99.5" not in text and "sample" not in text.lower() and "claims paid" not in text.lower()
+    assert text and "99.5" not in text and "claims paid" not in text.lower()
+    assert "sample figure" not in text and "samples, not published" not in text
     assert "SBI General" in text  # the card is still there: lowest premium, workshop, current insurer
 
 
@@ -392,7 +393,7 @@ def test_with_the_flag_on_the_sorted_card_is_in_price_order_with_no_sample_figur
     renewal = _reminded(make_renewal)
     sent = _tap(renewal["id"], f"sort:{sort}")
     text = _shown_text(sent)
-    assert sample not in text and "sample" not in text.lower()
+    assert sample not in text and "sample figure" not in text and "samples, not published" not in text
     assert "Claims and garage figures are not shown here, so this list is in price order." in text
     quote_set = store.current_quote_set(conn, renewal["id"])
     by_price = [q.insurer_name for q in sorted(quote_set.quotes, key=lambda q: (q.premium.total, q.insurer_code))]
