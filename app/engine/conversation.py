@@ -43,7 +43,7 @@ from typing import Any
 
 from app import audit, clock, db
 from app.channel import templates
-from app.engine import cards, consent, registry, state
+from app.engine import cards, consent, grievance, registry, state
 from app.engine import send as outbound
 from app.models import AssistantReply, InboundMessage, MessageMeta, OutboundMessage, PaymentEvent, TurnContext
 from app.policy.posp import REFUSAL as NO_PERSON_REFUSAL, posp_line
@@ -453,6 +453,10 @@ def _before_the_assistant(
 
     renewal = _require(conn, renewal_id)
     lang = cards.language_of(renewal)
+
+    # A complaint (rules in code, RR-75): a grievance ticket, reminders stop, one fixed line. No assistant.
+    if inbound.kind == "text" and grievance.handle_complaint(conn, renewal_id, text):
+        return inbound_id, None
 
     # Opt-out comes first and never reaches the assistant (rule R-6).
     if renewal["opted_out_at"]:
