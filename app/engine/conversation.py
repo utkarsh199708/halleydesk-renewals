@@ -60,12 +60,14 @@ CONFIRM_TAP_IDS = (CONFIRM_YES_TAP_ID, CONFIRM_NO_TAP_ID)
 OPT_IN_SOURCE = "owner replied START on WhatsApp"
 """The consent source recorded when an owner who had opted out types START."""
 CAN_SNOOZE_STATES = ("reminded", "engaged", "quotes_shown", "insurer_chosen")
-"""The steps at which Remind me later still answers, so the break reply may name it."""
+"""The steps at which Remind me later still answers, so the break reply may name it. It names it only
+when that list also has a snooze row to give (``handlers_more.snooze_on_offer``)."""
 
 REASON_ASKED = "asked for a person"
 REASON_TAKEOVER = "an operator took over"
 REASON_PAID_NOT_ISSUED = "payment confirmed but the policy could not be issued"
 REASON_PAID_NOT_EXPECTED = "payment confirmed on a renewal that was not waiting for one"
+REASON_PAID_AFTER_HOLD = "paid after the hold ended"
 
 _STATE_WORDS = {
     "due": "reminder not sent yet",
@@ -380,6 +382,18 @@ def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMe
     return message_id
 
 
+def _snooze_on_offer(renewal: dict[str, Any]) -> bool:
+    """Has the Remind me later list a snooze row to give? In the policy's last day it has none (RR-16),
+    and the break reply must not point the owner to a choice that is not there."""
+    try:
+        from app.engine import handlers_more  # late import: handlers_more imports this module
+
+        return bool(handlers_more.snooze_on_offer(renewal))
+    except Exception:
+        log.exception("Whether a snooze is on offer could not be worked out for renewal %s.", renewal.get("id"))
+        return True  # as before RR-16: the reply names Remind me later
+
+
 def _operator_note(conn: sqlite3.Connection, renewal_id: int) -> str | None:
     """What a person told the owner since the assistant last spoke, or None."""
     last = conn.execute(
@@ -410,10 +424,12 @@ def _before_the_assistant(
     conn.execute("UPDATE renewals SET window_expires_at = ? WHERE id = ?", (clock.iso(window), renewal_id))
     language = renewal["language"]
     if inbound.kind == "text":
+        from app import i18n
         from app.ai.language import detect
 
         language = detect(text)
-        conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (language, renewal_id))
+        if not i18n.is_locked(conn, renewal_id):  # RR-74: a language the owner picked is not overwritten by detection
+            conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (language, renewal_id))
 
     # The first message from the owner: the T1 mark, and the renewal becomes engaged.
     if state.can(renewal["state"], "inbound"):
@@ -461,6 +477,12 @@ def _before_the_assistant(
         raise_handoff(conn, renewal_id, REASON_ASKED, actor="owner")
         return inbound_id, None
 
+    if inbound.kind == "text":  # RR-74: "hindi", "marathi", "language", "bhasha" show the choose-language card
+        from app.engine import cards_lang
+
+        if cards_lang.handle_typed_request(conn, renewal_id, text):
+            return inbound_id, None
+
     # A tap is answered by a fixed card. No model is called.
     if inbound.is_tap:
         handler = registry.dispatch(inbound.id)
@@ -472,6 +494,13 @@ def _before_the_assistant(
             handler(conn, renewal_id, str(inbound.id))
         return inbound_id, None
 
+    # RR-85: a typed request for the policy copy or a rating, answered by a fixed line (after issue only).
+    if inbound.kind == "text" and renewal["state"] == "issued":
+        from app.engine import self_service  # late import: self_service imports this module
+
+        if self_service.handle_typed(conn, renewal_id, text):
+            return inbound_id, None
+
     # A closed renewal gets one fixed line and no assistant. After "Not my car" the number may have
     # changed hands, so nothing about the policy is read or repeated (PRD 4.9).
     if renewal["state"] == "closed":
@@ -479,6 +508,12 @@ def _before_the_assistant(
         return inbound_id, None
 
     # "I have paid" is a status check and nothing else. Only the payment provider confirms a payment.
+    # RR-105: a payment confirmed after its hold ended waits for a person's decision. No typed turn goes to the
+    # assistant, which would read "paid" and promise the policy; the facts are repeated instead.
+    if inbound.kind == "text" and renewal["state"] == "payment_pending" and answer_late_paid(conn, renewal_id):
+        audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
+        return inbound_id, None
+
     if renewal["state"] == "payment_pending" and consent.says_paid(text):
         payment = _open_payment(conn, renewal)
         expires = clock.parse(payment["link_expires_at"]) if payment is not None else None
@@ -494,7 +529,7 @@ def _before_the_assistant(
     # A wish for a break that ends ("don't message me today", "stop for a while"): one fixed reply, built in
     # code, so it reads the same with any assistant and with none. Nothing is paused or stopped.
     if intent == consent.BREAK:
-        can_snooze = renewal["state"] in CAN_SNOOZE_STATES
+        can_snooze = renewal["state"] in CAN_SNOOZE_STATES and _snooze_on_offer(renewal)
         outbound.send(conn, renewal_id, cards.break_reply(renewal, lang, can_snooze=can_snooze))
         return inbound_id, None
     # START from an owner who has not opted out: nothing to restore, and nothing changes.
@@ -663,6 +698,10 @@ def _announce_issue(
     when the payment was confirmed, so only the policy message and what follows it are sent.
     """
 
+    from app.engine import self_service  # RR-85: next year's renewal, data only, never raises
+
+    _guarded(conn, renewal_id, "next renewal", lambda: self_service.record_next_renewal(conn, renewal_id, policy))
+
     def policy_message() -> None:
         renewal = _require(conn, renewal_id)
         message = templates.render(
@@ -681,6 +720,7 @@ def _announce_issue(
         _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
     _guarded(conn, renewal_id, "status issued", lambda: outbound.push_status(conn, renewal_id, "issued", issued_detail))
     _guarded(conn, renewal_id, "renewed policy", lambda: outbound.push_renewed_policy(conn, renewal_id))
+    _guarded(conn, renewal_id, "rating offer", lambda: self_service.offer_rating_after_issue(conn, renewal_id))  # RR-85, on by default
 
 
 def _already_told_of_failure(conn: sqlite3.Connection, renewal_id: int, provider_ref: str) -> bool:
@@ -704,6 +744,7 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     handoff may be about the record itself (PRD 4.8), which is why the pay page is on hold; a
     signed event that still arrives must not issue a policy on that record either.
     """
+    from app.payments.service import paid_after_hold
     from app.policy.issue import issue_policy
 
     policy: dict[str, Any] | None = None
@@ -720,9 +761,24 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
         with db.transaction(conn):
             state.try_transition(conn, renewal_id, "paid", "payment_provider")
             renewal = _require(conn, renewal_id)
-            told = cards.paid_after_close(payment["amount"], cards.language_of(renewal))
+            # RR-104: one approved template, the receipt that says no policy follows, so it goes out with the
+            # 24-hour window closed too; the plain receipt would read like a normal purchase.
+            told = templates.render(
+                "payment_received_no_policy", renewal, amount=payment["amount"], provider_ref=payment["provider_ref"]
+            )
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED, message=told)
-        _send_receipt(conn, renewal_id, payment)
+        return "needs a person"
+    if paid_after_hold(payment):
+        # RR-105: the money moved after the price hold ended. The payment stands, nothing is issued at the
+        # expired price, and a person decides whether to honour it or refund. The payer gets one template
+        # (the receipt that says no policy follows), so it goes out with the 24-hour window closed too.
+        with db.transaction(conn):
+            audit.record(conn, renewal_id, "payment_provider", "paid_after_hold", {
+                "payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"],
+                "link_expires_at": payment["link_expires_at"]})
+            _needs_person_after_payment(
+                conn, renewal_id, REASON_PAID_AFTER_HOLD, message=_hold_ended_receipt(conn, renewal_id, payment)
+            )
         return "needs a person"
     try:
         with db.transaction(conn):
@@ -753,6 +809,26 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
         return "held for a person"
     _announce_issue(conn, renewal_id, payment, policy)
     return "issued"
+
+
+def _hold_ended_receipt(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any]) -> OutboundMessage:
+    """RR-105: the one message for a payment confirmed after its price hold ended."""
+    return templates.render(
+        "payment_received_hold_ended", _require(conn, renewal_id),
+        amount=payment["amount"], provider_ref=payment["provider_ref"],
+    )
+
+
+def answer_late_paid(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """For "I have paid" and Check again: when the payment arrived after the hold ended (RR-105), repeat what
+    it means instead of "I do not see a payment". The renewal stays where it is. True when it was answered."""
+    from app.payments.service import late_paid_payment
+
+    payment = late_paid_payment(conn, renewal_id)
+    if payment is None:
+        return False
+    outbound.send(conn, renewal_id, _hold_ended_receipt(conn, renewal_id, payment))
+    return True
 
 
 def _issue_held_policy(conn: sqlite3.Connection, renewal_id: int) -> str | None:

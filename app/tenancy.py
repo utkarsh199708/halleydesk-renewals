@@ -16,8 +16,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator
 
-from starlette.responses import JSONResponse
-
 DATA_DIR = Path(__file__).resolve().parent / "data"
 TENANTS_FILE = DATA_DIR / "tenants.json"
 DEFAULT_TENANT_ID = "demo"
@@ -95,9 +93,19 @@ def configured_tenant_ids() -> tuple[str, ...]:
     return tuple(_registry()["tenants"])
 
 
+def pinned_tenant_id() -> str | None:
+    """The tenant ``RENEWALS_TENANT_ID`` pins this deployment to, or None when it is not pinned."""
+    return (os.environ.get("RENEWALS_TENANT_ID") or "").strip() or None
+
+
+def deployment_tenant_id() -> str:
+    """The deployment's own tenant: the pinned one, else the demo tenant."""
+    return pinned_tenant_id() or DEFAULT_TENANT_ID
+
+
 def current_tenant_id() -> str:
     """The request tenant, then a deployment-pinned tenant, then the demo tenant."""
-    return _current_tenant.get() or os.environ.get("RENEWALS_TENANT_ID", DEFAULT_TENANT_ID).strip() or DEFAULT_TENANT_ID
+    return _current_tenant.get() or deployment_tenant_id()
 
 
 def set_tenant(tenant_id: str) -> Token[str | None]:
@@ -132,16 +140,22 @@ class TenantScopeMiddleware:
             await self.app(scope, receive, send)
             return
         values = [value for name, value in scope.get("headers", []) if name.lower() == TENANT_HEADER]
-        pinned = (os.environ.get("RENEWALS_TENANT_ID") or "").strip() or None
+        pinned = pinned_tenant_id()
         try:
             if len(values) > 1:
                 raise UnknownTenant
-            requested = values[0].decode("ascii") if values else None
+            # Surrounding spaces and tabs are not part of a header value (uvicorn strips them too).
+            requested = values[0].decode("ascii").strip(" \t") if values else None
             if pinned and requested and requested != pinned:
                 raise UnknownTenant
             selected = requested if requested is not None else pinned or DEFAULT_TENANT_ID
             token = set_tenant(selected)
         except (UnicodeDecodeError, UnknownTenant):
+            # Imported here, not at the top: app.config imports this module, and scripts that only
+            # read the settings must not load the web framework (on Windows, asyncio cannot load
+            # in a process started without SYSTEMROOT).
+            from starlette.responses import JSONResponse
+
             response = JSONResponse({"detail": "The requested tenant is not available."}, status_code=404)
             await response(scope, receive, send)
             return

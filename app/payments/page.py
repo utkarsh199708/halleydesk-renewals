@@ -120,10 +120,17 @@ def already_paid_page(view: dict[str, Any]) -> str:
     The policy is mentioned only when one was issued. A payment that was confirmed after its
     renewal was closed has no policy: the page then says what the chat says, that a member of the
     team will be in touch about the payment. A payment confirmed while a person holds the conversation
-    has its policy issued at the hand-back: the page says so.
+    has its policy issued at the hand-back: the page says so. A payment confirmed after its price hold
+    ended has no policy either (RR-105): the page says why, and that a person will be in touch.
     """
     if view.get("policy_issued", True):
         rest = "Nothing more to do here. Your policy is in the chat."
+    elif view.get("paid_after_hold"):
+        partner = view.get("partner") or DEFAULT_PARTNER_NAME
+        rest = (
+            "No policy has been issued on this payment, because the price hold had ended before it was confirmed. "
+            f"A member of the {escape(partner)} team will contact you about it."
+        )
     elif view.get("policy_held"):
         partner = view.get("partner") or DEFAULT_PARTNER_NAME
         rest = (

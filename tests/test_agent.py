@@ -137,7 +137,7 @@ def test_the_request_has_the_shape_the_model_needs(conn, rohan) -> None:
     assert request["tools"] == TOOL_SCHEMAS and len(request["tools"]) == 8
     assert all(tool["strict"] is True for tool in request["tools"])
     assert not set(request) & set(FORBIDDEN_KEYS)
-    assert set(request) == {"model", "max_tokens", "output_config", "system", "tools", "messages"}
+    assert set(request) == {"model", "max_tokens", "output_config", "system", "tools", "messages", "cache_control"}
 
     user, context = request["messages"]
     assert user == {"role": "user", "content": "hello"}
@@ -239,7 +239,7 @@ def test_more_than_six_tool_rounds_falls_back(conn, rohan) -> None:
     client = FakeClient(*rounds)
     reply = ask(conn, rohan, assistant_for(client), "what is my status?")
     assert len(client.requests) == 7 and reply.answered_by == "simulated"
-    assert audited(conn, rohan["id"], "assistant_fallback")[-1]["detail"] == {"reason": "too many tool rounds"}
+    assert audited(conn, rohan["id"], "assistant_fallback")[-1]["detail"] == {"reason": "too many tool rounds", "answered_by": "rules"}
 
 
 def test_the_two_requests_reach_the_reply(conn, rohan) -> None:
@@ -415,7 +415,7 @@ def test_a_second_400_or_a_400_with_no_history_falls_back(conn, rohan) -> None:
     client = FakeClient(api_error(400))
     reply = ask(conn, rohan, assistant_for(client), "what is IDV?")
     assert len(client.requests) == 1 and reply.answered_by == "simulated"
-    assert audited(conn, rohan["id"], "assistant_fallback")[-1]["detail"] == {"reason": "API error 400"}
+    assert audited(conn, rohan["id"], "assistant_fallback")[-1]["detail"] == {"reason": "API error 400", "answered_by": "rules"}
     assert audited(conn, rohan["id"], "assistant_history_reset") == []
 
     good = FakeClient(message(text("Hello Rohan.")))
@@ -472,7 +472,7 @@ def test_a_second_bad_draft_is_replaced_by_the_simulated_reply(conn, rohan) -> N
     assert "13,999" not in reply.text and "13,000" not in reply.text and "₹14,948" in reply.text
     (blocked,) = audited(conn, rohan["id"], "reply_blocked")
     assert blocked["actor"] == "assistant"
-    assert blocked["detail"] == {"reason": "figures", "unsupported": ["₹13,000"], "misused": [], "banned": []}
+    assert blocked["detail"] == {"reason": "figures", "unsupported": ["₹13,000"], "misused": [], "banned": [], "answered_by": "rules"}
     status = ai.assistant_status()
     assert (status["last"], status["reason"], status["fallbacks"]) == ("blocked", "figure check", 1)
     assert reply.handoff_reason == agent.REASON_BLOCKED  # PRD 4.8: two failed drafts bring in a person
@@ -518,7 +518,7 @@ def test_two_drafts_in_the_wrong_language_are_replaced_without_a_handoff(conn, r
     reply = ask(conn, rohan, assistant_for(client), "zero dep kya hota hai?", language="hinglish")
     assert reply.answered_by == "simulated" and reply.language == "hinglish" and reply.handoff_reason is None
     (blocked,) = audited(conn, rohan["id"], "reply_blocked")
-    assert blocked["detail"] == {"reason": "language", "unsupported": [], "misused": [], "banned": []}
+    assert blocked["detail"] == {"reason": "language", "unsupported": [], "misused": [], "banned": [], "answered_by": "rules"}
     status = ai.assistant_status()
     assert (status["last"], status["reason"]) == ("blocked", "language check")
 
@@ -573,7 +573,7 @@ def test_each_failure_falls_back_to_the_simulated_assistant(conn, rohan, step, r
 
     assert reply.answered_by == "simulated" and "Zero depreciation" in reply.text
     (fallback,) = audited(conn, rohan["id"], "assistant_fallback")
-    assert fallback["actor"] == "assistant" and fallback["detail"] == {"reason": reason}
+    assert fallback["actor"] == "assistant" and fallback["detail"] == {"reason": reason, "answered_by": "rules"}
     status = ai.assistant_status()
     assert (status["last"], status["reason"], status["replies"], status["fallbacks"]) == ("fallback", reason, 1, 1)
     assert assistant.last_turn["outcome"] == "fallback" and assistant.last_turn["reason"] == reason
@@ -612,7 +612,7 @@ def test_a_client_that_cannot_be_made_falls_back(conn, rohan) -> None:
 
     reply = ask(conn, rohan, ClaudeAssistant(no_client), "what is zero dep?")
     assert reply.answered_by == "simulated"
-    assert audited(conn, rohan["id"], "assistant_fallback")[-1]["detail"] == {"reason": "assistant error (AnthropicError)"}
+    assert audited(conn, rohan["id"], "assistant_fallback")[-1]["detail"] == {"reason": "assistant error (AnthropicError)", "answered_by": "rules"}
 
 
 def test_at_sixty_turns_the_conversation_goes_to_a_person(conn, rohan) -> None:
@@ -628,7 +628,7 @@ def test_at_sixty_turns_the_conversation_goes_to_a_person(conn, rohan) -> None:
 
     assert client.requests == [] and reply.answered_by == "simulated"
     assert reply.handoff_reason == agent.REASON_TOO_LONG
-    assert audited(conn, rohan["id"], "assistant_fallback")[-1]["detail"] == {"reason": "60 turns"}
+    assert audited(conn, rohan["id"], "assistant_fallback")[-1]["detail"] == {"reason": "60 turns", "answered_by": "rules"}
     assert ai.assistant_status()["last"] == "fallback" and len(stored_history(conn, rohan["id"])) == 180
 
 

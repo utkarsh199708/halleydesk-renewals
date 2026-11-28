@@ -40,6 +40,11 @@ const MOCK_LABEL = "Mock v2.0 adapter. No real system called.";
 const PROPOSED = "Proposed, not in this demo";
 const BASELINE_LABEL = "entered by you, not measured";
 const SAMPLE_HISTORY = "sample history";
+const DEALER_SORTS = [
+  ["dealer_name", "Dealer"], ["due", "Due"], ["sent", "Sent"], ["issued", "Issued"],
+  ["completion_rate", "Completion"], ["median_engaged_seconds", "Median engaged TAT"],
+  ["open_handoffs", "Handoffs"], ["opt_outs", "Opt-outs"],
+];
 // Modes shown exactly as the server words them; the others start with a capital letter.
 const LOWERCASE_MODES = new Set(["prices", "issuance"]);
 const MODE_FALLBACK = {
@@ -76,6 +81,7 @@ const el = {
   bookRows: document.getElementById("book-rows"),
   bookCount: document.getElementById("book-count"),
   stateFilter: document.getElementById("state-filter"),
+  dealerHead: document.getElementById("dealer-head"),
   dealerRows: document.getElementById("dealer-rows"),
   mixRows: document.getElementById("mix-rows"),
   mixStayed: document.getElementById("mix-stayed"),
@@ -89,6 +95,12 @@ const el = {
   integrationIn: document.getElementById("integration-in"),
   integrationOut: document.getElementById("integration-out"),
   integrationPilot: document.getElementById("integration-pilot"),
+  pilotNotice: document.querySelector("#pilot-notice strong"),
+  pilotDefinitions: document.getElementById("pilot-definitions"),
+  pilotWeek: document.getElementById("pilot-report-week"),
+  pilotAssignment: document.getElementById("pilot-assignment"),
+  pilotRows: document.getElementById("pilot-group-rows"),
+  pilotSource: document.getElementById("pilot-report-source"),
   auditRows: document.getElementById("audit-rows"),
   auditCount: document.getElementById("audit-count"),
   tabs: Array.from(document.querySelectorAll(".tab")),
@@ -97,6 +109,8 @@ const el = {
 const state = {
   dealer: "",
   stateFilter: "",
+  dealerSort: { sort: "dealer_name", order: "asc" },
+  dealers: [],
   tab: "tab-renewals",
   drawn: new Map(),       // section -> JSON of the data last drawn, to skip unchanged redraws
   rowNotes: new Map(),    // renewal id -> {text, kind}: the answer to the last Send reminder
@@ -104,6 +118,7 @@ const state = {
   openJson: new Set(),    // keys of the JSON boxes opened on the Integration tab
   live: null,             // the summary's live block
   serverOffsetMs: 0,      // server clock minus this browser's clock
+  offsetSet: false,       // true once the first server-clock estimate is taken (RR-121)
   resetting: false,
   noticeFromPoll: false,
   noticeTimer: null,
@@ -225,11 +240,27 @@ function fillStates() {
 
 // ---- the "This renewal" strip ------------------------------------------------------
 
+/**
+ * The server's `now` has whole-second resolution, so a fresh estimate each poll wanders by up to a
+ * second and makes the visible stopwatch skip or stall (RR-121). Keep the first estimate and only
+ * only ever raise it (slow polls under-estimate), and start over if the clocks moved apart by 5 s.
+ */
+function nextOffset(previous, serverNow, receivedAt) {
+  const estimate = serverNow - receivedAt;
+  if (previous === null || previous === undefined || Math.abs(estimate - previous) > 5000) {
+    return estimate;
+  }
+  // `serverNow` is truncated and `receivedAt` is taken after the response, so every estimate is at
+  // or below the true offset and a slow poll only makes it lower: the largest one seen is the closest.
+  return Math.max(previous, estimate);
+}
+
 function drawStrip(live, receivedAt) {
   state.live = live && live.active ? live : null;
   const serverNow = Date.parse((live && live.now) || "");
   if (Number.isFinite(serverNow)) {
-    state.serverOffsetMs = serverNow - receivedAt;
+    state.serverOffsetMs = nextOffset(state.offsetSet ? state.serverOffsetMs : null, serverNow, receivedAt);
+    state.offsetSet = true;
   }
   const shape = state.live
     ? [live.renewal_id, live.owner_name, live.vehicle, live.registration, live.state, live.marks, live.issued,
@@ -291,9 +322,14 @@ function tickClock() {
     return;
   }
   const seconds = (Date.now() + state.serverOffsetMs - started) / 1000;
+  const shown = formatDuration(seconds);
+  if (el.stripClock.dataset.key === "ticking" && el.stripClock.dataset.shown === shown) {
+    return;  // same second: no rebuild, no layout read
+  }
   el.stripClock.dataset.key = "ticking";
+  el.stripClock.dataset.shown = shown;
   el.stripClock.replaceChildren(
-    make("span", "strip-tick", formatDuration(seconds)),
+    make("span", "strip-tick", shown),
     document.createTextNode(" since the reminder. The clock stops when the policy is issued."),
   );
   // If the strip ever changes height, keep the detail panel just under it (RR-24).
@@ -395,7 +431,7 @@ async function saveBaseline(event) {
 function drawNeeds(rows) {
   const list = rows || [];
   // The wait moves every poll; redraw only when the list itself changes, and update waits in place.
-  const shape = list.map((row) => [row.renewal_id, row.reason, row.handled_by, row.since, row.summary]);
+  const shape = list.map((row) => [row.renewal_id, row.reason, row.handled_by, row.since, row.summary, row.taken_over]);
   if (changed("needs", shape)) {
     el.needsList.replaceChildren();
     el.needsCount.textContent = list.length ? `${list.length} open` : "";
@@ -466,10 +502,13 @@ async function takeOver(renewalId) {
 // ---- the renewal book ------------------------------------------------------------------
 
 function drawBook(book) {
-  const rows = (book && book.rows) || [];
-  for (const row of rows) {
+  const allRows = (book && book.rows) || [];
+  for (const row of allRows) {
     state.names.set(row.id, row.owner_name);
   }
+  // The state filter is applied here so the bulk table (console-tools.js) can show the whole
+  // dealer-filtered book while the book panel shows one state, all from a single /renewals fetch.
+  const rows = allRows.filter((row) => !state.stateFilter || row.state === state.stateFilter);
   if (!changed("book", [rows, [...state.rowNotes]])) {
     return;
   }
@@ -559,12 +598,59 @@ async function sendReminder(renewalId, control) {
 
 // ---- dealers and insurer mix (P1) --------------------------------------------------------
 
-function drawDealers(dealers) {
-  if (!changed("dealers", dealers)) {
+/** Compare two dealer cell values; empty values go last in either direction, mixed types sort by type tag. */
+function compareDealerCells(a, b, order) {
+  const missingA = a === null || a === undefined;
+  const missingB = b === null || b === undefined;
+  if (missingA || missingB) return missingA && missingB ? 0 : missingA ? 1 : -1;
+  const sign = order === "desc" ? -1 : 1;
+  if (typeof a === "string" && typeof b === "string") {
+    const left = a.toLowerCase();
+    const right = b.toLowerCase();
+    return sign * (left < right ? -1 : left > right ? 1 : 0);
+  }
+  if (typeof a !== typeof b) return sign * (typeof a < typeof b ? -1 : 1);
+  return sign * (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function sortedDealers(dealers) {
+  const { sort, order } = state.dealerSort;
+  return [...(dealers || [])].sort((x, y) => compareDealerCells(x[sort], y[sort], order));
+}
+
+let dealerHeadKey = "";
+
+function dealerSortButton(key, label) {
+  const th = make("th");
+  const button = make("button", "sort-btn", label);
+  button.type = "button";
+  if (state.dealerSort.sort === key) {
+    th.setAttribute("aria-sort", state.dealerSort.order === "asc" ? "ascending" : "descending");
+    button.textContent = label + (state.dealerSort.order === "asc" ? " ▲" : " ▼");
+  }
+  button.addEventListener("click", () => {
+    const current = state.dealerSort;
+    current.order = current.sort === key && current.order === "asc" ? "desc" : "asc";
+    current.sort = key;
+    redrawDealers();
+  });
+  th.append(button);
+  return th;
+}
+
+function renderDealerHeader() {
+  const key = state.dealerSort.sort + state.dealerSort.order;
+  if (key === dealerHeadKey) {
     return;
   }
+  dealerHeadKey = key;
+  el.dealerHead.replaceChildren(...DEALER_SORTS.map(([sortKey, label]) => dealerSortButton(sortKey, label)));
+}
+
+function renderDealerRows(dealers) {
+  const rows = sortedDealers(dealers);
   el.dealerRows.replaceChildren();
-  for (const item of dealers || []) {
+  for (const item of rows) {
     const tr = make("tr");
     const name = make("td");
     name.append(make("div", "", item.dealer_name));
@@ -585,9 +671,23 @@ function drawDealers(dealers) {
     );
     el.dealerRows.append(tr);
   }
-  if (!(dealers || []).length) {
+  if (!rows.length) {
     el.dealerRows.append(emptyRow(8, "No dealers yet."));
   }
+}
+
+function redrawDealers() {
+  renderDealerHeader();
+  renderDealerRows(state.dealers);
+}
+
+function drawDealers(dealers) {
+  state.dealers = dealers || [];
+  renderDealerHeader();
+  if (!changed("dealers", state.dealers)) {
+    return;
+  }
+  renderDealerRows(state.dealers);
 }
 
 function drawMix(mix) {
@@ -829,6 +929,42 @@ function drawAudit(data) {
   }
 }
 
+function drawWeeklyPilot(report) {
+  if (!changed("pilot-report", report)) {
+    return;
+  }
+  const hours = (value) => (value == null ? "—" : `${Number(value).toFixed(1)} h`);
+  const days = (value) => (value == null ? "—" : `${Number(value).toFixed(1)} days`);
+  el.pilotNotice.textContent = report.synthetic_notice;
+  el.pilotWeek.textContent = `Assignment week: ${report.week_start} to ${report.week_end} · ${report.assignment.cohort_size} synthetic participants`;
+  el.pilotAssignment.textContent = `${report.assignment.method} Groups: ${report.assignment.treatment}; ${report.assignment.holdout}.`;
+  el.pilotSource.textContent = report.data_source;
+  el.pilotDefinitions.replaceChildren(...Object.values(report.definitions).map((text) => {
+    const item = make("li");
+    item.textContent = text;
+    return item;
+  }));
+  el.pilotRows.replaceChildren();
+  for (const group of report.groups) {
+    const row = make("tr");
+    row.append(
+      cell(group.label),
+      cell(String(group.assigned), "num"),
+      cell(String(group.issued), "num"),
+      cell(`${formatShare(group.completion_rate)} (${group.issued} of ${group.reminded})`, "num"),
+      cell(formatShare(group.renewed_before_expiry), "num"),
+      cell(hours(group.engaged_tat_median_hours), "num"),
+      cell(hours(group.engaged_tat_p90_hours), "num"),
+      cell(days(group.renewal_tat_median_days), "num"),
+      cell(days(group.renewal_tat_p90_days), "num"),
+    );
+    el.pilotRows.append(row);
+  }
+  if (!report.groups.length) {
+    el.pilotRows.append(emptyRow(9, "No synthetic pilot records for this week."));
+  }
+}
+
 // ---- tabs -------------------------------------------------------------------------------
 
 function selectTab(name) {
@@ -855,11 +991,11 @@ async function refresh() {
   if (state.resetting) {
     return;
   }
-  const receivedAt = Date.now();
   const [summary, book] = await Promise.all([
     getJSON("/api/console/summary" + query({ dealer: state.dealer })),
-    getJSON("/api/console/renewals" + query({ dealer: state.dealer, state: state.stateFilter })),
+    getJSON("/api/console/renewals" + query({ dealer: state.dealer })),
   ]);
+  const receivedAt = Date.now();  // after the responses: a slow poll must not inflate the offset (RR-121)
   if (state.resetting) {
     return;
   }
@@ -873,8 +1009,11 @@ async function refresh() {
   drawDealers(summary.dealers);
   drawMix(summary.insurer_mix);
   drawCost(summary.cost);
+  window.dispatchEvent(new CustomEvent("console:data", { detail: { summary, book } }));
   if (state.tab === "tab-integration") {
     drawIntegration(await getJSON("/api/console/integration"));
+  } else if (state.tab === "tab-pilot") {
+    drawWeeklyPilot(await getJSON("/api/console/pilot-weekly"));
   } else if (state.tab === "tab-audit") {
     drawAudit(await getJSON("/api/console/audit?limit=200"));
   }
@@ -981,9 +1120,10 @@ function boot() {
       selectTab(tab.dataset.tab);
     });
   }
-  window.setInterval(tickClock, 1000);
+  window.setInterval(tickClock, 250);
   window.addEventListener("scroll", placeDetail, { passive: true });
   window.addEventListener("resize", placeDetail);
+  window.addEventListener("console:refresh", refreshSoon);
   placeDetail();
 
   poll(runRefresh, POLL_MS, (error) => showNotice(errorText(error), "danger", true));

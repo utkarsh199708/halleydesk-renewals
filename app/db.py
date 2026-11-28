@@ -1,4 +1,4 @@
-"""SQLite access: one file, eight tables, written-down locking rules (PRD 11.4 and 12).
+"""SQLite access: one file, nine tables, written-down locking rules (PRD 11.4 and 12).
 
 The rules every task follows:
 
@@ -12,12 +12,17 @@ The rules every task follows:
 
 Times are stored as ISO text in India time (see ``app.clock.iso``); JSON columns
 hold text written with ``to_json``.
+
+The first build had eight tables. The ninth, ``reminder_queue``, holds the reminders that quiet
+hours kept back (RR-16). It only adds: no earlier table changed, and a database file made before
+it gets the table the next time it is opened.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -37,8 +42,9 @@ TABLES = (
     "audit_log",
     "v2_outbox",
     "settings",
+    "reminder_queue",
 )
-"""The eight tables, parents first. Empty them in reverse order to respect foreign keys."""
+"""The nine tables, parents first. Empty them in reverse order to respect foreign keys."""
 
 STATES = (
     "due",
@@ -171,6 +177,24 @@ CREATE TABLE IF NOT EXISTS settings (
     value      TEXT,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS reminder_queue (
+    id          INTEGER PRIMARY KEY,
+    renewal_id  INTEGER NOT NULL REFERENCES renewals (id),
+    step        INTEGER NOT NULL,
+    status      TEXT    NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'sent', 'dropped')),
+    held_reason TEXT    NOT NULL,
+    queued_by   TEXT    NOT NULL CHECK (queued_by IN ('scheduler', 'operator')),
+    queued_at   TEXT    NOT NULL,
+    release_at  TEXT    NOT NULL,
+    audit_mark  INTEGER NOT NULL DEFAULT 0,
+    done_at     TEXT,
+    outcome     TEXT,
+    message_id  INTEGER REFERENCES messages (id)
+);
+CREATE INDEX IF NOT EXISTS idx_queue_status ON reminder_queue (status, id);
+CREATE INDEX IF NOT EXISTS idx_queue_renewal ON reminder_queue (renewal_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_one_waiting ON reminder_queue (renewal_id) WHERE status = 'queued';
 """
 
 
@@ -181,6 +205,10 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     by column name. The tables are created on first use, so a script can call
     this before the web app has ever started. Close the connection when done.
     """
+    if path is None and os.environ.get("RENEWALS_DATABASE_URL", "").strip():  # RR-21: optional other backend
+        from app import storage
+
+        return storage.connect()
     settings = get_settings()
     target = Path(path) if path is not None else settings.db_path
     if ":memory:" in str(target):
@@ -198,7 +226,9 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").fetchone() is None:
+    # The newest table is the mark: a file made by an earlier build has the others and gets this one here.
+    newest = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (TABLES[-1],)).fetchone()
+    if newest is None:
         init_schema(conn)
     # SQLite's application_id is stored in the database header. It binds an
     # existing file to one tenant without adding a business table or row.
@@ -219,7 +249,7 @@ def _tenant_application_id(tenant_id: str) -> int:
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Create the eight tables and their indexes. Safe to call again."""
+    """Create the nine tables and their indexes. Safe to call again: it only adds what is missing."""
     if conn.in_transaction:
         for statement in SCHEMA.split(";"):
             if statement.strip():

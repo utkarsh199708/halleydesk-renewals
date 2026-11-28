@@ -1,0 +1,423 @@
+{
+  "items": [
+    {
+      "renewal_id": "V2-RNW-900001",
+      "policy": {
+        "policy_number": "DEMO-INSURER_A-2025-900001",
+        "insurer_code": "INSURER_A",
+        "cover_type": "comprehensive",
+        "start_date": "2025-12-13",
+        "expiry_date": "2026-12-12",
+        "idv": 450000,
+        "premium_total": 12000,
+        "premium_breakdown": {
+          "own_damage": 6500,
+          "ncb_discount": 1200,
+          "addons": 1500,
+          "third_party": 3400,
+          "gst": 1900
+        },
+        "ncb_percent": 20,
+        "addons": [
+          "zero_dep"
+        ],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": null
+      },
+      "vehicle": {
+        "registration_number": "XX00AB9001",
+        "make": "Sample Motors",
+        "model": "Sample Sedan",
+        "variant": "Base",
+        "fuel": "Petrol",
+        "cubic_capacity": 1199,
+        "manufacture_year": 2022,
+        "registration_date": "2022-02-11",
+        "rto_code": "XX00"
+      },
+      "customer": {
+        "customer_id": "V2-CUS-900001",
+        "full_name": "Rohan Mehta",
+        "mobile_e164": "+910000000111",
+        "email": "rohan.mehta@example.com",
+        "preferred_language": "en",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2025-01-10T11:00:00+05:30",
+        "opt_in_source": "dealer sale form (synthetic)"
+      },
+      "dealer": {
+        "dealer_code": "DLR-901",
+        "dealer_name": "Demo Motors Insurance Broking branch 1 (synthetic)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": [
+          "INSURER_A",
+          "INSURER_B"
+        ]
+      },
+      "kyc": {
+        "status": "on_record"
+      }
+    },
+    {
+      "renewal_id": "V2-RNW-900002",
+      "policy": {
+        "policy_number": "DEMO-INSURER_B-2025-900002",
+        "insurer_code": "INSURER_B",
+        "cover_type": "own_damage",
+        "start_date": "2025-12-21",
+        "expiry_date": "2026-12-20",
+        "idv": 500000,
+        "premium_total": 13000,
+        "premium_breakdown": {
+          "own_damage": 7000,
+          "ncb_discount": 1200,
+          "addons": 1500,
+          "third_party": 3400,
+          "gst": 2000
+        },
+        "ncb_percent": 25,
+        "addons": [
+          "zero_dep",
+          "roadside_assistance"
+        ],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": "Sample Finance Ltd (synthetic)"
+      },
+      "vehicle": {
+        "registration_number": "XX00AB9002",
+        "make": "Sample Motors",
+        "model": "Sample SUV",
+        "variant": "Base",
+        "fuel": "Petrol",
+        "cubic_capacity": 1199,
+        "manufacture_year": 2023,
+        "registration_date": "2023-03-12",
+        "rto_code": "XX00"
+      },
+      "customer": {
+        "customer_id": "V2-CUS-900002",
+        "full_name": "Ananya Deshpande",
+        "mobile_e164": "+910000000112",
+        "email": "ananya.deshpande@example.com",
+        "preferred_language": "hi",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2025-02-10T11:00:00+05:30",
+        "opt_in_source": "dealer sale form (synthetic)"
+      },
+      "dealer": {
+        "dealer_code": "DLR-902",
+        "dealer_name": "Demo Motors Insurance Broking branch 2 (synthetic)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": [
+          "INSURER_A",
+          "INSURER_B"
+        ]
+      },
+      "kyc": {
+        "status": "needed"
+      }
+    },
+    {
+      "renewal_id": "V2-RNW-900003",
+      "policy": {
+        "policy_number": "DEMO-INSURER_C-2025-900003",
+        "insurer_code": "INSURER_C",
+        "cover_type": "comprehensive",
+        "start_date": "2025-12-29",
+        "expiry_date": "2026-12-28",
+        "idv": 550000,
+        "premium_total": 14000,
+        "premium_breakdown": {
+          "own_damage": 7500,
+          "ncb_discount": 1200,
+          "addons": 1500,
+          "third_party": 3400,
+          "gst": 2100
+        },
+        "ncb_percent": 35,
+        "addons": [],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": null,
+        "previous_insurer_ref": "SYN-PREV-0003"
+      },
+      "vehicle": {
+        "registration_number": "XX00AB9003",
+        "make": "Sample Motors",
+        "model": "Sample Hatch",
+        "variant": "Base",
+        "fuel": "Petrol",
+        "cubic_capacity": 1199,
+        "manufacture_year": 2021,
+        "registration_date": "2021-04-13",
+        "rto_code": "XX00",
+        "chassis_last4": "0000"
+      },
+      "customer": {
+        "customer_id": "V2-CUS-900003",
+        "full_name": "Kabir Sample",
+        "mobile_e164": "+910000000113",
+        "email": "kabir.sample@example.com",
+        "preferred_language": "en",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2025-03-10T11:00:00+05:30",
+        "opt_in_source": "dealer sale form (synthetic)",
+        "alternate_contact_ref": "SYN-ALT-0003"
+      },
+      "dealer": {
+        "dealer_code": "DLR-900",
+        "dealer_name": "Demo Motors Insurance Broking branch 0 (synthetic)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": [
+          "INSURER_A",
+          "INSURER_B"
+        ]
+      },
+      "kyc": {
+        "status": "on_record"
+      },
+      "branch_code": "BR-SYN-01"
+    },
+    {
+      "renewal_id": "V2-RNW-900004",
+      "policy": {
+        "policy_number": "DEMO-INSURER_A-2026-900004",
+        "insurer_code": "INSURER_A",
+        "cover_type": "third_party",
+        "start_date": "2026-01-05",
+        "expiry_date": "2027-01-04",
+        "idv": 600000,
+        "premium_total": 15000,
+        "premium_breakdown": {
+          "own_damage": 8000,
+          "ncb_discount": 1200,
+          "addons": 1500,
+          "third_party": 3400,
+          "gst": 2200
+        },
+        "ncb_percent": 0,
+        "addons": [],
+        "claims_in_term": 1,
+        "last_claim_month": "2026-05",
+        "financier": null
+      },
+      "vehicle": {
+        "registration_number": "XX00AB9004",
+        "make": "Sample Motors",
+        "model": "Sample Sedan",
+        "variant": "Base",
+        "fuel": "Petrol",
+        "cubic_capacity": 1199,
+        "manufacture_year": 2022,
+        "registration_date": "2022-05-14",
+        "rto_code": "XX00"
+      },
+      "customer": {
+        "customer_id": "V2-CUS-900004",
+        "full_name": "Arjun Demo",
+        "mobile_e164": "+910000000114",
+        "email": "arjun.demo@example.com",
+        "preferred_language": "en",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2025-04-10T11:00:00+05:30",
+        "opt_in_source": "dealer sale form (synthetic)"
+      },
+      "dealer": {
+        "dealer_code": "DLR-901",
+        "dealer_name": "Demo Motors Insurance Broking branch 1 (synthetic)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": [
+          "INSURER_A",
+          "INSURER_B"
+        ]
+      },
+      "kyc": {
+        "status": "needed"
+      }
+    },
+    {
+      "renewal_id": "V2-RNW-900005",
+      "policy": {
+        "policy_number": "DEMO-INSURER_D-2026-900005",
+        "insurer_code": "INSURER_D",
+        "cover_type": "comprehensive",
+        "start_date": "2026-01-11",
+        "expiry_date": "2027-01-10",
+        "idv": 650000,
+        "premium_total": 16000,
+        "premium_breakdown": {
+          "own_damage": 8500,
+          "ncb_discount": 1200,
+          "addons": 1500,
+          "third_party": 3400,
+          "gst": 2300
+        },
+        "ncb_percent": 45,
+        "addons": [
+          "engine_protect"
+        ],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": null
+      },
+      "vehicle": {
+        "registration_number": "XX00AB9005",
+        "make": "Sample Motors",
+        "model": "Sample SUV",
+        "variant": "Base",
+        "fuel": "Petrol",
+        "cubic_capacity": 1199,
+        "manufacture_year": 2023,
+        "registration_date": "2023-06-15",
+        "rto_code": "XX00"
+      },
+      "customer": {
+        "customer_id": "V2-CUS-900005",
+        "full_name": "Meera Example",
+        "mobile_e164": "+910000000115",
+        "email": "meera.example@example.com",
+        "preferred_language": "hi",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2025-05-10T11:00:00+05:30",
+        "opt_in_source": "dealer sale form (synthetic)"
+      },
+      "dealer": {
+        "dealer_code": "DLR-902",
+        "dealer_name": "Demo Motors Insurance Broking branch 2 (synthetic)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": [
+          "INSURER_A",
+          "INSURER_B"
+        ]
+      },
+      "kyc": {
+        "status": "on_record"
+      }
+    },
+    {
+      "renewal_id": "V2-RNW-900006",
+      "policy": {
+        "policy_number": "DEMO-INSURER_B-2026-900006",
+        "insurer_code": "INSURER_B",
+        "cover_type": "comprehensive",
+        "start_date": "2026-01-25",
+        "expiry_date": "2027-01-24",
+        "idv": 700000,
+        "premium_total": 17000,
+        "premium_breakdown": {
+          "own_damage": 9000,
+          "ncb_discount": 1200,
+          "addons": 1500,
+          "third_party": 3400,
+          "gst": 2400
+        },
+        "ncb_percent": 50,
+        "addons": [
+          "consumables"
+        ],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": null
+      },
+      "vehicle": {
+        "registration_number": "XX00AB9006",
+        "make": "Sample Motors",
+        "model": "Sample Hatch",
+        "variant": "Base",
+        "fuel": "Electric",
+        "cubic_capacity": 0,
+        "manufacture_year": 2021,
+        "registration_date": "2021-07-16",
+        "rto_code": "XX00"
+      },
+      "customer": {
+        "customer_id": "V2-CUS-900006",
+        "full_name": "Dev Placeholder",
+        "mobile_e164": "+910000000116",
+        "email": "dev.placeholder@example.com",
+        "preferred_language": "en",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2025-06-10T11:00:00+05:30",
+        "opt_in_source": "dealer sale form (synthetic)"
+      },
+      "dealer": {
+        "dealer_code": "DLR-900",
+        "dealer_name": "Demo Motors Insurance Broking branch 0 (synthetic)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": [
+          "INSURER_A",
+          "INSURER_B"
+        ]
+      },
+      "kyc": {
+        "status": "needed"
+      }
+    },
+    {
+      "renewal_id": "V2-RNW-900007",
+      "policy": {
+        "policy_number": "DEMO-INSURER_C-2026-900007",
+        "insurer_code": "INSURER_C",
+        "cover_type": "own_damage",
+        "start_date": "2026-01-28",
+        "expiry_date": "2027-01-27",
+        "idv": 750000,
+        "premium_total": 18000,
+        "premium_breakdown": {
+          "own_damage": 9500,
+          "ncb_discount": 1200,
+          "addons": 1500,
+          "third_party": 3400,
+          "gst": 2500
+        },
+        "ncb_percent": 20,
+        "addons": [
+          "zero_dep"
+        ],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": null
+      },
+      "vehicle": {
+        "registration_number": "XX00AB9007",
+        "make": "Sample Motors",
+        "model": "Sample Sedan",
+        "variant": "Base",
+        "fuel": "Petrol",
+        "cubic_capacity": 1199,
+        "manufacture_year": 2022,
+        "registration_date": "2022-08-17",
+        "rto_code": "XX00"
+      },
+      "customer": {
+        "customer_id": "V2-CUS-900007",
+        "full_name": "Isha Specimen",
+        "mobile_e164": "+910000000117",
+        "email": "isha.specimen@example.com",
+        "preferred_language": "en",
+        "whatsapp_opt_in": false
+      },
+      "dealer": {
+        "dealer_code": "DLR-901",
+        "dealer_name": "Demo Motors Insurance Broking branch 1 (synthetic)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": [
+          "INSURER_A",
+          "INSURER_B"
+        ]
+      },
+      "kyc": {
+        "status": "on_record"
+      }
+    }
+  ]
+}
