@@ -16,7 +16,12 @@ from app.interfaces import PlatformAdapter
 from app.v2 import get_adapter
 
 WINDOW_DAYS = 3650  # wide enough to take everything the feed holds
+MAX_PAGES = 10_000  # a feed longer than this is taken to be broken, not read for ever
 log = logging.getLogger(__name__)
+
+
+class CursorLoopError(RuntimeError):
+    """The feed gave back a cursor it had already given, or never ended. Nothing more is read."""
 
 
 def import_due(conn: sqlite3.Connection, adapter: PlatformAdapter | None = None) -> int:
@@ -40,10 +45,13 @@ def import_due_report(conn: sqlite3.Connection, adapter: PlatformAdapter | None 
     added = 0
     rejected: list[dict[str, Any]] = []
     extra_fields: set[str] = set()
+    seen_cursors: set[str] = set()
+    pages = 0
     while True:
         page = adapter.fetch_renewals_due(
             today - timedelta(days=WINDOW_DAYS), today + timedelta(days=WINDOW_DAYS), cursor=cursor
         )
+        pages += 1
         for item in page["items"]:
             if conn.execute("SELECT 1 FROM renewals WHERE v2_renewal_id = ?", (item.renewal_id,)).fetchone():
                 continue
@@ -77,6 +85,15 @@ def import_due_report(conn: sqlite3.Connection, adapter: PlatformAdapter | None 
         rejected += page.get("rejected") or []
         extra_fields.update(page.get("extra_fields") or [])
         cursor = page["next_cursor"]
+        if cursor is not None:
+            # A platform that repeats a cursor, or never ends, would keep this loop (and its transaction) going.
+            if cursor in seen_cursors:
+                raise CursorLoopError(
+                    f"The feed sent back a cursor it had already given (page {pages}). The import stopped; "
+                    "nothing from it is kept unless the caller commits.")
+            if pages >= MAX_PAGES:
+                raise CursorLoopError(f"The feed did not end after {pages} pages. The import stopped.")
+            seen_cursors.add(cursor)
         if cursor is None:
             if rejected:
                 log.warning("%s record(s) from v2.0 were not imported because they break the contract: %s",

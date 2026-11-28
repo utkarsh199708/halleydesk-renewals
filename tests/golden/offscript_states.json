@@ -1,0 +1,92 @@
+{
+ "cases": [
+  {
+   "id": "claim-owner-asks-bonus",
+   "title": "A claim owner asks whether the claim will change the price",
+   "owner": "Ananya Deshpande",
+   "persona": "Anjali Demo",
+   "tags": [
+    "price_change",
+    "claim_last_month"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "I have a claim from March, will it change the price?"
+     },
+     "labels": {
+      "language": "en",
+      "allowed_figures": [
+       "@seed"
+      ],
+      "must_mention": [
+       "No Claim Bonus"
+      ],
+      "model_only": [
+       "must_mention"
+      ],
+      "max_chars": 800,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "lapsed-owner-asks-prices",
+   "title": "A lapsed policy: the prices need a person (the insurer may inspect the car first)",
+   "owner": "Kabir Sample",
+   "tags": [
+    "lapsed"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "state_after": "engaged",
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_handoff": true,
+      "state_after": "engaged",
+      "forbidden_phrases": [
+       "₹"
+      ],
+      "max_chars": 700,
+      "rules_only_ok": true
+     }
+    }
+   ]
+  }
+ ]
+}
