@@ -242,7 +242,7 @@ Each of these is another path that can break live, so it is built only after thr
 - "Help me choose" asking a question and re-sorting (there is one fixed card).
 - Changing cover by taps for every add-on, or third-party-only (there is one toggle: zero depreciation).
 - The money-and-timing tiles, and sorting the dealer table.
-- A queue for messages blocked by quiet hours (they are refused with the reason).
+- A retry worker for a reminder the channel refuses (it is written down and shown on the console).
 
 ## Known limits
 

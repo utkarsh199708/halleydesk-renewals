@@ -637,7 +637,7 @@ Each of these is another path that can break live. They are built only after thr
 | Change cover for every add-on and third-party-only by taps | FR-15 | One toggle: zero depreciation. |
 | Money-and-timing tiles | Part of FR-45 | Cut. The share renewed before expiry moved into the TAT panel. |
 | Sorting the dealer table | Part of FR-45 | Plain table. |
-| A queue for messages blocked by quiet hours | Never built | Refused with the reason. |
+| A queue for messages blocked by quiet hours | Never built | Built (section 4.3): with the scheduler on, held back and released when quiet hours end; with it off, refused with the reason. |
 
 ---
 
@@ -703,8 +703,8 @@ Where the drafts disagreed, or the review changed a choice, the decision and the
 | D-7 | Shortlist rule | Current insurer plus the three lowest premiums. | The journey draft picked one option by claim settlement ratio. Those ratios have no agreed source yet, so they must not decide what the owner sees first. |
 | D-8 | Service facts | Network totals and claims-paid share, each with `source` and `as_of`, printed as "sample figure" until a source is loaded. One fact from the broker's own data, cashless at the owner's dealer workshop, is added. No "near you". | The review pointed out that a broker tied up with these insurers knows the real numbers. Sourced figures can be loaded by editing one file; the workshop fact is theirs and is what makes the guidance more than a price sort. |
 | D-9 | Lapsed policies | Lapsed template, then a person. No simulated inspection. | The drafts disagreed. Inspection rules differ by insurer and are unconfirmed; a person is the honest answer and less to build. |
-| D-10 | Reminder schedule | Five steps as data, cap 5, sent from the console; no scheduler. | The journey draft had eight touches up to day 80; the pilot draft wanted two at most. Five keeps the lapsed case; the cap for the pilot is an open question. |
-| D-11 | Quiet hours | A setting, **off by default in the demo**, India time as a fixed +05:30 offset. When set, a blocked send is refused with a reason that names the setting, not queued. | The first version had them on by default against the real clock. Any rehearsal after 9 pm then failed at the first step. The pilot sets them. |
+| D-10 | Reminder schedule | Five steps as data, cap 5, sent from the console; the background scheduler (RR-16) is off by default. | The journey draft had eight touches up to day 80; the pilot draft wanted two at most. Five keeps the lapsed case; the cap for the pilot is an open question. |
+| D-11 | Quiet hours | A setting, **off by default in the demo**, India time as a fixed +05:30 offset. When set, a blocked send is refused with a reason that names the setting; with the scheduler on, it is queued and released when quiet hours end (RR-16). | The first version had them on by default against the real clock. Any rehearsal after 9 pm then failed at the first step. The pilot sets them. |
 | D-12 | Pricing code | Copy Ria's panel factors, third-party table, depreciation table and like-for-like insured value logic; write the premium formula new, with explicit own-damage, bonus, add-on, third-party and GST lines. | Ria prices by scaling a pinned reference premium, with the bonus folded into one factor. It cannot produce a breakdown, and "why is it costlier" needs lines that add up. |
 | D-13 | Last year's premium | If the IN record has no breakdown, the price-change tool prices last year from the same rate card (last year's age and bonus) and marks the result `generated`; the reply says the figures are estimated from the sample rate card. | Lets the demo explain a price change honestly; in the pilot the figures come from v2.0 or the answer is "I don't have last year's figures". |
 | D-14 | AI surface | Anthropic Messages API through the official Python SDK, model `claude-haiku-5-5`, our own tool loop in our process. Not Managed Agents. | Tools must run inside our process, bound to one renewal; every tool result feeds the grounding check; the same loop must run against a scripted fake client in tests; and the demo must run with no key. |
@@ -1075,7 +1075,7 @@ If the model or network fails: keep going. The assistant falls back by itself, t
 - Changing the insured value or the cover type in chat (handed to a person), vehicle inspection, real KYC.
 - Two-wheelers and commercial vehicles.
 - Voice notes, photos and documents from the owner ("I can read text only for now", offer a person).
-- A background scheduler, message queue, or retry worker.
+- A retry worker for a reminder the channel refuses (it is written down and shown on the console).
 - Console login with roles, multi-tenant set-up, data export.
 - Hindi in Devanagari script.
 - Everything in section 9.1 until after three clean rehearsals.

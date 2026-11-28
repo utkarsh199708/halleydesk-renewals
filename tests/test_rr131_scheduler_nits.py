@@ -77,6 +77,14 @@ def test_the_docs_describe_the_three_snooze_choices() -> None:
     assert '"Remind me later" offers three snoozes (3 days, 7 days, a day before it ends)' in prd
     assert "Remind me in 3 days · Remind me in 7 days · A day before it ends" in prd
     assert "Built: 3 days, 7 days, a day before it ends." in prd
+    # RR-16 built the queue as well; the docs no longer list it as never built.
+    assert "A queue for messages blocked by quiet hours (they are refused with the reason)" not in readme
+    assert "A retry worker for a reminder the channel refuses" in readme
+    assert "A queue for messages blocked by quiet hours | Never built | Refused with the reason. |" not in prd
+    assert "Built (section 4.3): with the scheduler on" in prd
+    assert "A background scheduler, message queue, or retry worker" not in prd
+    assert "sent from the console; no scheduler" not in prd
+    assert "not queued" not in next(line for line in prd.splitlines() if line.startswith("| D-11 |"))
 
 
 # ------------------------------------------------------------------ nit 3: queued reminders in the console, and a late release
@@ -113,6 +121,23 @@ def test_a_release_days_after_release_at_is_re_gated_not_dropped_as_stale(conn, 
     assert tick().dropped == [(renewal["id"], 1)]
     (dropped,) = audit.list(conn, renewal["id"], action="reminder_dropped")
     assert dropped["detail"]["reason"] == reminder_queue.STEP_SENT_SINCE
+    assert row(conn, renewal["id"])["reminders_sent"] == 1
+
+
+def test_a_release_days_after_release_at_still_goes_out_through_the_gate(
+    conn, make_renewal, quiet_nights, late_schedule
+) -> None:
+    """The process was down for days and nothing else happened. On return, the queued reminder is
+    released through the normal gate rather than dropped as stale."""
+    renewal = make_renewal()
+    clock.set_fixed(at(25, 22, 30))
+    assert tick().queued == [(renewal["id"], 1)]
+
+    clock.set_fixed(at(30, 9, 0))  # the scheduler is back, long after release_at
+    result = tick()
+    assert result.sent == [(renewal["id"], 1)] and result.dropped == []
+    (sent,) = audit.list(conn, renewal["id"], action="reminder_sent")
+    assert sent["detail"]["queued_by"] == "scheduler"
     assert row(conn, renewal["id"])["reminders_sent"] == 1
 
 
@@ -159,6 +184,18 @@ def test_last_queued_returns_the_latest_moment_per_renewal(conn, make_renewal, q
     reminder_queue.hold(conn, a, 2, by="scheduler", reason="Quiet hours", now=at(27, 10, 0))
 
     assert reminder_queue.last_queued(conn) == {a["id"]: at(27, 10, 0), b["id"]: at(26, 10, 0)}
+
+
+def test_last_queued_reads_only_the_newest_rows(conn, make_renewal, quiet_nights, monkeypatch) -> None:
+    """The table is pruned, and this first look is bounded too; a renewal it misses is re-read exactly
+    by ``last_queued_for`` inside the send transaction."""
+    renewals = [make_renewal() for _ in range(3)]
+    monkeypatch.setattr(reminder_queue, "LAST_QUEUED_LIMIT", 2)
+    for index, renewal in enumerate(renewals):
+        when = at(25 + index, 10, 0)
+        reminder_queue.hold(conn, renewal, 1, by="scheduler", reason="Quiet hours", now=when)
+
+    assert set(reminder_queue.last_queued(conn)) == {renewals[1]["id"], renewals[2]["id"]}
 
 
 def test_offered_reads_the_schedule_once(conn, make_renewal, monkeypatch) -> None:
