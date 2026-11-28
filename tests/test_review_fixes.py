@@ -372,7 +372,7 @@ def test_an_expired_payment_link_is_not_called_open_and_offers_a_person(phone, c
         (reply,) = phone.tap(rohan, tap_id)
         assert reply["body"]["text"] == expected, tap_id
         assert [button["id"] for button in reply["body"]["buttons"]] == ["talk_to_person"]
-        assert "already open" not in reply["body"]["text"] and "See renewal options" not in reply["body"]["text"]
+        assert "already open" not in reply["body"]["text"] and "View policy details" not in reply["body"]["text"]
     assert row(conn, rohan)["state"] == "payment_pending" and count(conn, "payments", rohan) == 1
     assert client.get(link).status_code == 410
 

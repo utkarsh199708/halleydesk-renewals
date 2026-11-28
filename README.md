@@ -177,7 +177,7 @@ With the demo running (and reset afterwards, see below):
 python scripts/demo_check.py
 ```
 
-It walks the main journey over real HTTP as Rohan Mehta: reset, health, reminder, "See renewal options", two free-text questions, choose an insurer, confirm, type "I have paid" (nothing may be issued), pay on the simulated page, receipt, policy message and PDF, the six marks on the console, and a refused reminder to an owner who replied STOP. It prints each step with its time, the assistant mode and `Reminder to policy: N min N s`, and exits non-zero at the first step that fails, naming it. `--no-reset` skips the reset; give another address as the first argument, for example `python scripts/demo_check.py http://127.0.0.1:4300`. If the demo asks for an access code, set `RENEWALS_ACCESS_CODE` in your environment first.
+It walks the main journey over real HTTP as Rohan Mehta: reset, health, reminder, "View policy details", two free-text questions, choose an insurer, confirm, type "I have paid" (nothing may be issued), pay on the simulated page, receipt, policy message and PDF, the six marks on the console, and a refused reminder to an owner who replied STOP. It prints each step with its time, the assistant mode and `Reminder to policy: N min N s`, and exits non-zero at the first step that fails, naming it. `--no-reset` skips the reset; give another address as the first argument, for example `python scripts/demo_check.py http://127.0.0.1:4300`. If the demo asks for an access code, set `RENEWALS_ACCESS_CODE` in your environment first.
 
 ```
 python scripts/llm_smoke.py --quick

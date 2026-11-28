@@ -597,7 +597,7 @@ def test_how_do_i_pay_is_answered_at_every_step_and_changes_nothing(phone, conn,
 def test_before_the_prices_are_shown_the_answer_starts_at_see_renewal_options(phone, conn, rohan) -> None:
     phone.drive_to(rohan, "reminded")
     (reply,) = phone.say(rohan, "how do I pay?")
-    assert "First tap See renewal options and choose an insurer on the price card." in reply["body"]["text"]
+    assert "First tap View policy details and choose an insurer on the price card." in reply["body"]["text"]
     assert reply["kind"] == "text" and row(conn, rohan)["state"] == "engaged"   # the reply showed no card
     assert conn.execute("SELECT COUNT(*) FROM quote_sets WHERE renewal_id = ?", (rohan,)).fetchone()[0] == 0
 
