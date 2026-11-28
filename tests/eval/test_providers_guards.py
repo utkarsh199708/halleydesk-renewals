@@ -51,7 +51,7 @@ def test_anthropic_baseline_needs_no_founder_yes_names_its_own_key():
 
 
 def test_no_secret_value_in_module_source():
-    src = (ROOT / "scripts" / "eval_providers.py").read_text()
+    src = (ROOT / "scripts" / "eval_providers.py").read_text(encoding="utf-8")
     assert "sk-" not in src and "AIza" not in src
 
 
