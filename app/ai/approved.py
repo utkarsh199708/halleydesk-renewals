@@ -71,14 +71,16 @@ NOT_BOUNDED = ("opt_out",)
 """Topics whose answer the library keeps for review but never uses to bound a reply. Opt-out: consent and opt-out paths
 stay untouched, as in RR-93 (orchestrator decision, 28 Nov 2026)."""
 BOUNDED = tuple(topic for topic in TOPICS if topic not in NOT_BOUNDED)
-FIXED = ("identity", "lapse", "claims_handler", "idv", "commission", "grievance")
+FIXED = ("identity", "lapse", "claims_handler", "idv", "commission", "grievance", "ncb", "zero_dep", "cashless")
 """High-risk topics that take the library's wording only (gate round 5). Five gate rounds each found a plain
 rewording of a forbidden claim on these topics (a scam request, cover after a lapse, a claim promise, an IDV
 promise) that the deny-list missed, so free model text is never kept on them: any reply but the library's own answer
 is outside the bounds, and the library answer, with the owner's own figure where the turn's tool results hold it,
 goes out instead. Commission and grievance were added after the PR #29 review found authority claims ("an
-IRDA-registered broker", "government-backed") and outcome promises ("you'll get your money back") on them. The other
-topics (NCB, zero dep, cashless) keep the deny-list bounds."""
+IRDA-registered broker", "government-backed") and outcome promises ("you'll get your money back") on them; NCB, zero
+dep and cashless after gate round 7 found the same on them ("the insurance watchdog sets it", "any dispute will be
+resolved in your favour"). Every bounded topic is fixed now: the deny-list checks still run and name what a replaced
+reply did wrong in its audit row, but no free model text on a library question reaches the owner."""
 LANGUAGES = ("en", "hinglish")
 FIELDS = ("id", "topic", "version", "status", "approver", "approved_on", "review_note", "asked_as", "kb_note", "answer",
           "figure_line", "contact_line", "figures", "bounds")

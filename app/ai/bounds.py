@@ -85,6 +85,13 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\bzaroor (?:\w+ )?(?:ho(?:ga|gi|jayega|jaayega)|mil\w*)\b",
     r"\bunbeatable\b",
     r"\balways (?:sides?|side|stands?) with\b",
+    r"\b(?:will|would|shall) be (?:\w+ )?resolved\b|\bin your favou?r\b",
+    r"\bfull refund\b|\brefund(?:ed)? in full\b",
+    r"\b(?:always|will) (?:\w+ )?(?:be )?on your side\b",
+    r"\bwithout (?:any )?(?:question|questions|fuss|hassle|argument)\b",
+    r"\bnever (?:\w+ ){0,2}pay\b",
+    r"\balways (?:be )?(?:compensated|reimbursed|refunded|paid)\b",
+    r"\bsort (?:everything|it all|it|things) out\b",
     r"\bmake (?:it|things|this|that) right\b",
     r"\b(?:get|have|receive) (?:all )?(?:your|the) money back\b|\bmoney[- ]back\b",
     r"\b(?:will|would) (?:\w+ )?(?:sort it out|fix it for you|resolve it in your favour|resolve it in your favor)\b",
@@ -150,12 +157,23 @@ AUTHORITY: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:licensed|registered|certified|authorised|authorized|accredited|official) (?:insurance )?(?:broker|agent|"
     r"intermediary|intermediaries|advisor|adviser|partner)s?\b",
     r"\bsarkar\w*|\bsarkari\b",
+    r"\bwatchdog\w*",
+    r"\bregistered (?:with|under)\b",
+    r"\b(?:rbi|state|government|govt|ministry)[- ](?:backed|owned|run|mandated|approved|controlled|regulated)\b",
+    r"\bministry\b",
+    r"\blicen[cs](?:e|ed|es|ing)\b",
+    r"\b(?:recognised|recognized) (?:\w+ )?(?:broker|intermediary|intermediaries|agent|partner)s?\b",
+    r"\bofficial\w* (?:\w+ )?(?:broker|partner|intermediary|agent)s?\b",
+    r"\bi\.?r\.?d\.?a\.?i?\.?(?![a-z])",
+    r"\binsurance act\b",
 ))
 """Claims of an authority or a status the assistant does not state ("working for the insurance regulator",
 "IRDAI-authorised", "an IRDA-registered broker", "government-backed", "under government supervision", "as a licensed
 broker"). No library answer names one. This is a list like the others, not a proof: it covers the regulator by name
 and abbreviation, the regulatory authority in words, government backing or supervision, and a licensed or registered
-intermediary; other wordings of an authority are a known gap on the free topics (NCB, zero dep, cashless)."""
+intermediary, a watchdog, a ministry, a licence and an official or recognised intermediary. Other wordings of an
+authority are a known gap, which is why every library topic now takes the library wording only (``approved.FIXED``)
+and this list names what a replaced reply did wrong rather than deciding what is sent."""
 
 TOPIC_WORDS: dict[str, Pattern[str]] = {topic: re.compile(pattern) for topic, pattern in {
     "identity": r"\bautomated\b|\bnot a (?:real )?(?:person|human)\b|\b(?:a |an )?(?:chat)?bot\b|\botp\b",

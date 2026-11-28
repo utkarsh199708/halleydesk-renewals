@@ -66,9 +66,13 @@ is read as "we will make sure", "won't" as "will not"), so the patterns see the 
 helps a pattern that exists: negated promises ("it will not be rejected", "it cannot be turned down", "no chance of
 rejection") have their own patterns since the second gate round.
 
-**Fixed topics: the library's wording only** (gate round 5, extended after the PR #29 review). On six topics no
-free model text is kept: **identity / scam, lapse, who handles claims, IDV, commission and grievance**
-(`approved.FIXED`). Commission and grievance were added when the review found authority claims ("an IRDA-registered
+**Every library topic is fixed: the library's wording only** (gate round 5, extended after the PR #29 review and
+gate round 7). On all nine bounded topics no free model text is kept: **identity / scam, lapse, who handles claims,
+IDV, commission, grievance, NCB, zero dep and cashless** (`approved.FIXED`; opt-out is never bounded at all). NCB,
+zero dep and cashless were added when gate round 7 found authority claims ("the insurance watchdog sets it", "a
+recognised intermediary", "RBI-backed") and outcome promises ("any dispute will be resolved in your favour") passing
+the deny-list on them; cashless carries no figure, so nothing tailored is lost there, and the NCB and zero-dep
+answers carry the owner's own bonus and add-on price from the turn's tool results. Commission and grievance were added when the review found authority claims ("an IRDA-registered
 broker", "government-backed") and outcome promises ("you'll get your money back") reaching the owner on them; the
 grievance answer gives the partner's configured contact itself. Five gate rounds each found a plain
 rewording of a forbidden claim on these topics (an OTP request, cover after a lapse, a claim promise, an IDV promise)
@@ -77,8 +81,10 @@ that the phrase checks missed. So on these topics any model reply but the librar
 results hold it (the lapse answer carries the end date and the bonus window, the IDV answer the insured value). The
 cost is precision: a question on these topics about the owner's own case gets the library answer and its figure,
 not a tailored reply. This is the conservative choice; it can be relaxed per topic once the compliance team has
-reviewed the wording and a stronger check exists. The checks below still run on these topics (they are logged with
-the `fixed` problem) and are the only bounds on the free topics: NCB, zero dep and cashless.
+reviewed the wording and a stronger check exists. The checks below still run on every reply; with every topic
+fixed they no longer decide whether a reply is sent, they name what a replaced reply did wrong (the audit row's
+`problems` holds `fixed` and, for instance, `promise` or `unapproved_claim`). Should a topic ever be made free
+again, they become its only bounds, with the known gaps listed below.
 
 **Structural checks for the high-risk claims** (gate round 4). Phrase lists were reworded around four rounds in a
 row, so the riskiest claims are now checked by structure rather than by phrase:
@@ -97,8 +103,9 @@ row, so the riskiest claims are now checked by structure rather than by phrase:
   list (`bounds.AUTHORITY`) covers the regulator by name and abbreviation (IRDAI, IRDA, "the regulator",
   "regulated"), the regulatory authority in words, an authorisation, government backing or supervision ("government-
   backed", "under government supervision", "sarkari"), and a licensed, registered or accredited broker, agent or
-  intermediary. It is a list, not a proof: an authority claimed in other words is a known gap on the free topics; on
-  the fixed topics no free text is kept at all.
+  intermediary, a "watchdog", "registered with", a ministry, a licence, an official or recognised broker or
+  intermediary, "I.R.D.A.I." with dots, the Insurance Act, and "RBI / state / government-backed, -owned, -run,
+  -mandated". It is a list, not a proof, which is why no topic takes free text any more.
 * *Rejection, every topic:* a sentence that pairs a word for rejecting (reject, deny, refuse, decline, turn down, say
   no, bounce, Hinglish mana, radd) with a negation (not, never, no, nobody, zero, impossible, nahi, namumkin) is a
   promise, once its conditions ("if the terms are not met") are taken out; each condition clause is read on its own
@@ -172,7 +179,9 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
    topics in one message, or a topic plus anything else, is not matched. Precision comes first. The demo-script and
    live-smoke messages are not matched (a test checks this).
 2. A reply that asks for a person, a rule-written reply and a turn with a note from a person are never touched.
-   **The owner's own case.** For a term the knowledge base defines (lapse, NCB, IDV, zero dep, cashless), when the
+   **The owner's own case** (now only a label: every topic is fixed, so such a reply is replaced as well; the
+   library answer carries the owner's own figure). For a term the knowledge base defines (lapse, NCB, IDV, zero dep,
+   cashless), when the
    model called a tool none of the topic's own figures comes from (their quotes, their policy), the question was
    about the owner's own case ("does my policy have zero dep?"). The reply is then checked without the figure check
    only, since it carries the owner's figures (grounding has checked them). The disclosures still apply: a lapse reply
@@ -180,7 +189,8 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
    called (the third gate round found a `get_quotes` call switching them off). Zero dep alone has a shorter list for
    this case (`own_case_must_say`: its name, without "add-on"). A promise, a contact, a forbidden claim or another
    topic still sends the library answer instead (`approved.about_own_case`, `bounds.check(own_case=True)`).
-3. Inside the bounds, the model's reply goes out unchanged.
+3. Inside the bounds, the model's reply would go out unchanged; with every topic fixed, only the library's own
+   wording is inside, so on a library question the owner always reads the library answer.
 4. Outside, the library's answer goes out, labelled `answered_by='simulated'` (rule-written, never the model's). It is
    audited as `reply_blocked` with `reason` "outside the answer library's bounds", the answer's `id`, `version`,
    `status` and `approver`, and the kinds of problem found (never the text). The model's stored history gets a short
