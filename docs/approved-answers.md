@@ -109,7 +109,8 @@ row, so the riskiest claims are now checked by structure rather than by phrase:
   intermediary or partner", "registered with", "official partner") is out of bounds, in any position; since gate
   round 7 also "regulated", "govt", "government-certified / recognised / sponsored", "I.R.D.A." and "I R D A" with
   dots or spaces, a "broking / insurance / agency licence", "hold a licence", "state-backed / state-run", a
-  "ministry" and "accredited", and since round 8 the bare "licensed / licenced" and "our / a / the licence"
+  "ministry" and "accredited", and since round 8 the bare "licensed / licenced" and "our / a / the licence", and
+  the Hinglish "sarkar / sarkari"
   ("working for the insurance regulator", "IRDAI-authorised", "an IRDA-registered broker", "this service is
   government-backed"); no library answer names one. This is a list of words: an authority claimed in words it does
   not name gets past (see the known gaps).
@@ -152,7 +153,7 @@ gaps (found by the RR-78 gate, 28 Nov 2026; the cheap cases are covered, these a
   "out of pocket", Hinglish "kuch nahi dena", "poora paisa". Every bounded topic is fixed, so these gaps no longer
   reach the owner on a library topic; they matter only if a topic is relaxed;
 * an authority claimed in words the authority list does not name (a named official body, "the government stands
-  behind this", "sarkari" or other Hindi words for it);
+  behind this", or Hindi words for it other than "sarkar / sarkari");
 * an identity question sent with any other sentence ("who is this? I got a message from this number.") is not read
   as the identity topic at all (precision first, step 1 below), so it is not bounded and a request for a secret in
   the model's reply is not stopped by the library; "what happens if I don't renew on time?" is not read as the lapse

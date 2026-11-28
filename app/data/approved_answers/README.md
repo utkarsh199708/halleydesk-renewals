@@ -40,7 +40,8 @@ The definitions are the notes in `app/data/kb`, one text per term to review (the
 adds sentences after a note and never keeps a second copy of it. When a note changes, the loader refuses the answer
 until it is reviewed again, its `version` raised and the new `sha256` stored (`approved.kb_digest(term)`).
 
-**Fixed topics.** `identity`, `lapse`, `claims_handler` and `idv` take the library's wording only
+**Fixed topics.** Every bounded topic (`identity`, `lapse`, `claims_handler`, `idv`, `grievance`, `commission`, `ncb`,
+`cashless` and `zero_dep`; not `opt_out`, which never bounds a reply) takes the library's wording only
 (`approved.FIXED`): any model reply on them is replaced by the answer here, with the owner's figure where there is
 one. Their wording is therefore what every owner on those questions reads; review it first.
 

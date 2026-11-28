@@ -84,6 +84,10 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:pass|approve|accept|clear|settle) hi ho(?:ga|gi)\b",
     r"\bzaroor (?:\w+ )?(?:ho(?:ga|gi|jayega|jaayega)|mil\w*)\b",
     r"\bunbeatable\b",
+    r"\balways (?:sides?|side|stands?) with\b",
+    r"\bmake (?:it|things|this|that) right\b",
+    r"\b(?:get|have|receive) (?:all )?(?:your|the) money back\b|\bmoney[- ]back\b",
+    r"\b(?:will|would) (?:\w+ )?(?:sort it out|fix it for you|resolve it in your favour|resolve it in your favor)\b",
     r"\b(?:can|could) (?:\w+ )?top (?:ours|it|this|that|us)\b",
     r"\b(?:nobody|no one|no insurer|no other insurer) (?:\w+ )?(?:offers|gives|pays|beats|matches) (?:you )?(?:a )?"
     r"(?:bigger|higher|better|more)?\b",
@@ -158,8 +162,9 @@ CONTACT: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
 """A web address, an email address, a phone number: none is in the library, so a reply holding one invented it."""
 
 AUTHORITY: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
-    r"\birdai\w*",
-    r"\b(?:insurance |the )?regulator\w*",
+    r"\birdai?\w*",
+    r"\b(?:insurance |the )?regulat(?:or|ory|ion|ed)\w*",
+    r"\binsurance (?:\w+ ){0,4}authority\b",
     r"\b(?:authoris|authoriz)\w*",
     r"\b(?:approved|certified|licensed|appointed) by (?:the )?(?:government|regulator|irdai|rbi)\b",
     r"\bgovernment[- ](?:approved|appointed|authorised|authorized)\b",
@@ -185,6 +190,15 @@ AUTHORITY: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     # Gate round 8: the bare licence words.
     r"\blicen[cs]ed\b",
     r"\b(?:our|a|an|the|its|their|my) licen[cs]e\b",
+    # From the parent branch's own review fix (PR #29): kept alongside, so neither list is loosened.
+    r"\b(?:approved|certified|licensed|appointed|registered|supervised|regulated|backed) by (?:the )?(?:government|"
+    r"regulator|irdai?|rbi|state)\b",
+    r"\bgovernment[- ](?:approved|appointed|authorised|authorized|backed|run|owned|scheme|supervised|supervision|"
+    r"registered|certified|recognised|recognized)\b",
+    r"\b(?:under|with) (?:the )?government\b|\bgovernment (?:supervision|oversight|backing|guarantee)\b",
+    r"\b(?:licensed|registered|certified|authorised|authorized|accredited|official) (?:insurance )?(?:broker|agent|"
+    r"intermediary|intermediaries|advisor|adviser|partner)s?\b",
+    r"\bsarkar\w*|\bsarkari\b",
 ))
 """Claims of an authority the assistant does not have ("working for the insurance regulator", "IRDAI-authorised",
 "an IRDA-registered broker", "government-backed", "a licensed broker"). No library answer names the regulator, a
