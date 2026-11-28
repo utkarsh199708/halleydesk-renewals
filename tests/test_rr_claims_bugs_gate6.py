@@ -63,6 +63,12 @@ TRUE = [
     "Your current insurer isn't SBI General.",
     "SBI General is not currently your insurer.",
     "You aren't with SBI General.",
+    # review of 77fbb43: "the insurer ..." that starts a description is not the current-insurer role
+    "HDFC ERGO isn't currently the insurer with the lowest premium.",
+    "HDFC ERGO is not currently the insurer offering the lowest premium.",
+    "HDFC ERGO is not currently the insurer that costs least.",
+    "HDFC ERGO isn't now the insurer with the biggest network.",
+    "HDFC ERGO is not now the insurer with the cheapest quote.",
 ]
 
 

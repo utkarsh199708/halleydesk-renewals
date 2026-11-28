@@ -700,7 +700,9 @@ _DONE = re.compile(r"\b(?:payment|premium)\s+(?:is|was|has\s+been)\s+(?:received
                    r"|\bpolicy\s+(?:is|was|has\s+been)\s+issued\b", re.I)
 _IS_NOT_CURRENT = re.compile(
     r"\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+(?:(?:your|the)\s+(?:current|existing|present)\s+insurer|"
-    r"(?:currently|now|presently)\s+(?:your|the)\s+insurer)\b", re.I,
+    r"(?:currently|now|presently)\s+(?:your|the)\s+insurer)\b"
+    # "HDFC ERGO isn't currently the insurer with the lowest premium": "the insurer ..." starts a description, not the role
+    r"(?!\s+(?:with|that|which|who|whose|offering|costing|for|to|on|in|of|among)\b)", re.I,
 )
 _NOT_WITH = re.compile(
     r"\b(?:you(?:'re|’re|\s+are)\s+(?:not|no\s+longer)|you\s+aren['’]t)\s+(?:currently\s+|now\s+)?(?:insured\s+)?with\s+(?:the\s+)?$"
