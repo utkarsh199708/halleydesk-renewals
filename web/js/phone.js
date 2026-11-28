@@ -518,7 +518,10 @@ function hideTyping() {
 
 function setBusy(busy) {
   state.sending = busy;
-  el.send.disabled = busy || !state.current;
+  // Not `disabled` while busy: a form whose submit button is disabled ignores Enter, so the cue
+  // below would never run (RR-126). The submit handler gates on state.sending instead.
+  el.send.disabled = !state.current;
+  el.send.setAttribute("aria-disabled", busy ? "true" : "false");
   for (const node of el.chat.querySelectorAll("button.ctl")) {
     node.disabled = busy;
   }

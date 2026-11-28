@@ -338,8 +338,8 @@ export async function refreshDetail() {
   draw();
 }
 
-function setNote(text, kind) {
-  panel.note = text ? { text, kind } : null;
+function setNote(text, kind, at = "top") {
+  panel.note = text ? { text, kind, at } : null;
 }
 
 function redraw() {
@@ -365,9 +365,9 @@ async function act(what) {
     const result = await postJSON(routes[what], {});
     if (what === "remind") {
       if (result && result.sent) {
-        setNote(`Reminder sent (step ${result.step}).`, "ok");
+        setNote(`Reminder sent (step ${result.step}).`, "ok", "remind");
       } else {
-        setNote(`Not sent: ${(result && result.reason) || "refused"}.`, "danger");
+        setNote(`Not sent: ${(result && result.reason) || "refused"}.`, "danger", "remind");
       }
     } else if (what === "takeover") {
       setNote("You have the conversation. The assistant stays silent until you hand back.", "ok");
@@ -375,7 +375,7 @@ async function act(what) {
       setNote("Handed back. The assistant answers the owner again.", "ok");
     }
   } catch (error) {
-    setNote(errorText(error), "danger");
+    setNote(errorText(error), "danger", what === "remind" ? "remind" : "top");
   }
   redraw();
   await refreshDetail();
@@ -456,9 +456,11 @@ function draw() {
   }
   els.badges.append(make("span", "muted mono", renewal.v2_renewal_id || ""));
 
-  els.note.hidden = !panel.note;
-  els.note.className = "detail-note" + (panel.note ? ` is-${panel.note.kind}` : "");
-  els.note.textContent = panel.note ? panel.note.text : "";
+  // A note about the reminder is drawn right under the Send reminder button instead (RR-122).
+  const topNote = panel.note && panel.note.at !== "remind" ? panel.note : null;
+  els.note.hidden = !topNote;
+  els.note.className = "detail-note" + (topNote ? ` is-${topNote.kind}` : "");
+  els.note.textContent = topNote ? topNote.text : "";
 
   els.actions.replaceChildren();
   const withPerson = renewal.handled_by === "operator";
@@ -726,6 +728,11 @@ function drawNextReminder(data) {
   const send = button("Send reminder", "btn btn-primary btn-small");
   send.addEventListener("click", () => act("remind"));
   children.push(send);
+  if (panel.note && panel.note.at === "remind") {
+    const note = make("div", `detail-note is-${panel.note.kind} remind-note`, panel.note.text);
+    note.setAttribute("role", "status");
+    children.push(note);
+  }
   return section("Next reminder", ...children);
 }
 

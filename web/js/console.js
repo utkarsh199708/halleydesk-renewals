@@ -224,14 +224,16 @@ function fillStates() {
 /**
  * The server's `now` has whole-second resolution, so a fresh estimate each poll wanders by up to a
  * second and makes the visible stopwatch skip or stall (RR-121). Keep the first estimate and only
- * replace it when the clocks have genuinely moved apart (more than 1.5 s).
+ * only ever raise it (slow polls under-estimate), and start over if the clocks moved apart by 5 s.
  */
 function nextOffset(previous, serverNow, receivedAt) {
   const estimate = serverNow - receivedAt;
-  if (previous === null || previous === undefined || Math.abs(estimate - previous) > 1500) {
+  if (previous === null || previous === undefined || Math.abs(estimate - previous) > 5000) {
     return estimate;
   }
-  return previous;
+  // `serverNow` is truncated and `receivedAt` is taken after the response, so every estimate is at
+  // or below the true offset and a slow poll only makes it lower: the largest one seen is the closest.
+  return Math.max(previous, estimate);
 }
 
 function drawStrip(live, receivedAt) {
@@ -301,9 +303,14 @@ function tickClock() {
     return;
   }
   const seconds = (Date.now() + state.serverOffsetMs - started) / 1000;
+  const shown = formatDuration(seconds);
+  if (el.stripClock.dataset.key === "ticking" && el.stripClock.dataset.shown === shown) {
+    return;  // same second: no rebuild, no layout read
+  }
   el.stripClock.dataset.key = "ticking";
+  el.stripClock.dataset.shown = shown;
   el.stripClock.replaceChildren(
-    make("span", "strip-tick", formatDuration(seconds)),
+    make("span", "strip-tick", shown),
     document.createTextNode(" since the reminder. The clock stops when the policy is issued."),
   );
   // If the strip ever changes height, keep the detail panel just under it (RR-24).
@@ -809,11 +816,11 @@ async function refresh() {
   if (state.resetting) {
     return;
   }
-  const receivedAt = Date.now();
   const [summary, book] = await Promise.all([
     getJSON("/api/console/summary" + query({ dealer: state.dealer })),
     getJSON("/api/console/renewals" + query({ dealer: state.dealer, state: state.stateFilter })),
   ]);
+  const receivedAt = Date.now();  // after the responses: a slow poll must not inflate the offset (RR-121)
   if (state.resetting) {
     return;
   }
