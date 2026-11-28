@@ -217,7 +217,8 @@ class Journey:
             if not replies:
                 raise StepFailed(f"No answer came back to: {question!r}")
             self.answered_by.append(replies[-1]["answered_by"])
-            notes.append(f"{replies[-1]['answered_by']} {time.monotonic() - started:.1f} s")
+            notes.append(f"{replies[-1]['answered_by']} (by {replies[-1].get('answered_by_kind') or 'unknown'})"
+                         f" {time.monotonic() - started:.1f} s")
         return "answered by " + ", ".join(notes)
 
     def step_choose(self) -> str:

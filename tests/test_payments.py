@@ -91,12 +91,12 @@ def test_create_payment_refuses_another_renewals_quote(conn, make_renewal):
 
 
 def test_link_is_signed_and_carries_only_the_payment_id(conn, pending):
-    from app.security import verify_token
+    from app.security import verify_row_token
 
     _, payment = pending()
     url = get_provider().create_link(payment["id"])
     assert "/pay/" in url
-    assert set(verify_token(token_of(url))) == {"payment_id", "exp"}
+    assert set(verify_row_token(token_of(url), payment["created_at"])) == {"payment_id", "exp"}  # RR-101: row-bound
 
 
 def test_provider_refs_look_like_demo_pay(pending):

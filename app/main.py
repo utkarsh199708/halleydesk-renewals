@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import __version__, db
 from app.config import WEB_DIR, check_startable, get_settings
-from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware
+from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware, new_link_generation_if_the_book_is_empty
 from app.tenancy import TenantScopeMiddleware, configured_tenant_ids, pinned_tenant_id, tenant_scope
 
 log = logging.getLogger("renewals")
@@ -80,6 +80,9 @@ def _start_data(problems: list[str]) -> None:
         tenant_ids = (get_settings().tenant_id,) if pinned_tenant_id() else configured_tenant_ids()
         for tenant_id in tenant_ids:
             with tenant_scope(tenant_id):
+                # RR-101: no link of an earlier book opens the new one. The generation file sits
+                # beside each tenant's own database, so this is per tenant.
+                new_link_generation_if_the_book_is_empty()
                 if tenant_id == "demo":
                     seed = _optional_module("app.seed")
                     if seed is not None and hasattr(seed, "seed_if_empty"):

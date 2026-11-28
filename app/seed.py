@@ -75,8 +75,8 @@ def _run(coro: Awaitable[Any]) -> Any:
         except BaseException as error:  # handed back to the caller below
             box["error"] = error
 
-    # A new thread starts with empty context variables; run it in a copy of ours so the
-    # tenant scope (and anything else the caller set) is the same in the worker.
+    # A new thread starts with an empty context: run it under the caller's, so the premium-hold switch (RR-80)
+    # and the tenant scope (RR-82) follow.
     context = contextvars.copy_context()
     thread = threading.Thread(target=context.run, args=(work,), name="seed-cast")
     thread.start()
@@ -418,6 +418,13 @@ def builds() -> int:
 
 
 def _build(*, empty_first: bool) -> dict[str, Any]:
+    from app.engine import rm_route
+
+    with rm_route.history_seeding():  # RR-80: sample history goes through the engine, so the premium hold is off
+        return _build_inner(empty_first=empty_first)
+
+
+def _build_inner(*, empty_first: bool) -> dict[str, Any]:
     """Empty (when asked), import, write the background, drive the cast, restore the clock, audit the reset."""
     global _builds
     from app import ai

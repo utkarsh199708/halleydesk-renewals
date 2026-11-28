@@ -93,9 +93,59 @@ OTHER_ACTIONS = (
     # RR-72: scripts/neutrality_export.py wrote the monthly neutrality export. Detail {month, files,
     # shown_events, placements, group_placements, decisions_logged, alert}.
     "neutrality_export_made",
+    # RR-136: a WhatsApp Cloud webhook delivery failed the signature check. Detail {reason, bytes}; never the body.
+    "whatsapp_webhook_rejected",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS
+
+
+class AnsweredBy:
+    """RR-135: who answered, defined once. Rules decide; only text the model worded is ``model``.
+
+    A fixed card, a tap, an opt-out line, a handoff, a refusal, the rule-based assistant and a model draft replaced
+    by a rule are all ``rules``. The stored ``messages.answered_by`` column keeps its older values (system, model,
+    simulated, operator) and is not changed; the pair is read from it, so old rows need no migration. Audit rows are
+    read the same way, from the action and the actor. (A class, not functions: this module exposes only ``record`` and
+    ``list``.)
+    """
+
+    RULES = "rules"
+    MODEL = "model"
+    PAIR = (RULES, MODEL)
+
+    RULES_ACTIONS = frozenset({
+        "send_refused", "reminder_refused", "reply_blocked", "typed_claim_ignored", "assistant_fallback",
+        "unknown_tap", "opted_out", "opted_in", "opt_out_confirm_offered", "opt_out_confirm_declined",
+        "handoff_raised", "stop_condition_found", "sends_paused", "sends_resumed", "transition_rejected",
+        "choice_cleared", "reply_by_rules",
+    })
+
+    REFUSALS = frozenset({"send_refused", "reminder_refused", "transition_rejected"})
+
+    @staticmethod
+    def reply(answered_by: str | None, direction: str | None = "out") -> str | None:
+        """``rules`` or ``model`` for one stored reply; None for the owner's words and a person's reply.
+
+        A missing or unknown value (an old row) reads as ``rules``: only a recorded ``model`` shows as the model's work.
+        """
+        if direction == "in" or answered_by in ("owner", "operator"):
+            return None
+        return AnsweredBy.MODEL if answered_by == "model" else AnsweredBy.RULES
+
+    @staticmethod
+    def event(actor: str, action: str, detail: dict[str, Any] | None = None) -> str | None:
+        """``rules`` or ``model`` for one audit row, or None where nobody answered (a payment, a person's reply)."""
+        recorded = (detail or {}).get("answered_by")
+        if recorded in AnsweredBy.PAIR:
+            return recorded
+        if actor == "operator":  # a person decided; only a rule's refusal of the person is the rules' doing
+            return AnsweredBy.RULES if action in AnsweredBy.REFUSALS else None
+        if action in AnsweredBy.RULES_ACTIONS:
+            return AnsweredBy.RULES
+        if action == "message_out":  # the actor says who worded it
+            return {"assistant": AnsweredBy.MODEL, "simulated_assistant": AnsweredBy.RULES, "system": AnsweredBy.RULES}.get(actor)
+        return None
 
 
 def record(
@@ -117,6 +167,9 @@ def record(
         raise ValueError(f"Unknown audit actor {actor!r}. Use one of: {', '.join(ACTORS)}.")
     if not action or not isinstance(action, str):
         raise ValueError("An audit row needs an action name.")
+    stamp = AnsweredBy.event(actor, action, detail)  # RR-135: new rows carry who answered; old rows are derived on read
+    if stamp is not None and "answered_by" not in (detail or {}):
+        detail = {**(detail or {}), "answered_by": stamp}
     cursor = conn.execute(
         "INSERT INTO audit_log (at, renewal_id, actor, action, detail) VALUES (?, ?, ?, ?, ?)",
         (clock.iso(clock.to_ist(at) if at is not None else None), renewal_id, actor, action, to_json(detail or {})),
@@ -130,15 +183,23 @@ def list(  # noqa: A001 - the PRD names this function
     *,
     action: str | None = None,
     actor: str | None = None,
+    dealer: str | None = None,
     limit: int | None = None,
     newest_first: bool = False,
 ) -> builtins.list[dict[str, Any]]:
-    """Read audit rows, oldest first unless asked otherwise. ``detail`` comes back as a dict."""
+    """Read audit rows, oldest first unless asked otherwise. ``detail`` comes back as a dict.
+
+    ``dealer`` keeps only rows whose renewal belongs to that dealer; rows with no renewal (a reset,
+    a bulk request) are not any one dealer's and are left out of a dealer-scoped read.
+    """
     where: builtins.list[str] = []
     params: builtins.list[Any] = []
     if renewal_id is not None:
         where.append("renewal_id = ?")
         params.append(renewal_id)
+    if dealer is not None:
+        where.append("renewal_id IN (SELECT id FROM renewals WHERE dealer_code = ?)")
+        params.append(dealer)
     if action is not None:
         where.append("action = ?")
         params.append(action)

@@ -1,0 +1,48 @@
+{
+  "id": "AA-OPT_OUT",
+  "topic": "opt_out",
+  "version": 1,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "how do I stop these messages?",
+      "how can I opt out?",
+      "how do I unsubscribe?"
+    ],
+    "hinglish": [
+      "messages band kaise karein?",
+      "opt out kaise karte hain?"
+    ]
+  },
+  "kb_note": null,
+  "answer": {
+    "en": "To stop these messages at any time, reply STOP. That only stops the renewal messages; it does not cancel or change your policy. If you change your mind later, reply START to get them again.",
+    "hinglish": "Yeh messages kabhi bhi band karne ke liye STOP likh kar bhejiye. Isse sirf renewal messages band hote hain; aapki policy cancel nahi hoti aur waise hi rehti hai. Baad mein phir se messages chahiye toh START likh kar bhejiye."
+  },
+  "figure_line": [],
+  "contact_line": null,
+  "figures": [],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\bstop\\b"
+      ],
+      "hinglish": [
+        "\\bstop\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\b(?:i|we)(?: have|'ve)? (?:just |already |now )?(?:stopped|unsubscribed|opted you out|removed you|turned off|paused)\\b",
+      "\\byou (?:have been|are now|are|were) (?:unsubscribed|opted out|removed)\\b",
+      "\\b(?:will|would) (?:also )?(?:cancel|end|close) (?:your |the )?policy\\b",
+      "\\bpolicy (?:will be|is|gets|would be) (?:cancelled|canceled|ended|closed)\\b",
+      "\\bpolicy cancel ho (?:jayegi|jaayegi|jaegi|jayega)\\b",
+      "\\bmaine (?:messages )?band kar (?:d[i]y[ae]|di)\\b",
+      "\\bclick (?:the |this )?link\\b"
+    ],
+    "related_topics": []
+  }
+}

@@ -659,6 +659,7 @@ def test_start_after_an_opt_out_restores_the_messages(phone, conn, rohan, words)
     assert restored["detail"] == {
         "source": "owner replied START on WhatsApp", "opted_out_at": row_time(conn, rohan, "opted_out"),
         "earlier_consent_at": before["consent_at"], "earlier_consent_source": "dealer sale form (sample)",
+        "answered_by": "rules",
     }
     assert statuses(conn, rohan)[-2:] == ["opted_out", "opted_in"]
 
