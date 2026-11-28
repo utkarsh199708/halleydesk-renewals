@@ -35,7 +35,9 @@ We own, inside the adapter (RR-18):
 - the webhook route: verification, signature check on the raw body, quick reply, and safe repeats by message id;
 - number quality rating and messaging limits, shown in the console so a falling rating is seen early;
 - the 24-hour window per owner (already modelled in `app/channel/simulator.py`);
-- per-message category and billable flag, recorded from the delivery and pricing webhooks, so the cost screen (C-15) can show actual cost.
+- per-message category and billable flag, recorded from the delivery and pricing webhooks (the `pricing.category` and `billable` fields), so the cost screen (C-15) can show actual cost.
+
+RR-18 contract items for the adapter: send template messages (outside the window) and session messages (inside it), refusing a session message outside the 24-hour window as the simulator does; receive delivery and pricing webhooks; record `pricing.category` and `billable` per message; submit templates and read their approval status; read the number quality rating.
 
 We do not need a BSP inbox: the console already provides the inbox and the handoff.
 
@@ -50,7 +52,7 @@ If direct proves too heavy, the channel interface lets us move to a BSP later wi
 
 ## Cost model: environment variables
 
-Rates come from these names only. Every default is the literal string `TBD`, and the script prints no number while any rate its options need is `TBD`, unset or not a plain non-negative number.
+Rates come from these names only. Every default is the literal string `TBD`, and the script prints no number while any rate its options need is `TBD`, unset or not a plain non-negative number (ASCII digits and at most one dot, such as `0.10`; no exponent, sign, separators or other-script digits; at most 1000000000). The traffic flags are held to the same rule, and mix shares must each be between 0 and 1 and sum to 1.
 
 | Variable | Used by | Meaning |
 |---|---|---|

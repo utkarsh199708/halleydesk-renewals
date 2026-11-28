@@ -124,3 +124,42 @@ def test_adr_documents_every_variable_and_the_decision():
         assert re.search(rf"^#+ .*{heading}", text, re.M | re.I), heading
     assert "Meta Cloud API direct" in text
     assert "http://" not in text and "https://" not in text
+
+
+# --- gate findings: nonsense traffic flags and odd number forms must refuse (exit 2, nothing on stdout) ---
+BAD_FLAGS = [
+    ["--mix", "utility=1.5,marketing=-0.5,service=0"],
+    ["--mix", "utility=nan,marketing=0.5,service=0.5"],
+    ["--billable-msgs", "-5"],
+    ["--billable-msgs", "nan"],
+    ["--billable-msgs", "inf"],
+    ["--option", "bsp_reseller", "--inbound-msgs", "-100"],
+    ["--option", "bsp_reseller", "--inbound-msgs", "inf"],
+    ["--option", "bsp_enterprise", "--monthly-conversations", "inf"],
+    ["--option", "bsp_enterprise", "--monthly-conversations", "0"],
+    ["--option", "bsp_enterprise", "--monthly-conversations", "-3"],
+    ["--billable-msgs", "1e999999"],
+]
+
+
+@pytest.mark.parametrize("flags", BAD_FLAGS)
+def test_nonsense_traffic_flags_are_refused(cm, capsys, flags):
+    code, out, err = run(cm, FAKE, flags, capsys)
+    assert code == 2
+    assert out == ""
+    assert err.strip() and "Traceback" not in err
+
+
+@pytest.mark.parametrize("bad", ["1e999999", "1e3", "1_000", "٠.١", "1" + "0" * 40])
+def test_odd_or_huge_rate_forms_are_refused_not_crashed(cm, capsys, bad):
+    env = dict(FAKE)
+    env["WA_RATE_UTILITY"] = bad
+    code, out, err = run(cm, env, ["--option", "direct"], capsys)
+    assert code == 2 and out == ""
+
+
+def test_adr_states_the_rate_format_and_the_rr18_contract_items():
+    text = ADR.read_text()
+    assert "pricing.category" in text and "billable" in text
+    assert re.search(r"session message", text, re.I)
+    assert re.search(r"no exponent", text, re.I)

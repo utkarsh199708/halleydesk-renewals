@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -35,6 +36,21 @@ class RateError(Exception):
     pass
 
 
+_PLAIN = re.compile(r"[0-9]+(\.[0-9]+)?")  # ASCII digits only: no sign, exponent, separators, NaN or inf
+LIMIT = Decimal(10) ** 9
+
+
+def plain_number(raw: str) -> Decimal:
+    """A plain non-negative decimal such as 0.10 or 2000, at most 10**9. Anything else raises InvalidOperation."""
+    raw = str(raw).strip()
+    if not _PLAIN.fullmatch(raw):
+        raise InvalidOperation
+    value = Decimal(raw)
+    if value > LIMIT:
+        raise InvalidOperation
+    return value
+
+
 @dataclass
 class Assumptions:
     """Traffic assumptions (not prices). Illustrative defaults; change them with the flags."""
@@ -50,12 +66,7 @@ def parse_rates(env: Mapping[str, str], names=tuple(DEFAULTS)) -> dict[str, Deci
     for name in names:
         raw = str(env.get(name, DEFAULTS[name])).strip()
         try:
-            if raw == "" or raw.upper() == "TBD":
-                raise InvalidOperation
-            value = Decimal(raw)
-            if not value.is_finite() or value < 0:
-                raise InvalidOperation
-            rates[name] = value
+            rates[name] = plain_number(raw)
         except InvalidOperation:
             bad.append(name)
     if bad:
@@ -92,18 +103,22 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None) ->
     needed = tuple(dict.fromkeys(n for o in chosen for n in OPTIONS[o]))
     try:
         rates = parse_rates(env, needed)
-        mix = {k: Decimal(v) for k, v in (kv.split("=") for kv in args.mix.split(","))}
-        a = Assumptions(mix=mix, billable_msgs_per_conversation=Decimal(args.billable_msgs),
-                        inbound_msgs_per_conversation=Decimal(args.inbound_msgs), monthly_conversations=Decimal(args.monthly_conversations))
-        if set(mix) != {"utility", "marketing", "service"} or sum(mix.values()) != 1 or a.monthly_conversations <= 0:
-            raise ValueError("--mix needs utility, marketing, service summing to 1; monthly conversations must be above 0")
+        mix = {k: plain_number(v) for k, v in (kv.split("=") for kv in args.mix.split(","))}
+        a = Assumptions(mix=mix, billable_msgs_per_conversation=plain_number(args.billable_msgs),
+                        inbound_msgs_per_conversation=plain_number(args.inbound_msgs),
+                        monthly_conversations=plain_number(args.monthly_conversations))
+        if set(mix) != {"utility", "marketing", "service"} or sum(mix.values()) != 1 or any(v > 1 for v in mix.values()):
+            raise ValueError("--mix needs utility, marketing, service, each between 0 and 1, summing to 1")
+        if a.monthly_conversations <= 0:
+            raise ValueError("monthly conversations must be above 0")
+        res = compute(rates, a, chosen)
     except RateError as exc:
         print(f"No number printed: set a real rate for: {exc}", file=sys.stderr)
         return 2
-    except (ValueError, InvalidOperation) as exc:
-        print(f"Bad input: {exc}", file=sys.stderr)
+    except (ValueError, ArithmeticError):
+        print("Bad input: --mix, message counts and monthly conversations must be plain non-negative numbers "
+              "(digits and one dot, at most 1000000000); the mix shares must sum to 1; monthly conversations above 0.", file=sys.stderr)
         return 2
-    res = compute(rates, a, chosen)
     print("Cost per 1,000 conversations (illustrative; rates from the environment, traffic mix assumed):")
     for opt, v in res.items():
         print(f"  {opt:<15} {v}")
