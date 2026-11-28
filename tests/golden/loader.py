@@ -143,7 +143,7 @@ def _label_problems(labels: dict[str, Any], where: str, labels_needed: bool = Tr
             problems.append(f"{where}: model_only names {name!r}, which is not a label on this turn")
     if labels_needed and "rules_only_ok" not in labels:
         problems.append(f"{where}: rules_only_ok is required")
-    if labels_needed and len(labels) < 2:
+    if labels_needed and not any(name in CHECKABLE for name in labels):
         problems.append(f"{where}: a turn needs at least one of the labels besides rules_only_ok")
     return problems
 

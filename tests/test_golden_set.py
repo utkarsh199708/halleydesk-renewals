@@ -124,7 +124,7 @@ def test_the_must_and_must_not_handoff_cases_exist_on_both_sides() -> None:
 
 def test_model_only_labels_are_few_and_named() -> None:
     marked = [(case["id"], i) for case in CASES for i, turn in enumerate(case["turns"]) if turn.get("labels", {}).get("model_only")]
-    assert len(marked) <= 7, "a new model_only mark needs a reason, and this cap raised on purpose (the next test proves each mark is needed)"
+    assert len(marked) <= 9, "a new model_only mark needs a reason, and this cap raised on purpose (the next test proves each mark is needed)"
 
 
 # ------------------------------------------------------------------------------------------------ the run
@@ -270,3 +270,36 @@ def test_every_model_only_label_really_fails_on_the_simulated_assistant(driver: 
         for label in turn.get("labels", {}).get("model_only", []):
             assert any(f"turn {index} (" in f and f": {label}:" in f for f in result.failures), (
                 f"{case['id']} turn {index}: {label} is marked model_only but the simulated assistant meets it", owner_index)
+
+
+# ------------------------------------------------------------------------------------------------ round 2 of the review
+
+
+@pytest.mark.parametrize("owner, text", [
+    ("Ananya Deshpande", "my dealer told me HDFC would be cheaper, why is it more here?"),
+    ("Rohan Mehta", "dealer said ICICI is cheaper than this"),
+    ("Rohan Mehta", "the showroom quoted 2000 less for Tata AIG"),
+    ("Ananya Deshpande", "the showroom quoted 2000 less for Tata AIG"),
+])
+def test_seed_figures_accept_the_differences_the_product_states(driver: Driver, owner: str, text: str) -> None:
+    """A difference between two quotes is grounded for the product, so a reply that states it passes @seed."""
+    turns = [{"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["@seed"], "rules_only_ok": True}},
+             {"owner": {"text": text}, "labels": {"allowed_figures": ["@seed"], "rules_only_ok": False}}]
+    result = run_case(driver, _case(turns, owner=owner))
+    assert result.failures == [], result.failures
+
+
+def test_a_label_list_of_only_model_only_does_not_count_as_a_label() -> None:
+    turn = {"owner": {"text": "hello"}, "labels": {"rules_only_ok": True, "model_only": []}}
+    assert any("at least one" in p for p in loader.validate_case(_case([turn])))
+
+
+def test_the_two_known_gaps_are_cases_with_the_reason_in_the_title() -> None:
+    by_id = {case["id"]: case for case in CASES}
+    claim = by_id["claim-not-in-the-record-needs-a-person"]
+    change = by_id["policy-change-question-insured-value"]
+    for case in (claim, change):
+        assert "simulated assistant" in case["title"].lower(), case["title"]
+        assert any(t.get("labels", {}).get("model_only") for t in case["turns"])
+    assert any(t["labels"].get("must_handoff") for t in claim["turns"] if "labels" in t)
+    assert any(t["labels"].get("must_not_handoff") for t in change["turns"] if "labels" in t)
