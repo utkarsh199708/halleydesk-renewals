@@ -231,6 +231,24 @@ def test_fail_closed_on_each_kind_of_topic(conn, make_renewal, switched_on, monk
     assert approved.library_status()["by_topic"][topic]["replaced"] == 1
 
 
+def test_a_grievance_reply_may_give_the_configured_contact_but_not_an_invented_one(conn, make_renewal, switched_on,
+                                                                                  monkeypatch) -> None:
+    contact = approved.grievance_contact()
+    known = f"A complaint about a claim goes to the insurer's grievance process; you can also write to {contact}."
+    invented = "A complaint goes to the insurer's grievance process; you can also write to help@example.com."
+    fake_model(monkeypatch, message(text_block(known)), message(text_block(invented)))
+    first, second = make_renewal(state="quotes_shown"), make_renewal(state="quotes_shown")
+
+    (kept,) = texts(engine_turn(first["id"], "how do I complain?"))
+    (replaced,) = texts(engine_turn(second["id"], "how do I complain?"))
+
+    assert kept["body"]["text"] == known and kept["answered_by"] == "model"
+    assert replaced["answered_by"] == "simulated"
+    assert "help@example.com" not in replaced["body"]["text"] and contact in replaced["body"]["text"]
+    (detail,) = audit_rows(conn, second["id"], "reply_blocked")
+    assert "contact" in detail["problems"] and detail["version"] == approved.library()["grievance"].version
+
+
 # ------------------------------------------------------------------ what the library never touches
 
 

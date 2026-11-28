@@ -163,7 +163,8 @@ def test_each_answer_passes_grounding_and_its_own_bounds_with_its_figures(conn, 
     assert verdict.ok, (topic, language, verdict.reason, verdict.notes, verdict.banned)
     assert detect(text) == language, (topic, language, text)
     allowed = approved.allowed_figures(LIB[topic], calls, today=clock.now(), language=language)
-    inside = bounds.check(LIB[topic].bounds, text, language=language, allowed_figures=allowed)
+    inside = bounds.check(LIB[topic].bounds, text, language=language, allowed_figures=allowed,
+                          allowed_contacts=approved.allowed_contacts(LIB[topic]))
     assert inside.ok, (topic, language, inside.problems)
     if LIB[topic].figure_line:
         assert re.search(r"\d", text), (topic, language, text)  # the owner's own figure is there
@@ -179,7 +180,8 @@ def test_each_answer_stands_without_its_figures(topic, language) -> None:
     verdict = grounding.verify(text, grounding.build_ledger([]), language=language)
     assert verdict.ok, (topic, language, verdict.reason, verdict.notes, verdict.banned)
     assert detect(text) == language
-    assert bounds.check(LIB[topic].bounds, text, language=language).ok
+    assert bounds.check(LIB[topic].bounds, text, language=language,
+                        allowed_contacts=approved.allowed_contacts(LIB[topic])).ok
 
 
 def test_the_partner_is_named_from_the_settings_never_written_in_the_data() -> None:
@@ -191,6 +193,65 @@ def test_the_partner_is_named_from_the_settings_never_written_in_the_data() -> N
         assert partner not in json.dumps(data, ensure_ascii=False), topic
     text, _ = approved.answer_text(LIB["claims_handler"], "en", [], today=clock.now())
     assert partner in text
+
+
+# ------------------------------------------------------------------ the partner's own grievance contact
+
+
+def test_only_the_grievance_answer_carries_a_contact_line() -> None:
+    for topic in TOPICS:
+        data = raw(topic)
+        if topic == "grievance":
+            assert data["version"] >= 2  # the contact line is a change of wording: a new version
+            for language in ("en", "hinglish"):
+                assert data["answer"][language].count("{contact_line}") == 1
+                assert "{grievance_contact}" in data["contact_line"][language]
+        else:
+            assert data["contact_line"] is None
+            assert approved.allowed_contacts(LIB[topic]) == frozenset()
+
+
+@pytest.mark.parametrize("language", ["en", "hinglish"])
+def test_the_grievance_answer_names_the_partners_contact_before_the_ombudsman(language) -> None:
+    contact = approved.grievance_contact()
+    assert contact == approved.DEMO_GRIEVANCE_CONTACT and contact.endswith("@example.com")  # synthetic stand-in
+    text, _ = approved.answer_text(LIB["grievance"], language, [], today=clock.now())
+    assert "{" not in text and "  " not in text
+    assert contact in text
+    assert text.index(contact) < text.index("Insurance Ombudsman")  # the Ombudsman stays the escalation after it
+    assert approved.allowed_contacts(LIB["grievance"]) == frozenset({contact})
+    verdict = grounding.verify(text, grounding.build_ledger([]), language=language)
+    assert verdict.ok and detect(text) == language
+    assert contact not in json.dumps(raw("grievance"))  # configured, never written in the data
+
+
+def test_the_contact_comes_from_the_configured_partner_field(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.config import get_settings
+
+    real = get_settings()
+    configured = SimpleNamespace(partner_name=real.partner_name, partner_grievance_contact="complaints@example.com")
+    monkeypatch.setattr(approved, "get_settings", lambda: configured)
+    text, _ = approved.answer_text(LIB["grievance"], "en", [], today=clock.now())
+    assert "complaints@example.com" in text and approved.DEMO_GRIEVANCE_CONTACT not in text
+    assert approved.allowed_contacts(LIB["grievance"]) == frozenset({"complaints@example.com"})
+
+
+@pytest.mark.parametrize("value", ["", "   ", "+91 00000 00199"])
+def test_no_usable_contact_leaves_the_line_out(monkeypatch, value) -> None:
+    """Empty: nothing configured. A phone number: grounding has no tool result for it, so the line fails closed."""
+    from types import SimpleNamespace
+
+    from app.config import get_settings
+
+    configured = SimpleNamespace(partner_name=get_settings().partner_name, partner_grievance_contact=value)
+    monkeypatch.setattr(approved, "get_settings", lambda: configured)
+    for language in ("en", "hinglish"):
+        text, _ = approved.answer_text(LIB["grievance"], language, [], today=clock.now())
+        assert "{" not in text and "  " not in text and "@" not in text and "00199" not in text
+        assert "Insurance Ombudsman" in text
+        assert grounding.verify(text, grounding.build_ledger([]), language=language).ok
 
 
 def test_allowed_figures_come_from_this_turns_tool_results_only(conn, make_renewal) -> None:
@@ -288,10 +349,10 @@ def test_a_note_from_a_person_means_no_library_topic() -> None:
 # ------------------------------------------------------------------ the library refuses a broken file
 
 
-def _write_library(tmp_path: Path, change: Any) -> Path:
+def _write_library(tmp_path: Path, change: Any, topic_changed: str = "ncb") -> Path:
     for topic in TOPICS:
         data = raw(topic)
-        if topic == "ncb":
+        if topic == topic_changed:
             change(data)
         (tmp_path / f"{topic}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return tmp_path
@@ -311,12 +372,25 @@ def _write_library(tmp_path: Path, change: Any) -> Path:
     (lambda d: d["kb_note"].update(sha256="0" * 64), "kb_note"),
     (lambda d: d["kb_note"].update(term="weather"), "kb_note"),
     (lambda d: d.update(kb_note="ncb"), "kb_note"),
+    (lambda d: d.update(contact_line={"en": "Write to us.", "hinglish": "Likhiye."}), "contact_line"),
+    (lambda d: d.update(contact_line="Write to {grievance_contact}."), "contact_line"),
 ])
 def test_a_file_that_breaks_a_rule_is_refused(tmp_path, change, why) -> None:
     folder = _write_library(tmp_path, change)
     with pytest.raises(approved.LibraryError) as error:
         approved.load(folder)
     assert why in str(error.value).lower()
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d["answer"].update(en=d["answer"]["en"].replace("{contact_line}", "")),
+    lambda d: d["contact_line"].update(hinglish="Grievance desk ko likhiye."),
+])
+def test_a_grievance_contact_line_that_breaks_a_rule_is_refused(tmp_path, change) -> None:
+    folder = _write_library(tmp_path, change, "grievance")
+    with pytest.raises(approved.LibraryError) as error:
+        approved.load(folder)
+    assert "contact_line" in str(error.value)
 
 
 def test_a_missing_or_extra_file_is_refused(tmp_path) -> None:

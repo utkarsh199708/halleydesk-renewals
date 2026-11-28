@@ -113,6 +113,17 @@ def test_a_claim_the_topic_forbids_is_outside(topic, text) -> None:
     assert "unapproved_claim" in kinds(verdict), verdict.problems
 
 
+def test_the_configured_partner_contact_is_known_any_other_is_invented() -> None:
+    known = frozenset({"grievance@example.com"})
+    text = "Write to the grievance desk at grievance@example.com; the insurer handles a complaint about a claim."
+    assert bounds.check(b("grievance"), text, language="en", allowed_contacts=known).ok
+    assert "contact" in kinds(bounds.check(b("grievance"), text, language="en"))  # not configured: invented
+    for other in ("Write to the grievance desk at help@example.com about your complaint to the insurer.",
+                  "Call the grievance desk on 1800 000 0000 about your complaint to the insurer.",
+                  "Write to grievance@example.com or see www.example.com about your complaint to the insurer."):
+        assert "contact" in kinds(bounds.check(b("grievance"), other, language="en", allowed_contacts=known)), other
+
+
 def test_another_library_topic_in_the_reply_is_outside() -> None:
     text = ("The No Claim Bonus is a discount on the own-damage premium. Zero dep is also worth a look, and commission "
             "plays no part.")
