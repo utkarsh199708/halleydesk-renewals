@@ -255,8 +255,8 @@ def test_a_second_press_of_pay_shows_already_paid_not_an_error(phone, conn, clie
     assert row(conn, rohan)["state"] == "issued" and count(conn, "policies", rohan) == 1
     rejected = audit.list(conn, rohan, action="payment_event_rejected")
     assert [item["detail"]["reason"] for item in rejected] == ["already_paid"]
-    receipts = [item for item in phone.messages(rohan) if item["template_name"] == "payment_received"]
-    assert len(receipts) == 1
+    receipts = [item for item in phone.messages(rohan) if item["template_name"] == "payment_received_policy_issued"]
+    assert len(receipts) == 1  # RR-96: the receipt and the policy are one message when issued at once
 
 
 def test_the_pay_page_sends_its_form_once(phone, client, rohan) -> None:

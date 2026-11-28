@@ -384,7 +384,8 @@ async def test_a_payment_made_while_the_reminder_is_queued(conn, waiting) -> Non
     clock.set_fixed(at(26, 9, 0))
     assert tick().dropped == [(waiting["id"], 1)]
     assert "paid" in queue(conn)[0]["outcome"]
-    assert reminders_to(conn, waiting["id"]) == ["payment_received", "policy_issued"]  # no reminder among them
+    # no reminder among them: the receipt and the policy went as one message (RR-96)
+    assert reminders_to(conn, waiting["id"]) == ["payment_received_policy_issued"]
 
 
 def test_a_person_who_took_over_while_the_reminder_is_queued(conn, waiting) -> None:
