@@ -3118,7 +3118,7 @@ def _takes_an_option(sentence: _Sentence, at: int) -> bool:
     for _, begin, finish in sentence.named:
         if begin == start:
             # "I'll move to SBI General's summary", "I'd keep your current insurer's policy number": a thing of its own
-            return not re.match(r"[*_\"”’']*(?:'s|’s)\b", sentence.text[finish:])
+            return not re.match(r"[*_\"\u201d’']*(?:'s|’s)\b", sentence.text[finish:])  # \u201d: kept cp1252-readable
     option = _AN_OPTION.match(rest)
     return bool(option) and not re.match(r"(?:'s|’s)\b", rest[option.end():])
 
