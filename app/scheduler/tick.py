@@ -9,6 +9,10 @@ one database: what is due is worked out again inside the transaction that sends,
 Order inside one tick: first the queue, oldest first, then the renewals whose day has come, by id.
 Inside quiet hours nothing is sent: the queue waits, and a reminder that comes due joins it.
 
+A tick and a demo reset never overlap. The seeder (``app.seed``) holds the process-wide clock at
+past moments while it drives the cast through the engine, so a tick runs only while it holds the
+seeder's lock: a tick that comes during a reset is skipped, and a reset waits for a running tick.
+
 Sample-history rows (``renewals.is_sample_history``, the background of the demo book) are skipped:
 the scheduler neither sends to one nor queues one on its own. A reminder a person queued for such
 a row from the console in quiet hours is still released, because the console said it would be.
@@ -52,6 +56,8 @@ class TickResult:
     queued: list[tuple[int, int]] = field(default_factory=list)
     dropped: list[tuple[int, int]] = field(default_factory=list)
     errors: int = 0
+    skipped: bool = False
+    """True when the tick did not run at all, because the demo data was being built or reset."""
     paused: bool = False  # RR-25: a stop condition holds, so nothing was sent, released or dropped
 
     def as_dict(self) -> dict[str, Any]:
@@ -67,8 +73,40 @@ class TickResult:
             getattr(self, what).append((renewal_id, step))
 
 
+def _seeder_lock() -> Any:
+    """The lock the demo seeder holds while it builds the book (``app.seed``), or None when there is no seeder.
+
+    The seeder drives the cast through the real engine with the process-wide clock held at past
+    moments. A tick must never run then: it would take a held moment for "now".
+    """
+    try:
+        from app import seed
+    except ModuleNotFoundError:
+        return None
+    lock = getattr(seed, "_lock", None)
+    return lock if hasattr(lock, "acquire") and hasattr(lock, "release") else None
+
+
 def tick() -> TickResult:
-    """Run the scheduler once, now. Returns what it did."""
+    """Run the scheduler once, now. Returns what it did.
+
+    A tick runs only while it holds the seeder's lock. While the demo is being built or reset the
+    tick is skipped: it reads no clock and no database and writes nothing, and the result says
+    ``skipped``. The next tick does the work. The lock is held until the tick is over, so a reset
+    that starts during a tick waits for it.
+    """
+    lock = _seeder_lock()
+    if lock is not None and not lock.acquire(blocking=False):
+        log.info("Scheduler tick skipped: the demo data is being rebuilt.")
+        return TickResult(at=datetime.now(clock.IST), skipped=True)  # the wall clock: the product's is held just now
+    try:
+        return _tick()
+    finally:
+        if lock is not None:
+            lock.release()
+
+
+def _tick() -> TickResult:
     now = clock.now()
     settings = get_settings()
     result = TickResult(at=now, quiet=settings.in_quiet_hours(now))

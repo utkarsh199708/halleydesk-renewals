@@ -6,6 +6,9 @@ waiting. A tick runs in a worker thread (it is plain database work and must not 
 loop); a tick that fails is logged and the next one still runs. Stopping cuts the wait short and
 lets a tick that is running finish, so its work is never left half done.
 
+A tick that comes while the demo data is being built or reset does nothing (``tick()`` takes the
+seeder's lock or is skipped); the loop simply ticks again after the interval.
+
 ``sleep`` and ``tick`` can be replaced, so a test runs the loop with no real waiting.
 """
 
