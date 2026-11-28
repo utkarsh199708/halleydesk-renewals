@@ -13,6 +13,7 @@ Each check is a function over text, and each has a test that plants a bad case a
 """
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
@@ -51,14 +52,26 @@ REQUIRED = {
 }
 
 BACKTICK = re.compile(r"`([^`\n]+)`")
-FENCE = re.compile(r"^```(\w*)\n(.*?)^```", re.M | re.S)
+# A fenced block, at column 0 or indented (inside a list item); the closing fence may be indented too.
+FENCE = re.compile(r"^[ \t]*```[ \t]*(\w*)[ \t]*\n(.*?)^[ \t]*```", re.M | re.S)
+COMMAND_FENCES = {"bash", "sh", "shell", "console", ""}
 ROUTE = re.compile(r"(?:^|\s|(?<=[\w:]))(/(?:healthz|api/[A-Za-z0-9_{}./-]*|pay/[A-Za-z0-9_{}./-]*|login|console|phone)[A-Za-z0-9_{}./-]*)")
-URL = re.compile(r"\bhttps?://([A-Za-z0-9.-]+)(?::\d+)?([^\s`'\")]*)")
-PATH_TOKEN = re.compile(r"(?<![\w/.:-])((?:\.venv/bin/)?(?:app|scripts|tests|docs|web|migrations)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+URL = re.compile(r"\b(?:https?|ftp|wss?)://([A-Za-z0-9.-]+)(?::\d+)?([^\s`'\")>]*)", re.I)
+# A reference-style link definition: "[1]: target".
+REF_DEF = re.compile(r"^[ \t]{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)", re.M)
+# A host written without a scheme, as a command argument: "status.vendor.test/api", "www.x.test".
+BARE_HOST = re.compile(r"(?<![\w./$@-])((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?=[/:]|\s|$)")
+FILE_EXT = {"py", "md", "json", "sh", "db", "txt", "csv", "yaml", "yml", "toml", "html", "js", "css", "log", "pdf", "ps1"}
+PATH_TOKEN = re.compile(r"(?<![\w/.:-])((?:\./)?(?:\.venv/bin/)?(?:app|scripts|tests|docs|web|migrations)/[A-Za-z0-9_./-]*[A-Za-z0-9_/])")
+# A bare script name in a command ("python fake.py", "sh start.sh"), checked against the directory the line runs in.
+SCRIPT_WORD = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:py|sh|ps1))\b")
+LINE_REF = re.compile(r":\d+(?:-\d+)?$")
 TOP_FILES = {"run.py", "Dockerfile", "requirements.txt", "requirements-dev.txt", "pyproject.toml", "README.md"}
-ENV = re.compile(r"^RENEWALS_[A-Z_]+$")
+ENV = re.compile(r"^(RENEWALS_[A-Z0-9_]+)(?:=\S*)?$")
+ENV_IN_COMMAND = re.compile(r"(?<![\w$])(RENEWALS_[A-Z0-9_]+)=")
 AUDIT = re.compile(r"^audit:([a-z0-9_]+)$")
-METHOD = re.compile(r"^(?:GET|POST|HEAD|PUT|DELETE)\s+(/\S*)$")
+METHOD = re.compile(r"^(?:GET|POST|HEAD|PUT|PATCH|DELETE|OPTIONS)\s+(/\S*)$")
+ROUTE_SHAPE = re.compile(r"^/[A-Za-z0-9_{}./-]*$")
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
 # Things that must never be in an ops doc: secrets, non-example emails, real-looking mobiles, prices, the demo port.
@@ -70,10 +83,16 @@ KEY_PATTERNS = [
 ]
 EMAIL = re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 MOBILE = re.compile(r"(?<![\d+])(?:\+\s?91[\s-]?)?[6-9](?:[\s-]?\d){9}(?![\d])")
-MONEY = re.compile(r"(?:₹|\bINR\b|\bRs\.?\s*\d|\$\s*\d|\bUSD\b|\bper month\b|\bper seat\b|\bsubscription fee\b|"
+# Any number written with a country code (+1, +44, +91 ...), and a landline with a leading 0 and an area code.
+INTL_PHONE = re.compile(r"(?<![\w+])\+\s?\d{1,3}(?:[\s-]?\d){6,13}(?!\d)")
+LANDLINE = re.compile(r"(?<![\d+])0\d{2,4}[\s-]\d{3,4}[\s-]?\d{4}(?!\d)")
+SYNTHETIC_PHONE = re.compile(r"^\+9100000001\d{2}$")
+MONEY = re.compile(r"(?:₹|€|£|¥|\bINR\b|\bRs\.?\s*\d|\$\s*\d|\bUSD\b|\bEUR\b|\bGBP\b|\brupees?\b|\blakhs?\b|"
+                   r"\bper (?:month|year|annum|seat|user|policy)\b|/\s?(?:month|mo|year|yr|seat|user)\b|\bsubscription fee\b|"
                    r"\bservice credits?\b|\bpenalt(?:y|ies)\b|\brefund of fees\b)", re.I)
 DEMO_PORT = re.compile(r"(?<!\d)4300(?!\d)")
-PROMISE = re.compile(r"\b(?:we guarantee|guaranteed uptime|contractual(?:ly)? (?:committed|binding))\b", re.I)
+PROMISE = re.compile(r"\b(?:we guarantee|guaranteed uptime|contractual(?:ly)? (?:committed|binding)|we commit to|"
+                     r"we (?:will|shall) (?:always )?(?:meet|deliver|maintain) \d)\b", re.I)
 
 
 def ops_files() -> list[Path]:
@@ -95,6 +114,27 @@ def declared_routes() -> set[str]:
     routes.update(re.findall(r"@\w+\.(?:get|post|api_route)\(\s*\"([^\"]+)\"", main))
     routes.update(re.findall(r"\.mount\(\s*\"([^\"]+)\"", main))
     return routes
+
+
+@functools.lru_cache(maxsize=1)
+def declared_endpoints() -> frozenset[tuple[str, str]]:
+    """Every (METHOD, path) declared in app/api and app/main.py; ``api_route`` takes its ``methods`` list."""
+    found: set[tuple[str, str]] = set()
+    sources = sorted((ROOT / "app" / "api").glob("*.py")) + [ROOT / "app" / "main.py"]
+    for source in sources:
+        text = source.read_text(encoding="utf-8")
+        prefix = re.search(r"APIRouter\([^)]*prefix\s*=\s*\"([^\"]+)\"", text)
+        base = prefix.group(1) if prefix and source.name != "main.py" else ""
+        for verb, path, rest in re.findall(r"@\w+\.(get|post|put|patch|delete|head|api_route)\(\s*\"([^\"]*)\"([^)]*)\)", text):
+            verbs = re.findall(r"\"([A-Z]+)\"", rest) if verb == "api_route" else [verb.upper()]
+            found.update((v, base + path) for v in verbs or ["GET"])
+    return frozenset(found)
+
+
+def endpoint_exists(method: str, cited: str) -> bool:
+    """A cited ``METHOD /path`` matches a declared endpoint with that method (HEAD is served wherever GET is)."""
+    routes = {path for verb, path in declared_endpoints() if verb == method or (method == "HEAD" and verb == "GET")}
+    return bool(routes) and route_exists(cited, routes)
 
 
 def _route_pattern(route: str) -> re.Pattern[str]:
@@ -134,6 +174,9 @@ def text_problems(text: str) -> list[str]:
     problems = [f"secret-shaped {p.pattern}" for p in KEY_PATTERNS if p.search(text)]
     problems += [f"email {e}" for e in EMAIL.findall(text) if not e.lower().endswith("@example.com")]
     problems += [f"phone {m.group()!r}" for m in MOBILE.finditer(text)]
+    problems += [f"phone {m.group()!r}" for m in INTL_PHONE.finditer(text)
+                 if not SYNTHETIC_PHONE.match(re.sub(r"[\s-]", "", m.group()))]
+    problems += [f"phone {m.group()!r}" for m in LANDLINE.finditer(text)]
     problems += [f"pricing {m.group()!r}" for m in MONEY.finditer(text)]
     problems += [f"demo port {m.group()!r}" for m in DEMO_PORT.finditer(text)]
     problems += [f"promise {m.group()!r}" for m in PROMISE.finditer(text)]
@@ -142,7 +185,7 @@ def text_problems(text: str) -> list[str]:
 
 def heading_problems(text: str) -> list[str]:
     """The six runbook headings, each exactly once, in order, each followed by some text."""
-    lines = text.splitlines()
+    lines = re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines()
     problems, positions = [], []
     for heading in RUNBOOK_HEADINGS:
         found = [i for i, line in enumerate(lines) if line.strip() == heading]
@@ -154,8 +197,8 @@ def heading_problems(text: str) -> list[str]:
         for line in lines[found[0] + 1:]:
             if line.startswith("## "):
                 break
-            if line.strip():
-                body.append(line)
+            if line.strip() and not line.lstrip().startswith("#"):
+                body.append(line)  # a sub-heading or an HTML comment alone is not text
         if not body:
             problems.append(f"{heading!r} has no text under it")
     if positions != sorted(positions):
@@ -165,66 +208,105 @@ def heading_problems(text: str) -> list[str]:
     return problems
 
 
-def _path_problem(cited: str, doc: Path) -> str | None:
-    cited = cited.rstrip(".,;:")
+def _path_problem(cited: str, doc: Path, cwd: Path | None = None) -> str | None:
+    cited = LINE_REF.sub("", cited.rstrip(".,;")).rstrip(":")
+    if cited.startswith("./"):
+        cited = cited[2:]
     if cited.startswith(".venv/"):
         return None if cited in {".venv/bin/python", ".venv/bin/pip"} else f"unknown venv path {cited}"
-    for base in (ROOT, doc.parent):
+    for base in (cwd or ROOT, ROOT, doc.parent):
         if (base / cited).exists():
             return None
     return f"cited path does not exist: {cited}"
 
 
 def looks_like_path(cited: str) -> bool:
+    cited = LINE_REF.sub("", cited)
     return bool(PATH_TOKEN.fullmatch(cited)) or cited in TOP_FILES or bool(re.fullmatch(r"(?:\.\./)*[\w./-]+\.md", cited))
 
 
 def citation_problems(text: str, doc: Path, routes: set[str], actions: set[str], env: set[str]) -> list[str]:
     """Every backticked citation and every fenced-bash line names something that exists in the repository."""
-    problems: list[str] = []
+    problems: list[str] = external_problems(text, doc)
     prose = FENCE.sub("", text)
     for cited in BACKTICK.findall(prose):
         cited = cited.strip()
         if cited.startswith("audit:"):
             if not (m := AUDIT.match(cited)) or m.group(1) not in actions:
                 problems.append(f"audit action not in app/audit.py: {cited}")
-        elif ENV.match(cited):
-            if cited not in env:
+        elif m := ENV.match(cited):
+            if m.group(1) not in env:
                 problems.append(f"environment variable not read by app/config.py or run.py: {cited}")
         elif m := METHOD.match(cited):
+            method = cited.split()[0]
             if not route_exists(m.group(1), routes):
                 problems.append(f"route not declared in app/api: {m.group(1)}")
-        elif cited.startswith("/") and ROUTE.fullmatch(cited):
+            elif not endpoint_exists(method, m.group(1)):
+                problems.append(f"route not declared for {method} in app/api: {m.group(1)}")
+        elif ROUTE_SHAPE.match(cited):
             if not route_exists(cited, routes):
                 problems.append(f"route not declared in app/api: {cited}")
         elif looks_like_path(cited):
             if problem := _path_problem(cited, doc):
                 problems.append(problem)
         elif " " in cited or cited.startswith(("python", "curl", ".venv")):
-            problems += command_problems(cited, doc, routes)
+            problems += command_problems(cited, doc, routes, env)
     for lang, block in FENCE.findall(text):
-        if lang in {"bash", "sh", "shell", "console"}:
+        if lang.lower() in COMMAND_FENCES:
             for line in block.splitlines():
-                problems += command_problems(line, doc, routes)
+                problems += command_problems(line.strip(), doc, routes, env)
     return problems
 
 
-def command_problems(line: str, doc: Path, routes: set[str]) -> list[str]:
-    """One shell line: its paths exist, its URLs are local and name declared routes."""
+def external_problems(text: str, doc: Path) -> list[str]:
+    """One scan of the whole file, code blocks included: no URL to a host that is not local, and no reference-style
+    link definition that points outside the repository or at a file that does not exist."""
+    problems = [f"external host: {host}" for host, _ in URL.findall(text) if host.lower() not in LOCAL_HOSTS]
+    problems += [f"autolink: {m}" for m in re.findall(r"<((?:www\.)[^>\s]+)>", text)]
+    for target in REF_DEF.findall(text):
+        target = target.split("#", 1)[0]
+        if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.I) or BARE_HOST.fullmatch(target.split("/", 1)[0]) and \
+                target.rsplit(".", 1)[-1].lower() not in FILE_EXT:
+            problems.append(f"reference link outside the repository: {target}")
+        elif target and not (doc.parent / target).exists():
+            problems.append(f"broken reference link: {target}")
+    return problems
+
+
+def command_problems(line: str, doc: Path, routes: set[str], env: set[str] | None = None) -> list[str]:
+    """One shell line: its paths and scripts exist (after any ``cd``), its URLs and hosts are local and name declared
+    routes, and every ``RENEWALS_*=`` it sets is a variable the app reads."""
     problems: list[str] = []
-    line = line.split("#", 1)[0] if not line.strip().startswith("#") else ""
+    line = line.strip()
+    line = "" if line.startswith("#") else re.split(r"\s#", line, maxsplit=1)[0]
     for host, path in URL.findall(line):
         if host not in LOCAL_HOSTS:
             problems.append(f"command reaches a host that is not local: {host}")
         elif path and path != "/" and not route_exists(path, routes):
             problems.append(f"route not declared in app/api: {path}")
     without_urls = URL.sub(" ", line)
-    for token in PATH_TOKEN.findall(without_urls):
-        if problem := _path_problem(token, doc):
-            problems.append(problem)
-    for word in re.findall(r"(?<![\w/])([\w-]+\.py)\b", without_urls):
-        if word == "run.py" and not (ROOT / "run.py").exists():
-            problems.append("run.py does not exist")
+    for host in BARE_HOST.findall(without_urls):
+        if host.lower() not in LOCAL_HOSTS and host.rsplit(".", 1)[-1].lower() not in FILE_EXT:
+            problems.append(f"command reaches a host that is not local: {host}")
+    if env is not None:
+        problems += [f"environment variable not read by app/config.py or run.py: {name}"
+                     for name in ENV_IN_COMMAND.findall(without_urls) if name not in env]
+    cwd = ROOT
+    for part in re.split(r"&&|;|\|\|", without_urls):
+        if m := re.match(r"^\s*cd\s+(\S+)\s*$", part):
+            target = m.group(1)
+            if target.startswith(("$", "~", "/")):
+                continue
+            cwd = (cwd / target).resolve()
+            if not cwd.is_dir():
+                problems.append(f"cd to a folder that does not exist: {target}")
+            continue
+        for token in PATH_TOKEN.findall(part):
+            if problem := _path_problem(token, doc, cwd):
+                problems.append(problem)
+        for word in SCRIPT_WORD.findall(part):
+            if not (cwd / word).exists():
+                problems.append(f"script does not exist in {cwd.relative_to(ROOT) if cwd != ROOT else '.'}: {word}")
     return problems
 
 

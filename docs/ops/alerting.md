@@ -26,7 +26,13 @@ Every alert links to its runbook. An alert with no runbook is not added.
 | AL-9 | Message after opt-out | `audit:message_out` for a renewal after its `audit:opted_out`, other than the allowed confirmation lines | Proposed: any one | Page | [runbooks/opt-out-incident.md](runbooks/opt-out-incident.md) |
 | AL-10 | Reminders not going out | No `audit:reminder_sent` in a business day while renewals are due; or (after RR-16) no scheduler tick | Proposed: none by 12:00 broker time on a business day with due renewals | Ticket; Page if it continues to the next day | [runbooks/stuck-scheduler.md](runbooks/stuck-scheduler.md) |
 | AL-11 | Handoff waiting | `audit:handoff_raised` with no `audit:operator_takeover` | Proposed: 30 minutes in business hours | Ticket to the broker desk (not our pager) | [support-desk.md](support-desk.md) |
-| AL-12 | Failed console logins | Failed access-code attempts (see `app/security.py`, which limits them) | Proposed: a sustained burst from one address | Ticket; Page if paired with any other security sign | [runbooks/data-incident.md](runbooks/data-incident.md) |
+| AL-12 | Failed console logins | Not measured today. The product does not record failed logins: `app/security.py` keeps an in-process list of times (no address) only for its one-minute limit, and `app/api/auth.py` answers 401 or 429. Until the counts are added (item 11 under "Instrumentation to add" in [slos.md](slos.md)), the only source is the 401 and 429 answers to `POST /login` in the host's request logs | Proposed: a sustained burst of 401 or any 429, once measurable | Ticket; Page if paired with any other security sign | [runbooks/data-incident.md](runbooks/data-incident.md) |
+
+**The assistant counters on `/healthz` are in-process.** `assistant.replies` and `assistant.fallbacks` live in the
+running process: they reset to zero on every restart (including the `RENEWALS_LLM` switch in
+[runbooks/model-outage.md](runbooks/model-outage.md)) and on a demo reset. AL-3 and AL-4 therefore use the difference
+between two probes, treat a drop in `assistant.replies` as a restart (not as a recovery), and fall back to counting
+`audit:assistant_fallback` rows, which are the durable source.
 
 Refusals that are correct behaviour (opt-out, the 24-hour window, a size limit, the reminder cap, quiet hours) are not
 alerted on. They are shown on the console and counted in the weekly review.

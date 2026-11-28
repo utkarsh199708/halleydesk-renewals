@@ -14,7 +14,9 @@ figure check still applies, so this is an S2 (degraded), not an S1, unless somet
 ## How to confirm
 
 1. Read `/healthz` and look at `assistant.mode`, `assistant.last`, `assistant.reason`, `assistant.replies` and
-   `assistant.fallbacks`. `last` other than `ok` with a rising `fallbacks` count confirms it.
+   `assistant.fallbacks`. `last` other than `ok` with a rising `fallbacks` count confirms it. These counters are held in
+   the running process and reset to zero on every restart (and on a demo reset), so compare two reads a few minutes
+   apart, not one read against yesterday.
 
    ```bash
    curl -s http://127.0.0.1:4601/healthz
@@ -48,6 +50,8 @@ staying on simulated for more than one business day, is agreed with the broker o
 1. Wait for the provider to report recovery, then 15 more minutes.
 2. Set `RENEWALS_LLM` back to `auto` (or `claude`) and restart.
 3. Watch `/healthz`: `assistant.last` should be `ok` after the next owner reply, and `fallbacks` should stop rising.
+   The restart set both counters back to zero, so a low count straight after it proves nothing by itself; the audit
+   rows (`audit:assistant_fallback`) give the true count for the whole outage.
 4. If the first 10 replies include a fallback, go back to step 1 of "Immediate action".
 5. Conversations that were handed off during the outage stay with the broker's operators until they release them
    (`POST /api/console/conversations/{renewal_id}/release`).
