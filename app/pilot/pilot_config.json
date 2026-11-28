@@ -1,0 +1,22 @@
+{
+  "sample_baseline": true,
+  "sample_label": "SAMPLE BASELINE: fake placeholder figures, not the broker's real baseline",
+  "pilot_region": "SAMPLE-REGION (placeholder, the broker chooses the real one)",
+  "pilot_dealer_codes": [],
+  "pilot_start_date": "2026-11-02",
+  "holdout_share": 0.2,
+  "holdout_salt": "sample-salt-change-in-week-0",
+  "min_group_size": 30,
+  "baseline": {
+    "completion_rate": 0.5,
+    "median_days_reminder_to_renewal": 9.0,
+    "handoff_rate": 0.1
+  },
+  "cost_inputs": {
+    "placeholder": true,
+    "platform_cost_total": 1000,
+    "staff_cost_per_minute": 2,
+    "staff_minutes_per_handoff": 10,
+    "holdout_staff_minutes_per_renewal": 20
+  }
+}

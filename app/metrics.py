@@ -21,6 +21,7 @@ from datetime import date, datetime
 from typing import Any, Sequence
 
 from app import clock, db
+from app.db import from_json
 from app.audit import FUNNEL_ACTIONS
 
 MARKS: tuple[tuple[str, str, str], ...] = (
@@ -423,3 +424,26 @@ def money_timing(conn: sqlite3.Connection, dealer: str | None = None) -> dict[st
         "currency": "INR",
         "label": MONEY_LABEL,
     }
+
+
+# --------------------------------------------------------------------------
+# RR-24 pilot helpers (additive, read only)
+# --------------------------------------------------------------------------
+
+
+def funnel_marks(conn: sqlite3.Connection, renewal_ids: Sequence[int] | None = None) -> dict[int, dict[str, datetime]]:
+    """First time of each funnel action per renewal, optionally limited to some renewals."""
+    marks = _marks(conn)
+    if renewal_ids is None:
+        return marks
+    wanted = set(renewal_ids)
+    return {rid: found for rid, found in marks.items() if rid in wanted}
+
+
+def handoff_reasons(conn: sqlite3.Connection) -> dict[int, list[str]]:
+    """Every handoff reason raised per renewal, from the audit trail (``handoff_raised`` rows)."""
+    found: dict[int, list[str]] = {}
+    for row in conn.execute("SELECT renewal_id, detail FROM audit_log WHERE action = 'handoff_raised' AND renewal_id IS NOT NULL ORDER BY id"):
+        detail = from_json(row["detail"], {}) if row["detail"] else {}
+        found.setdefault(row["renewal_id"], []).append(str(detail.get("reason") or "A person is needed"))
+    return found
