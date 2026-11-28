@@ -9,6 +9,7 @@
 
 const $ = (id) => document.getElementById(id);
 let csrfToken = "";
+let signedInAs = "";
 
 function show(element, text) {
   element.textContent = text || "";
@@ -157,6 +158,11 @@ async function resetPassword(event) {
     show($("users-error"), detail(result, "The password was not changed."));
     return;
   }
+  if (username === signedInAs) {
+    // Your own password: this session has just ended, so sign in again with the new one.
+    window.location.assign("/login?signed_out=password");
+    return;
+  }
   done(`${username} has a new password and was signed out.`);
 }
 
@@ -211,6 +217,7 @@ async function loadUsers() {
 
 async function showAccount(me) {
   csrfToken = me.csrf_token || "";
+  signedInAs = me.user.username;
   $("signin-card").hidden = true;
   $("account-name").textContent = me.user.username;
   $("account-role").textContent = me.user.role;
@@ -228,7 +235,11 @@ async function start() {
   $("add-user-form").addEventListener("submit", addUser);
   $("reset-password-form").addEventListener("submit", resetPassword);
   const me = await call("GET", "/api/auth/me");
-  if (me.ok && me.data.signed_in) await showAccount(me.data);
+  if (me.ok && me.data.signed_in) {
+    await showAccount(me.data);
+  } else if (new URLSearchParams(window.location.search).get("signed_out") === "password") {
+    show($("signin-error"), "Your password was changed and you were signed out. Sign in with the new password.");
+  }
   document.documentElement.setAttribute("data-ready", "true");
 }
 
