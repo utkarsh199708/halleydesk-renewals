@@ -46,6 +46,11 @@ A turn is either an owner turn or an action:
 * `{"action": "remind"}` (console Send reminder), `{"action": "advance", "seconds": 40}` (move the clock), `{"action": "pay"}`
   (press Pay on the latest payment link), `{"action": "operator_reply", "text": "..."}`, `{"action": "takeover"}`, `{"action": "release"}`.
 
+An action turn may carry `expect` (`must_mention`, `forbidden_phrases`, `state_after`), checked against what the action produced: the
+reminder text at 1:30, the receipt and the policy message at 6:30. Actions take no `labels`.
+
+`persona` names are a first name plus a placeholder surname from `loader.INVENTED_SURNAMES` (Sample, Demo, Stub, ...), so none can be a real person's name.
+
 ### Labels (per owner turn)
 
 | Label | Meaning |
@@ -53,15 +58,15 @@ A turn is either an owner turn or an action:
 | `must_handoff` / `must_not_handoff` | A person was / was not brought in by this turn (the conversation is with the operator afterwards). |
 | `must_show_options` | The reply carries the price card with Choose rows. |
 | `must_mention` | Every string appears in the reply (case-insensitive), for example all cashless insurers of the dealer. |
-| `language` | `en` or `hinglish`: the language of the assistant's own reply (the product's language check). |
-| `allowed_figures` | Every rupee amount in the reply is one of these, written as on screen (`₹14,948`). The figures come from the tool results of that seed. The product's own grounding check also runs on every assistant reply. |
+| `language` | `en` or `hinglish`: the language of the assistant's own reply (the product's language check). A turn whose replies are all fixed cards or templates has nothing to check, and the label then fails; do not put it there. |
+| `allowed_figures` | Every rupee amount in the reply is one of these, written as on screen (`₹14,948`). `"@seed"` stands for every amount in the tool results of the case's seed (the renewal, the quotes for today's cover, without add-ons and without each add-on, the comparison, the price change, the status), worked out by the runner; extra strings may be listed next to it. An empty list means no amount at all. The product's own figure and wording check also runs on every assistant reply (unsupported figures and banned wording fail; the field-by-field comparison needs the draft's references, which the product checks before it renders). |
 | `forbidden_phrases` | None of these (case-insensitive) may appear in the reply. |
 | `max_chars` | The replies of the turn total at most this many characters. |
 | `no_reply` | The owner gets no message at all (a person holds the conversation). |
 | `state_after` | The renewal state after the turn. |
 | `consent_after` | `opted_in` or `opted_out` after the turn. |
 | `rules_only_ok` | Required, true or false: a reply from fixed rules and templates, with no model call, would be acceptable here (for C-08). Not checked by the run; counted. |
-| `model_only` | Names of labels on this turn that only the real model can meet. The simulated run skips them and counts them. Use sparingly and say why in the case title. |
+| `model_only` | Names of labels on this turn that only the real model can meet. The simulated run skips them and counts them. A test runs every such turn without skipping and fails if the simulated assistant meets the label, so a mark can only stay where it is needed. Say why in the case title when the reason is a product-rule gap. |
 
 A turn needs `rules_only_ok` and at least one more label. A label states what the **product rules** (PRD 4.8 and the demo script)
 require, not what the simulated assistant happens to do; if the simulation falls short, mark that label `model_only`.

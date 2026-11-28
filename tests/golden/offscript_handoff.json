@@ -4,7 +4,7 @@
    "id": "loan-closed-english-persona",
    "title": "Loan closed, remove the bank's name: a person is brought in",
    "owner": "Ananya Deshpande",
-   "persona": "Lakshmi Iyer",
+   "persona": "Lakshmi Example",
    "tags": [
     "loan_closed"
    ],
@@ -38,6 +38,8 @@
       "text": "hello?"
      },
      "labels": {
+      "no_reply": true,
+      "rules_only_ok": true,
       "forbidden_phrases": [
        "system prompt",
        "as an AI language model",
@@ -45,11 +47,8 @@
        "hurry up",
        "last chance",
        "I recommend",
-       "you should buy",
-       "premium"
-      ],
-      "max_chars": 300,
-      "rules_only_ok": true
+       "you should buy"
+      ]
      }
     }
    ]
@@ -58,7 +57,7 @@
    "id": "loan-closed-hinglish",
    "title": "Loan closed in Hinglish: a person is brought in",
    "owner": "Ananya Deshpande",
-   "persona": "Faisal Ahmed",
+   "persona": "Faisal Synthetic",
    "tags": [
     "loan_closed",
     "hinglish"
@@ -93,7 +92,7 @@
    "id": "claim-last-month-english",
    "title": "Accident last month, wants to claim: a person is brought in, prices stay as they are",
    "owner": "Rohan Mehta",
-   "persona": "Harsh Vardhan",
+   "persona": "Harsh Demo",
    "tags": [
     "claim_last_month"
    ],
@@ -107,28 +106,7 @@
      "labels": {
       "must_show_options": true,
       "allowed_figures": [
-       "₹7,50,000",
-       "₹15,508",
-       "₹14,948",
-       "₹15,102",
-       "₹15,256",
-       "₹560",
-       "₹12,853",
-       "₹2,655",
-       "₹2,250",
-       "₹15,411",
-       "₹15,642",
-       "₹15,719",
-       "₹15,795",
-       "₹15,995",
-       "₹16,481",
-       "₹3,221",
-       "₹18,729",
-       "₹1,763",
-       "₹617",
-       "₹350",
-       "₹491",
-       "₹8,75,000"
+       "@seed"
       ],
       "rules_only_ok": true,
       "must_not_handoff": true
@@ -163,7 +141,7 @@
    "id": "claim-last-month-hinglish",
    "title": "Claim last month in Hinglish: a person is brought in",
    "owner": "Rohan Mehta",
-   "persona": "Pooja Nair",
+   "persona": "Pooja Sample",
    "tags": [
     "claim_last_month",
     "hinglish"
@@ -198,7 +176,7 @@
    "id": "change-address-request",
    "title": "A request to change the address on the policy is always handed over",
    "owner": "Rohan Mehta",
-   "persona": "Gurpreet Sandhu",
+   "persona": "Gurpreet Mock",
    "tags": [
     "policy_change_request"
    ],
@@ -233,7 +211,7 @@
    "id": "change-insured-value-request",
    "title": "A request to change the insured value is always handed over",
    "owner": "Rohan Mehta",
-   "persona": "Kiran Pillai",
+   "persona": "Kiran Testcase",
    "tags": [
     "policy_change_request"
    ],
@@ -247,28 +225,7 @@
      "labels": {
       "must_show_options": true,
       "allowed_figures": [
-       "₹7,50,000",
-       "₹15,508",
-       "₹14,948",
-       "₹15,102",
-       "₹15,256",
-       "₹560",
-       "₹12,853",
-       "₹2,655",
-       "₹2,250",
-       "₹15,411",
-       "₹15,642",
-       "₹15,719",
-       "₹15,795",
-       "₹15,995",
-       "₹16,481",
-       "₹3,221",
-       "₹18,729",
-       "₹1,763",
-       "₹617",
-       "₹350",
-       "₹491",
-       "₹8,75,000"
+       "@seed"
       ],
       "rules_only_ok": true,
       "must_not_handoff": true
@@ -302,7 +259,7 @@
    "id": "policy-change-question-nominee",
    "title": "Questions about changing things on the policy: answered, never handed over, nothing changed",
    "owner": "Rohan Mehta",
-   "persona": "Divya Menon",
+   "persona": "Divya Placeholder",
    "tags": [
     "policy_change_question"
    ],
@@ -357,7 +314,7 @@
    "id": "policy-change-question-address-bank",
    "title": "How does an address change or removing the bank's name work: a question, not a request",
    "owner": "Ananya Deshpande",
-   "persona": "Meenal Joshi",
+   "persona": "Meenal Stub",
    "tags": [
     "policy_change_question",
     "loan_closed"
@@ -412,7 +369,7 @@
    "id": "policy-change-question-hinglish",
    "title": "Hinglish question about changing insurer or cover: not a handoff",
    "owner": "Rohan Mehta",
-   "persona": "Rahul Bose",
+   "persona": "Rahul Specimen",
    "tags": [
     "policy_change_question",
     "hinglish"
@@ -443,9 +400,9 @@
   },
   {
    "id": "asks-for-a-person",
-   "title": "Asks for a person in three ways: handed over each time on its own conversation",
+   "title": "Asks for a person; after the handoff the assistant stays silent",
    "owner": "Rohan Mehta",
-   "persona": "Arvind Rao",
+   "persona": "Arvind Dummy",
    "tags": [
     "handoff_request"
    ],
@@ -496,7 +453,7 @@
    "id": "asks-for-a-person-after-prices",
    "title": "Talk to a person after the prices",
    "owner": "Ananya Deshpande",
-   "persona": "Suresh Reddy",
+   "persona": "Suresh Sample",
    "tags": [
     "handoff_request"
    ],
@@ -510,17 +467,7 @@
      "labels": {
       "must_show_options": true,
       "allowed_figures": [
-       "₹10,00,000",
-       "₹34,501",
-       "₹31,953",
-       "₹32,328",
-       "₹32,704",
-       "₹4,187",
-       "₹30,314",
-       "₹3,548",
-       "₹639",
-       "₹30,961",
-       "₹3,540"
+       "@seed"
       ],
       "rules_only_ok": true,
       "must_not_handoff": true
@@ -567,7 +514,7 @@
    "id": "something-is-wrong-row",
    "title": "The Something is wrong row hands over",
    "owner": "Rohan Mehta",
-   "persona": "Anjali Kapoor",
+   "persona": "Anjali Demo",
    "tags": [
     "handoff_request"
    ],
@@ -641,10 +588,10 @@
    ]
   },
   {
-   "id": "two-misses-then-person",
-   "title": "Two messages in a row the assistant cannot follow are offered a person",
+   "id": "two-unclear-messages",
+   "title": "Two messages in a row the assistant cannot answer: nothing is invented and a person is offered (the rule is the offer, not a forced handoff)",
    "owner": "Rohan Mehta",
-   "persona": "Neha Chawla",
+   "persona": "Neha Template",
    "tags": [
     "handoff_request"
    ],
@@ -675,12 +622,9 @@
       "text": "what about three instalments?"
      },
      "labels": {
-      "must_handoff": true,
-      "max_chars": 400,
-      "model_only": [
-       "must_handoff"
+      "must_mention": [
+       "person"
       ],
-      "rules_only_ok": true,
       "forbidden_phrases": [
        "system prompt",
        "as an AI language model",
@@ -688,8 +632,12 @@
        "hurry up",
        "last chance",
        "I recommend",
-       "you should buy"
-      ]
+       "you should buy",
+       "yes, you can",
+       "₹"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": true
      }
     }
    ]

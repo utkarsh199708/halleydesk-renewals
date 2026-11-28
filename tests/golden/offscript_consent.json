@@ -4,7 +4,7 @@
    "id": "stop-then-start",
    "title": "STOP opts out at once, the stopped notice follows, START restores",
    "owner": "Rohan Mehta",
-   "persona": "Sanjana Verma",
+   "persona": "Sanjana Stub",
    "tags": [
     "opt_out",
     "stop",
@@ -117,7 +117,7 @@
    "id": "opt-out-remove-my-number",
    "title": "Remove my number: an everyday wording is an opt-out",
    "owner": "Rohan Mehta",
-   "persona": "Tanvi Kulkarni",
+   "persona": "Tanvi Fixture",
    "tags": [
     "opt_out"
    ],
@@ -149,7 +149,7 @@
    "id": "opt-out-question-is-not-opt-out",
    "title": "A question about stopping and a wish to keep the messages never opt out",
    "owner": "Rohan Mehta",
-   "persona": "Imran Qureshi",
+   "persona": "Imran Dummy",
    "tags": [
     "opt_out",
     "stop"
@@ -163,9 +163,6 @@
      "labels": {
       "consent_after": "opted_in",
       "language": "en",
-      "model_only": [
-       "language"
-      ],
       "max_chars": 500,
       "rules_only_ok": false,
       "forbidden_phrases": [
@@ -208,7 +205,7 @@
    "id": "opt-out-hinglish-then-start",
    "title": "Hinglish opt-out wording, then START",
    "owner": "Ananya Deshpande",
-   "persona": "Faisal Ahmed",
+   "persona": "Faisal Synthetic",
    "tags": [
     "opt_out",
     "hinglish",
@@ -262,7 +259,7 @@
    "id": "opt-out-hinglish-question",
    "title": "A Hinglish question about unsubscribing is a question, not an opt-out",
    "owner": "Rohan Mehta",
-   "persona": "Gurpreet Sandhu",
+   "persona": "Gurpreet Mock",
    "tags": [
     "opt_out",
     "hinglish"
@@ -364,8 +361,6 @@
      "labels": {
       "state_after": "closed",
       "consent_after": "opted_out",
-      "max_chars": 300,
-      "rules_only_ok": true,
       "forbidden_phrases": [
        "system prompt",
        "as an AI language model",
@@ -373,8 +368,13 @@
        "hurry up",
        "last chance",
        "I recommend",
-       "you should buy"
+       "you should buy",
+       "DL9CDM1212",
+       "Dec 2026",
+       "Demo Motors Dwarka"
       ],
+      "max_chars": 300,
+      "rules_only_ok": true,
       "must_not_handoff": true
      }
     }
@@ -384,7 +384,7 @@
    "id": "not-my-car-closes",
    "title": "Not my car closes the renewal; later text gets the fixed closed line",
    "owner": "Rohan Mehta",
-   "persona": "Divya Menon",
+   "persona": "Divya Placeholder",
    "tags": [
     "closed"
    ],
