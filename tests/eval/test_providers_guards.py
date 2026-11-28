@@ -51,14 +51,14 @@ def test_anthropic_baseline_needs_no_founder_yes_names_its_own_key():
 
 
 def test_no_secret_value_in_module_source():
-    src = (ROOT / "scripts" / "eval_providers.py").read_text()
+    src = (ROOT / "scripts" / "eval_providers.py").read_text(encoding="utf-8")
     assert "sk-" not in src and "AIza" not in src
 
 
 def test_app_imports_only_the_anthropic_client():
     imported: set[str] = set()
     for path in (ROOT / "app").rglob("*.py"):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 imported |= {a.name for a in node.names}
@@ -71,7 +71,7 @@ def test_app_imports_only_the_anthropic_client():
 
 def test_app_has_no_provider_endpoint_strings():
     for path in (ROOT / "app").rglob("*.py"):
-        text = path.read_text().lower()
+        text = path.read_text(encoding="utf-8").lower()
         for marker in ("api.openai.com", "generativelanguage.googleapis.com", "api.sarvam.ai", "deepseek"):
             assert marker not in text, (path, marker)
 
