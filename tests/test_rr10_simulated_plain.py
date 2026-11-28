@@ -240,15 +240,26 @@ def test_a_claims_question_that_reports_an_event_brings_in_a_person(phone, conn,
     assert after["handled_by"] == "operator" and after["handoff_reason"] == simulated.HANDOFF_CLAIM
 
 
-def test_a_claims_question_with_an_event_on_record_gets_the_claim_on_record(phone, conn, make_renewal, client) -> None:
-    """With a claim in this policy year on the record, the reply is the existing claim-on-record answer."""
+NEW_EVENT_ON_A_RECORD_WITH_A_CLAIM = ["My car was stolen today, how do I make a claim?", "where do I claim the dent?",
+                                     "I crashed my car today. How do I claim?", "my car got hit, how do I claim"]
+
+
+@pytest.mark.parametrize("stage", ["quotes_shown", "insurer_chosen", "payment_pending"])
+@pytest.mark.parametrize("text", NEW_EVENT_ON_A_RECORD_WITH_A_CLAIM)
+def test_a_new_event_on_a_record_that_already_has_a_claim_brings_in_a_person(phone, conn, make_renewal, client,
+                                                                              text, stage) -> None:
+    """Review of c9d9eb0: with a claim on record the new branch answered claim_on_record ('Yes, the record shows 1
+    claim ...') with no handoff, so a theft or crash reported today never reached a person (FR-24). It does now,
+    and the reply does not read as confirming the new event."""
+    from app.ai import simulated
+
     claimant = make_renewal(policy={"claims_in_term": 1, "ncb_percent": 20})["id"]
-    phone.drive_to(claimant, "quotes_shown")
-    replies = _ask(phone, claimant, "I had an accident in March, how do I claim?")
-    assert _first_text(replies) != render.a_person_can_answer(PARTNER, "en")
-    assert "didn't follow" not in _first_text(replies)
-    replies = _ask(phone, claimant, "My car was stolen, how do I make a claim?")
-    assert _first_text(replies) != render.a_person_can_answer(PARTNER, "en")
+    phone.drive_to(claimant, stage)
+    replies = _ask(phone, claimant, text)
+    said = " ".join(item["body"].get("text", "") for item in replies)
+    assert "the record shows" not in said and _first_text(replies) != render.a_person_can_answer(PARTNER, "en")
+    after = row(conn, claimant)
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == simulated.HANDOFF_CLAIM
 
 
 @pytest.mark.parametrize("text", ["How do I make a claim?", "How do I claim own damage?"])
