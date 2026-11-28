@@ -44,7 +44,13 @@ def _to_closed_with_open_payment(conn: Any, client: Any, renewal_id: int) -> dic
     _inbound(client, renewal_id, {"kind": "button", "id": "confirm_pay"})
     payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (renewal_id,)).fetchone())
     clock.advance(minutes=1)
-    _inbound(client, renewal_id, {"kind": "button", "id": "not_my_car"})
+    # RR-102: the reminder's Not my car no longer closes a renewal while its link is open (no card offers a
+    # closure then); a closure that still happens goes through the same building block.
+    from app import db
+    from app.engine import conversation
+
+    with db.transaction(conn):
+        assert conversation.close_renewal(conn, renewal_id, "not_my_car", "owner")
     assert conn.execute("SELECT state FROM renewals WHERE id = ?", (renewal_id,)).fetchone()[0] == "closed"
     return payment
 

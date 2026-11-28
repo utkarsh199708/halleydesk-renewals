@@ -33,7 +33,9 @@ answers of ``opt_out_intent`` as yes or no. The other checks:
 * ``is_opt_in``    the owner types START, to get the messages again after an opt-out;
 * ``answers_yes_or_no`` a bare "yes", "no" or "ok". Typed, it never answers the confirm card;
 * ``wants_person`` the owner asks for a person ("call me", "agent", "kisi se baat" ...);
-* ``says_paid``    the owner says the payment is made ("I have paid", "payment ho gaya" ...).
+* ``says_paid``    the owner says the payment is made ("I have paid", "payment ho gaya" ...);
+* ``wants_to_renew`` the owner says they mean to renew ("I will renew now"); read only next to a stop (RR-119);
+* ``starts_with_stop`` the message opens with STOP ("STOP for now ..."); read only on a closed renewal (RR-128).
 
 Only a clear opt-out, START after an opt-out and a request for a person act on typed words. ``says_paid``
 never changes anything: it only decides that the reply is the payment status card rather than the assistant.
@@ -496,6 +498,109 @@ def answers_yes_or_no(text: str | None) -> bool:
     a word never answers the confirm card: only a tap does."""
     plain = normalise(text)
     return bool(plain) and bool(_YES_OR_NO.match(plain))
+
+
+_STARTS_WITH_STOP = re.compile(r"^(?:(?:ok|okay|please|pls|plz|kindly|just|hi|hello|hey) )*stop\b")
+
+
+def starts_with_stop(text: str | None) -> bool:
+    """Does the message open with the word STOP ("STOP for now, message me next week")? Read only (RR-128)."""
+    return bool(_STARTS_WITH_STOP.match(normalise(text)))
+
+
+# --------------------------------------------------------------------------
+# A wish to renew, next to an instruction to stop (RR-119)
+# --------------------------------------------------------------------------
+
+# "I will renew now", "I want to renew", "I'll renew today", "renew karna hai": the owner says, in the first
+# person, that they mean to renew. "will renewing cost more?" asks about it; "stop messages until I renew" is a
+# stretch of time (a break, read above), not a wish to renew now.
+# The whole clause must be the wish and nothing else (an allowlist, RR-119 gate): "I will renew now", "I want to
+# renew", "I'll renew it today", "I will renew with you", "renew karna hai". Anything more ("via policybazaar",
+# "at the bank", "next year", "online", "in March") may name another channel or another time, so the stop
+# next to it stays a stop.
+_WANTS_TO_RENEW = re.compile(
+    r"^(?:(?:but|and|so|ok|okay|actually|instead|please|pls) )*"
+    r"(?:"
+    r"i (?:will|ll|shall|want to|wanna|would like to|d like to|am going to|m going to|am|m|need to)"
+    r"(?: (?:just|definitely|surely|also))? renew(?:ing)?"
+    r"(?: (?:it|this|the policy|my policy|the renewal|now|right now|today|abhi|asap|here|with you|with u|with ria"
+    r"|please|pls|plz|then))*"
+    r"|(?:(?:main|mai|mujhe|hume|hum) )?(?:(?:abhi|aaj) )?renew (?:karna hai|karunga|karungi|karenge|kar do|kar dijiye"
+    r"|karwana hai)(?: (?:abhi|aaj|please|pls))*"
+    r")$"
+)
+_NOT_RENEW = re.compile(
+    r"\b(?:not|don t|dont|do not|won t|wont|will not|never|nahi|nahin|no)\b(?: \w+){0,3} renew"
+    r"|\b(?:until|till|before|after|once|when|if) (?:i|we) (?:\w+ )?renew"
+)
+
+
+# "I will renew elsewhere", "with another insurer", "with ICICI myself", "when I want", "kahin aur se", "dusri
+# company se": the renewal is not with us, or not now. Next to a stop the stop stays a stop (RR-119 gate).
+_ELSEWHERE = re.compile(
+    r"\b(?:elsewhere|somewhere else|some other|another|other|others|different|someone else|somebody else|myself|"
+    r"by myself|on my own|my own|directly|direct|when i want|whenever|when i like|if i want|later|some day|someday|"
+    r"kahin aur|kahi aur|kahin or|kahi or|aur kahin|dusr\w*|doosr\w*|dusre|khud|apne aap|baad me|baad mein)\b"
+    r"|\bwith (?!you\b|u\b|ria\b|this (?:chat|number|dealer)\b|the same\b|my (?:current|same)\b)\w+"
+)
+
+
+# The other clauses of such a message may only be the stop itself, a question about the price, or a filler
+# word ("stop messaging me, I will renew now. what is the price?"). Any other clause ("Acko is cheaper", "on
+# acko", "through policybazaar", "from my agent", "my brother will do it", "just not with you") may name another
+# channel or person, so the stop stays a stop (RR-119 gate, round 4).
+_PRICE_QUESTION = re.compile(
+    r"^(?:(?:so|and|but|ok|okay|please|pls|then|also) )*(?:"
+    r"(?:what|whats)(?: is| s| are| will be| would be)? (?:the |my |your )?(?:price|prices|premium|cost|amount|rate)"
+    r"(?: now| today| for (?:it|this|me|the renewal|renewal|my car|my policy))?"
+    r"|(?:the )?(?:price|prices|premium|cost)"
+    r"|how much(?: is it| will it be| will it cost| does it cost| for (?:it|the renewal|renewal))?"
+    r"|(?:tell|show|send) me (?:the )?(?:price|prices|premium|cost)"
+    r"|(?:price|premium) (?:kya hai|kitna hai|batao|bataiye)|kitna(?: hai| hoga| lagega| padega)?|kitne ka hai"
+    r")(?: please| pls| plz)?$"
+)
+_FILLER_CLAUSE = re.compile(r"^(?:ok|okay|please|pls|plz|thanks|thank you|hi|hello|hey|yes|haan|ji)$")
+
+
+# Round 5 of the gate: the stop clause itself must be the stop and nothing else, else it may name a channel,
+# a person or a reason ("stop messaging me cuz acko is cheaper", "stop sending messages to my agent").
+_POLITE_OPENER = re.compile(r"^(?:(?:ok|okay|please|pls|plz|kindly|just|so|and|but|hi|hello|hey|now|abhi) )*")
+_PLAIN_STOP_TAIL = re.compile(
+    r"(?: (?:me|us|now|right now|please|pls|plz|immediately|at once|asap|today|abhi|turant|anymore|any more|again|"
+    r"thanks|thank you|messages?|msgs?|reminders?|texts?|notifications?|updates?|ok|okay))*$"
+)
+
+
+def _is_plain_stop(clause: str) -> bool:
+    """Is the clause a clear stop and nothing else: one phrase of the clear list, with only a polite opener before
+    it and words of immediacy or politeness after it ("please stop messaging me now", "dont send me reminders")?"""
+    if _BARE_STOP.match(clause):
+        return True
+    rest = clause[_POLITE_OPENER.match(clause).end():]
+    phrase = _OPT_OUT_PHRASES.match(rest)
+    return phrase is not None and bool(_PLAIN_STOP_TAIL.fullmatch(rest[phrase.end():])) and opt_out_intent(clause) == STOP
+
+
+def _other_clause_is_allowed(clause: str) -> bool:
+    return bool(_PRICE_QUESTION.match(clause) or _FILLER_CLAUSE.match(clause) or _is_plain_stop(clause))
+
+
+def wants_to_renew(text: str | None) -> bool:
+    """Does the owner say they mean to renew ("I will renew now", "I want to renew")? Read only.
+
+    The engine uses this for one case only (RR-119): a message that also tells us to stop the messages. It
+    then stops nothing on the typed words, asks with the confirm card, and sends the standard price card. A
+    renewal somewhere else, with someone else or at some later time ("I will renew elsewhere", "with another
+    insurer", "when I want", "kahin aur se") is no such wish, so the stop next to it stays a stop.
+    """
+    plain = normalise(text)
+    if not plain or _ELSEWHERE.search(plain):
+        return False
+    clauses = [part for part in (normalise(piece) for piece in re.split(r"[.,!?;\n]", text or "")) if part]
+    wishes = [part for part in clauses if _WANTS_TO_RENEW.match(part) and not _NOT_RENEW.search(part)]
+    others = [part for part in clauses if part not in wishes]
+    return bool(wishes) and all(_other_clause_is_allowed(part) for part in others)
 
 
 # --------------------------------------------------------------------------

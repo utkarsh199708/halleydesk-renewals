@@ -44,6 +44,9 @@ class Stub:
         return AssistantReply(text="Here is what I can tell you.", answered_by="simulated")
 
 
+from tests.test_rr_engine_bugs_optout import offer_card  # RR-102: a tap counts only from the last card
+
+
 def tap(tap_id: str) -> InboundMessage:
     return InboundMessage(kind="list" if tap_id.startswith(("choose:", "cover:")) else "button", id=tap_id, text="")
 
@@ -289,6 +292,7 @@ async def test_a_change_after_a_choice_clears_it(conn, make_renewal) -> None:
     prices, _ = await to_cover_card(renewal_id, stub)
     await handle_inbound(renewal_id, tap(choose_id(prices, "SBI_GENERAL")), assistant=stub)
     assert row(conn, renewal_id)["state"] == "insurer_chosen"
+    offer_card(renewal_id, "cover:add:consumables")  # the cover card, still the owner's last card (RR-102)
     await handle_inbound(renewal_id, tap("cover:add:consumables"), assistant=stub)
     after = row(conn, renewal_id)
     assert after["state"] == "quotes_shown" and after["chosen_quote_id"] is None
@@ -339,10 +343,12 @@ async def test_third_party_only_drops_own_damage_ncb_and_add_ons(conn, make_rene
     sets = quote_set_count(conn, renewal_id)
     cover_card = await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)
     assert [item for item in controls(cover_card) if item.startswith("cover:")] == ["cover:comprehensive"]
+    offer_card(renewal_id, "cover:add:engine_protect")  # the first cover card, tapped as if last (RR-102)
     refused = await handle_inbound(renewal_id, tap("cover:add:engine_protect"), assistant=stub)  # from the first card
     assert "third party only" in texts(refused).lower() and quote_set_count(conn, renewal_id) == sets
 
     # Back to comprehensive: the policy's own add-ons, in a new set.
+    offer_card(renewal_id, "cover:comprehensive")  # the third-party cover card above (RR-102: the last card)
     back = await handle_inbound(renewal_id, tap("cover:comprehensive"), assistant=stub)
     again = store.get_quote_set(conn, set_of(back))
     assert again.cover_type == "comprehensive" and again.addons == before.addons and again.id not in (before.id, after.id)
@@ -387,6 +393,7 @@ async def test_a_double_tap_prices_once(conn, make_renewal) -> None:
     await to_cover_card(renewal_id, stub)
     first = await handle_inbound(renewal_id, tap("cover:drop:zero_dep"), assistant=stub)
     sets = quote_set_count(conn, renewal_id)
+    offer_card(renewal_id, "cover:drop:zero_dep")  # the cover card again (RR-102: else refused before the handler)
     second = await handle_inbound(renewal_id, tap("cover:drop:zero_dep"), assistant=stub)
     assert quote_set_count(conn, renewal_id) == sets
     assert "already" in texts(second) and not choose_ids(second)

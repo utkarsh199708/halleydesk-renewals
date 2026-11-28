@@ -114,6 +114,9 @@ def test_language_is_remembered(conn, make_renewal) -> None:
 async def test_choose_language_card_and_tap(conn, make_renewal) -> None:
     renewal_id = make_renewal(state="reminded", reminders_sent=1)["id"]
     assert registry.is_registered("choose_language") and registry.is_registered("lang:hi")
+    from tests.test_rr_engine_bugs_optout import offer_card
+
+    offer_card(renewal_id, "choose_language", kind="buttons")  # RR-102: the button must be on the last card
     sent = await handle_inbound(renewal_id, tap("choose_language"), assistant=Stub())
     assert all(x in str(sent[0]) for x in ("lang:en", "lang:hi", "lang:mr"))
     sent = await handle_inbound(renewal_id, tap("lang:hi"), assistant=Stub())

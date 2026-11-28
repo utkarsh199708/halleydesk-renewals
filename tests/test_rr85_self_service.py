@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from app import clock
+from app import audit, clock
 from app.engine import registry
 from app.engine.conversation import handle_inbound, handle_payment_event
 from app.models import AssistantReply, InboundMessage
@@ -60,6 +60,9 @@ async def test_recording_twice_keeps_one_row(conn, make_renewal) -> None:
 
 async def test_policy_copy_on_request_uses_the_signed_link(conn, make_renewal) -> None:
     rid = await _issued(conn, make_renewal)
+    from tests.test_rr_engine_bugs_optout import offer_card
+
+    offer_card(rid, "policy_copy", kind="buttons")  # RR-102: no card offers the tap yet; a card that does
     before = len(out_messages(conn, rid))
     stub = StubAssistant()
     await handle_inbound(rid, tap("policy_copy"), assistant=stub)
@@ -127,7 +130,9 @@ async def test_odd_rating_ids_store_nothing_and_never_crash(conn, make_renewal, 
     rid = await _issued(conn, make_renewal)
     await handle_inbound(rid, tap(bad), assistant=StubAssistant())
     assert conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'self_service.rating.%'").fetchone()[0] == 0
-    assert out_messages(conn, rid)[-1]["kind"] == "list"  # the re-ask card
+    # RR-102: an id that was not on the last card (the rating list offers rate:1 to rate:5) is refused before
+    # the handler, audited as unknown_tap, and answered with the fixed line
+    assert audit.list(conn, rid, action="unknown_tap")[-1]["detail"]["tap_id"] == bad[:120]
 
 
 @pytest.mark.parametrize("words", ["policy copy", "Please send the policy document again", "policy pdf", "send again",
