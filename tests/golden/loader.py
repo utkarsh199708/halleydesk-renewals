@@ -43,6 +43,7 @@ LABELS = {
     "allowed_figures": list,
     "forbidden_phrases": list,
     "max_chars": int,
+    "no_reply": bool,
     "state_after": str,
     "consent_after": str,
     "rules_only_ok": bool,
