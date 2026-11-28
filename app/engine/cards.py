@@ -582,6 +582,10 @@ def prices_card(
     an insurer added because the owner named it. ``note`` is one extra line (a later path uses it
     to state a price difference).
     """
+    from app.engine import cards_tata  # RR-12: the four-section card, behind RENEWALS_TATA_FIT (off by default)
+
+    if cards_tata.enabled():
+        return cards_tata.prices_card(renewal_row, quote_set, shown, lang, also=also, optional_rows=optional_rows, note=note)
     facts = Facts(renewal_row)
     policy = facts.record.policy
     addons = _addon_words(policy.addons, lang)
@@ -670,6 +674,10 @@ def comparison_card(
     facts = Facts(renewal_row)
     view = compare.compare(quote_set, facts.record, [quote.insurer_code for quote in shown])
     options = view["options"]
+    from app.engine import cards_tata  # RR-12: with RENEWALS_TATA_FIT on, a figure with no source is not shown
+
+    if cards_tata.enabled():
+        options = cards_tata.sourced_only(options)
     figure_labels = {
         option[key]["label"] for option in options for key in ("claims_paid", "garages") if key in option
     }
@@ -815,12 +823,16 @@ def handoff_message(
     text = text_for("handoff.message", lang, partner=get_settings().partner_name)
     if pay_link_paused:
         text = f"{text} {text_for('handoff.pay_paused', lang)}"
-    return _messages([text])[0]
+    from app.engine import cards_tata  # RR-12: the fixed 1600-number line, only with RENEWALS_TATA_FIT on
+
+    return _messages([cards_tata.with_call_line(text)])[0]
 
 
 def lapsed_handoff(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
     """The handoff message for a lapsed policy (PRD 4.9). No prices are shown."""
-    return _messages([text_for("handoff.lapsed", lang, partner=get_settings().partner_name)])[0]
+    from app.engine import cards_tata  # RR-12: the fixed 1600-number line, only with RENEWALS_TATA_FIT on
+
+    return _messages([cards_tata.with_call_line(text_for("handoff.lapsed", lang, partner=get_settings().partner_name))])[0]
 
 
 def with_a_person(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:

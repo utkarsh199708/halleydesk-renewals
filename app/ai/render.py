@@ -721,6 +721,8 @@ def help_choose(facts: dict[str, Any], partner: str, language: str) -> str:
         share = f"{pct(top['claims_paid']['value'])}{_figure_note(top['claims_paid'], language)}"
         parts.append(_pick(language, f"Highest share of claims paid: {top['insurer_name']}, {share}.",
                            f"Claims paid ka sabse zyada share: {top['insurer_name']}, {share}."))
+    if facts.get("service_figures_hidden") and facts.get("service_figures_note"):  # RR-12, RENEWALS_TATA_FIT on
+        parts.append(facts["service_figures_note"])
     if _hi(language):
         return ("Main aapke liye chun nahi sakti, lekin short mein: " + " ".join(parts) +
                 f" Cover sab mein ek jaisa hai. Faisla aapka hai; chahein toh main {partner} se kisi person ko baat karne "
