@@ -836,3 +836,102 @@ def test_the_fixed_box_path_parent_allows_plain_words(wt):
     for command in ("cd /workspace/halleydesk && echo secrets", "cd /workspace/halleydesk && git log --grep=secrets",
                     "cd /workspace/halleydesk; grep -rn secrets docs"):
         assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow", command
+
+
+# ---------------------------------------------------------------------------------------------------- round 6
+
+INDIRECT_SECRETS = ["d=secrets; cat $d/*", "d=secrets; grep -r sk- $d", "d=secrets; cd $d && cat *", "echo secrets | xargs cat",
+                    "git grep --no-index sk- secrets", "git --no-pager grep --no-index -r sk- secrets", "git grep --no-index sk-",
+                    "printf secrets | xargs -I{} cat {}/k.txt", "d=secrets; tar cf - ${d}"]
+
+
+def test_the_directory_named_through_a_variable_xargs_or_git_grep_is_denied_from_the_parent(box):
+    base, work = box
+    env = {"CLAUDE_PROJECT_DIR": str(work)}
+    for command in INDIRECT_SECRETS:
+        assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "deny", command
+        assert decision(run_hook("guard_key.py", bash(f"cd {base} && {command}"), cwd=work)) == "deny", command
+        assert decision(run_hook("guard_key.py", bash(f"cd .. && {command}"), cwd=work)) == "deny", command
+
+
+def test_the_directory_named_through_a_variable_is_denied_at_the_fixed_box_path(wt):
+    for command in ("d=secrets; cat $d/*", "d=secrets; grep -r sk- $d", "d=secrets; cd $d && cat *", "echo secrets | xargs cat",
+                    "git grep --no-index sk- secrets"):
+        assert decision(run_hook("guard_key.py", bash(f"cd /workspace/halleydesk && {command}"), cwd=wt)) == "deny", command
+
+
+def test_variables_and_git_grep_that_do_not_reach_the_directory_stay_allowed(box):
+    base, work = box
+    env = {"CLAUDE_PROJECT_DIR": str(work)}
+    for command in ("d=docs; cat $d/KNOWN_ISSUES.md", "d=docs; grep -r needle $d", "echo secrets | wc -c", "git grep -n secrets",
+                    "git grep --no-index -n secrets docs", "git grep -n needle -- docs", "echo docs | xargs ls"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "allow", command
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
+
+
+PORT_SPELLINGS = ["PORT=04300 python run.py", "RENEWALS_PORT=04300 python run.py", "RENEWALS_PORT=+4300 python run.py",
+                  "RENEWALS_PORT=4_300 python run.py", "RENEWALS_PORT=' 4300' python run.py", "X=04300; RENEWALS_PORT=$X python run.py",
+                  "python run.py --port 04300", "python run.py --port=+4300", "export PORT=4_300; python run.py",
+                  "RENEWALS_PORT=\"4300\" python run.py"]
+PORT_UNSET = ["export RENEWALS_PORT=4591; unset RENEWALS_PORT; python run.py",
+              "export RENEWALS_PORT=4591; env -u RENEWALS_PORT python run.py",
+              "RENEWALS_PORT=4591 env -u RENEWALS_PORT python run.py",
+              "export RENEWALS_PORT=4591; bash -c 'unset RENEWALS_PORT; python run.py'",
+              "export RENEWALS_PORT=4591; env --unset=RENEWALS_PORT python run.py",
+              "export RENEWALS_PORT=4591; env -uRENEWALS_PORT python run.py",
+              "export RENEWALS_PORT=4591; export -n RENEWALS_PORT; python run.py",
+              "X=4591; unset X; RENEWALS_PORT=$X python run.py"]
+PORT_STDIN = ["echo app | xargs -I{} python -m {}", "echo run.py | xargs -I{} python {}", "echo app | xargs python -m"]
+
+
+@pytest.mark.parametrize("command", PORT_SPELLINGS + PORT_UNSET + PORT_STDIN)
+def test_port_guard_reads_the_port_the_way_the_app_does(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["RENEWALS_PORT=4591 python run.py", "RENEWALS_PORT=04591 python run.py",
+                                     "export RENEWALS_PORT=4591; env python run.py", "export RENEWALS_PORT=4591; unset OTHER; python run.py",
+                                     "RENEWALS_PORT=4591 env -u OTHER python run.py",
+                                     "echo tests | xargs -I{} python -m pytest -q {}", "echo app | xargs python -m pytest -q",
+                                     "python run.py --port 4_591"])
+def test_port_guard_allows_other_ports_and_unrelated_unsets(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+RUNNER_ENV_KEY = ["fakeroot env", "chroot / env", "parallel env ::: x", "sshpass -p x env", "busybox env", "fakeroot sh -c env",
+                  "fakeroot bash -c 'export -p'", "fakeroot set", "chroot / sh -c 'printenv'", "fakeroot export -p"]
+RUNNER_SHELL_GIT = ["fakeroot sh -c 'git push origin HEAD:main'", "chroot / sh -c 'git push origin HEAD:main'",
+                    "busybox sh -c 'git push origin HEAD:main'", "parallel ::: 'git push origin HEAD:main'",
+                    "fakeroot bash -lc 'git push --force origin rr-x'", "tmux new -d 'git push origin HEAD:main'",
+                    "tmux new-session -d -s x 'git push origin main'", "screen -dmS x git push origin main",
+                    "screen -dm sh -c 'git push origin main'", "git -c alias.p='!git push origin main' p",
+                    "git -calias.p='!git push origin main' p", "git -c alias.x=!true x"]
+RUNNER_SHELL_PORT = ["fakeroot sh -c 'python run.py'", "chroot / sh -c 'python run.py'", "parallel ::: 'python run.py'",
+                     "tmux new -d 'python run.py'", "screen -dmS x python run.py", "tmux new-session -d '.venv/bin/python -m app'"]
+
+
+@pytest.mark.parametrize("command", RUNNER_ENV_KEY)
+def test_key_guard_sees_environment_dumps_under_unlisted_runners(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", RUNNER_SHELL_GIT)
+def test_git_guard_sees_shell_strings_and_multiplexers_under_unlisted_runners(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", RUNNER_SHELL_PORT)
+def test_port_guard_sees_shell_strings_and_multiplexers_under_unlisted_runners(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("hook,command", [
+    ("guard_git.py", "tmux new -d 'git status'"), ("guard_git.py", "screen -ls"), ("guard_git.py", "fakeroot sh -c 'git status'"),
+    ("guard_git.py", "git -c user.name=x status"), ("guard_git.py", "git -c core.pager=cat log --oneline"),
+    ("guard_git.py", "git config alias.st status"), ("guard_port.py", "tmux new -d 'python -m pytest -q'"),
+    ("guard_port.py", "fakeroot sh -c 'ls'"), ("guard_key.py", "fakeroot ls"), ("guard_key.py", "python -m venv env"),
+    ("guard_key.py", "cd env && ls"), ("guard_key.py", "mkdir env"), ("guard_key.py", "fakeroot sh -c 'git status'"),
+    ("guard_key.py", "tmux new -d 'git status'"), ("guard_key.py", "parallel echo ::: x"),
+])
+def test_everyday_use_of_runners_and_aliases_is_still_allowed(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"

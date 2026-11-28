@@ -22,6 +22,18 @@ LAUNCHER_FILES = {"run.py", "start.sh", "start.ps1"}
 INTERPRETERS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "uv", "poetry", "pipenv", "pdm", "pipx", "hatch"}
 
 
+def stdin_names_script(args: list) -> bool:
+    """True when xargs leaves the script or module of a python-like command to stdin: nothing after the interpreter, a trailing
+    -m, or a {} (or other unresolved word) where the script or the module after -m belongs."""
+    if args[-1:] == ["-m"] or not any(a == "-m" or a == "-c" or not a.startswith("-") for a in args):
+        return True
+    if "-m" in args:
+        i = args.index("-m")
+        return i + 1 < len(args) and h.has_unresolved(args[i + 1])
+    first = next((a for a in args if not a.startswith("-")), "")
+    return h.has_unresolved(first)
+
+
 def is_launcher(cmd: h.Cmd) -> bool:
     """True when the command starts the demo server: the launcher script itself, or an interpreter or shell given run.py,
     start.sh, or -m app (the module run.py launches, which defaults to port 4300). Other programs that merely name these
@@ -31,8 +43,8 @@ def is_launcher(cmd: h.Cmd) -> bool:
     if not (cmd.name.startswith("python") or cmd.name in INTERPRETERS):
         return False
     args = cmd.args
-    if cmd.stdin_args and (args[-1:] == ["-m"] or not any(a == "-m" or a == "-c" or not a.startswith("-") for a in args)):
-        return True  # xargs python [-m]: the script or module name comes from stdin and could be run.py or app
+    if cmd.stdin_args and stdin_names_script(args):
+        return True  # xargs python [-m] [{}]: the script or module name comes from stdin and could be run.py or app
     if any(os.path.basename(a) in LAUNCHER_FILES for a in args[:5]):
         return True
     for i, a in enumerate(args[:-1]):
@@ -52,9 +64,17 @@ def runs_server(cmd: h.Cmd) -> bool:
     return False
 
 
+def port_number(value: str):
+    """The integer the app would read from a port value (it uses int(): 04300, +4300, 4_300 and ' 4300' are all 4300), or None."""
+    try:
+        return int(value.strip().strip("\"'").strip())
+    except ValueError:
+        return None
+
+
 def maybe_default(value: str) -> bool:
-    """True for 4300 itself and for a value the hook cannot resolve ($X, ${P:-4300}, backtick, xargs {})."""
-    return value.strip("\"'") == DEFAULT_PORT or h.has_unresolved(value)
+    """True for 4300 itself, however written, and for a value the hook cannot resolve ($X, ${P:-4300}, backtick, xargs {})."""
+    return h.has_unresolved(value) or port_number(value) == int(DEFAULT_PORT)
 
 
 def effective_port(command_assigns: dict, cmd: h.Cmd) -> str:
@@ -67,9 +87,10 @@ def effective_port(command_assigns: dict, cmd: h.Cmd) -> str:
             port = cmd.args[i + 1]
         elif a.startswith("--port="):
             port = a.split("=", 1)[1]
-    if port is not None and h.has_unresolved(port):
+    if port is None or not port.strip() or h.has_unresolved(port):
         return DEFAULT_PORT
-    return port or DEFAULT_PORT
+    number = port_number(port)
+    return str(number) if number is not None else port
 
 
 def docker_publishes_4300(args: list) -> bool:
@@ -89,7 +110,7 @@ def docker_publishes_4300(args: list) -> bool:
     return False
 
 
-def is_interpreter_word(word: str, prev: str) -> bool:
+def is_interpreter_word(word: str, prev: str, nxt=None) -> bool:
     return word.startswith("python") or word in INTERPRETERS or word in LAUNCHER_FILES
 
 
@@ -113,12 +134,15 @@ def blocked(command: str) -> bool:
 
 def judge(cmd: h.Cmd, exported: dict, outer: h.Cmd) -> bool:
     """True when this one command starts, binds or reuses port 4300 (or a port value that could be 4300)."""
-    if cmd.name == "export":
+    if cmd.name == "export" and "-n" not in cmd.args:
         for a in cmd.args:
             if h.ASSIGN.match(a):
                 k, v = a.split("=", 1)
                 exported[k] = v
-    assigns = {**exported, **outer.assigns, **cmd.assigns}
+    elif cmd.name == "unset" or (cmd.name == "export" and "-n" in cmd.args):
+        for a in cmd.args:
+            exported.pop(a.split("=", 1)[0], None)
+    assigns = {k: v for k, v in {**exported, **outer.assigns, **cmd.assigns}.items() if k not in outer.unset | cmd.unset}
     if not runs_server(cmd):
         return False
     if any(a in ("--check", "-h", "--help") for a in cmd.args):

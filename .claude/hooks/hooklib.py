@@ -188,6 +188,14 @@ def expand_vars(token: str, env: dict) -> str:
 
 def track_assignments(cmd, env: dict) -> None:
     """Record a plain assignment line (NAME=value, export NAME=value) in env; a value with an expansion forgets the name."""
+    if cmd.name == "unset":
+        for a in cmd.args:
+            env.pop(a, None)
+        return
+    if cmd.name == "export" and "-n" in cmd.args:
+        for a in cmd.args:
+            env.pop(a.split("=", 1)[0], None)
+        return
     pairs = list(cmd.assigns.items()) if not cmd.name else (
         [tuple(a.split("=", 1)) for a in cmd.args if ASSIGN.match(a)] if cmd.name in ("export", "declare", "typeset", "readonly") else [])
     for k, v in pairs:
@@ -197,15 +205,31 @@ def track_assignments(cmd, env: dict) -> None:
             env[k] = v.strip("\"'")
 
 
+SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
+
+
 def embedded(cmd, wanted, skip=()):
-    """Commands that start at a later word of cmd whose basename satisfies wanted(basename). This finds a program that some
-    unknown runner (parallel, sshpass, chroot, fakeroot ...) would run. Programs that only print or search are skipped."""
+    """Commands that some unlisted runner (parallel, sshpass, chroot, fakeroot, tmux ...) would run, found by looking at the later
+    words of cmd. wanted(basename, previous word, next word) says which words start a command the caller cares about. Also
+    parsed: a later sh/bash -c string, and a later quoted word that is itself a command line. Programs that only print or
+    search are skipped."""
     if cmd.name in NON_RUNNERS or cmd.name in skip:
         return
-    for k in range(1, len(cmd.tokens)):
-        word = os.path.basename(cmd.tokens[k])
-        if wanted(word, cmd.tokens[k - 1]):
-            sub = Cmd(cmd.tokens[k:])
+    toks = cmd.tokens
+    for k in range(1, len(toks)):
+        word = os.path.basename(toks[k])
+        nxt = toks[k + 1] if k + 1 < len(toks) else None
+        if word in SHELLS and nxt is not None and re.match(r"^-[A-Za-z]*c$", nxt) and k + 2 < len(toks):
+            yield from iter_commands(toks[k + 2])
+            continue
+        if re.search(r"\s", toks[k]) and not ASSIGN.match(toks[k]) and not toks[k].startswith("-"):
+            for sub in iter_commands(toks[k]):
+                if sub.tokens and wanted(os.path.basename(sub.tokens[0]), "", sub.tokens[1] if len(sub.tokens) > 1 else None):
+                    sub.stdin_args = sub.stdin_args or cmd.stdin_args
+                    yield sub
+            continue
+        if wanted(word, toks[k - 1], nxt):
+            sub = Cmd(["env"]) if word == "env" and nxt in (":::", "::::") else Cmd(toks[k:])
             sub.stdin_args = cmd.stdin_args
             yield sub
 
@@ -312,6 +336,7 @@ class Cmd:
         sub = Cmd(words + rest)
         self.assigns.update(sub.assigns)
         self.name, self.args = sub.name, sub.args
+        self.unset |= sub.unset
         self.unsure = self.unsure or sub.unsure
         self.stdin_args = self.stdin_args or sub.stdin_args
 
@@ -322,6 +347,7 @@ class Cmd:
         self.tokens = tokens
         self.unsure = False
         self.stdin_args = False
+        self.unset: set = set()
         i, n = 0, len(tokens)
         while i < n:
             tok = tokens[i]
@@ -347,6 +373,13 @@ class Cmd:
                     if ASSIGN.match(cur):
                         k, v = cur.split("=", 1)
                         self.assigns[k] = v
+                    elif cur in ("-u", "--unset") and i + 1 < n:
+                        self.unset.add(tokens[i + 1])
+                        i += 1
+                    elif cur.startswith("--unset="):
+                        self.unset.add(cur.split("=", 1)[1])
+                    elif re.match(r"^-u.+", cur) and not cur.startswith("--"):
+                        self.unset.add(cur[2:])
                     elif cur in ENV_VALUE_OPTS:
                         i += 1
                     elif not cur.startswith("-") or cur == "-":
@@ -438,8 +471,13 @@ def parse_git(cmd: Cmd):
 
 
 def walk(command: str, cwd: str):
-    """(simple command, working directory) for every command in a shell line, following cd and pushd."""
+    """(simple command, working directory) for every command in a shell line, following cd and pushd. A plain NAME=value
+    assignment earlier in the line is substituted into $NAME and ${NAME} of later commands."""
+    variables: dict = {}
     for cmd in iter_commands(command):
+        track_assignments(cmd, variables)
+        if variables and any("$" in t for t in cmd.tokens):
+            cmd = Cmd([expand_vars(t, variables) for t in cmd.tokens])
         if cmd.name in ("cd", "pushd") and cmd.args:
             target = [a for a in cmd.args if not a.startswith("-")]
             if target:

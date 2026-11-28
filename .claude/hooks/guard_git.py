@@ -14,6 +14,7 @@ FORCE_MESSAGE = ("Blocked: force-push is not allowed, including --force-with-lea
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec", "--signed"}
 WRITES_HEAD = {"commit", "merge", "rebase", "cherry-pick", "revert", "pull", "am", "apply"}
 MAIN_NAMES = {"main"}
+ALIAS_SHELL = re.compile(r"^(?:-c)?alias\.[^=]*=\s*!", re.I)
 GH_MERGE_API = re.compile(r"pulls/\d+/merge|/merge\b|enablePullRequestAutoMerge|mergePullRequest")
 
 
@@ -108,8 +109,10 @@ def main(data: dict) -> None:
             continue
         if cmd0.unsure:
             h.deny(MAIN_MESSAGE)
+        if cmd0.name == "git" and any(ALIAS_SHELL.search(t) for t in cmd0.tokens):
+            h.deny(MAIN_MESSAGE)  # git -c alias.x='!git push ...' x runs a shell command that this hook cannot see
         # the command itself, then any git that an unlisted runner (parallel, fakeroot, chroot ...) would run
-        for cmd in [cmd0, *h.embedded(cmd0, lambda word, prev: word == "git", skip=("git",))]:
+        for cmd in [cmd0, *h.embedded(cmd0, lambda word, prev, nxt: word == "git", skip=("git",))]:
             parsed = h.parse_git(cmd)
             if parsed is None:
                 continue

@@ -45,7 +45,7 @@ def is_bare(word: str) -> bool:
 
 
 TEXT_ONLY = {"echo", "printf", "pgrep", "pkill", "which", "man", "type", "true", "false"}
-GIT_PATH_SUBS = {"add", "rm", "mv", "restore", "checkout", "archive", "show", "cat-file", "stash", "apply", "clean", "stage"}
+GIT_PATH_SUBS = {"grep", "add", "rm", "mv", "restore", "checkout", "archive", "show", "cat-file", "stash", "apply", "clean", "stage"}
 PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
 PATTERN_FLAGS = ("-e", "-f", "--regexp", "--file")
 
@@ -68,6 +68,8 @@ def bare_secrets(cmd: h.Cmd, here: str) -> bool:
         if parsed is None or parsed[1] not in GIT_PATH_SUBS:
             return False
         operands = [a for a in parsed[2] if not a.startswith("-")]
+        if parsed[1] == "grep" and operands and not any(a in PATTERN_FLAGS for a in parsed[2]):
+            operands = operands[1:]  # git grep PATTERN [path ...]
     else:
         operands = path_operands(cmd)
     for w in operands:
@@ -96,7 +98,7 @@ def holds_secrets(path: str) -> bool:
 
 def glob_could_match_secrets(pattern: str, cwd: str) -> bool:
     absolute = os.path.join(cwd, os.path.expanduser(pattern))
-    if pattern.startswith("/") and any(fnmatch.fnmatch(p, pattern) for p in (BOX_SECRETS, BOX_SECRETS + "/anthropic.env")):
+    if any(fnmatch.fnmatch(p, os.path.normpath(absolute)) for p in (BOX_SECRETS, BOX_SECRETS + "/anthropic.env")):
         return True
     return any(h.is_key_path(m) for m in glob.glob(absolute))
 
@@ -104,9 +106,18 @@ def glob_could_match_secrets(pattern: str, cwd: str) -> bool:
 LISTERS = {"ls", "stat", "du", "file", "dir", "vdir", "tree"}  # show names or sizes, never contents: a glob is harmless
 
 
+def as_grep(cmd: h.Cmd) -> h.Cmd:
+    """git grep --no-index searches untracked files: judge it like grep -r."""
+    parsed = h.parse_git(cmd)
+    if parsed and parsed[1] == "grep" and "--no-index" in parsed[2]:
+        return h.Cmd(["grep", "-r", *parsed[2]])
+    return cmd
+
+
 def reaches_secrets(command: str, cwd: str) -> bool:
     """Operand checks per simple command, each resolved against the directory that command runs in (cd and pushd followed)."""
     for cmd, here in h.walk(command, cwd):
+        cmd = as_grep(cmd)
         operands = path_operands(cmd)
         recursive = is_recursive(cmd)
         for op in operands:
@@ -121,24 +132,43 @@ def reaches_secrets(command: str, cwd: str) -> bool:
     return False
 
 
-def runs_env_reader(word: str, prev: str) -> bool:
-    """A later word that an unlisted runner (parallel, fakeroot, sshpass ...) would run as an environment reader."""
-    return word == "printenv" or word.startswith("python") or (word == "env" and prev == "--")
+NOT_RUNNERS_OF_ENV = h.NON_RUNNERS | {"cd", "pushd", "popd", "source", ".", "virtualenv", "pip", "pip3", "conda", "rmdir", "chmod",
+                                      "chown", "ln", "find", "tree", "git", "uv", "poetry", "npm", "module"}
+
+
+def runs_env_reader(outer: str):
+    """wanted() for h.embedded: a later word that an unlisted runner (parallel, fakeroot, sshpass, chroot ...) would run as an
+    environment reader: printenv, a python word, set, export -p, or env with nothing after it."""
+    def wanted(word: str, prev: str, nxt=None) -> bool:
+        if word == "printenv" or word.startswith("python") or word == "export":
+            return True
+        if outer.startswith("python") or outer in NOT_RUNNERS_OF_ENV:
+            return False
+        if word == "env":
+            return prev == "--" or nxt is None or nxt in (":::", "::::")
+        return word == "set" and nxt is None
+    return wanted
 
 
 def command_blocked(command: str, cwd: str) -> bool:
     if KEY_VALUE.search(command) or PROC_ENV.search(command) or reads_key_path(command, cwd) or reaches_secrets(command, cwd):
         return True
     before = cwd
-    for cmd, here in h.walk(command, cwd):
+    walked = list(h.walk(command, cwd))
+    fed_by_pipe = any(c.stdin_args for c, _ in walked)
+    for cmd, here in walked:
         where = before if cmd.name in ("cd", "pushd") else here
         before = here
-        if bare_secrets(cmd, where) or (here != cwd and reads_key_path(" ".join(cmd.tokens), here)):
+        if bare_secrets(cmd, where) or reads_key_path(" ".join(cmd.tokens), here):
             return True
+        if fed_by_pipe and any(is_bare(t) and h.is_key_path(h.resolve(t, here)) and (os.path.isdir(h.resolve(t, here))
+                                                                                       or h.resolve(t, here) == BOX_SECRETS)
+                               for t in cmd.tokens):
+            return True  # a bare directory name that a pipe may hand to xargs is a path
     scan = h.strip_heredocs(command, quoted_only=True)
     if re.search(r"\$\{?" + VAR, scan):
         return True
-    for cmd in [c for c0 in h.iter_commands(scan) for c in (c0, *h.embedded(c0, runs_env_reader, skip=("git",)))]:
+    for cmd in [c for c0 in h.iter_commands(scan) for c in (c0, *h.embedded(c0, runs_env_reader(c0.name), skip=("git",)))]:
         if cmd.unsure:
             return True
         if cmd.name in ENV_DUMP:

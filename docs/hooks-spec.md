@@ -147,6 +147,14 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - Named runners added: `watch` (and a quoted command line after any wrapper), `su -c` / `--command`, `runuser`. `xargs python -m` with no module after it counts as the launcher.
 - The bare directory name is judged as a path operand only: not as an `echo` or message word, not as a search pattern (the first operand of grep, rg, ag, ack), not as a `--grep` value, and only for git subcommands that take paths. A word with a slash, or one that starts with `.`, `~` or `/`, is still a path.
 
+### 4.z Round 6 rules
+
+- `hooklib.walk` applies plain `NAME=value` assignments to later commands, so every guard judges `$d` / `${d}` after expansion (including `cd $d`). `unset NAME` and `export -n NAME` forget the name.
+- The bare key-directory word is also a path when a pipe may hand it to `xargs`, and as the operand after the pattern of `git grep`. `git grep --no-index` is judged like `grep -r`.
+- The port value is read the way the app reads it, with `int()`: `04300`, `+4300`, `4_300` and `' 4300'` are 4300. `unset`, `export -n`, `env -u NAME`, `env --unset=NAME` and `env -uNAME` remove the value, and the launcher then uses 4300. With xargs, a `{}` where the script or the module belongs counts as the launcher.
+- The structural scan also parses a later `sh -c` / `bash -c` string, a later quoted word that is a command line (`tmux new -d '...'`, `parallel ::: '...'`), and in guard_key a later bare `env` (not after `cd`, `mkdir`, `python`, `git` and similar), `set` and `export`. `git -c alias.NAME=!...` is denied.
+- Left as documented observations: interpreter one-liners (`perl -e`, `node -e`, `expect -c`) that run `git push` from inside a string.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:
