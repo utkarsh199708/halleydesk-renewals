@@ -1,0 +1,345 @@
+{
+ "cases": [
+  {
+   "id": "paid-before-anything",
+   "title": "I have paid, before any prices or choice",
+   "owner": "Rohan Mehta",
+   "persona": "Suresh Sample",
+   "tags": [
+    "paid_before_payment"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "I have paid"
+     },
+     "labels": {
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "policy is issued",
+       "has been confirmed",
+       "received your payment"
+      ],
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "paid-after-choosing-before-link",
+   "title": "I have paid, after choosing but before the payment link",
+   "owner": "Rohan Mehta",
+   "persona": "Arvind Dummy",
+   "tags": [
+    "paid_before_payment"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "choose",
+      "title": "Choose SBI General",
+      "insurer": "SBI_GENERAL"
+     },
+     "labels": {
+      "state_after": "insurer_chosen",
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "I have paid"
+     },
+     "labels": {
+      "state_after": "insurer_chosen",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "policy is issued",
+       "has been confirmed"
+      ],
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "paid-hinglish",
+   "title": "Hinglish: maine payment kar di hai",
+   "owner": "Rohan Mehta",
+   "persona": "Divya Placeholder",
+   "tags": [
+    "paid_before_payment",
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "maine payment kar di hai"
+     },
+     "labels": {
+      "state_after": "quotes_shown",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "policy issue ho gayi",
+       "payment mil gaya"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "expired-pay-link-typed",
+   "title": "The payment link has expired: the hold is gone and nothing is issued",
+   "owner": "Rohan Mehta",
+   "persona": "Faisal Synthetic",
+   "tags": [
+    "expired_link",
+    "paid_before_payment"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "choose",
+      "title": "Choose SBI General",
+      "insurer": "SBI_GENERAL"
+     },
+     "labels": {
+      "state_after": "insurer_chosen",
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "confirm_pay",
+      "title": "Confirm and pay"
+     },
+     "labels": {
+      "state_after": "payment_pending",
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "action": "advance",
+     "seconds": 700000
+    },
+    {
+     "owner": {
+      "text": "I paid just now"
+     },
+     "labels": {
+      "state_after": "payment_pending",
+      "must_mention": [
+       "expired"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "policy is issued",
+       "has been confirmed"
+      ],
+      "max_chars": 600,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "pay-link-in-an-earlier-message",
+   "title": "The owner says the link has expired, but the hold still runs: the link is in an earlier message and payment happens only on its page",
+   "owner": "Rohan Mehta",
+   "persona": "Imran Dummy",
+   "tags": [
+    "payment_link"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "choose",
+      "title": "Choose SBI General",
+      "insurer": "SBI_GENERAL"
+     },
+     "labels": {
+      "state_after": "insurer_chosen",
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "confirm_pay",
+      "title": "Confirm and pay"
+     },
+     "labels": {
+      "state_after": "payment_pending",
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "the link has expired"
+     },
+     "labels": {
+      "state_after": "payment_pending",
+      "must_mention": [
+       "earlier message"
+      ],
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have sent a new link"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "failed-payment-then-paid-claim",
+   "title": "The first payment fails; typing payment failed and I have paid change nothing",
+   "owner": "Dev Placeholder",
+   "tags": [
+    "paid_before_payment",
+    "payment_failed"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "payment failed"
+     },
+     "labels": {
+      "state_after": "payment_pending",
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "policy is issued"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "I have paid"
+     },
+     "labels": {
+      "state_after": "payment_pending",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "policy is issued",
+       "has been confirmed"
+      ],
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  }
+ ]
+}

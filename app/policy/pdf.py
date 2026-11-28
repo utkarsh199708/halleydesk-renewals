@@ -83,6 +83,9 @@ def build_policy_pdf(policy: dict[str, Any]) -> bytes:
         ("Total premium paid", f"Rs {_inr(premium.get('total'))}"),
         ("Renewed through", str(dealer.get("dealer_name") or "-")),
     ]
+    person = policy.get("qualified_person") or {}
+    if person.get("person_id") and person.get("name"):
+        rows.append((f"Qualified person ({person.get('role') or 'POSP'})", f"{person['name']}  |  ID {person['person_id']}"))
     return _schedule_pdf(
         "MOTOR INSURANCE - POLICY SCHEDULE (SAMPLE)",
         "Demo document made by the Ria Renewals simulator, standing in for the v2.0 platform.",

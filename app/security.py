@@ -302,7 +302,7 @@ def hmac_verify(raw_body: bytes, signature: str | None, purpose: str = "event") 
 # The access code (FR-52, D-19)
 # --------------------------------------------------------------------------
 
-_OPEN_EXACT = frozenset({"/healthz", LOGIN_PATH})
+_OPEN_EXACT = frozenset({"/healthz", "/api/healthz", LOGIN_PATH})
 _OPEN_PDF = re.compile(r"^/api/policies/[^/]+/pdf$")
 
 _failed_logins: deque[float] = deque(maxlen=64)
@@ -559,7 +559,7 @@ class BodyLimitMiddleware:
 class AccessGateMiddleware:
     """When an access code is set, every page and API needs the access cookie.
 
-    Open without it: /healthz, /login, the pay page and signed document links.
+    Open without it: /healthz (also /api/healthz), /login, the pay page and signed document links.
     A page request without the cookie is sent to /login; an API call gets 401.
     With no access code set (a run on this machine only) the gate does nothing.
     """

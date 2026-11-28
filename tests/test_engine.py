@@ -601,7 +601,9 @@ async def test_a_channel_that_refuses_every_send_cannot_undo_a_payment(conn, jou
 async def test_a_failing_platform_push_cannot_undo_a_payment_either(conn, journey, monkeypatch) -> None:
     import app.v2
 
-    renewal = await journey("payment_pending")
+    # The qualified person came with the record at import (RR-68), so the issue needs nothing from the platform.
+    person = {"person_id": "POSP-DEMO-0001", "name": "Priya Sample (sample POSP)", "role": "POSP"}
+    renewal = await journey("payment_pending", record={"qualified_person": person})
 
     class Down:
         def push_status(self, conn, update):

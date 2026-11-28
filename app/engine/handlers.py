@@ -22,6 +22,7 @@ from app.engine import cards, cards_reprice, conversation, registry, reprice, st
 from app.engine import send as outbound
 from app.engine.registry import on_tap
 from app.models import Quote, QuoteSet, parse_quote_id
+from app.policy import checks as preissue  # RR-73 pre-issue checks, behind RENEWALS_PREISSUE_CHECKS (default off)
 from app.quotes import catalog, compare, rules, store
 
 REASON_LAPSED = "lapsed policy"
@@ -134,6 +135,8 @@ def _hand_off_if_lapsed(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bo
     if not rules.is_lapsed(db.from_json(renewal["record"], {})):
         return False
     lang = cards.language_of(renewal)
+    if preissue.lapsed_handoff(conn, renewal, lang):  # RR-73: beyond the break-in threshold, the self-inspection link
+        return True
     conversation.raise_handoff(conn, renewal["id"], REASON_LAPSED, message=cards.lapsed_handoff(renewal, lang))
     return True
 
@@ -373,6 +376,8 @@ def confirm_pay(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
         outbound.send(conn, renewal_id, cards.expired_price(lang))  # FR-14: nothing changes
         return
     if _hand_off_if_lapsed(conn, renewal):
+        return
+    if preissue.hold_pay_link(conn, renewal, quote.insurer_code, lang, quote.cover_type):  # RR-73: a failed check gets a person
         return
 
     try:
