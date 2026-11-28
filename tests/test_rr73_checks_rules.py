@@ -185,8 +185,8 @@ def test_ncb_passes_with_a_no_claim_declaration_and_a_matching_verification() ->
 
 def test_ncb_is_not_checked_when_no_bonus_is_carried() -> None:
     rec = all_good(ncb=None)
-    rec["policy"]["ncb_percent"] = 0
-    assert checks.check_ncb(rec, today=TODAY).outcome == checks.PASS
+    rec["policy"]["ncb_percent"] = 0  # 0% on record, claim-free: the renewal earns its first step, so it IS checked
+    assert checks.check_ncb(rec, today=TODAY).outcome == checks.UNVERIFIABLE  # (gate finding 1)
     rec = all_good(ncb=None)
     rec["policy"]["claims_in_term"] = 1  # a claim resets the bonus: nothing to verify
     assert checks.check_ncb(rec, today=TODAY).outcome == checks.PASS
