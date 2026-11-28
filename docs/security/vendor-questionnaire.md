@@ -54,6 +54,9 @@ Answer values: **In place**, **Partly in place**, **Planned**, **TBD**.
 
 ## AI
 
+The code today calls Anthropic's Messages API (`app/ai/agent.py`). Which AI provider the pilot uses, and where it runs,
+is an OPEN founder decision (OPEN DECISION 1 in `open-decisions.md`), not decided by this sheet.
+
 | # | Question | Answer | Detail and evidence |
 |---|---|---|---|
 | Q27 | Does the AI make decisions about the owner? | In place | No. Rules in the engine decide state, eligibility, quotes and figures; the AI writes reply text (`app/engine/`, `app/ai/`) |
