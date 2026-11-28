@@ -242,7 +242,7 @@ def test_issue_is_refused_when_no_person_is_named(conn, make_renewal):
 
 
 async def test_a_paid_renewal_with_no_person_is_flagged_for_a_person(conn, make_renewal):
-    from app.engine.conversation import handle_payment_event, release
+    from app.engine.conversation import REASON_NO_PERSON, handle_payment_event, release
     from app.policy.posp import REFUSAL as NO_PERSON
 
     renewal = make_renewal(state="payment_pending", dealer=UNKNOWN_DEALER)
@@ -258,7 +258,10 @@ async def test_a_paid_renewal_with_no_person_is_flagged_for_a_person(conn, make_
     # paid payment — with a person holding the case and the refusal surfaced to them, not just logged.
     assert row["state"] == "paid" and row["handled_by"] == "operator"
     assert conn.execute("SELECT status FROM payments WHERE id = ?", (payment["id"],)).fetchone()["status"] == "paid"
-    assert row["handoff_reason"] == NO_PERSON
+    # The reason fits the 200-character handoff cap whole (never cut mid-sentence) and says what to do;
+    # the full refusal text is what the issue call raises, not what is stored as the reason.
+    assert row["handoff_reason"] == REASON_NO_PERSON and len(REASON_NO_PERSON) <= 200
+    assert row["handoff_reason"] in NO_PERSON or "qualified person" in row["handoff_reason"].lower()
     assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
     events = [json.loads(r["payload"])["event"] for r in conn.execute(
         "SELECT payload FROM v2_outbox WHERE kind = 'status' AND renewal_id = ?", (renewal["id"],))]

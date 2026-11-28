@@ -67,6 +67,11 @@ when that list also has a snooze row to give (``handlers_more.snooze_on_offer``)
 REASON_ASKED = "asked for a person"
 REASON_TAKEOVER = "an operator took over"
 REASON_PAID_NOT_ISSUED = "payment confirmed but the policy could not be issued"
+REASON_NO_PERSON = (
+    "payment confirmed but the policy could not be issued: no qualified person (POSP or BQP) is named; "
+    "correct it in v2.0 and on this renewal's record, then issue the policy"
+)
+"""Fits the 200-character handoff cap whole. The full refusal text is raised by the issue call."""
 REASON_PAID_NOT_EXPECTED = "payment confirmed on a renewal that was not waiting for one"
 REASON_PAID_AFTER_HOLD = "paid after the hold ended"
 
@@ -75,9 +80,9 @@ def _refusal_reason(refused: BaseException) -> str:
     """The handoff reason for a refused issue.
 
     The qualified-person refusal (RR-68) names the exact record fix an operator must make, so it is
-    surfaced as-is to the person; any other refusal keeps the generic reason.
+    surfaced to the person as a short reason that fits the handoff cap; any other refusal keeps the generic reason.
     """
-    return str(refused) if str(refused) == NO_PERSON_REFUSAL else REASON_PAID_NOT_ISSUED
+    return REASON_NO_PERSON if str(refused) == NO_PERSON_REFUSAL else REASON_PAID_NOT_ISSUED
 
 _STATE_WORDS = {
     "due": "reminder not sent yet",
