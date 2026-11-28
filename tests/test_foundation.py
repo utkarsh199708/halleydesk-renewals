@@ -177,9 +177,9 @@ def test_clock_keeps_the_india_date_near_midnight():
 # Schema (PRD 12) and database rules (PRD 11.4)
 # --------------------------------------------------------------------------
 
-# Eight tables in the first build; RR-16 added the ninth, the queue for reminders held by quiet hours.
+# Eight tables in the first build; RR-16 added the ninth, the queue for reminders held by quiet hours; RR-75 the tenth, grievances.
 NINE_TABLES = {"renewals", "messages", "quote_sets", "payments", "policies", "audit_log", "v2_outbox", "settings",
-               "reminder_queue"}
+               "reminder_queue", "grievances"}
 
 
 def _unique_columns(conn, table: str) -> set[str]:
