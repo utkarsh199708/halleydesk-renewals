@@ -103,9 +103,21 @@ def _join(code: str, kept: list[str]) -> str:
     return _MARK_RE.sub(lambda m: kept[int(m.group(1))].replace("%", "%%"), code)
 
 
+_LEADING_COMMENT = re.compile(r"\A\s*(?:--[^\n]*(?:\n|\Z)|/\*.*?(?:\*/|\Z))", re.DOTALL)
+
+
+def _without_leading_comments(sql: str) -> str:
+    """The statement without the comments in front of it (a migration file starts with notes)."""
+    while True:
+        match = _LEADING_COMMENT.match(sql)
+        if match is None:
+            return sql.lstrip()
+        sql = sql[match.end():]
+
+
 def insert_table(sql: str) -> str | None:
     """The table an INSERT writes to, or None when the statement is not an INSERT."""
-    code, kept = _split(sql)
+    code, kept = _split(_without_leading_comments(sql))
     match = _INSERT_INTO.match(code)
     if match is None:
         return None
@@ -120,7 +132,7 @@ def to_postgres(sql: str, *, returning_id: bool = False) -> str | None:
     ``returning_id`` adds ``RETURNING id`` to an INSERT that has no RETURNING clause, so the wrapper can give
     ``lastrowid``; the caller asks for it only when the table has an ``id`` column.
     """
-    code, kept = _split(sql)
+    code, kept = _split(_without_leading_comments(sql))
     if _PRAGMA.match(code):
         info = _TABLE_INFO.match(code)
         return _TABLE_INFO_SQL.format(table=info.group(1).lower()) if info else None

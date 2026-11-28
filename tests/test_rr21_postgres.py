@@ -222,7 +222,7 @@ def test_the_console_answers_on_postgres(pg_url: str) -> None:
         assert summary.status_code == 200, summary.text
         listing = client.get("/api/console/renewals")
         assert listing.status_code == 200, listing.text
-        first = listing.json()["items"][0] if isinstance(listing.json(), dict) else listing.json()[0]
+        first = listing.json()["rows"][0]
         detail = client.get(f"/api/console/renewals/{first['id']}")
         assert detail.status_code == 200, detail.text
         assert client.get("/api/console/audit").status_code == 200
