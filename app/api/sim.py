@@ -17,7 +17,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import clock, db, seed
+from app import audit, clock, db, seed
 from app.channel.templates import mask_registration
 from app.models import MAX_OWNER_TEXT, InboundMessage
 
@@ -49,6 +49,7 @@ def _message_dict(row: Any) -> dict[str, Any]:
         "category": row["category"],
         "body": db.from_json(row["body"], {}),
         "answered_by": row["answered_by"],
+        "answered_by_kind": audit.AnsweredBy.reply(row["answered_by"], row["direction"]),
         "template_name": row["template_name"],
         "tool_calls": db.from_json(row["tool_calls"], []),
         "sources": db.from_json(row["sources"], []),

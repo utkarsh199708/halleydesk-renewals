@@ -63,6 +63,26 @@ class JudgeError(RuntimeError):
     """The judge could not give a verdict, or must not run with these settings. Never holds the key."""
 
 
+class MalformedAnswer(JudgeError):
+    """The judge answered, but not in the format (not JSON, wrong keys, a bad score). Worth one more try; never a guess."""
+
+
+class JudgeAPIError(JudgeError):
+    """The API answered with an error status (after the retries of ``_request``). ``status`` says which."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class Failure:
+    """One item the judge could not score (after its retry). ``reason`` is a fixed short text without any provider detail."""
+
+    key: str
+    reason: str
+
+
 class BatchTimeout(JudgeError):
     """The batch did not end within the polls allowed. A PR run may then use the synchronous path instead."""
 
@@ -138,25 +158,40 @@ def build_prompt(item: JudgeInput) -> tuple[str, str]:
     return rubric_text(), "Judge this reply by the rubric. Answer with the JSON object only.\n" + json.dumps(payload, ensure_ascii=False)
 
 
+def _json_object(text: str) -> Any:
+    """The JSON of an answer: bare, in a code fence, or in a fence or braces with a sentence around them ("Here you go: ```json ...```").
+    Only the JSON is taken; what is inside it is checked as strictly as ever."""
+    stripped = text.strip()
+    tries = [stripped]
+    fenced = _FENCE.match(text) or re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
+    if fenced:
+        tries.insert(0, fenced.group(1))
+    start, end = stripped.find("{"), stripped.rfind("}")
+    if 0 <= start < end:
+        tries.append(stripped[start : end + 1])
+    error = "no JSON object"
+    for raw in tries:
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            error = exc.msg
+    raise MalformedAnswer(f"the judge's answer is not JSON ({error})")
+
+
 def parse_verdict(text: str, *, judge_id: str, rubric: str, key: str = "") -> Verdict:
     """Read the judge's JSON answer. Anything off the format is an error, never a guess."""
-    fenced = _FENCE.match(text or "")
-    raw = fenced.group(1) if fenced else (text or "").strip()
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise JudgeError(f"the judge's answer is not JSON ({exc.msg})") from None
+    data = _json_object(text or "")
     if not isinstance(data, dict) or set(data) != set(DIMENSIONS):
-        raise JudgeError(f"the judge's answer must have exactly the keys {', '.join(DIMENSIONS)}")
+        raise MalformedAnswer(f"the judge's answer must have exactly the keys {', '.join(DIMENSIONS)}")
     scores, reasons = {}, {}
     for name in DIMENSIONS:
         entry = data[name]
         score = entry.get("score") if isinstance(entry, dict) else None
         reason = entry.get("reason") if isinstance(entry, dict) else None
         if not isinstance(score, int) or isinstance(score, bool) or not 1 <= score <= 5:
-            raise JudgeError(f"{name}: the score must be a whole number from 1 to 5")
+            raise MalformedAnswer(f"{name}: the score must be a whole number from 1 to 5")
         if not isinstance(reason, str) or not reason.strip() or "\n" in reason.strip():
-            raise JudgeError(f"{name}: the reason must be one non-empty line")
+            raise MalformedAnswer(f"{name}: the reason must be one non-empty line")
         scores[name], reasons[name] = score, safe_reason(reason)
     return Verdict(scores, reasons, judge_id, rubric, key)
 
@@ -204,6 +239,9 @@ class MockJudge:
                 name: {"score": MOCK_DEFAULT_SCORE, "reason": "Scripted default of the mock judge (simulated)."} for name in DIMENSIONS}
             verdicts.append(parse_verdict(json.dumps(scripted), judge_id=self.judge_id, rubric=rubric, key=item.key))
         return verdicts
+
+    def judge_each(self, items: list[JudgeInput]) -> list[Any]:
+        return self.judge_many(items)
 
 
 # ------------------------------------------------------------------------------------------------ the real judge
@@ -269,7 +307,7 @@ class AnthropicJudge:
                 kind = str(response.json().get("error", {}).get("type", ""))
             except Exception:
                 pass
-            raise JudgeError(f"the judge API answered {response.status_code} {kind}".strip())
+            raise JudgeAPIError(f"the judge API answered {response.status_code} {kind}".strip(), response.status_code)
         return response
 
     def _params(self, item: JudgeInput) -> dict[str, Any]:
@@ -283,15 +321,15 @@ class AnthropicJudge:
         try:
             data = response.json()
         except ValueError:
-            raise JudgeError(f"the judge API's {what} is not JSON") from None
+            raise MalformedAnswer(f"the judge API's {what} is not JSON") from None
         if not isinstance(data, dict):
-            raise JudgeError(f"the judge API's {what} is not a JSON object")
+            raise MalformedAnswer(f"the judge API's {what} is not a JSON object")
         return data
 
     def _verdict(self, message: Any, key: str) -> Verdict:
         content = message.get("content") if isinstance(message, dict) else None
         if not isinstance(content, list):
-            raise JudgeError("the judge API's message has no content list")
+            raise MalformedAnswer("the judge API's message has no content list")
         text = "".join(str(block.get("text", "")) for block in content if isinstance(block, dict) and block.get("type") == "text")
         return parse_verdict(text, judge_id=self.judge_id, rubric=rubric_version(), key=key)
 
@@ -305,7 +343,18 @@ class AnthropicJudge:
     def _judge_one(self, item: JudgeInput) -> Verdict:
         return self._verdict(self._json(self._request("POST", "/v1/messages", json=self._params(item)), "answer"), item.key)
 
-    def _judge_batch(self, items: list[JudgeInput]) -> list[Verdict]:
+    def _cancel(self, batch_id: str) -> None:
+        """Ask the API to stop a batch that has not ended, so an abandoned batch is not billed on. Best effort: never raises."""
+        try:
+            self._request("POST", f"/v1/messages/batches/{batch_id}/cancel")
+        except Exception:  # the timeout is the error that matters; a failed cancel must not hide it
+            pass
+
+    def _batch_round(self, items: list[JudgeInput], *, strict: bool) -> dict[str, "Verdict | Failure"]:
+        """One batch: create, poll, read. A batch that does not end in time is cancelled, then ``BatchTimeout``.
+
+        Strict: an answer off the format raises at once. Otherwise it is a ``Failure`` of that item, and so is an item the API
+        errored, expired or left out: the other items keep their verdicts."""
         requests = [{"custom_id": item.key, "params": self._params(item)} for item in items]
         batch = self._json(self._request("POST", "/v1/messages/batches", idempotent=False, json={"requests": requests}), "batch")
         polls = 0
@@ -313,13 +362,15 @@ class AnthropicJudge:
             if not isinstance(batch.get("id"), str):
                 raise JudgeError("the judge API's batch has no id")
             if polls >= self.max_polls:
-                raise BatchTimeout(f"the batch had not ended after {polls} polls")
+                self._cancel(batch["id"])
+                raise BatchTimeout(f"the batch had not ended after {polls} polls (cancel requested)")
             self._sleep(self.poll_seconds)
             polls += 1
             batch = self._json(self._request("GET", f"/v1/messages/batches/{batch['id']}"), "batch")
         if not isinstance(batch.get("results_url"), str):
             raise JudgeError("the judge API's ended batch has no results_url")
-        results: dict[str, Verdict] = {}
+        wanted = {item.key for item in items}
+        results: dict[str, Verdict | Failure] = {}
         for line in self._request("GET", batch["results_url"]).text.splitlines():
             if not line.strip():
                 continue
@@ -330,12 +381,62 @@ class AnthropicJudge:
             if not isinstance(row, dict) or not isinstance(row.get("custom_id"), str):
                 raise JudgeError("a line of the batch results has no custom_id")
             result = row.get("result") if isinstance(row.get("result"), dict) else {}
-            if result.get("type") == "succeeded":
-                results[row["custom_id"]] = self._verdict(result.get("message"), row["custom_id"])
-        missing = [item.key for item in items if item.key not in results]
+            key = row["custom_id"]
+            if result.get("type") != "succeeded":
+                if key in wanted:
+                    results[key] = Failure(key, f"the batch item was {result.get('type') or 'not answered'}")
+                continue
+            try:
+                results[key] = self._verdict(result.get("message"), key)
+            except MalformedAnswer as error:
+                if strict:
+                    raise
+                results[key] = Failure(key, str(error))
+        return results
+
+    def _judge_batch(self, items: list[JudgeInput]) -> list[Verdict]:
+        results = self._batch_round(items, strict=True)
+        missing = [item.key for item in items if not isinstance(results.get(item.key), Verdict)]
         if missing:
             raise JudgeError(f"the batch has no result for {len(missing)} item(s): {', '.join(missing[:5])}")
-        return [results[item.key] for item in items]
+        return [results[item.key] for item in items]  # type: ignore[misc]
+
+    # -- the partial path: one retry per failed item, the rest kept
+
+    def judge_each(self, items: list[JudgeInput]) -> list["Verdict | Failure"]:
+        """``judge_many`` that keeps what worked: an item that stays unanswered after one more try is a ``Failure``, not a stop.
+
+        Synchronous: a malformed answer is asked again once; an API error that is transient (429, 5xx, 529) after the retries
+        of ``_request`` fails that item only. Batch: the failed items go into one more batch (and only those, so only those are
+        paid for twice). A bad key, a client error (4xx other than 408, 409, 429) and a slow batch (cancelled first) still stop the run."""
+        _api_key()
+        unique_keys(items)
+        if not self.batch:
+            return [self._each_one(item) for item in items]
+        results = self._batch_round(items, strict=False)
+        again = [item for item in items if not isinstance(results.get(item.key), Verdict)]
+        if again:
+            results.update({key: value for key, value in self._batch_round(again, strict=False).items()
+                            if isinstance(value, Verdict) or key not in results})
+        return [results.get(item.key) if isinstance(results.get(item.key), Verdict) else
+                results.get(item.key) or Failure(item.key, "the batch has no result for this item") for item in items]
+
+    def _each_one(self, item: JudgeInput) -> "Verdict | Failure":
+        last = "no answer"
+        for _ in range(2):
+            try:
+                return self._judge_one(item)
+            except MalformedAnswer as error:
+                last = str(error)
+            except JudgeAPIError as error:
+                if error.status not in _RETRY_STATUS:
+                    raise
+                return Failure(item.key, str(error))
+            except BatchTimeout:
+                raise
+            except JudgeError as error:
+                return Failure(item.key, str(error))
+        return Failure(item.key, last)
 
 
 def get_judge(*, under_test: str | None = None) -> Judge:

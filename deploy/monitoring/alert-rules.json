@@ -1,0 +1,21 @@
+{
+  "_about": "RR-23 (T-45) alert rules as data, in the shape of Prometheus alerting rules. Severity matches docs/security/incident-response.md. Thresholds are starting guesses to tune in the pilot. Nothing is provisioned.",
+  "rules": [
+    {"name": "AppDown", "severity": "S2", "expr": "renewals_probe_up == 0", "for": "5m",
+     "summary": "/healthz did not answer ok for 5 minutes", "runbook": "docs/hosting/incident-reporting-runbook.md#triage"},
+    {"name": "HealthProblems", "severity": "S2", "expr": "renewals_health_problems > 0", "for": "10m",
+     "summary": "/healthz lists start-up problems", "runbook": "docs/hosting/incident-reporting-runbook.md#triage"},
+    {"name": "HealthSlow", "severity": "S3", "expr": "renewals_probe_latency_seconds > 2", "for": "15m",
+     "summary": "/healthz takes over 2 seconds", "runbook": "docs/hosting/incident-reporting-runbook.md#triage"},
+    {"name": "AssistantFallbackHigh", "severity": "S3", "expr": "renewals_assistant_fallbacks / clamp_min(renewals_assistant_replies, 1) > 0.2", "for": "30m",
+     "summary": "More than 1 in 5 assistant replies fell back; check the model endpoint", "runbook": "docs/hosting/model-endpoint.md"},
+    {"name": "ErrorRateHigh", "severity": "S2", "expr": "rate(renewals_log_errors_total[10m]) > 0.1", "for": "10m",
+     "summary": "Error log lines above 6 a minute", "runbook": "docs/hosting/incident-reporting-runbook.md#triage"},
+    {"name": "LogShippingStopped", "severity": "S2", "expr": "time() - renewals_log_last_received_timestamp > 900", "for": "5m",
+     "summary": "No log line reached the India log store for 15 minutes; the 180-day record has a gap", "runbook": "deploy/logging/README.md"},
+    {"name": "BackupMissed", "severity": "S2", "expr": "time() - renewals_backup_last_success_timestamp > 93600", "for": "30m",
+     "summary": "No good backup for 26 hours", "runbook": "deploy/retention/README.md"},
+    {"name": "DiskNearlyFull", "severity": "S2", "expr": "renewals_disk_used_ratio > 0.85", "for": "15m",
+     "summary": "Data volume over 85 percent full", "runbook": "deploy/retention/README.md"}
+  ]
+}
