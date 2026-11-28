@@ -53,6 +53,9 @@ def import_due(conn: sqlite3.Connection) -> int:
                 ),
             ).lastrowid
             audit.record(conn, new_id, "v2_adapter", "record_imported", {"v2_renewal_id": item.renewal_id})
+            from app.engine import rm_route  # RR-80: a premium owner's manager is notified first
+
+            rm_route.notify_first(conn, new_id)
             added += 1
         cursor = page["next_cursor"]
         if cursor is None:

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import ai, audit, clock, db, metrics, runtime
 from app.api import health
 from app.config import get_settings
-from app.engine import conversation, reminders
+from app.engine import conversation, reminders, rm_route
 from app.engine import send as outbound
 from app.models import parse_quote_id
 
@@ -106,6 +106,7 @@ def _book_row(row: Any) -> dict[str, Any]:
         "dealer_code": row["dealer_code"],
         "dealer_name": dealer.get("dealer_name", row["dealer_code"]),
         "luxury": dealer.get("brand_tier") == "luxury",
+        "premium": rm_route.case_view(record)["premium"],  # RR-80
         "expiry_date": row["expiry_date"],
         "days_left": _days_left(row["expiry_date"]),
         "state": row["state"],
@@ -321,10 +322,21 @@ def detail(renewal_id: int) -> dict[str, Any]:
                 "policy": policy,
                 "audit": audit.list(conn, renewal_id),
                 "next_reminder": next_reminder,
+                "relationship_manager": rm_route.case_view(record),  # RR-80
                 "contactable": book_row["contactable"],
                 "reason": book_row["reason"],
             }
         )
+    finally:
+        conn.close()
+
+
+@router.get("/rm-notifications")
+def rm_notifications() -> dict[str, Any]:
+    """Premium owners whose relationship manager was notified first (RR-80)."""
+    conn = db.connect()
+    try:
+        return _scrub({"items": rm_route.notifications(conn)})
     finally:
         conn.close()
 
@@ -334,7 +346,12 @@ def remind(renewal_id: int) -> dict[str, Any]:
     """Send the next reminder as the operator. A refusal is a normal answer: ``sent`` false with the reason."""
     conn = db.connect()
     try:
-        _require(conn, renewal_id)
+        row = _require(conn, renewal_id)
+        ok, why = rm_route.can_send_automated(row)  # RR-80: a premium owner is not sent the automated reminder first
+        if not ok:
+            with db.transaction(conn):
+                rm_route.notify_first(conn, renewal_id)
+            return _scrub({"sent": False, "reason": why, "step": None, "relationship_manager": rm_route.case_view(row["record"])})
     finally:
         conn.close()
     result = reminders.send_reminder(renewal_id, "operator")

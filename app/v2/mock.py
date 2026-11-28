@@ -34,6 +34,22 @@ QUALIFIED_PERSONS: dict[str, dict[str, str]] = {
 }
 
 
+# The relationship manager v2.0 holds for each dealer's premium owners (RR-80). SYNTHETIC: made-up names,
+# marked "(sample RM)", and phones shaped +9100000NNNNNN.
+RELATIONSHIP_MANAGERS: dict[str, dict[str, str]] = {
+    "DLR-014": {"name": "Nisha Sample (sample RM)", "phone_e164": "+910000000191"},
+    "DLR-027": {"name": "Vikram Specimen (sample RM)", "phone_e164": "+910000000192"},
+    "DLR-L03": {"name": "Tara Example (sample RM)", "phone_e164": "+910000000193"},
+    "DLR-G41": {"name": "Imran Fixture (sample RM)", "phone_e164": "+910000000194"},
+}
+
+
+def relationship_manager_for(dealer_code: str | None) -> dict[str, str] | None:
+    """The relationship manager v2.0 holds for this dealer, as a copy, or None when it holds none."""
+    manager = RELATIONSHIP_MANAGERS.get(str(dealer_code or ""))
+    return dict(manager) if manager else None
+
+
 def qualified_person_for(dealer_code: str | None) -> dict[str, str] | None:
     """The qualified person v2.0 holds for this dealer, as a copy, or None when it holds none."""
     person = QUALIFIED_PERSONS.get(str(dealer_code or ""))
@@ -58,6 +74,12 @@ def rebase_item(item: dict[str, Any], today: date | None = None) -> dict[str, An
         person = qualified_person_for((result.get("dealer") or {}).get("dealer_code"))
         if person:
             result["qualified_person"] = person
+    if "relationship_manager" not in result:  # RR-80: the sample file keeps the PRD 7.1 shape, like the POSP block
+        from app.policy import segment
+
+        manager = relationship_manager_for((result.get("dealer") or {}).get("dealer_code"))
+        if manager and segment.is_premium(result):
+            result["relationship_manager"] = manager
     days = (result.get("_demo") or {}).get("expires_in_days")
     if days is None:
         return result
@@ -71,6 +93,10 @@ def rebase_item(item: dict[str, Any], today: date | None = None) -> dict[str, An
 
 class MockAdapter:
     """Implements ``PlatformAdapter`` against the sample file and the outbox table."""
+
+    def relationship_manager_for(self, dealer_code: str | None) -> dict[str, str] | None:
+        """The dealer's relationship manager in v2.0 (RR-80), for a record that came without one."""
+        return relationship_manager_for(dealer_code)
 
     def qualified_person_for(self, dealer_code: str | None) -> dict[str, str] | None:
         """The dealer's qualified person in v2.0 (RR-68), for a record that came without one."""

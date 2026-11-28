@@ -196,6 +196,7 @@ class Customer(_Open):
     whatsapp_opt_in: bool
     opt_in_at: datetime | None = None
     opt_in_source: str | None = None
+    vip: bool | None = None  # RR-80: v2.0 marks a VIP owner; optional, the premium segment rule reads it
 
     @model_validator(mode="after")
     def _consent_record(self) -> "Customer":
@@ -236,6 +237,13 @@ class QualifiedPerson(_Open):
     role: str | None = None  # POSP or BQP
 
 
+class RelationshipManager(_Open):
+    """The named relationship manager v2.0 holds for a premium owner (RR-80). Optional in the IN record."""
+
+    name: str | None = None
+    phone_e164: str | None = None
+
+
 class DemoBlock(_Open):
     """Mock-only convenience on a feed item. Not part of the contract."""
 
@@ -256,6 +264,7 @@ class RenewalDue(_Open):
     dealer: Dealer
     kyc: Kyc | None = None
     qualified_person: QualifiedPerson | None = None  # RR-68; when absent the v2.0 dealer list is asked
+    relationship_manager: RelationshipManager | None = None  # RR-80; premium owners only
     demo: DemoBlock | None = Field(default=None, alias="_demo")
 
     def to_record(self) -> dict[str, Any]:
