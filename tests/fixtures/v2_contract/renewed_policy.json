@@ -1,0 +1,50 @@
+{
+  "renewal_id": "V2-RNW-900001",
+  "idempotency_key": "V2-RNW-900001-renewed_policy-1",
+  "previous_policy_number": "DEMO-INSURER_A-2025-900001",
+  "dealer_code": "DLR-901",
+  "qualified_person": {
+    "person_id": "POSP-DEMO-0901",
+    "name": "Sample Person (sample POSP)",
+    "role": "POSP"
+  },
+  "new_policy": {
+    "policy_number": "DEMO-INSURER_B-2026-654321",
+    "insurer_code": "INSURER_B",
+    "cover_type": "comprehensive",
+    "start_date": "2026-12-13",
+    "end_date": "2027-12-12",
+    "idv": 430000,
+    "ncb_percent": 25,
+    "addons": [
+      "zero_dep"
+    ],
+    "premium": {
+      "own_damage": 12000,
+      "ncb_discount": 3000,
+      "addons": 2500,
+      "third_party": 7000,
+      "net": 18500,
+      "gst": 3330,
+      "total": 21830
+    }
+  },
+  "payment": {
+    "provider_ref": "DEMO-PAY-A1B2C3",
+    "amount": 21830,
+    "paid_at": "2026-11-25T10:51:00+05:30",
+    "method": "upi"
+  },
+  "documents": {
+    "policy_pdf_url": "https://demo.example.com/api/policies/12/pdf?token=SIGNED",
+    "url_expires_at": "2026-12-02T10:51:03+05:30"
+  },
+  "journey": {
+    "first_reminder_at": "2026-11-25T10:30:00+05:30",
+    "first_reply_at": "2026-11-25T10:38:00+05:30",
+    "issued_at": "2026-11-25T10:51:03+05:30",
+    "tat_seconds": 1263,
+    "engaged_tat_seconds": 783,
+    "assisted_by_person": false
+  }
+}

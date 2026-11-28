@@ -1,0 +1,6 @@
+{
+  "_note": "Proposed v2.0 call get_renewal_quotes, request. Synthetic sample; not in the demo contract yet.",
+  "renewal_id": "V2-RNW-000001",
+  "cover_type": "comprehensive",
+  "addons": ["zero_dep", "roadside_assistance"]
+}
