@@ -1,0 +1,10 @@
+{
+  "renewal_id": "V2-RNW-900001",
+  "event": "insurer_chosen",
+  "occurred_at": "2026-11-25T10:42:10+05:30",
+  "channel": "whatsapp",
+  "detail": {
+    "insurer_code": "INSURER_B"
+  },
+  "idempotency_key": "V2-RNW-900001-insurer_chosen-1"
+}
