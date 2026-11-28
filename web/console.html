@@ -274,9 +274,10 @@
   <div id="tab-pilot" class="tab-panel" role="tabpanel" hidden>
     <section class="card panel" aria-labelledby="pilot-report-title">
       <div class="panel-head">
-        <h2 id="pilot-report-title">Weekly pilot measurement</h2>
-        <span class="sim-label">Synthetic data</span>
+        <h2 id="pilot-report-title">Weekly pilot report (synthetic example)</h2>
+        <span class="sim-label">Synthetic data, not a measurement</span>
       </div>
+      <p class="panel-note" id="pilot-notice"><strong></strong></p>
       <p class="panel-note" id="pilot-report-week">Loading weekly report...</p>
       <p class="panel-note" id="pilot-assignment"></p>
       <div class="bulk-bar">
@@ -285,12 +286,12 @@
       </div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>Group</th><th>Assigned</th><th>Completed</th><th>Completion rate</th><th>Renewed</th><th>Renewal rate</th><th>Median TAT</th></tr></thead>
+          <thead><tr><th>Group</th><th>Assigned</th><th>Issued</th><th>Completion rate</th><th>Renewed before expiry</th><th>Engaged TAT median</th><th>Engaged TAT 90th</th><th>Renewal TAT median</th><th>Renewal TAT 90th</th></tr></thead>
           <tbody id="pilot-group-rows"></tbody>
         </table>
       </div>
       <p class="panel-note" id="pilot-report-source"></p>
-      <p class="panel-note">Completion rate = completed journeys ÷ assigned participants. Renewal rate = issued policies ÷ assigned participants. TAT = median hours from assignment to policy issue, among renewed participants.</p>
+      <ul class="panel-note" id="pilot-definitions"></ul>
     </section>
   </div>
 </main>

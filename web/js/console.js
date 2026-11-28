@@ -89,6 +89,8 @@ const el = {
   integrationIn: document.getElementById("integration-in"),
   integrationOut: document.getElementById("integration-out"),
   integrationPilot: document.getElementById("integration-pilot"),
+  pilotNotice: document.querySelector("#pilot-notice strong"),
+  pilotDefinitions: document.getElementById("pilot-definitions"),
   pilotWeek: document.getElementById("pilot-report-week"),
   pilotAssignment: document.getElementById("pilot-assignment"),
   pilotRows: document.getElementById("pilot-group-rows"),
@@ -112,7 +114,6 @@ const state = {
   noticeFromPoll: false,
   noticeTimer: null,
   ready: false,
-  pilotLoaded: false,
   running: null,          // the refresh in progress, so two never overlap
   again: false,
 };
@@ -838,26 +839,35 @@ function drawWeeklyPilot(report) {
   if (!changed("pilot-report", report)) {
     return;
   }
+  const hours = (value) => (value == null ? "—" : `${Number(value).toFixed(1)} h`);
+  const days = (value) => (value == null ? "—" : `${Number(value).toFixed(1)} days`);
+  el.pilotNotice.textContent = report.synthetic_notice;
   el.pilotWeek.textContent = `Assignment week: ${report.week_start} to ${report.week_end} · ${report.assignment.cohort_size} synthetic participants`;
-  el.pilotAssignment.textContent = `${report.assignment.method} Treatment: ${report.assignment.treatment}. Hold-out: ${report.assignment.holdout}.`;
+  el.pilotAssignment.textContent = `${report.assignment.method} Groups: ${report.assignment.treatment}; ${report.assignment.holdout}.`;
   el.pilotSource.textContent = report.data_source;
+  el.pilotDefinitions.replaceChildren(...Object.values(report.definitions).map((text) => {
+    const item = make("li");
+    item.textContent = text;
+    return item;
+  }));
   el.pilotRows.replaceChildren();
   for (const group of report.groups) {
-    const tat = group.median_tat_hours == null ? "—" : `${Number(group.median_tat_hours).toFixed(1)} h`;
     const row = make("tr");
     row.append(
       cell(group.label),
       cell(String(group.assigned), "num"),
-      cell(String(group.completed), "num"),
-      cell(`${formatShare(group.completion_rate)} (${group.completed} of ${group.assigned})`, "num"),
-      cell(String(group.renewed), "num"),
-      cell(`${formatShare(group.renewal_rate)} (${group.renewed} of ${group.assigned})`, "num"),
-      cell(tat, "num"),
+      cell(String(group.issued), "num"),
+      cell(`${formatShare(group.completion_rate)} (${group.issued} of ${group.reminded})`, "num"),
+      cell(formatShare(group.renewed_before_expiry), "num"),
+      cell(hours(group.engaged_tat_median_hours), "num"),
+      cell(hours(group.engaged_tat_p90_hours), "num"),
+      cell(days(group.renewal_tat_median_days), "num"),
+      cell(days(group.renewal_tat_p90_days), "num"),
     );
     el.pilotRows.append(row);
   }
   if (!report.groups.length) {
-    el.pilotRows.append(emptyRow(7, "No synthetic pilot records for this week."));
+    el.pilotRows.append(emptyRow(9, "No synthetic pilot records for this week."));
   }
 }
 
@@ -907,9 +917,8 @@ async function refresh() {
   drawCost(summary.cost);
   if (state.tab === "tab-integration") {
     drawIntegration(await getJSON("/api/console/integration"));
-  } else if (state.tab === "tab-pilot" && !state.pilotLoaded) {
+  } else if (state.tab === "tab-pilot") {
     drawWeeklyPilot(await getJSON("/api/console/pilot-weekly"));
-    state.pilotLoaded = true;
   } else if (state.tab === "tab-audit") {
     drawAudit(await getJSON("/api/console/audit?limit=200"));
   }
