@@ -28,26 +28,14 @@ WRITES_HEAD = {"commit", "merge", "rebase", "cherry-pick", "revert", "pull", "am
 MAIN_NAMES = {"main"}
 ALIAS_KEY = re.compile(r"^alias\.", re.I)
 PUSH_CONFIG_KEY = re.compile(r"^(?:remote\..*\.(?:push|mirror)|push\..*)$", re.I)
-CONFIG_ENV = re.compile(r"^(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_DIR|HOME|XDG_CONFIG_HOME)$")
+CONFIG_ENV = re.compile(r"^(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_DIR|HOME|XDG_CONFIG_HOME|GIT_ALLOW_PROTOCOL)$")
+PROTOCOL_KEY = re.compile(r"^protocol\.(?:.*\.)?allow$", re.I)
 INCLUDE_KEY = re.compile(r"^include(?:if)?\.", re.I)
 
 
 def config_options(args: list) -> list:
-    """Configuration given before the subcommand: -c key=value, -ckey=value, --config-env=key=ENV (as 'key=value' strings)."""
-    out, i = [], 0
-    while i < len(args) and args[i].startswith("-"):
-        opt = args[i]
-        if opt in ("-c", "--config-env") and i + 1 < len(args):
-            out.append(args[i + 1])
-            i += 1
-        elif opt.startswith("-c") and len(opt) > 2:
-            out.append(opt[2:])
-        elif opt.startswith("--config-env="):
-            out.append(opt.split("=", 1)[1])
-        elif opt in h.GIT_VALUE_OPTS:
-            i += 1
-        i += 1
-    return out
+    """Configuration given before the subcommand, as 'key=value' strings (a --config-env value is the variable name)."""
+    return [f"{k}={v}" for k, v, _ in h.git_option_pairs(args)]
 
 
 def uses_git_dir(args: list) -> bool:
@@ -66,7 +54,7 @@ def config_message(sub: str, args: list, options: list, env_names, raw_args: lis
     if any(CONFIG_ENV.match(name) for name in env_names):
         return MAIN_MESSAGE
     keys = [o.split("=", 1)[0] for o in options]
-    if any(ALIAS_KEY.match(k) or INCLUDE_KEY.match(k) for k in keys):
+    if any(ALIAS_KEY.match(k) or INCLUDE_KEY.match(k) or PROTOCOL_KEY.match(k) for k in keys):
         return MAIN_MESSAGE
     if uses_git_dir(raw_args):
         return MAIN_MESSAGE
@@ -78,7 +66,7 @@ def config_message(sub: str, args: list, options: list, env_names, raw_args: lis
             value = " ".join(words[idx + 1:])
             if ALIAS_KEY.match(word) and value and (value.startswith("!") or re.search(r"push|merge|send-pack", value) or h.has_unresolved(value)):
                 return MAIN_MESSAGE
-            if INCLUDE_KEY.match(word):
+            if INCLUDE_KEY.match(word) or PROTOCOL_KEY.match(word):
                 return MAIN_MESSAGE
             if PUSH_CONFIG_KEY.match(word) and value:
                 return MAIN_MESSAGE
@@ -185,6 +173,8 @@ def main(data: dict) -> None:
             message = config_message(sub, args, config_options(cmd.args), [*variables, *cmd.assigns, *cmd0.assigns], cmd.args)
             if message:
                 h.deny(message)
+            if any(t.startswith("ext::") for t in cmd.args):
+                h.deny(MAIN_MESSAGE)  # the ext:: transport runs a shell command
             if sub not in KNOWN_GIT:
                 h.deny(MAIN_MESSAGE)  # an alias (from any config file) or an external command: the real action is hidden
             if cmd.stdin_args and sub in PUSH_LIKE:

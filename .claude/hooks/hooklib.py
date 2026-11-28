@@ -493,6 +493,16 @@ class Cmd:
             return
 
 
+def inherit_env(inner, outer) -> None:
+    """A command run by outer (sh -c STRING, eval, a quoted line) starts with outer's environment: the variables cleared by
+    sudo, env -i or exec -c, the names sudo --preserve-env keeps, the names env -u removes, and outer's own NAME=value words."""
+    inner.clear_env = inner.clear_env or outer.clear_env
+    inner.keep_env |= outer.keep_env
+    inner.unset |= outer.unset
+    if outer.assigns:
+        inner.assigns = {**outer.assigns, **inner.assigns}
+
+
 def iter_commands(command: str, depth: int = 0):
     """Every simple command in a shell line, including those inside sh -c strings, eval and substitutions."""
     if depth > 4:
@@ -506,9 +516,13 @@ def iter_commands(command: str, depth: int = 0):
         if cmd.name in ("bash", "sh", "zsh", "dash", "ksh") and "-c" in cmd.args:
             idx = cmd.args.index("-c")
             if idx + 1 < len(cmd.args):
-                yield from iter_commands(cmd.args[idx + 1], depth + 1)
+                for inner in iter_commands(cmd.args[idx + 1], depth + 1):
+                    inherit_env(inner, cmd)
+                    yield inner
         elif cmd.name == "eval" and cmd.args:
-            yield from iter_commands(" ".join(cmd.args), depth + 1)
+            for inner in iter_commands(" ".join(cmd.args), depth + 1):
+                inherit_env(inner, cmd)
+                yield inner
 
 
 # ------------------------------------------------------------------------------------------------ git parsing
@@ -535,6 +549,111 @@ def parse_git(cmd: Cmd):
     return (os.path.join(*cdirs) if cdirs else None), args[i], args[i + 1:]
 
 
+def git_option_pairs(args: list) -> list:
+    """(key, value, from_env) for each -c key=value, -ckey=value and --config-env key=ENVNAME given before the subcommand."""
+    out, i = [], 0
+    while i < len(args) and args[i].startswith("-"):
+        opt = args[i]
+        text, from_env = None, False
+        if opt in ("-c", "--config-env") and i + 1 < len(args):
+            text, from_env = args[i + 1], opt == "--config-env"
+            i += 1
+        elif opt.startswith("-c") and len(opt) > 2 and not opt.startswith("--"):
+            text = opt[2:]
+        elif opt.startswith("--config-env="):
+            text, from_env = opt.split("=", 1)[1], True
+        elif opt in GIT_VALUE_OPTS:
+            i += 1
+        if text is not None:
+            key, _, value = text.partition("=")
+            out.append((key, value, from_env))
+        i += 1
+    return out
+
+
+# Configuration keys (last dotted part) and environment variables whose value is a command that git runs.
+GIT_COMMAND_KEYS = {"external", "sshcommand", "editor", "pager", "helper", "command", "cmd", "program", "askpass", "fsmonitor",
+                    "textconv", "driver", "clean", "smudge", "process", "packobjectshook", "gitproxy", "extcmd", "uploadpack",
+                    "receivepack"}
+GIT_COMMAND_ENV = ("GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_SEQUENCE_EDITOR", "GIT_EDITOR", "GIT_PAGER", "GIT_ASKPASS",
+                   "SSH_ASKPASS", "GIT_PROXY_COMMAND", "EDITOR", "VISUAL", "PAGER")
+GIT_COMMAND_LONG_OPTS = ("--receive-pack", "--upload-pack", "--exec", "--extcmd")
+GIT_FILTER_OPTS = ("--env-filter", "--tree-filter", "--index-filter", "--parent-filter", "--msg-filter", "--commit-filter",
+                   "--tag-name-filter")
+
+
+def is_command_key(key: str) -> bool:
+    return key.rsplit(".", 1)[-1].lower() in GIT_COMMAND_KEYS
+
+
+def _option_values(args: list, longs=(), shorts=()) -> list:
+    """Values of --long VALUE, --long=VALUE, -s VALUE and -sVALUE options in args."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        hit = False
+        for name in longs:
+            if a == name and i + 1 < len(args):
+                out.append(args[i + 1])
+                i += 1
+                hit = True
+                break
+            if a.startswith(name + "="):
+                out.append(a.split("=", 1)[1])
+                hit = True
+                break
+        if not hit and not a.startswith("--"):
+            for name in shorts:
+                if a == name and i + 1 < len(args):
+                    out.append(args[i + 1])
+                    i += 1
+                    break
+                if a.startswith(name) and len(a) > len(name):
+                    out.append(a[len(name):])
+                    break
+        i += 1
+    return out
+
+
+def git_command_strings(cmd, variables: dict | None = None) -> list:
+    """Command lines that a git command makes git run: rebase -x, difftool -x, bisect run, filter-branch filters, submodule
+    foreach, --receive-pack and similar options, command-valued -c keys and git config writes, and command-valued environment
+    variables. Each is walked like a quoted command line, so the guards judge what it would do."""
+    parsed = parse_git(cmd)
+    if parsed is None:
+        return []
+    _, sub_name, args = parsed
+    env = {**(variables or {}), **cmd.assigns}
+    out = []
+    for key, value, from_env in git_option_pairs(cmd.args):
+        if is_command_key(key):
+            out.append(env.get(value, "") if from_env else value)
+    for name in GIT_COMMAND_ENV:
+        if name in env:
+            out.append(env[name])
+    out += _option_values(args, GIT_COMMAND_LONG_OPTS)
+    if sub_name == "rebase":
+        out += _option_values(args, (), ("-x",))
+    elif sub_name == "difftool":
+        out += _option_values(args, (), ("-x",))
+    elif sub_name == "bisect" and args[:1] == ["run"] and len(args) > 1:
+        out.append(args[1] if len(args) == 2 else shlex.join(args[1:]))
+    elif sub_name == "filter-branch":
+        out += _option_values(args, GIT_FILTER_OPTS)
+    elif sub_name == "submodule" and "foreach" in args:
+        rest = [a for a in args[args.index("foreach") + 1:]]
+        while rest and rest[0].startswith("-"):
+            rest.pop(0)
+        if rest:
+            out.append(rest[0] if len(rest) == 1 else shlex.join(rest))
+    elif sub_name == "config":
+        words = [a for a in args if not a.startswith("-")]
+        for idx, word in enumerate(words[:-1]):
+            if is_command_key(word):
+                out.append(words[idx + 1])
+    return [o.lstrip("!") for o in out if o and o.strip()]
+
+
 def _runner_dir(cmd, cwd: str) -> str:
     """Where a command line given to cmd starts: the shell's directory, or tmux's -c DIR."""
     if cmd.name == "tmux":
@@ -559,12 +678,19 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
             if target:
                 cwd = resolve(target[0], cwd)
         yield cmd, cwd
+        if _depth < 3 and cmd.name == "git":
+            where = resolve(parse_git(cmd)[0], cwd) if parse_git(cmd) and parse_git(cmd)[0] else cwd
+            for line in git_command_strings(cmd, variables):
+                for inner, inner_dir in walk(line, where, _depth + 1, variables):
+                    yield inner, inner_dir
         if _depth < 3 and cmd.name not in NO_DESCENT and not cmd.name.startswith("python"):
             start = _runner_dir(cmd, cwd)
             for tok in cmd.tokens[1:]:
                 if re.search(r"\s", tok) and not tok.startswith("-"):
                     for inner, inner_dir in walk(tok, start, _depth + 1, variables):
                         inner.stdin_args = inner.stdin_args or cmd.stdin_args
+                        if cmd.name not in FRESH_ENV_RUNNERS:
+                            inherit_env(inner, cmd)
                         if cmd.name in FRESH_ENV_RUNNERS:
                             inner.clear_env = True
                         yield inner, inner_dir

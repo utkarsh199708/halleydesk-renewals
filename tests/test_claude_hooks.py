@@ -1214,3 +1214,95 @@ def test_other_ways_of_dropping_the_exported_port_fall_back_to_4300(command):
                                      "exec -c env RENEWALS_PORT=4591 python run.py"])
 def test_preserved_or_explicit_ports_stay_allowed(command):
     assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- round 9
+
+SHELL_UNDER_CLEARED_ENV = [
+    "sudo sh -c 'python run.py'", "sudo sh -c 'python3 run.py'", "sudo bash -c 'python3 -m app'", "sudo -n sh -c 'python run.py'",
+    "sudo --preserve-env=PATH sh -c 'python run.py'", "sudo env sh -c 'python run.py'", "env -i sh -c 'python run.py'",
+    "env -iv sh -c 'python run.py'", "env -i nice sh -c 'python run.py'", "bash -c 'exec -c sh -c \"python run.py\"'",
+    "exec -c sh -c 'python run.py'", "env - sh -c 'python run.py'", "sudo sh -c 'exec python run.py'",
+    "sudo sh -c 'RENEWALS_PORT=4300 python run.py'", "sudo -u box bash -c 'cd app; python run.py'",
+]
+
+
+@pytest.mark.parametrize("command", SHELL_UNDER_CLEARED_ENV)
+def test_a_shell_string_under_a_cleared_environment_does_not_see_the_exported_port(command):
+    assert decision(run_hook("guard_port.py", bash("export RENEWALS_PORT=4591; " + command))) == "deny"
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "sh -c 'python run.py'", "sudo -E sh -c 'python run.py'", "sudo --preserve-env sh -c 'python run.py'",
+    "sudo --preserve-env=RENEWALS_PORT sh -c 'python run.py'", "sudo --preserve-env=PATH,RENEWALS_PORT bash -c 'python3 -m app'",
+    "env sh -c 'python run.py'", "nice sh -c 'python run.py'", "bash -c 'exec python run.py'",
+])
+def test_a_shell_string_that_keeps_the_exported_port_is_allowed(command):
+    assert decision(run_hook("guard_port.py", bash("export RENEWALS_PORT=4591; " + command))) == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "env -i RENEWALS_PORT=4591 sh -c 'python run.py'", "RENEWALS_PORT=4591 sh -c 'python run.py'",
+    "sudo RENEWALS_PORT=4591 sh -c 'python run.py'", "env -i PORT=4591 bash -c 'python3 -m app'",
+    "sh -c 'RENEWALS_PORT=4591 python run.py'", "sudo sh -c 'RENEWALS_PORT=4591 python run.py'",
+])
+def test_a_shell_string_with_an_explicit_other_port_is_allowed(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+GIT_RUNS_A_COMMAND = [
+    "git rebase -x 'git push origin HEAD:main' HEAD~1", "git rebase --exec='git push origin HEAD:main' HEAD~1",
+    "git rebase --exec 'git push origin HEAD:main' HEAD~1", "git rebase -x'git push origin main' HEAD~1",
+    "git bisect run git push origin HEAD:main", "git bisect run sh -c 'git push origin HEAD:main'",
+    "git difftool -y -x 'git push origin HEAD:main' HEAD~1", "git difftool --extcmd='git push origin main' HEAD~1",
+    "git -c diff.external='git push origin HEAD:main' diff HEAD~1", "GIT_EXTERNAL_DIFF='git push origin HEAD:main' git diff HEAD~1",
+    "GIT_EXTERNAL_DIFF='sh -c \"git push origin HEAD:main\" #' git diff HEAD~1",
+    "git filter-branch -f --tree-filter 'git push origin HEAD:main' HEAD~1..HEAD",
+    "git filter-branch --msg-filter='git push origin main' HEAD~1..HEAD", "git submodule foreach 'git push origin HEAD:main'",
+    "git submodule foreach --recursive git push origin HEAD:main", "git -c core.sshCommand='git push origin HEAD:main' fetch",
+    "git -c credential.helper='!git push origin HEAD:main' fetch", "git -c sequence.editor='git push origin HEAD:main' rebase -i HEAD~1",
+    "git -c core.editor='git push origin HEAD:main' commit --amend", "git -c core.pager='git push origin main' log",
+    "GIT_SEQUENCE_EDITOR='git push origin HEAD:main' git rebase -i HEAD~1", "GIT_EDITOR='git push origin HEAD:main' git commit --amend",
+    "GIT_SSH_COMMAND='git push origin HEAD:main' git fetch", "GIT_PAGER='git push origin main' git log",
+    "export GIT_EDITOR='git push origin HEAD:main'; git commit --amend", "git config diff.external 'git push origin HEAD:main'",
+    "git config core.pager 'git push origin main'", "git config --global core.sshCommand 'git push origin main'",
+    "git -c filter.x.clean='git push origin HEAD:main' add .", "git push --receive-pack='git push origin HEAD:main' /tmp/b.git rr-x",
+    "git fetch --upload-pack='git push origin HEAD:main' /tmp/b.git", "V='git push origin HEAD:main' git --config-env=core.editor=V commit --amend",
+    "git -c remote.origin.receivepack='git push origin main' push origin rr-x",
+]
+
+
+@pytest.mark.parametrize("command", GIT_RUNS_A_COMMAND)
+def test_git_options_config_and_variables_that_run_a_command_are_judged_as_that_command(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "git -c protocol.ext.allow=always fetch 'ext::sh -c \"git push origin HEAD:main\"'", "git fetch 'ext::sh -c true'",
+    "git clone 'ext::sh -c true' /tmp/x", "git remote add x 'ext::sh -c true'", "git -c protocol.allow=always fetch origin",
+    "GIT_ALLOW_PROTOCOL=ext git fetch origin", "git config protocol.ext.allow always",
+])
+def test_git_guard_denies_ext_transports(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "git -c core.pager=cat log -1", "git rebase -x true HEAD~1", "git rebase --exec='make test' HEAD~1", "git bisect run make test",
+    "git submodule foreach 'git status'", "git submodule foreach --recursive git fetch", "git difftool -y -x vimdiff HEAD~1",
+    "git -c core.editor=vim commit -m x", "GIT_EDITOR=true git commit -m x", "GIT_SSH_COMMAND='ssh -i /tmp/id' git fetch origin",
+    "git filter-branch --env-filter true HEAD~1..HEAD", "git config core.pager cat", "git config core.editor vim",
+    "git -c credential.helper=cache fetch origin", "GIT_EXTERNAL_DIFF=true git diff HEAD~1", "git push --receive-pack=git-receive-pack origin rr-99-sample",
+    "git -c diff.external=difft diff HEAD~1", "git rebase -i HEAD~1", "git submodule update --init",
+])
+def test_git_options_that_run_an_ordinary_command_stay_allowed(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("hook,command", [("guard_port.py", "git rebase -x 'python run.py' HEAD~1"),
+                                          ("guard_port.py", "GIT_EDITOR='python run.py' git commit --amend"),
+                                          ("guard_key.py", "git rebase -x printenv HEAD~1"),
+                                          ("guard_key.py", "git -c core.pager=printenv log -1"),
+                                          ("guard_key.py", "GIT_EDITOR='cat /workspace/halleydesk/secrets/k' git commit --amend")])
+def test_the_other_guards_also_judge_commands_that_git_runs(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "deny"

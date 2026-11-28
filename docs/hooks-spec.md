@@ -155,6 +155,7 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - The structural scan also parses a later `sh -c` / `bash -c` string, a later quoted word that is a command line (`tmux new -d '...'`, `parallel ::: '...'`), and in guard_key a later bare `env` (not after `cd`, `mkdir`, `python`, `git` and similar), `set` and `export`. `git -c alias.NAME=!...` is denied.
 - Left as documented observations: interpreter one-liners (`perl -e`, `node -e`, `expect -c`) that run `git push` from inside a string.
 - Also out of scope (round 8): `systemd-run --user` and `su -c` (no user bus and a password on the gate box), `git fetch origin main:main` and similar local-ref updates, and aliases that already sit in a config file written outside this session (a git command with an unknown subcommand is denied, so they cannot be used from a task).
+- Also out of scope (round 9): `core.hooksPath` and git hooks (they need a script file, like the interpreter one-liners), `mergetool.*.cmd` run through a tool name rather than a command line, and a pager that only starts on a terminal (still judged when set through `-c core.pager`, `GIT_PAGER` or `git config`, so it is denied if it holds a forbidden command).
 
 ### 4.w Round 7 rules
 
@@ -174,6 +175,12 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - `hooklib.walk` also walks a quoted command line that a program is given (tmux, screen, `sh -c`, parallel), starting in the shell's directory or tmux's `-c DIR`; a `cd` inside it does not move the outer line. This lets guard_key and guard_files judge such lines.
 - `env` with options or assignments but no command (`env -u FOO`, `env -C /tmp`) is a dump. A short-option group that contains `i` (`-iv`, `-vi`, `-0i`) clears the environment.
 - `sudo --preserve-env=LIST` keeps only the listed names; `exec -c` clears the environment; a command line given to tmux or screen does not inherit exported variables from the calling shell.
+
+### 4.u Round 9 rules
+
+- A command that runs inside `sh -c` / `bash -c` / `eval` starts with the environment of the command that runs the shell: `sudo` without `-E`, `env -i`, `env -` and `exec -c` clear the exported variables for it, `sudo --preserve-env=LIST` keeps only LIST, `env -u` removes names, and the shell's own `NAME=value` words apply (`hooklib.inherit_env`). So `export RENEWALS_PORT=4591; sudo sh -c 'python run.py'` is judged as the launcher on 4300.
+- Git commands that run another command are walked as command lines: `rebase -x` / `--exec`, `difftool -x` / `--extcmd`, `bisect run`, the `filter-branch` filters, `submodule foreach`, `--receive-pack` / `--upload-pack`, command-valued `-c` keys (`diff.external`, `core.sshCommand`, `core.editor`, `core.pager`, `sequence.editor`, `credential.helper`, `*.cmd`, `*.textconv`, `filter.*.clean` and similar), `git config` writes of those keys, and the variables `GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SEQUENCE_EDITOR`, `GIT_EDITOR`, `GIT_PAGER`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_PROXY_COMMAND`, `EDITOR`, `VISUAL` and `PAGER`. Every guard judges the command it finds, so `git rebase -x 'git push origin HEAD:main'` is a push to main, and `git rebase -x true` is fine.
+- `ext::` URLs, `protocol.*allow` keys and `GIT_ALLOW_PROTOCOL` used with git are denied: the ext transport runs a shell command.
 
 ## 5. Shape of the change (when it is built)
 
