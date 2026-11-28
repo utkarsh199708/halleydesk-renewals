@@ -322,7 +322,8 @@ _INFO_ASK = re.compile(
     r"(?:tell|let\s+me\s+know|explain|clarify|say|advise|inform|help\s+me\s+understand)\b", re.I
 )
 _QUESTION_START = re.compile(
-    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|do|did|will|"
+    # "Do not remove the bank's name" opens with "do" and is an instruction, not a question
+    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|(?:does|do|did)(?!\s+not\b)|will|"
     r"would(?!\s+(?:like|love|prefer)\b)|can|could|should|shall|may|kya|kaise|kyun|kyon|kyu)\b", re.I,
 )
 _QUESTION_END = re.compile(r"\bkya\W*$", re.I)  # "... apne aap hat jayega kya"
@@ -341,7 +342,7 @@ _ASKS_FOR = _rx(
     # the same wish with no "I" before it, where a sentence or a clause opens: "Need an address change on my policy",
     # "Hi, want the bank's name removed", "Requesting an address change", "Looking for a refund" (RR-70)
     _OPENING_WORDS + _BARE_WISH, r"[,;:]\s*" + _BARE_WISH,
-    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now|but|also|just)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|modify|"
+    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now|but|also|just)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|amend|alter|rectify|replace|modify|"
     r"edit|drop|endorse|take\s+off)\b",
     # an instruction that does not open with the verb: "Take the bank's name off my policy", "Get the bank's name removed",
     # "Help me remove the bank's name" (RR-116)
@@ -371,7 +372,10 @@ _ASKS_FOR = _rx(
     r"\bchahiye\b", r"\b(hatao|hataiye|badlo|badliye|nikalo|nikaliye)\b",
 )
 _CHANGE_VERB = _rx(r"\b(remov\w+|delet\w+|chang\w+|updat\w+|correct\w*|cancel\w*|modif\w+|endors\w+|amend\w*|transfer\w*|"
-                   r"refund\w*|hata\w*|hatwa\w*|badal\w*|nikal\w*|nikaal\w*)\b")
+                   r"refund\w*|hata\w*|hatwa\w*|badal\w*|nikal\w*|nikaal\w*|"
+                   # "Don't remove the bank's name, just fix the spelling": fixing it is a change too
+                   r"fix(?:ed|es|ing)?|edit(?:ed|s|ing)?|rectif(?:y|ied|ies|ying)|alter(?:ed|s|ing)?|replac(?:e|ed|es|ing)|"
+                   r"revis(?:e|ed|es|ing))\b")
 
 
 # What a question can be about without asking for it: the loan, the bank's name or another change to the policy.
@@ -473,6 +477,13 @@ def _live_part(sentence: str) -> str:
     return " ".join(clause for clause in _CLAUSE_SPLIT.split(sentence) if clause and clause.strip() and not _is_a_refusal(clause))
 
 
+def _refused_part(sentence: str) -> str:
+    """The clauses of the sentence that refuse a change ("Don't remove the bank's name"); empty when none does."""
+    if not _REFUSAL.search(sentence):
+        return ""
+    return " ".join(clause for clause in _CLAUSE_SPLIT.split(sentence) if clause and clause.strip() and _is_a_refusal(clause))
+
+
 def _without_the_wish_to_know(sentence: str) -> str:
     """The sentence without the words that make it a wish to know, a condition or a refusal: what is left is what it asks of us."""
     plain = _INFO_ASK.sub(" ", sentence)
@@ -516,7 +527,7 @@ def _is_a_question(sentence: str) -> bool:
     return bool(_QUESTION_END.search(sentence)) and not _ASKS_FOR.search(sentence)  # "hata do kya" still asks for it
 
 
-_INSTRUCTION_ON_IT = re.compile(rf"\b{_CHANGE_STEM}\s+(?:it|that|this|them|the\s+same)\b", re.I)
+_INSTRUCTION_ON_IT = re.compile(rf"\b(?:{_CHANGE_STEM}|fix\w*|edit\w*)\s+(?:it|that|this|them|the\s+same)\b", re.I)
 
 
 def policy_change_reason(text: str | None) -> str | None:
@@ -551,11 +562,20 @@ def policy_change_reason(text: str | None) -> str | None:
         return HANDOFF_BANK if BANK_REMOVAL.search(asked_for) else HANDOFF_LOAN
     if about_other:
         return HANDOFF_CHANGE
+    # "Don't remove the bank's name, just correct it.": the instruction names nothing, so it is about what was refused: a change to the
+    # bank's name, never its removal.
+    refused = " ".join(_refused_part(sentence) for sentence in sentences)
+    if refused:
+        if BANK.search(refused):
+            return HANDOFF_LOAN
+        if OTHER_CHANGE.search(refused):
+            return HANDOFF_CHANGE
     # "I want to know if the bank's name can be removed. Please remove it.": the instruction names nothing, so it is about what
     # the owner just asked about.
     if any(_INSTRUCTION_ON_IT.search(sentence) for sentence in asking):
+        asked_for = " ".join(_live_part(sentence) for sentence in sentences)
         if BANK.search(words):
-            return HANDOFF_BANK if BANK_REMOVAL.search(words) else HANDOFF_LOAN
+            return HANDOFF_BANK if BANK_REMOVAL.search(asked_for) else HANDOFF_LOAN
         if OTHER_CHANGE.search(words):
             return HANDOFF_CHANGE
     return None
@@ -716,8 +736,15 @@ class SimulatedAssistant:
             # "Will opting out cancel my policy?" is about the messages, not a change to the policy.
             return understood(render.about_stopping(renewal, language, can_snooze=can_snooze))
         live_text = " ".join(_live_part(sentence) for sentence in _CHANGE_SENTENCE.findall(text))
-        # "Don't remove the bank's name, but update my address.": the bank is refused, so the bank is not what is handed over
-        if BANK.search(text) and (BANK.search(live_text) or not live_text.strip()):
+        if _REFUSAL.search(text):
+            # "Don't remove the bank's name, but update my address.", "..., just correct it.": one change is refused and another is
+            # asked for. What is handed over is what is asked for, never what was refused.
+            forced = policy_change_reason(ctx.text)
+            if forced:
+                handoff(forced)
+                kind = "bank_name" if forced == HANDOFF_BANK else "loan" if forced == HANDOFF_LOAN else "other"
+                return understood(render.policy_change(kind, partner, language))
+        if BANK.search(text):
             if only_mentions_a_change(ctx.text, BANK):
                 if only_a_question(ctx.text, BANK) and not CLAIM_PAST.search(text):
                     # "Is the loan paid off if the car is stolen?": asked about, not asked for. Nothing is handed over.
@@ -725,7 +752,7 @@ class SimulatedAssistant:
                 # "My bank's name is wrong on the policy, can you fix it?": a person answers, and no change is named.
                 handoff(HANDOFF_MENTION)
                 return understood(render.outside_renewal(partner, language))
-            removal = bool(BANK_REMOVAL.search(text))
+            removal = bool(BANK_REMOVAL.search(live_text or text))
             handoff(HANDOFF_BANK if removal else HANDOFF_LOAN)
             return understood(render.policy_change("bank_name" if removal else "loan", partner, language))
         if IDV_CHANGE.search(text):

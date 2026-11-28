@@ -114,7 +114,24 @@ BANK_REQUESTS += [
     "I don't want the bank's name on my policy anymore.",
     "Don't forget to remove the bank's name.",
 ]
+# Gate round 7: the owner refuses the removal and asks for another change to the bank's name in the same sentence. What is handed
+# over is a change to the bank's name, never its removal; the request names no topic of its own, so it is about what was refused.
+KEEP_AND_CHANGE_THE_BANK = [
+    "Don't remove the bank's name, just change it to my new bank.",
+    "Please don't remove the bank's name, just correct it.",
+    "Don't remove the bank's name, please update it.",
+    "Don't remove the bank's name, but correct its spelling please.",
+    "Don't remove the bank's name but fix it, the spelling is wrong.",
+    "Don't remove the bank's name, but fix the spelling.",
+    "Don't remove the bank's name, the spelling is wrong, please fix it.",
+    "Do not remove the financier, but change it to HDFC Bank.",
+    "Don't take the bank's name off, just update it.",
+    "Don't remove my bank's name, correct it please.",
+    "Don't delete the bank's name; amend it to the new lender.",
+    "Don't remove the bank, just fix the spelling of it.",
+]
 REQUESTS = [(words, simulated.HANDOFF_BANK) for words in BANK_REQUESTS] + [
+    (words, simulated.HANDOFF_LOAN) for words in KEEP_AND_CHANGE_THE_BANK] + [
     (words, simulated.HANDOFF_CHANGE) for words in ADDRESS_REQUESTS]
 
 
@@ -317,3 +334,11 @@ def test_in_claude_mode_code_does_not_override_a_model_that_answers_in_the_chat(
 def test_the_wish_to_have_the_banks_name_off_is_still_a_request() -> None:
     assert simulated.policy_change_reason("I don't want the bank's name on my policy anymore.") == simulated.HANDOFF_BANK
     assert simulated.policy_change_reason("We don't want the bank name there now.") == simulated.HANDOFF_BANK
+
+
+@pytest.mark.parametrize("words", KEEP_AND_CHANGE_THE_BANK)
+def test_in_simulated_mode_a_refused_removal_is_not_named_and_no_price_is_quoted(conn, make_renewal, words) -> None:
+    reply = ask(conn, make_renewal(state="quotes_shown"), words)
+    assert reply.handoff_reason == simulated.HANDOFF_LOAN
+    assert "Removing the bank" not in reply.text and "₹" not in reply.text and "Sorry, I didn't follow" not in reply.text
+    assert not reply.show_options
