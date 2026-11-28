@@ -20,9 +20,11 @@ owns; the exact change is in `docs/hosting/README.md` under "Hooks for other own
   anything else (free text, `Nahi`, `Rohan`, an email address) reads `[withheld]`, and so does a message that is not a
   string. Content-named extra fields (`dropped_fields`, or a name with a part in `dropped_field_parts` such as
   `owner_message` or `customer_name`) are removed.
-- **Owner phone numbers.** `+91` numbers, any run of ten or more digits, and ten digits split into groups by spaces,
-  hyphens, dots or brackets (`00000-00117`, `(+91) 00000 00117`) read `[phone]`.
-- **Secrets.** The current value of every secret-named environment variable, `user:password@` in any URL, `*_URL` /
+- **Owner phone numbers.** `+91` numbers, any run of ten or more digits, and ten digits split into groups of 3 or more
+  (or single digits) by up to three separator characters (`00000-00117`, `00000 - 00117`, `00000/00117`,
+  `(+91) 00000 00117`) read `[phone]`. The split form is found by a linear scan, so a long logged id cannot stall a thread.
+- **Secrets.** The current value of every secret-named environment variable, `user:password@` in any URL,
+  `password=` / `pwd=` / `secret=` / `token=` / `api_key=` values, `*_URL` /
   `*_DSN` / `*_URI` values that carry credentials, key-shaped strings, bearer tokens and private-key blocks read
   `[secret]`.
 - **Exception messages.** Only the exception type and its frames (file, line, function) are kept.

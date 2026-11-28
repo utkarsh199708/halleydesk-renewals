@@ -8,11 +8,14 @@ One JSON object per line on stderr (or the stream given), so a log shipper can f
   ``Nahi``, ``Rohan`` and email addresses become ``[withheld]``). A message that is not a string reads ``[withheld]``.
   Extra fields that hold content (``CONTENT_FIELDS``, or a name with a part such as ``owner``, ``customer``,
   ``message``, ``reply``, ``text`` or ``name``) are dropped;
-* owner phone numbers: ``+91`` numbers, any run of ten or more digits, and ten digits split into groups by spaces,
-  hyphens, dots or brackets (with an optional ``+91``, ``91`` or ``0`` prefix) are masked;
-* secrets: key-shaped strings, bearer tokens, private-key blocks, ``user:password@`` in any URL, the current value
+* owner phone numbers: ``+91`` numbers, any run of ten or more digits, and ten digits split into groups of 3 or more
+  (or into single digits) by up to three separator characters (space, ``.``, ``-``, dashes, ``/``, ``_``, brackets,
+  ``+``), with an optional ``+91``, ``91`` or ``0`` prefix, are masked. The split form is found by a linear scan,
+  not a backtracking pattern, so a long run of digits costs one pass;
+* secrets: key-shaped strings, bearer tokens, private-key blocks, ``user:password@`` in any URL (up to the last ``@``),
+  ``password=``, ``pwd=``, ``secret=``, ``token=`` and ``api_key=`` values, the current value
   of every secret-named environment variable (``*_KEY``, ``*_SECRET``, ``*_TOKEN``, ``*_PASSWORD``, ``*ACCESS_CODE``)
-  and of every ``*_URL`` / ``*_DSN`` / ``*_URI`` variable that carries credentials are masked;
+  and of every ``*_URL`` / ``*_DSN`` / ``*_URI`` variable that carries credentials (and its bare password) are masked;
 * exception messages: an exception keeps its type and its frames (file, line, function), not its text.
 
 Limits: a single lower-case word given as an argument (``haan``) passes as an identifier. The log template itself
@@ -65,26 +68,76 @@ _KEY_SHAPES = [
     re.compile(r"\bey[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]+"),  # JWT-shaped
 ]
 # user:password@ inside a URL or connection string.
-_URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/:@]+:[^\s/@]+@")
+_URL_CREDENTIALS = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://)[^\s/:@]{1,256}:[^\s/]{0,512}@")
+# key=value secrets (libpq keyword form, query strings): the value is masked.
+_KEY_VALUE_SECRET = re.compile(r"(?i)\b(password|passwd|pwd|secret|token|api_key|apikey)(\s*=\s*)[^\s&;,]+")
 _PHONES = [
     re.compile(r"\+\s?91[\d\s-]{8,}\d"),
     re.compile(r"(?<!\d)\d{10,}(?!\d)"),
 ]
-# Digit groups split by spaces, hyphens, dots or brackets, with an optional +91 / 91 / 0 prefix group:
-# 00000-00117, 00000.00117, 00000 00117, (+91) 00000 00117, (00000) 00117, 000-000-0000.
-_SPLIT_PHONE = re.compile(r"(?<![\w.])(?:\+\s?)?(?:\(\s*\+?\s?\d{1,10}\s*\)|\d{1,10})"
-                          r"(?:[ .\-]{0,2}(?:\(\s*\d{1,10}\s*\)|\d{1,10}))+(?![\w])")
+# Ten digits split into groups by short runs of separators, with an optional +91 / 91 / 0 prefix group:
+# 00000-00117, 00000 - 00117, 00000/00117, (+91) 00000 00117, 0 0 0 0 0 0 0 1 1 7. Found by a linear scan, never by a
+# backtracking pattern: a long run of digits or separators must not cost more than a pass over the text.
+_PHONE_SEPARATORS = frozenset(" .-_/()+\u2010\u2011\u2012\u2013\u2014\u2212")
 _PHONE_PREFIXES = {"91", "0", "091"}
+_MAX_SEPARATOR_RUN = 3
+_MAX_DIGITS = 13  # longest prefix plus ten digits
 
 
-def _split_phone(match: re.Match) -> str:
-    """Mask a run of digit groups that spells a 10-digit number (each group of 3 or more digits, after the prefix)."""
-    groups = re.findall(r"\d+", match.group())
-    if len(groups) > 1 and groups[0] in _PHONE_PREFIXES:
-        groups = groups[1:]
-    if len(groups) >= 2 and all(len(g) >= 3 for g in groups) and sum(len(g) for g in groups) == 10:
-        return PHONE_MASK
-    return match.group()
+def _digit_groups(text: str) -> list[tuple[int, int]]:
+    """(start, end) of every run of ASCII digits, in one pass."""
+    groups, i, n = [], 0, len(text)
+    while i < n:
+        if "0" <= text[i] <= "9":
+            j = i
+            while j < n and "0" <= text[j] <= "9":
+                j += 1
+            groups.append((i, j))
+            i = j
+        else:
+            i += 1
+    return groups
+
+
+def _spells_ten(lengths: list[int]) -> bool:
+    if len(lengths) < 2 or sum(lengths) != 10:
+        return False
+    return all(n >= 3 for n in lengths) or all(n == 1 for n in lengths)
+
+
+def _is_phone(lengths: list[int], first: str) -> bool:
+    """Ten digits in groups of 3 or more (or all single digits), with or without a leading +91 / 91 / 0 group."""
+    if _spells_ten(lengths):
+        return True
+    return len(lengths) > 1 and first in _PHONE_PREFIXES and _spells_ten(lengths[1:])
+
+
+def _mask_split_phones(text: str) -> str:
+    """Mask chains of digit groups that spell a phone number. Linear: each start looks at most a few groups ahead."""
+    groups = _digit_groups(text)
+    joined = [True] * len(groups)  # joined[k]: group k follows group k-1 across a short separator-only gap
+    for k in range(1, len(groups)):
+        gap = text[groups[k - 1][1]:groups[k][0]]
+        joined[k] = 0 < len(gap) <= _MAX_SEPARATOR_RUN and all(ch in _PHONE_SEPARATORS for ch in gap)
+    spans, k = [], 0
+    while k < len(groups):
+        lengths, found, j = [], None, k
+        while j < len(groups) and (j == k or joined[j]):
+            lengths.append(groups[j][1] - groups[j][0])
+            if sum(lengths) > _MAX_DIGITS:
+                break
+            if _is_phone(lengths, text[groups[k][0]:groups[k][1]]):
+                found = j
+            j += 1
+        if found is None:
+            k += 1
+            continue
+        spans.append((groups[k][0], groups[found][1]))
+        k = found + 1
+    for a, b in reversed(spans):
+        text = text[:a] + PHONE_MASK + text[b:]
+    return text
+
 
 # Attributes every LogRecord has; anything else on a record came from ``extra=``.
 _STANDARD = set(vars(logging.LogRecord("x", 0, "x", 0, "x", None, None))) | {"message", "asctime", "taskName"}
@@ -98,8 +151,13 @@ def enabled() -> bool:
 
 def _secret_values() -> list[str]:
     values = [v for k, v in os.environ.items() if _SECRET_ENV.search(k.upper()) and v and len(v) >= 4]
-    values += [v for k, v in os.environ.items()
-               if _CREDENTIAL_URL_ENV.search(k.upper()) and v and _URL_CREDENTIALS.search(v)]
+    for k, v in os.environ.items():
+        m = _URL_CREDENTIALS.search(v) if _CREDENTIAL_URL_ENV.search(k.upper()) and v else None
+        if m:
+            values.append(v)
+            password = m.group()[len(m.group(1)):-1].split(":", 1)[1]
+            if len(password) >= 4:
+                values.append(password)  # the bare password, should it appear without its URL
     return sorted(set(values), key=len, reverse=True)
 
 
@@ -110,7 +168,8 @@ def redact(text: str) -> str:
     for pattern in _KEY_SHAPES:
         text = pattern.sub(SECRET_MASK, text)
     text = _URL_CREDENTIALS.sub(lambda m: m.group(1) + SECRET_MASK + "@", text)
-    text = _SPLIT_PHONE.sub(_split_phone, text)
+    text = _KEY_VALUE_SECRET.sub(lambda m: m.group(1) + m.group(2) + SECRET_MASK, text)
+    text = _mask_split_phones(text)
     for pattern in _PHONES:
         text = pattern.sub(PHONE_MASK, text)
     return text
