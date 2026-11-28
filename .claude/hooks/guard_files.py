@@ -159,10 +159,12 @@ def bash_write_targets(command: str, cwd: str):
     """(path, directory) for every file a Bash command writes, as far as it can be seen."""
     for cmd, here in h.walk(command, cwd):
         args = cmd.args
-        for i, tok in enumerate(args):
-            if tok in (">", ">>", ">|", "&>", ">&") and i + 1 < len(args) and not args[i + 1].isdigit():
-                yield args[i + 1], here
-            elif tok.startswith("of=") and cmd.name == "dd":
+        words = cmd.tokens  # redirections live in the raw tokens; cmd.args has them removed
+        for i, tok in enumerate(words):
+            if tok in (">", ">>", ">|", "&>", ">&") and i + 1 < len(words) and not words[i + 1].isdigit():
+                yield words[i + 1], here
+        for tok in args:
+            if tok.startswith("of=") and cmd.name == "dd":
                 yield tok[3:], here
         plain = [a for a in args if not a.startswith("-") and a not in (">", ">>", ">|", "&>", ">&")]
         if cmd.name == "cp" or cmd.name == "install":

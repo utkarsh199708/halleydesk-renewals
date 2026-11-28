@@ -14,7 +14,48 @@ FORCE_MESSAGE = ("Blocked: force-push is not allowed, including --force-with-lea
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec", "--signed"}
 WRITES_HEAD = {"commit", "merge", "rebase", "cherry-pick", "revert", "pull", "am", "apply"}
 MAIN_NAMES = {"main"}
-ALIAS_SHELL = re.compile(r"^(?:-c)?alias\.[^=]*=\s*!", re.I)
+ALIAS_KEY = re.compile(r"^alias\.", re.I)
+PUSH_CONFIG_KEY = re.compile(r"^(?:remote\..*\.(?:push|mirror)|push\..*)$", re.I)
+CONFIG_ENV = re.compile(r"^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$")
+
+
+def config_options(args: list) -> list:
+    """Configuration given before the subcommand: -c key=value, -ckey=value, --config-env=key=ENV (as 'key=value' strings)."""
+    out, i = [], 0
+    while i < len(args) and args[i].startswith("-"):
+        opt = args[i]
+        if opt in ("-c", "--config-env") and i + 1 < len(args):
+            out.append(args[i + 1])
+            i += 1
+        elif opt.startswith("-c") and len(opt) > 2:
+            out.append(opt[2:])
+        elif opt.startswith("--config-env="):
+            out.append(opt.split("=", 1)[1])
+        elif opt in h.GIT_VALUE_OPTS:
+            i += 1
+        i += 1
+    return out
+
+
+def config_message(sub: str, args: list, options: list, env_names) -> str | None:
+    """Deny aliases and configuration that can hide a push, a force or a merge: -c alias.*, GIT_CONFIG_* variables, a push
+    refspec from -c remote.*.push, and writes of aliases or push settings with git config."""
+    if any(CONFIG_ENV.match(name) for name in env_names):
+        return MAIN_MESSAGE
+    keys = [o.split("=", 1)[0] for o in options]
+    if any(ALIAS_KEY.match(k) for k in keys):
+        return MAIN_MESSAGE
+    if sub == "push" and any(PUSH_CONFIG_KEY.match(k) for k in keys):
+        return MAIN_MESSAGE
+    if sub == "config":
+        words = [a for a in args if not a.startswith("-")]
+        for idx, word in enumerate(words):
+            value = " ".join(words[idx + 1:])
+            if ALIAS_KEY.match(word) and value and (value.startswith("!") or re.search(r"push|merge", value) or h.has_unresolved(value)):
+                return MAIN_MESSAGE
+            if PUSH_CONFIG_KEY.match(word) and value:
+                return MAIN_MESSAGE
+    return None
 GH_MERGE_API = re.compile(r"pulls/\d+/merge|/merge\b|enablePullRequestAutoMerge|mergePullRequest")
 
 
@@ -109,14 +150,15 @@ def main(data: dict) -> None:
             continue
         if cmd0.unsure:
             h.deny(MAIN_MESSAGE)
-        if cmd0.name == "git" and any(ALIAS_SHELL.search(t) for t in cmd0.tokens):
-            h.deny(MAIN_MESSAGE)  # git -c alias.x='!git push ...' x runs a shell command that this hook cannot see
         # the command itself, then any git that an unlisted runner (parallel, fakeroot, chroot ...) would run
         for cmd in [cmd0, *h.embedded(cmd0, lambda word, prev, nxt: word == "git", skip=("git",))]:
             parsed = h.parse_git(cmd)
             if parsed is None:
                 continue
             cdir, sub, args = parsed
+            message = config_message(sub, args, config_options(cmd.args), [*variables, *cmd.assigns, *cmd0.assigns])
+            if message:
+                h.deny(message)
             if cmd.stdin_args and sub == "push":
                 h.deny(MAIN_MESSAGE)  # xargs supplies the refspec from stdin: it could be main
             where = h.resolve(cdir, here) if cdir else here

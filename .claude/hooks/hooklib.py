@@ -170,6 +170,27 @@ def substitutions(command: str) -> list[str]:
 NON_RUNNERS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "pgrep", "pkill", "cat", "ls", "head", "tail", "wc",
                "which", "type", "man", "less", "more", "sed", "awk", "tee", "diff", "cmp", "sort", "uniq", "tr", "cut", "basename",
                "dirname", "test", "true", "false", "mkdir", "touch", "rm", "cp", "mv", "stat", "file", "du"}
+REDIRECT_OP = re.compile(r"^(?:\d*[<>]+&?|&>>?)$")
+
+
+def strip_redirects(tokens: list) -> list:
+    """Drop redirections (> file, 2>&1, < file, &> file) from a token list: they are not arguments of the command."""
+    out, skip = [], False
+    for t in tokens:
+        if skip:
+            skip = False
+            continue
+        if REDIRECT_OP.match(t):
+            if out and out[-1].isdigit():
+                out.pop()
+            skip = True
+            continue
+        if re.match(r"^\d*[<>]", t) or t.startswith("&>"):
+            continue
+        out.append(t)
+    return out
+
+
 UNRESOLVED = re.compile(r"\$|`|\{\}")
 
 
@@ -220,13 +241,14 @@ def embedded(cmd, wanted, skip=()):
         word = os.path.basename(toks[k])
         nxt = toks[k + 1] if k + 1 < len(toks) else None
         if word in SHELLS and nxt is not None and re.match(r"^-[A-Za-z]*c$", nxt) and k + 2 < len(toks):
-            yield from iter_commands(toks[k + 2])
+            for sub, _ in walk(toks[k + 2], "/"):
+                yield sub
             continue
-        if re.search(r"\s", toks[k]) and not ASSIGN.match(toks[k]) and not toks[k].startswith("-"):
-            for sub in iter_commands(toks[k]):
-                if sub.tokens and wanted(os.path.basename(sub.tokens[0]), "", sub.tokens[1] if len(sub.tokens) > 1 else None):
-                    sub.stdin_args = sub.stdin_args or cmd.stdin_args
-                    yield sub
+        if re.search(r"\s", toks[k]) and not toks[k].startswith("-"):
+            # a quoted command line (it may start with NAME=value): judge every command of it, variables expanded
+            for sub, _ in walk(toks[k], "/"):
+                sub.stdin_args = sub.stdin_args or cmd.stdin_args
+                yield sub
             continue
         if wanted(word, toks[k - 1], nxt):
             sub = Cmd(["env"]) if word == "env" and nxt in (":::", "::::") else Cmd(toks[k:])
@@ -256,9 +278,9 @@ WRAPPER_SPECS = {
     "flock": ({"-w", "-E", "--timeout", "--wait", "--conflict-exit-code"},
               {"-s", "-x", "-e", "-n", "-u", "-o", "-F", "--shared", "--exclusive", "--nonblock", "--nb", "--unlock", "--close",
                "--no-fork", "--verbose"}, 1),
-    "xargs": ({"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a", "--replace", "--max-args", "--max-lines", "--max-procs",
+    "xargs": ({"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a", "--max-args", "--max-lines", "--max-procs",
                "--delimiter", "--eof", "--max-chars", "--arg-file"},
-              {"-0", "-t", "-r", "-p", "-x", "-o", "-i", "-l", "-e", "--null", "--verbose", "--no-run-if-empty", "--interactive",
+              {"-0", "-t", "-r", "-p", "-x", "-o", "-i", "-l", "-e", "--null", "--replace", "--verbose", "--no-run-if-empty", "--interactive",
                "--open-tty", "--exit", "--show-limits"}, 0),
     "doas": ({"-u", "-C"}, {"-n", "-s"}, 0),
     "unbuffer": (set(), {"-p"}, 0),
@@ -337,14 +359,25 @@ class Cmd:
         self.assigns.update(sub.assigns)
         self.name, self.args = sub.name, sub.args
         self.unset |= sub.unset
+        self.clear_env = self.clear_env or sub.clear_env
+        self.repl |= sub.repl
         self.unsure = self.unsure or sub.unsure
         self.stdin_args = self.stdin_args or sub.stdin_args
 
     def __init__(self, tokens: list[str]):
+        self.repl: set = set()
+        self.clear_env = False
+        self._parse(tokens)
+        for r in self.repl:  # an xargs replace string stands for text from stdin, like {}
+            if r and r != "{}":
+                self.args = [a.replace(r, "{}") for a in self.args]
+
+    def _parse(self, tokens: list[str]) -> None:
         self.assigns: dict[str, str] = {}
         self.name = ""
         self.args: list[str] = []
         self.tokens = tokens
+        tokens = strip_redirects(tokens)
         self.unsure = False
         self.stdin_args = False
         self.unset: set = set()
@@ -365,6 +398,11 @@ class Cmd:
                     if cur == "--":
                         i += 1
                         break
+                    if cur in ("-i", "--ignore-environment", "-"):
+                        self.clear_env = True
+                        self.assigns = {}
+                        i += 1
+                        continue
                     split = _split_string(cur, tokens[i + 1] if i + 1 < n else None)
                     if split is not None:
                         value, used = split
@@ -399,11 +437,21 @@ class Cmd:
                 valued, flags, positional = WRAPPER_SPECS[base]
                 joined = JOINED_FLAG.get(base)
                 i += 1
+                preserve = False
                 while i < n and tokens[i].startswith("-") and tokens[i] != "-":
                     cur = tokens[i]
                     if cur == "--":
                         i += 1
                         break
+                    if base in ("sudo", "doas") and (cur == "-E" or cur.startswith("--preserve-env")):
+                        preserve = True
+                    if base == "xargs":
+                        if cur == "-I" and i + 1 < n:
+                            self.repl.add(tokens[i + 1])
+                        elif re.match(r"^-[Ii].+", cur):
+                            self.repl.add(cur[2:])
+                        elif cur.startswith("--replace="):
+                            self.repl.add(cur.split("=", 1)[1])
                     if cur in valued:
                         i += 2
                         continue
@@ -411,6 +459,9 @@ class Cmd:
                         self.unsure = True
                     i += 1
                 i += positional
+                if base in ("sudo", "doas") and not preserve:
+                    self.clear_env = True  # env_reset: exported variables and earlier assignments do not reach the command
+                    self.assigns = {}
                 if base in STDIN_ARG_RUNNERS:
                     self.stdin_args = True
                 if i < n and re.search(r"\s", tokens[i]) and not ASSIGN.match(tokens[i]):

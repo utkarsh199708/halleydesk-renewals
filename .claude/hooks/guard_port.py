@@ -81,7 +81,10 @@ def effective_port(command_assigns: dict, cmd: h.Cmd) -> str:
     port = None
     for key in ("RENEWALS_PORT", "PORT"):
         if key in command_assigns:
-            port = command_assigns[key]
+            value = command_assigns[key]
+            if not h.has_unresolved(value) and (port_number(value) or 0) < 1:
+                continue  # the app reads PORT first; 0, negative or text is ignored there and RENEWALS_PORT / 4300 is used
+            port = value
     for i, a in enumerate(cmd.args):
         if a == "--port" and i + 1 < len(cmd.args):
             port = cmd.args[i + 1]
@@ -142,7 +145,11 @@ def judge(cmd: h.Cmd, exported: dict, outer: h.Cmd) -> bool:
     elif cmd.name == "unset" or (cmd.name == "export" and "-n" in cmd.args):
         for a in cmd.args:
             exported.pop(a.split("=", 1)[0], None)
-    assigns = {k: v for k, v in {**exported, **outer.assigns, **cmd.assigns}.items() if k not in outer.unset | cmd.unset}
+    if outer.clear_env or cmd.clear_env:
+        assigns = {**outer.assigns, **cmd.assigns}  # env -i, env - and sudo without -E drop exported variables
+    else:
+        assigns = {**exported, **outer.assigns, **cmd.assigns}
+    assigns = {k: v for k, v in assigns.items() if k not in outer.unset | cmd.unset}
     if not runs_server(cmd):
         return False
     if any(a in ("--check", "-h", "--help") for a in cmd.args):

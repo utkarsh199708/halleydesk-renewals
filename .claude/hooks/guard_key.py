@@ -58,11 +58,18 @@ def path_operands(cmd: h.Cmd) -> list:
     return operands
 
 
+def git_dir(cmd: h.Cmd, here: str) -> str:
+    """The directory a git command works in: its -C option, else where the shell is."""
+    parsed = h.parse_git(cmd)
+    return h.resolve(parsed[0], here) if parsed and parsed[0] else here
+
+
 def bare_secrets(cmd: h.Cmd, here: str) -> bool:
     """True when the bare directory name is a path operand of this command and names the key directory from where it runs.
     A message word (echo, git commit -m), a search pattern or a --grep value is only text."""
     if cmd.name in TEXT_ONLY:
         return False
+    here = git_dir(cmd, here)
     if cmd.name == "git":
         parsed = h.parse_git(cmd)
         if parsed is None or parsed[1] not in GIT_PATH_SUBS:
@@ -117,6 +124,7 @@ def as_grep(cmd: h.Cmd) -> h.Cmd:
 def reaches_secrets(command: str, cwd: str) -> bool:
     """Operand checks per simple command, each resolved against the directory that command runs in (cd and pushd followed)."""
     for cmd, here in h.walk(command, cwd):
+        here = git_dir(cmd, here)
         cmd = as_grep(cmd)
         operands = path_operands(cmd)
         recursive = is_recursive(cmd)
@@ -145,7 +153,7 @@ def runs_env_reader(outer: str):
         if outer.startswith("python") or outer in NOT_RUNNERS_OF_ENV:
             return False
         if word == "env":
-            return prev == "--" or nxt is None or nxt in (":::", "::::")
+            return True  # the dump rules below judge what follows: options only (env -0) or nothing is a dump
         return word == "set" and nxt is None
     return wanted
 

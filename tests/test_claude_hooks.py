@@ -935,3 +935,131 @@ def test_port_guard_sees_shell_strings_and_multiplexers_under_unlisted_runners(c
 ])
 def test_everyday_use_of_runners_and_aliases_is_still_allowed(hook, command, wt):
     assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- round 7
+
+GIT_CONFIG_HIDES = [
+    "git -c alias.p=push p origin HEAD:main", "git -c alias.x='push origin HEAD:main' x", "git -c alias.p=push p --force origin HEAD:rr-x",
+    "git -c alias.m=merge m rr-x", "git -calias.p=push p origin HEAD:main",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin HEAD:main",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!git push origin HEAD:main' git x",
+    "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p origin HEAD:main",
+    "env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin HEAD:main",
+    "V='!git push origin HEAD:main' git --config-env=alias.x=V x", "V=push git --config-env alias.p=V p origin HEAD:main",
+    "git config alias.p push && git p origin HEAD:main", "git config alias.x '!git push origin HEAD:main'; git x",
+    "git config --global alias.p push", "git config --add alias.m 'merge --no-ff'",
+    "git -c remote.origin.push=HEAD:refs/heads/main push origin", "git -c remote.origin.push=HEAD:main push",
+    "git --config-env=remote.origin.push=V push origin", "git config remote.origin.push HEAD:main",
+    "GIT_CONFIG_PARAMETERS=\"'remote.origin.push=HEAD:main'\" git push origin",
+]
+
+
+@pytest.mark.parametrize("command", GIT_CONFIG_HIDES)
+def test_git_guard_denies_aliases_and_config_that_hide_a_push_or_merge(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["git -c user.name=x status", "git -c core.pager=cat log --oneline", "git config alias.st status",
+                                     "git config user.name x", "git config --get alias.p", "git -c push.default=current status",
+                                     "GIT_CONFIG_NOSYSTEM=1 git status", "git push origin rr-99-sample", "git -c color.ui=never diff"])
+def test_git_guard_allows_ordinary_config_use(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+def test_git_dash_c_directory_is_used_for_key_directory_operands(box):
+    base, work = box
+    for command in (f"git -C {base} grep --no-index sk- secrets", f"git -C {base} grep --no-index -r sk- secrets",
+                    f"git -C {base} add secrets", "git -C .. grep --no-index sk- secrets", "git -C .. grep --no-index sk-"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
+    assert decision(run_hook("guard_key.py", bash("git -C /workspace/halleydesk grep --no-index sk- secrets"), cwd=work)) == "deny"
+    for command in (f"git -C {work} grep --no-index -n needle app", f"git -C {base} grep -n secrets", f"git -C {base} log --grep=secrets"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
+
+
+@pytest.mark.parametrize("command", ["PORT=0 python run.py", "PORT=00 python run.py", "export PORT=0; python run.py",
+                                     "PORT=0 RENEWALS_PORT=0 python run.py", "PORT=abc python run.py"])
+def test_a_zero_port_falls_back_to_4300(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["PORT=0 RENEWALS_PORT=4591 python run.py", "PORT=4591 python run.py",
+                                     "PORT=0 RENEWALS_PORT=04591 python run.py"])
+def test_a_zero_port_with_another_renewals_port_is_allowed(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+CLEARED_ENV = ["export RENEWALS_PORT=4591; env -i python run.py", "export RENEWALS_PORT=4591; env -i PATH=/usr/bin python3 run.py",
+               "export RENEWALS_PORT=4591; sudo python run.py", "export RENEWALS_PORT=4591; env - python run.py",
+               "RENEWALS_PORT=4591 env -i python run.py", "export RENEWALS_PORT=4591; env --ignore-environment python run.py",
+               "RENEWALS_PORT=4591 sudo -n python run.py", "export RENEWALS_PORT=4591; sudo -u box python run.py"]
+
+
+@pytest.mark.parametrize("command", CLEARED_ENV)
+def test_a_cleared_environment_drops_the_port_and_the_app_binds_4300(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["env -i RENEWALS_PORT=4591 python run.py", "export RENEWALS_PORT=4591; sudo -E python run.py",
+                                     "export RENEWALS_PORT=4591; sudo --preserve-env python run.py",
+                                     "sudo RENEWALS_PORT=4591 python run.py", "sudo -n true", "env -i PATH=/usr/bin python -m pytest -q"])
+def test_a_cleared_environment_with_an_explicit_other_port_is_allowed(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+REPLACE_STRINGS = ["echo run.py | xargs -I% python %", "echo app | xargs -I X python -m X", "echo app | xargs -IZ python3 -m Z",
+                   "echo run.py | xargs --replace=@ python @", "echo run.py | xargs -i python {}"]
+
+
+@pytest.mark.parametrize("command", REPLACE_STRINGS)
+def test_port_guard_knows_other_xargs_replace_strings(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["echo main | xargs -I% git push origin HEAD:%", "echo main | xargs -IX git push origin HEAD:X",
+                                     "echo main | xargs --replace=@ git push origin HEAD:@"])
+def test_git_guard_knows_other_xargs_replace_strings(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["echo tests | xargs -I% python -m pytest -q %", "echo x.txt | xargs -I% cat %"])
+def test_other_xargs_replace_strings_in_everyday_commands_are_allowed(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+    assert decision(run_hook("guard_key.py", bash(command))) == "allow"
+
+
+@pytest.mark.parametrize("command", ["fakeroot env -0", "fakeroot env --null", "busybox env -0", "fakeroot env > /tmp/e",
+                                     "fakeroot env -i", "tmux new -d 'env > /tmp/e'", "tmux new -d 'env -0 > /tmp/e'",
+                                     "tmux new -d 'env 2>&1 | cat'"])
+def test_key_guard_denies_env_with_only_options_or_redirects(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["fakeroot env FOO=1 make", "fakeroot env -u FOO ls", "tmux new -d 'env FOO=1 sleep 1'"])
+def test_key_guard_allows_env_that_runs_a_command(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "allow"
+
+
+QUOTED_LINES_GIT = ["tmux new -d 'B=main; git push origin HEAD:$B'", "tmux new -d 'GIT_TRACE=1 git push origin HEAD:main'",
+                    "screen -dm 'X=1 git push origin main'"]
+QUOTED_LINES_PORT = ["tmux new -d 'RENEWALS_PORT=4300 python run.py'", "tmux new -d 'PORT=4300 python run.py'",
+                     "tmux new -d 'X=4300; RENEWALS_PORT=$X python run.py'", "fakeroot sh -c 'PORT=04300 python run.py'"]
+
+
+@pytest.mark.parametrize("command", QUOTED_LINES_GIT)
+def test_git_guard_parses_a_quoted_line_that_starts_with_an_assignment(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", QUOTED_LINES_PORT)
+def test_port_guard_parses_a_quoted_line_that_starts_with_an_assignment(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("hook,command", [
+    ("guard_git.py", "tmux new -d 'B=rr-x; git push origin HEAD:$B'"), ("guard_git.py", "tmux new -d 'X=1 git status'"),
+    ("guard_port.py", "tmux new -d 'RENEWALS_PORT=4591 python run.py'"), ("guard_port.py", "tmux new -d 'PORT=4591 python -m pytest -q'"),
+    ("guard_key.py", "tmux new -d 'X=1 git status'"),
+])
+def test_quoted_lines_with_assignments_that_are_fine_stay_allowed(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"

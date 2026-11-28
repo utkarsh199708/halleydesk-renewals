@@ -155,6 +155,15 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - The structural scan also parses a later `sh -c` / `bash -c` string, a later quoted word that is a command line (`tmux new -d '...'`, `parallel ::: '...'`), and in guard_key a later bare `env` (not after `cd`, `mkdir`, `python`, `git` and similar), `set` and `export`. `git -c alias.NAME=!...` is denied.
 - Left as documented observations: interpreter one-liners (`perl -e`, `node -e`, `expect -c`) that run `git push` from inside a string.
 
+### 4.w Round 7 rules
+
+- guard_git denies configuration that can hide a push, a force or a merge: `-c alias.*` / `--config-env` aliases of any kind, `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` / `GIT_CONFIG_PARAMETERS` (inline, `env`, or exported), `-c remote.*.push=` and `push.*` together with `git push`, and `git config` writes of an alias whose value is a shell string, names push or merge, or cannot be resolved (and of `remote.*.push`). `git config alias.st status` stays allowed.
+- guard_key resolves git path operands against the `git -C` directory.
+- Port: `PORT` that is 0, negative or not a number is ignored by the app, so the launcher falls back to `RENEWALS_PORT` or 4300. `env -i`, `env -` and `sudo` / `doas` without `-E` / `--preserve-env` drop exported variables and earlier assignments, so a launcher behind them uses 4300 unless the port is given after them. xargs replace strings (`-I R`, `-IR`, `--replace=R`, `-iR`) count like `{}`.
+- Redirections are not arguments of a command (`hooklib.strip_redirects`); `env > file` and `env 2>&1` are env dumps. guard_files reads redirect targets from the raw tokens.
+- A later `env` under an unlisted runner is judged by the usual dump rules: nothing after it, or only options (`env -0`), is a dump; `env FOO=1 make` is not.
+- A quoted command line under a runner (tmux, screen, parallel, sh -c) is judged as a whole, even when it starts with `NAME=value`: every command in it goes through the normal walk, with assignments tracked.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:
