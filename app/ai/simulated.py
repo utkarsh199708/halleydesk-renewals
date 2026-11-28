@@ -255,6 +255,16 @@ TERM_CUE = _rx(r"\bwhy\b", r"\b(kyun|kyon|kyu)\b", r"\bwhat\s+(is|are|'s|does)\b
 GREETING = _rx(r"^\s*(hi+|hello+|hey+|hii+|namaste|namaskar|good\s+(morning|afternoon|evening)|hola|yo)\b[\s!.,]*"
                r"(ria|there|ji)?[\s!.,]*$")
 THANKS = _rx(r"\b(thanks|thank\s+you|thx|ty|shukriya|dhanyavad|dhanyawad)\b", r"^\s*(ok|okay|great|cool|fine)[\s!.,]*$")
+# RR-10: plain questions that were a miss (KNOWN_ISSUES item 12). Read only after every pattern above.
+CLAIM_HOW = _rx(r"\b(how|where)\b[^.?!]*\bclaims?\b", r"\bclaims?\s+(process|procedure|steps|number|helpline|support)\b",
+                r"\b(customer\s+care|helpline|toll[\s-]*free|contact)\b[^.?!]*\bclaims?\b",
+                r"\bclaims?\b[^.?!]*\b(customer\s+care|helpline|toll[\s-]*free)\b")
+POLICY_END = _rx(r"\bwhen\b[^.?!]*\b(policy|insurance|cover)\b[^.?!]*\b(end|ends|ending|finish\w*|runs?\s+out|due)\b",
+                 r"\b(policy|insurance|cover)\b[^.?!]*\bstill\s+(active|valid|running|on)\b",
+                 r"\b(policy|insurance|cover)\s+(is\s+)?(active|valid|in\s+force)\b", r"\bend\s+date\b")
+POLICY_WHEN = _rx(r"\bwhen\b[^.?!]*\b(get|receive)\b[^.?!]*\bpolicy\b", r"\bhow\s+long\b[^.?!]*\b(renew\w*|policy|issue\w*)\b")
+MY_PREMIUM = _rx(r"\bwhat(\s+is|\s+are|'s|s)\s+(my|the)\s+(renewal\s+)?(premium|price|cost)s?\b")
+YES_NO = _rx(r"^\s*(is|are|does|do|will|can|would|has|have)\b")
 OUT_OF_SCOPE = _rx(r"\bweather\b", r"\bcricket\b", r"\bhealth\s+insurance\b", r"\blife\s+insurance\b",
                    r"\btravel\s+insurance\b", r"\bjoke\b", r"\brecipe\b", r"\bstock", r"\bmovie\b", r"\bnews\b",
                    r"\bpolitic", r"\bflight\b", r"\bhome\s+loan\b", r"\bpersonal\s+loan\b", r"\bcredit\s+card\b",
@@ -621,6 +631,10 @@ class SimulatedAssistant:
         if only_asks_about_a_change(ctx.text):
             # "Can my address be changed after renewal?": no pattern above holds it, but it is such a question, not a miss.
             return understood(render.a_person_can_answer(partner, language))
+        plain = self._plain_question(text, tools, language, ctx.state, partner)
+        if plain is not None:
+            # RR-10: an everyday question that no pattern above holds gets the answer it already has elsewhere.
+            return understood(plain)
         # A second miss in a row hands over. "In a row" means that the last thing the owner was sent is this
         # assistant's "I didn't follow": a reply from the engine in between (a card after a tap, the break reply,
         # the confirm card, the reply to START) or from a person ends the run. Where the replies are not stored
@@ -704,6 +718,31 @@ class SimulatedAssistant:
             facts = call("compare_quotes")
             card()
             return render.compare_options(facts, language)
+        return None
+
+    def _plain_question(self, text: str, tools: Any, language: str, state: str, partner: str) -> str | None:
+        """RR-10 (KNOWN_ISSUES item 12): plain questions that were a miss, each with a reply this assistant
+        already gives elsewhere; None for anything else, which stays a miss. Reached only after every other
+        pattern, so no message that was understood before is answered differently."""
+        if CLAIM_HOW.search(text):
+            # Claims are phase 2: a person can answer. Nobody is brought in and nothing changes.
+            return render.a_person_can_answer(partner, language)
+        if POLICY_END.search(text):
+            if state in ("paid", "issued"):
+                return render.status(tools.call("get_status"), language)
+            return render.term(tools.call("explain_term", {"term": "lapse"}), language)
+        if POLICY_WHEN.search(text):
+            return render.how_to_pay(state, tools.call("get_status"), language)
+        if MY_PREMIUM.search(text):
+            closed = self._closed_list(state, tools, language)
+            if closed is not None:
+                return closed
+            quotes = tools.call("get_quotes")
+            tools.call("show_options")
+            return render.options(quotes, language)
+        key = kb.resolve(text)
+        if key and (text.endswith("?") or YES_NO.search(text)):
+            return render.term(tools.call("explain_term", {"term": key}), language)
         return None
 
     @staticmethod
