@@ -86,6 +86,7 @@ RENEWAL_COLUMNS = {"state", "handled_by", "handoff_reason", "handoff_at", "hando
 AUDIT_ACTIONS = {"message_in", "message_out", "tool_called", "quotes_shown", "handoff_raised", "v2_status_pushed",
                  "v2_push_failed", "send_refused", "reply_blocked", "assistant_fallback", "assistant_history_reset",
                  "payment_link_paused",  # a handoff while a payment link is open pauses the link
+                 "assistant_turn_cost",  # RR-100 token counts
                  "reply_by_rules"}  # RR-93: a turn the rules-first router answered (only with RENEWALS_RULES_FIRST=on)
 STATUS_EVENTS = {"quote_viewed", "needs_person"}
 
