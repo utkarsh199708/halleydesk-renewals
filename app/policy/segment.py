@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 from app.policy.posp import _visible
 
-PREMIUM_MAKES: tuple[str, ...] = ("Land Rover", "Jaguar", "Jaguar Land Rover", "JLR")
+PREMIUM_MAKES: tuple[str, ...] = ("Land Rover", "Range Rover", "Jaguar", "Jaguar Land Rover", "JLR")
 """Makes whose owners go to a relationship manager (the demo's synthetic list)."""
 
 PREMIUM_MODELS: tuple[tuple[str, str], ...] = ()
@@ -23,8 +23,8 @@ VIP_REASON = "VIP owner"
 
 
 def _norm(value: Any) -> str:
-    """Case-folded, invisible characters dropped, every space removed: ``Land\u200b Rover`` is ``landrover``."""
-    return "".join(_visible(value).split()).casefold()
+    """Case-folded, keeping letters and digits only: ``Land\u200b Rover``, ``Land-Rover`` and ``land_rover`` are ``landrover``."""
+    return "".join(char for char in _visible(value) if char.isalnum()).casefold()
 
 
 def _makes() -> set[str]:

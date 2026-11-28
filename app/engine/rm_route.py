@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import re
 import sqlite3
 from typing import Any, Mapping
 
@@ -54,6 +55,12 @@ def _record(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
+def _phone(value: Any) -> str:
+    """The phone when it is E.164 (a plus and 8 to 15 digits, spaces allowed), else empty."""
+    text = "".join(_visible(value).split()) if isinstance(value, str) else ""
+    return text if re.fullmatch(r"\+[0-9]{8,15}", text) else ""
+
+
 def manager_for(record: Any) -> dict[str, str] | None:
     """The named manager for a premium record: its own block, else the v2.0 list for its dealer. None otherwise."""
     record = _record(record)
@@ -61,12 +68,14 @@ def manager_for(record: Any) -> dict[str, str] | None:
         return None
     block = record.get("relationship_manager")
     if isinstance(block, Mapping):
-        name = _visible(block.get("name"))
+        raw_name = block.get("name")
+        name = _visible(raw_name) if isinstance(raw_name, str) else ""
         if _readable(name):  # a name with no visible letter or digit is no name: ask the v2.0 list
-            return {"name": name, "phone_e164": _visible(block.get("phone_e164")).replace(" ", "")}
+            return {"name": name, "phone_e164": _phone(block.get("phone_e164"))}
     from app.v2 import get_adapter
 
-    found = get_adapter().relationship_manager_for((record.get("dealer") or {}).get("dealer_code"))
+    lookup = getattr(get_adapter(), "relationship_manager_for", None)  # not part of the PlatformAdapter protocol
+    found = lookup((record.get("dealer") or {}).get("dealer_code")) if callable(lookup) else None
     return dict(found) if found else None
 
 
