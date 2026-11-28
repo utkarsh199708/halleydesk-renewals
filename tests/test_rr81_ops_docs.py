@@ -320,6 +320,15 @@ def test_every_alert_threshold_is_a_proposal():
     "Run demo_check against port 4300.",
     "We guarantee 99.9% uptime.",
     "api_key = abcdefghijklmnopqrstuvwxyz",
+    "Call +1 415 555 0100.",
+    "Call +44 20 7946 0000.",
+    "Call 022 2345 6789.",
+    "Call 080-2345-6789.",
+    "It costs €50.",
+    "It costs 40 GBP.",
+    "It costs 500 rupees.",
+    "Billed at 10/month.",
+    "We commit to 99.9% uptime.",
 ])
 def test_text_check_catches(planted):
     assert text_problems(planted), planted
@@ -342,6 +351,8 @@ def test_heading_check_passes_a_good_runbook():
     GOOD_RUNBOOK + "\n## Symptom\n\nagain\n",
     "# X\n\n" + "\n\n".join(f"{h}\n\ntext" for h in reversed(RUNBOOK_HEADINGS)),
     GOOD_RUNBOOK.replace("# X\n\n", "", 1),
+    GOOD_RUNBOOK.replace("## Symptom\n\ntext", "## Symptom\n\n### Only a sub-heading"),
+    GOOD_RUNBOOK.replace("## Symptom\n\ntext", "## Symptom\n\n<!-- to write -->"),
 ])
 def test_heading_check_catches(broken):
     assert heading_problems(broken)
@@ -380,6 +391,23 @@ def test_citation_check_passes_real_citations(repo_facts):
     "```bash\n.venv/bin/python scripts/not_here.py\n```\n",
     "```bash\ncurl -s https://status.vendor.test/api\n```\n",
     "```bash\ncurl -s http://127.0.0.1:4601/api/console/nope\n```\n",
+    # Gate round 1: indented fences, every kind of external link, and the skipped citation shapes.
+    "1. Run:\n\n   ```bash\n   curl -s https://status.vendor.test/api\n   ```\n",
+    "1. Run:\n\n   ```bash\n   .venv/bin/python scripts/not_here.py\n   ```\n",
+    "See [status][1].\n\n[1]: https://status.vendor.test\n",
+    "See [status][1].\n\n  [1]: status.vendor.test/page\n",
+    "See <https://status.vendor.test>.\n",
+    "See https://status.vendor.test/page for news.\n",
+    "```bash\ncurl -s status.vendor.test/api\n```\n",
+    "```\ncurl -s https://status.vendor.test/api\n```\n",
+    "```text\nhttps://status.vendor.test/api\n```\n",
+    "See `app/scheduler/`.",
+    "See `app/scheduler.py:12`.",
+    "Call `PATCH /api/console/renewals/1`.",
+    "Read `/metrics`.",
+    "```bash\n./scripts/not_here.sh\n```\n",
+    "```bash\ncd scripts && python fake.py\n```\n",
+    "Set `RENEWALS_MADE_UP=1`.",
 ])
 def test_citation_check_catches(planted, repo_facts):
     assert citation_problems(planted, OPS / "x.md", *repo_facts), planted
@@ -388,3 +416,21 @@ def test_citation_check_catches(planted, repo_facts):
 def test_link_check_catches_a_broken_and_an_external_link():
     assert link_problems("[a](missing.md)", OPS / "README.md")
     assert link_problems("[a](https://status.vendor.test)", OPS / "README.md")
+
+
+def test_unmeasured_alerts_say_so_and_are_listed_as_instrumentation():
+    """AL-12 has no product signal today (failed logins are not recorded); it must say so and be in the list to add."""
+    rows = [r for r in (OPS / "alerting.md").read_text(encoding="utf-8").splitlines() if r.startswith("| AL-12 ")]
+    assert len(rows) == 1 and "Not measured today" in rows[0], rows
+    slos = (OPS / "slos.md").read_text(encoding="utf-8")
+    listed = slos.split("## Instrumentation to add", 1)[1].split("\n## ", 1)[0]
+    assert re.search(r"^\d+\. \*\*Failed-login and rate-limit counts", listed, flags=re.M), "failed logins not listed"
+
+
+def test_the_in_process_assistant_counters_are_described_as_such():
+    """/healthz replies and fallbacks reset on a restart; the pack must say to take deltas and that audit rows are durable."""
+    for name in ("slos.md", "alerting.md", "runbooks/model-outage.md"):
+        text = (OPS / name).read_text(encoding="utf-8")
+        assert "reset to zero on every restart" in text, f"{name} must say the counters reset on a restart"
+    slos = (OPS / "slos.md").read_text(encoding="utf-8")
+    assert "deltas between probes" in slos and "durable source" in slos
