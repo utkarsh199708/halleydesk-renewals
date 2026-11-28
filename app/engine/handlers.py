@@ -6,6 +6,10 @@ answers through ``app.engine.send``. The journey moves only through
 
 ``show_options`` is also what the engine runs when the assistant asks for the standard price
 card (rule R-1): the same code, with the assistant as the actor.
+
+When a price hold has ended (FR-14), a choose or confirm tap on it gets the fixed line, and View
+policy details, Compare, See all and the assistant's card request re-price through
+``app.engine.reprice`` into a new quote set. Every expiry check here uses ``store.hold_ended``.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ import sqlite3
 from typing import Any
 
 from app import audit, clock, db
-from app.engine import cards, conversation, registry, state
+from app.engine import cards, cards_reprice, conversation, registry, reprice, state
 from app.engine import send as outbound
 from app.engine.registry import on_tap
 from app.models import Quote, QuoteSet, parse_quote_id
@@ -38,7 +42,7 @@ def _optional_rows() -> list[str]:
 
 
 def _expired(quote_set: QuoteSet) -> bool:
-    return quote_set.valid_until is not None and quote_set.valid_until <= clock.now()
+    return store.hold_ended(quote_set.valid_until)
 
 
 def _own_quote(conn: sqlite3.Connection, renewal_id: int, quote_id: str | None) -> tuple[Quote, QuoteSet] | None:
@@ -62,8 +66,16 @@ def _open_payment(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] |
 
 def _link_expired(payment: dict[str, Any]) -> bool:
     """Has the payment link run out (it lives as long as the price hold)?"""
-    expires = clock.parse(payment["link_expires_at"])
-    return expires is not None and expires <= clock.now()
+    return store.hold_ended(payment["link_expires_at"])
+
+
+def _expired_link_card(payment: dict[str, Any], lang: str) -> list[Any]:
+    """The card for a payment link that ran out with its hold: View policy details when the engine can
+    re-price from an open payment (``reprice.restart_after_payment_allowed``), else a person (PRD 4.9)."""
+    name = catalog.insurer_name(payment["insurer_code"])
+    if reprice.restart_after_payment_allowed():
+        return cards_reprice.payment_link_expired_restart(payment["amount"], name, lang)
+    return cards.payment_link_expired(payment["amount"], name, lang)
 
 
 def _was_offered(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> bool:
@@ -93,7 +105,7 @@ def _not_available(conn: sqlite3.Connection, renewal: dict[str, Any]) -> None:
         if payment is not None:
             name = catalog.insurer_name(payment["insurer_code"])
             if _link_expired(payment):  # never say a dead link is open
-                outbound.send_all(conn, renewal["id"], cards.payment_link_expired(payment["amount"], name, lang))
+                outbound.send_all(conn, renewal["id"], _expired_link_card(payment, lang))
             else:
                 outbound.send_all(conn, renewal["id"], cards.payment_open(payment["amount"], name, lang))
             return
@@ -193,6 +205,10 @@ def show_options(
         return False
     if _hand_off_if_lapsed(conn, renewal):
         return False
+    if addons is None and note is None:
+        repriced = reprice.reprice(conn, renewal_id, via=via, actor=actor, also=also)  # FR-14: the hold has ended
+        if repriced is not None:
+            return repriced
 
     record = rules.as_record(db.from_json(renewal["record"], {}))
     quote_set = store.current_quote_set(conn, renewal_id, addons=addons)
@@ -213,7 +229,12 @@ def show_options(
 
 @on_tap("see_options")
 def see_options(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
-    """'View policy details': the prices card. From the summary it also undoes the choice, like 'Change something'."""
+    """'View policy details': the prices card. From the summary it also undoes the choice, like 'Change something'.
+
+    On an open payment whose link ran out with its hold, it re-prices when the state table allows it (FR-14).
+    """
+    if reprice.restart_after_payment(conn, renewal_id, actor="owner"):
+        return
     if state.get_state(conn, renewal_id) == "insurer_chosen":
         change(conn, renewal_id, tap_id)
         return
@@ -234,6 +255,8 @@ def compare_shown(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> Non
         return
     if _hand_off_if_lapsed(conn, renewal):
         return
+    if reprice.reprice(conn, renewal_id, via="tap", actor="owner") is not None:
+        return  # the prices on that card are no longer held: today's prices first (FR-14)
     quote_set, shown = _current_view(conn, renewal)
     card = cards.comparison_card(renewal, quote_set, shown, cards.language_of(renewal), optional_rows=_optional_rows())
     outbound.send_all(conn, renewal_id, card)
@@ -253,6 +276,8 @@ def see_all(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
         return
     if _hand_off_if_lapsed(conn, renewal):
         return
+    if reprice.reprice(conn, renewal_id, via="tap", actor="owner") is not None:
+        return  # the prices on that card are no longer held: today's prices first (FR-14)
     quote_set, _ = _current_view(conn, renewal)
     outbound.send_all(conn, renewal_id, cards.all_insurers_card(renewal, quote_set, cards.language_of(renewal)))
 
@@ -326,9 +351,9 @@ def confirm_pay(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
             return
         name = catalog.insurer_name(payment["insurer_code"])
         if _link_expired(payment):
-            # The fixed line of FR-14 would point to View policy details, which cannot help while
-            # a payment is open. Say what is true and offer a person.
-            outbound.send_all(conn, renewal_id, cards.payment_link_expired(payment["amount"], name, lang))
+            # The link ran out with its hold: no second link. View policy details re-prices only when the
+            # state table lets an open payment go back to the prices; otherwise the way on is a person.
+            outbound.send_all(conn, renewal_id, _expired_link_card(payment, lang))
             return
         url = get_provider().create_link(payment["id"])
         expires = clock.parse(payment["link_expires_at"])
@@ -350,7 +375,14 @@ def confirm_pay(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
     if _hand_off_if_lapsed(conn, renewal):
         return
 
-    payment = create_payment(conn, renewal_id, quote, quote_set.valid_until or clock.now())
+    try:
+        payment = create_payment(conn, renewal_id, quote, quote_set.valid_until or clock.now())
+    except ValueError:
+        if not store.hold_ended(quote_set.valid_until):
+            raise
+        # The hold ended between the check above and this moment: the same fixed line, nothing changes (FR-14).
+        outbound.send(conn, renewal_id, cards.expired_price(lang))
+        return
     url = get_provider().create_link(payment["id"])
     detail = {
         "payment_id": payment["id"],
