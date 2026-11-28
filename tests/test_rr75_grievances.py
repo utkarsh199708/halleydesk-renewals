@@ -33,9 +33,20 @@ COMPLAINTS = [
     "I will file an FIR",
     "will report you to IRDA",
     "consumer case karunga",
-    "I will go to the police about this",
+    "I will report you to the police",
     "vakil se notice bhejunga, legal notice",
     "I will report this to IRDAI",
+    "No, this is fraud",
+    "nahi, ye fraud hai",
+    "Never got my refund, fraud",
+    "I did not authorise this charge, fraud",
+    "What a fraud company",
+    "How dare you, this is fraud",
+    "kya fraud hai ye",
+    "Why is this a scam",
+    "you are thieves",
+    "I will take you to court",
+    "main court jaaunga",
 ]
 NOT_COMPLAINTS = [
     "What is the renewal price?",
@@ -52,6 +63,17 @@ NOT_COMPLAINTS = [
     "I have no grievance, just send the quote",
     "fir se bhej do",
     "Is this a scam?",
+    "kal fir karunga payment",
+    "abhi nahi, fir karunga",
+    "chor do, baad me dekhte hai",
+    "kya ye company irdai me registered hai",
+    "I need the policy copy to file a police report for the theft",
+    "I will go to the police station for the accident report, then pay",
+    "please contact my lawyer for the documents",
+    "please inform my advocate, he handles my papers",
+    "This is not fake right? send the link",
+    "I got a scam call yesterday so checking this link is real",
+    "No cheating in the price I hope, send the quote",
 ]
 
 
@@ -217,3 +239,31 @@ def test_demo_reset_survives_a_grievance(conn, client, make_renewal):
 
     seed._empty(conn)
     assert conn.execute("SELECT COUNT(*) AS n FROM grievances").fetchone()["n"] == 0
+
+
+async def test_stop_is_honoured_while_a_ticket_is_open_and_a_person_holds_it(conn, make_renewal):
+    r = make_renewal(state="reminded", reminders_sent=1)
+    await handle_inbound(r["id"], InboundMessage(kind="text", text="fraud, legal notice"), assistant=Boom())
+    await handle_inbound(r["id"], InboundMessage(kind="text", text="stop messaging me, you cheated me"), assistant=Boom())
+    assert _row(conn, r["id"])["opted_out_at"]
+
+
+async def test_unclear_stop_gets_the_confirm_card_while_a_person_holds_it(conn, make_renewal):
+    r = make_renewal(state="reminded", reminders_sent=1)
+    await handle_inbound(r["id"], InboundMessage(kind="text", text="fraud, legal notice"), assistant=Boom())
+    sent = await handle_inbound(r["id"], InboundMessage(kind="text", text="STOP fraud"), assistant=Boom())
+    assert "stop_confirm" in str(sent)
+
+
+async def test_reply_to_an_unclear_stop_does_not_say_reminders_are_stopped(conn, make_renewal):
+    r = make_renewal(state="reminded", reminders_sent=1)
+    sent = await handle_inbound(r["id"], InboundMessage(kind="text", text="stop it, I will complain"), assistant=Boom())
+    first = str(sent[0])
+    assert "Reminders to you are stopped" not in first
+
+
+async def test_opted_out_complaint_leaves_no_refused_send_row(conn, make_renewal):
+    r = make_renewal(state="reminded", reminders_sent=1, opted_out_at=clock.iso())
+    await handle_inbound(r["id"], InboundMessage(kind="text", text="This is a fraud, legal notice"), assistant=Boom())
+    actions = [a["action"] for a in conn.execute("SELECT action FROM audit_log WHERE renewal_id = ?", (r["id"],))]
+    assert "send_refused" not in actions and len(grievance.list_grievances(conn)) == 1

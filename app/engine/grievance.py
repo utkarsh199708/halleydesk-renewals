@@ -23,43 +23,67 @@ OPEN, RESOLVED = "open", "resolved"
 REASON = "The owner made a complaint. A grievance ticket is open."
 
 # Threats and anger: a complaint even in a question. A missed grievance starts a regulatory clock.
+# Hinglish "fir" means "phir" (then, later), so FIR counts only as "file/lodge an FIR" or typed in capitals.
 _STRONG = re.compile(
-    r"\b(?:cheat(?:ed|ing|s)?|shikay[ae]t\w*|dhok\w*|thagi|thag(?:ne)?|chor|ombudsman|"
+    r"\b(?:cheat(?:ed|ing|s)?|shikay[ae]t\w*|dhok\w*|thagi|thag(?:ne)?|thie(?:f|ves)|loot(?:ed|ere|era)?|"
+    r"chor (?:company|hai|ho|log)|(?:aap|tum|ye|yeh) (?:log )?chor|ombudsman|"
     r"consumer (?:court|forum|commission|case|complaint|protection)|legal (?:notice|action)|sue you|"
-    r"(?:file|filing|lodge|lodging|register) (?:an |a |the )?(?:fir|case)|fir (?:karunga|karungi|karuga|karenge|darj|lodge)|"
-    r"court (?:mein|me|jaunga|jaungi)|case (?:karunga|karungi|karuga))\b"
+    r"(?:file|filing|lodge|lodging|register) (?:an |a |the )?(?:fir|case)|fir darj|"
+    r"(?:take|taking|drag|dragging) (?:you|u|them|this company)\w* to (?:the )?court|(?:go|going) to (?:the )?court|"
+    r"court (?:mein|me|jaa?unga|jaa?ungi)|case (?:karunga|karungi|karuga))\b"
 )
-# A body or a person named only next to a threat verb: "report you to IRDA", "irdai mein", "will go to the police".
-_THREAT_VERB = r"(?:report\w*|complain\w*|approach\w*|escalat\w*|inform\w*|write|writing|go|going|file|filing|lodge|reach\w*|contact\w*|call\w*|take)"
-_BODY = r"(?:irdai?|police|lawyer|advocate|vakil)"
+_STRONG_CASED = re.compile(r"\bFIR (?:karunga|karungi|karuga|darj|lodge)\b")
+# A regulator or a person named next to a threat verb: "report you to IRDA", "will approach IRDAI".
+_THREAT_VERB = r"(?:report\w*|complain\w*|approach\w*|escalat\w*|lodg\w*)"
+_FUTURE = r"(?:will|ll|going to|gonna|shall|m going to)"
 _THREATENS = re.compile(
-    rf"\b{_THREAT_VERB}\b(?: \w+){{0,5}} {_BODY}\b|\b{_BODY} (?:mein|me|ko|pe|par|se baat|notice)\b"
+    rf"\b{_THREAT_VERB}\b(?: \w+){{0,5}} irdai?\b"
+    rf"|\b{_FUTURE} (?:go|write|reach|file|take)\b(?: \w+){{0,5}} irdai?\b"
+    r"|\breport\w* (?:you|u|them|the company|this company|your company|the dealer)\b(?: \w+)? (?:to )?(?:the )?police\b"
 )
 # Complaint words and fraud words: a complaint unless negated or only asked about.
 _WEAK = re.compile(r"\b(?:complain\w*|grievances?|fraud\w*|scam\w*|fake)\b")
+# A negator right before the word ("no complaints", "not fake", "no cheating"). "No, this is fraud" is not one.
 _NEGATED = re.compile(
-    r"\b(?:no|not|without|zero|nahi|nothing|never|koi nahi)\b(?: \w+){0,3} (?:complain\w*|grievances?|fraud\w*|scam\w*)"
-    r"|\b(?:complain\w*|grievances?) (?:nahi|nahin)\b|nothing to complain"
+    r"\b(?:no|not|without|zero|nahi|nahin|never)\b(?: (?:any|a|an|the|real|kind of))? "
+    r"(?:complain\w*|grievances?|fraud\w*|scam\w*|fake|cheat\w*)"
+    r"|\b(?:complain\w*|grievances?) (?:nahi|nahin)\b|\bnothing to complain\b"
+    r"|\b(?:don t|dont|do not|have no) (?:have )?(?:any )?(?:complain\w*|grievances?)"
 )
-_QUESTION = re.compile(r"^(?:is|are|can|could|does|do|will|would|how|what|why|which|where|who|kya|kaise|kaun)\b")
+# A scam that happened elsewhere: "I got a scam call yesterday".
+_ELSEWHERE = re.compile(
+    r"\b(?:got|get|getting|received|receive|had|have|saw|heard)(?: \w+){0,2} (?:scam|fraud|fake|spam)\w* "
+    r"(?:calls?|sms|messages?|emails?|mails?|links?|numbers?)\b"
+)
+# Questions that only ask. "Why is this a scam", "What a fraud company" and "How dare you" are not among them.
+_ASKS = re.compile(
+    r"^(?:is|are|am|can|could|does|do|will|would)\b"
+    r"|^(?:how (?:do|can|does|to|would|should)|what (?:is|s|are|about)|where|who|which|when)\b"
+    r"|^(?:kya (?:ye|yeh|is|isme|this|mera)|kaise)\b"
+)
+_GREETING = re.compile(r"^(?:(?:hi|hello|hey|please|pls|ok|okay) )+")
 _FIRST_PERSON = re.compile(r"\b(?:i|i m|i ll|me|mujhe|we|hum)\b")
 
 
 def is_complaint(text: str | None) -> bool:
     """Does the message use complaint wording (English or Hinglish)? Rules only.
 
-    Threats and anger always count. A complaint word or a fraud word counts unless it is negated
-    ("no complaints") or the message only asks about it ("What is the grievance process?",
-    "Is this a scam?"); a question in which the owner speaks of themselves ("How do I make a
-    complaint?") still counts. A question mark later in the message never switches the words off.
+    Threats and anger count, unless negated ("no cheating"). A complaint word or a fraud word counts
+    unless it is negated ("no complaints"), happened elsewhere ("I got a scam call") or the message only
+    asks about it ("What is the grievance process?", "Is this a scam?"); a question in which the owner
+    speaks of themselves ("How do I make a complaint?") still counts. A question mark later in the
+    message never switches the words off. When in doubt about a threat, it is detected.
     """
     plain = consent.normalise(text)
     if not plain:
         return False
+    if _STRONG_CASED.search(text or ""):
+        return True
+    plain = _ELSEWHERE.sub(" ", _NEGATED.sub(" ", plain))
     if _STRONG.search(plain) or _THREATENS.search(plain):
         return True
-    if _WEAK.search(plain) and not _NEGATED.search(plain):
-        asks_only = bool(_QUESTION.match(plain)) and not _FIRST_PERSON.search(plain)
+    if _WEAK.search(plain):
+        asks_only = bool(_ASKS.match(_GREETING.sub("", plain))) and not _FIRST_PERSON.search(plain)
         return not asks_only
     return False
 
@@ -159,11 +183,15 @@ def update_grievance(
 # --------------------------------------------------------------------------
 
 
-def complaint_reply(renewal: Any, *, pay_link_paused: bool = False) -> OutboundMessage:
-    """The one fixed reply to a complaint. Adds the standard "payment link paused" sentence when a link is paused."""
+def complaint_reply(renewal: Any, *, pay_link_paused: bool = False, unclear_stop: bool = False) -> OutboundMessage:
+    """The one fixed reply to a complaint.
+
+    Adds the standard "payment link paused" sentence when a link is paused. With an unclear stop it leaves out
+    "Reminders to you are stopped", so it does not contradict the confirm card that follows.
+    """
     from app.engine import cards
 
-    text = grievance_line.complaint_received_line()
+    text = grievance_line.complaint_received_line(reminders_stopped=not unclear_stop)
     if pay_link_paused:
         text = f"{text} {cards.text_for('handoff.pay_paused', cards.language_of(renewal))}"
     return OutboundMessage(kind="text", text=text)
@@ -172,33 +200,27 @@ def complaint_reply(renewal: Any, *, pay_link_paused: bool = False) -> OutboundM
 def handle_complaint(conn: sqlite3.Connection, renewal_id: int, text: str | None) -> bool:
     """If ``text`` is a complaint: open the ticket, stop reminders, answer with the fixed line. Never commits.
 
-    Returns True when the message was a complaint (the assistant is then not called). While a person
-    already holds the conversation under an open ticket, a further complaint is only audited and stored.
-    An unclear stop ("stop it, I will complain") still gets the opt-out confirm card; a clear one opts out.
-    An owner who has opted out gets the usual fixed "messages stopped" line (nothing else may be sent after
-    an opt-out), and the ticket still opens for the officer.
+    Returns True when the message was fully handled here (the assistant is then not called). Returns False,
+    after the ticket is opened or noted, when the base path should go on: an owner who has opted out (the
+    usual fixed "messages stopped" line, nothing else may be sent after an opt-out) and a conversation a
+    person already holds under an open ticket (STOP and the confirm card still work and the text is stored,
+    rule R-6). An unclear stop ("stop it, I will complain") gets the opt-out confirm card; a clear one opts out.
     """
     if not is_complaint(text):
         return False
-    from app.engine import cards, conversation, send as outbound  # late: conversation imports this module
+    from app.engine import conversation  # late: conversation imports this module
 
     renewal = conversation._require(conn, renewal_id)
     held = renewal["handled_by"] == "operator" and conn.execute(
         "SELECT 1 FROM grievances WHERE renewal_id = ? AND status = ?", (renewal_id, OPEN)
     ).fetchone()
     open_grievance(conn, renewal_id, text or "")
+    if renewal["opted_out_at"] or held:
+        return False
     intent = consent.opt_out_intent(text)
-    if renewal["opted_out_at"]:
-        outbound.send(conn, renewal_id, cards.messages_stopped(renewal, cards.language_of(renewal)),
-                      purpose=outbound.MESSAGES_STOPPED)
-        conversation.raise_handoff(conn, renewal_id, REASON, actor="owner", message=complaint_reply(renewal))
-        return True
-    if held:
-        return True
     paused = conversation._open_payment(conn, renewal) is not None
-    reply = complaint_reply(renewal, pay_link_paused=paused)
-    if not conversation.raise_handoff(conn, renewal_id, REASON, actor="owner", message=reply):
-        outbound.send(conn, renewal_id, reply)  # a person already holds the conversation
+    reply = complaint_reply(renewal, pay_link_paused=paused, unclear_stop=intent == consent.CONFIRM)
+    conversation.raise_handoff(conn, renewal_id, REASON, actor="owner", message=reply)
     if intent == consent.STOP:
         conversation.opt_out(conn, renewal_id, text or "")
     elif intent == consent.CONFIRM and not conversation.offer_opt_out_confirm(conn, renewal_id):

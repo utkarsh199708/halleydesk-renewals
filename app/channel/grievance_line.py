@@ -34,12 +34,12 @@ def grievance_line() -> str:
     )
 
 
-def complaint_received_line() -> str:
+def complaint_received_line(*, reminders_stopped: bool = True) -> str:
     """The one fixed reply when an owner's message is a complaint."""
     who = officer()
-    return (
+    line = (
         f"We are sorry about this. Your complaint is with our grievance officer {who['name']}, "
         f"who will reply within {RESPONSE_DAYS} days. Contact: {who['email']} or {who['phone']}. "
-        f"You can also use IRDAI Bima Bharosa: {BIMA_BHAROSA_URL} "
-        "Reminders to you are stopped."
+        f"You can also use IRDAI Bima Bharosa: {BIMA_BHAROSA_URL}"
     )
+    return f"{line} Reminders to you are stopped." if reminders_stopped else line
