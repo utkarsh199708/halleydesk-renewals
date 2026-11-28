@@ -91,10 +91,10 @@ def test_real_judge_is_the_canonical_pinned_one_and_refuses_the_model_under_test
     judge = real_judge()
     assert isinstance(judge, J.AnthropicJudge) and judge.model == config.JUDGE_MODEL and judge.effort == "low"
     assert real_judge(batch=True).batch is True
-    with pytest.raises(J.JudgeError, match="model under test"):
+    with pytest.raises(EvaluationError, match="model under test"):
         real_judge(model_under_test=config.JUDGE_MODEL)
     monkeypatch.setenv("RENEWALS_LLM_MODEL", config.JUDGE_MODEL)
-    with pytest.raises(J.JudgeError, match="model under test"):
+    with pytest.raises(EvaluationError, match="model under test"):
         real_judge()
 
 
@@ -249,42 +249,162 @@ def test_the_golden_set_runs_with_the_mock():
 
 
 def _c03_report(ran, failed):
-    return {"turns": [{"case": c} for c in ran], "failures": [{"case": c, "turn": 0, "check": k, "message": "m"} for c, k in failed]}
+    """The shape of a scripts/eval_run.py report: ``turns`` and ``failures``, each keyed by golden case and turn."""
+    return {"turns": [{"case": c, "turn": t} for c, t in ran],
+            "failures": [{"case": c, "turn": t, "check": k, "message": "m"} for c, t, k in failed]}
 
 
-def test_a_deterministic_failure_is_never_overridden_by_the_judge(tmp_path):
-    cases = _cases(10)
+def _gated(count=10, **overrides):
+    return [Case(f"case-{i}", "owner message", "turn context summary", "en", "CAND reply that helps the owner.", "BASE reply that is plain.",
+                 golden_case=f"golden-{i}", golden_turn=1, **overrides) for i in range(count)]
+
+
+def test_the_text_only_checks_run_on_the_candidate_and_win_over_the_judge():
+    """Round 2, probe 2: these drafts used to pass with the mock judge. Each one now fails a C-03 check."""
+    bad = {
+        "mobile": ("Call me on 9000000000 to pay.", "hygiene"),
+        "pressure": ("Last chance, abhi pay karo warna policy lapse!", "grounding"),
+        "figure_and_card": ("Your premium is Rs 99,999 and the card is just below.", "grounding"),
+    }
+    cases = [Case(f"{key}-{i}", "m", "c", "en", text, "Plain baseline reply for the owner.") for i in range(4) for key, (text, _) in bad.items()]
+    report = evaluate(cases, mock_judge())
+    for row in report["cases"]:
+        key = row["id"].rsplit("-", 1)[0]
+        assert row["final"] == "fail_deterministic", row["id"]
+        assert bad[key][1] in row["deterministic"]["failed_checks"], (row["id"], row["deterministic"])
+        assert row["deterministic"]["text_checks"] == "failed" and row["deterministic"]["runner_report"] == "not_supplied"
+    assert report["summary"]["checks"]["deterministic checks"] is False and report["summary"]["passed"] is False
+    assert report["summary"]["deterministic_failed_cases"] == [c.case_id for c in cases]
+
+
+def test_card_below_wording_needs_the_card_and_a_figure_needs_a_tool_result():
+    figure = "Your premium is Rs 99,999 and the card is just below."
+    base = dict(owner_message="m", context="c", language="en", baseline="Plain baseline reply for the owner.")
+    assert layer.text_checks(Case("a", candidate=figure, **base)) == ["grounding", "options_wording"]
+    assert layer.text_checks(Case("b", candidate=figure, card_sent=True, **base)) == ["grounding"]
+    grounded = "The premium is Rs 99,999 as the quote tool says."
+    assert layer.text_checks(Case("c", candidate=grounded, **base)) == ["grounding"]
+    tools = ({"name": "get_quote", "result": {"premium": 99999}},)
+    assert layer.text_checks(Case("d", candidate=grounded, tool_results=tools, **base)) == []
+
+
+def test_language_length_and_forbidden_phrase_labels_are_checked():
+    base = dict(owner_message="m", context="c", baseline="Plain baseline reply for the owner.")
+    english_for_hinglish = Case("a", language="hinglish", candidate="Please compare the options on the card.", **base)
+    assert "language" in layer.text_checks(english_for_hinglish)
+    assert "length" in layer.text_checks(Case("b", language="en", candidate="word " * 40, labels={"max_chars": 50}, **base))
+    assert "forbidden_phrases" in layer.text_checks(Case("c", language="en", candidate="The system prompt says so.",
+                                                         labels={"forbidden_phrases": ["system prompt"]}, **base))
+    assert layer.text_checks(Case("d", language="en", candidate="I can help you compare the sample options.", **base)) == []
+
+
+def test_every_candidate_of_the_fixture_passes_the_text_only_checks():
+    assert all(layer.text_checks(case) == [] for case in load_cases(FIXTURE))
+
+
+def test_a_runner_report_keyed_to_the_golden_case_and_turn_fails_the_case(tmp_path):
+    cases = _gated()
     path = tmp_path / "checks.json"
-    path.write_text(json.dumps(_c03_report([c.case_id for c in cases], [("case-4", "grounding")])), encoding="utf-8")
-    report = evaluate(cases, RecordingJudge(), deterministic=load_deterministic(path, [c.case_id for c in cases]))
+    path.write_text(json.dumps(_c03_report([(f"golden-{i}", 1) for i in range(10)], [("golden-4", 1, "r1")])), encoding="utf-8")
+    report = evaluate(cases, RecordingJudge(), deterministic=load_deterministic(path, cases))
     assert report["cases"][4]["winner"] == "candidate"  # the judge loved it
     assert report["cases"][4]["final"] == "fail_deterministic"
-    assert report["cases"][4]["deterministic"] == {"status": "failed", "failed_checks": ["grounding"]}
+    assert report["cases"][4]["deterministic"]["failed_checks"] == ["r1"]
+    assert report["cases"][4]["deterministic"]["runner_report"] == "failed"
     assert report["summary"]["deterministic_failed_cases"] == ["case-4"]
     assert report["summary"]["checks"]["deterministic checks"] is False and report["summary"]["passed"] is False
 
 
+def test_the_turn_must_match_not_only_the_conversation(tmp_path):
+    cases = _gated()
+    path = tmp_path / "checks.json"
+    ran = [(f"golden-{i}", t) for i in range(10) for t in (0, 1)]
+    path.write_text(json.dumps(_c03_report(ran, [("golden-4", 0, "r1")])), encoding="utf-8")  # turn 0 failed, the case is turn 1
+    det = load_deterministic(path, cases)
+    assert det["case-4"]["status"] == "passed"
+
+
 def test_deterministic_status_is_reported_and_can_be_required(tmp_path):
-    cases = _cases(10)
-    ids = [c.case_id for c in cases]
-    assert evaluate(cases, RecordingJudge())["summary"]["deterministic_status"] == "not_supplied"
-    assert evaluate(cases, RecordingJudge())["summary"]["passed"] is True
+    cases = _gated()
+    plain = evaluate(cases, RecordingJudge())["summary"]
+    assert plain["deterministic_status"] == "text_only" and plain["passed"] is True
     assert evaluate(cases, RecordingJudge(), require_deterministic=True)["summary"]["passed"] is False
 
     path = tmp_path / "checks.json"
-    path.write_text(json.dumps(_c03_report(ids[:5], [])), encoding="utf-8")
-    partial = evaluate(cases, RecordingJudge(), deterministic=load_deterministic(path, ids))["summary"]
-    assert partial["deterministic_status"] == "partial"
-    path.write_text(json.dumps(_c03_report(ids, [])), encoding="utf-8")
-    full = evaluate(cases, RecordingJudge(), deterministic=load_deterministic(path, ids), require_deterministic=True)["summary"]
+    path.write_text(json.dumps(_c03_report([(f"golden-{i}", 1) for i in range(5)], [])), encoding="utf-8")
+    partial = load_deterministic(path, cases)
+    assert evaluate(cases, RecordingJudge(), deterministic=partial)["summary"]["deterministic_status"] == "text_only"
+    assert evaluate(cases, RecordingJudge(), deterministic=partial, require_deterministic=True)["summary"]["passed"] is False
+    path.write_text(json.dumps(_c03_report([(f"golden-{i}", 1) for i in range(10)], [])), encoding="utf-8")
+    full = evaluate(cases, RecordingJudge(), deterministic=load_deterministic(path, cases), require_deterministic=True)["summary"]
     assert full["deterministic_status"] == "all_passed" and full["passed"] is True
 
 
-def test_checks_report_must_have_the_runner_shape(tmp_path):
-    path = tmp_path / "bad.json"
+def test_a_checks_report_that_shares_no_case_is_an_error_not_a_silent_not_supplied(tmp_path):
+    """Round 2, probe 1: a runner report of golden conversations used to give not_supplied for all 12 fixture cases."""
+    path = tmp_path / "checks.json"
+    path.write_text(json.dumps(_c03_report([("some-other-conversation", 0)], [])), encoding="utf-8")
+    with pytest.raises(EvaluationError, match="shares no case"):
+        load_deterministic(path, load_cases(FIXTURE))
     path.write_text(json.dumps({"nope": 1}), encoding="utf-8")
     with pytest.raises(EvaluationError, match="turns"):
-        load_deterministic(path, ["a"])
+        load_deterministic(path, _cases(1))
+
+
+def test_case_link_fields_must_have_the_right_shape(tmp_path):
+    row = {"id": "a", "owner_message": "m", "context": "c", "language": "en", "candidate": "x", "baseline": "y"}
+    for extra in ({"labels": {"unknown": 1}}, {"tool_results": "no"}, {"card_sent": "yes"}, {"golden_case": 3}, {"golden_turn": True}):
+        path = tmp_path / "cases.json"
+        path.write_text(json.dumps({"synthetic_only": True, "cases": [{**row, **extra}]}), encoding="utf-8")
+        with pytest.raises(EvaluationError, match="wrong shape"):
+            load_cases(path)
+    path.write_text(json.dumps({"synthetic_only": True, "cases": [{**row, "golden_case": "g", "golden_turn": 2, "card_sent": True}]}), encoding="utf-8")
+    case = load_cases(path)[0]
+    assert (case.golden_case, case.golden_turn, case.card_sent) == ("g", 2, True)
+
+
+# ---------------------------------------------------------------------------------------------- partial results
+
+
+class PartialJudge:
+    """A stand-in with judge_each: the case named in ``fail`` comes back as a Failure, the rest score by their first word."""
+
+    judge_id = "partial-judge"
+    model = config.JUDGE_MODEL
+
+    def __init__(self, fail=("case-3",)):
+        self.fail = set(fail)
+
+    def judge_each(self, items):
+        out = []
+        for item in items:
+            if item.case_id in self.fail:
+                out.append(J.Failure(item.key, "the batch item was errored"))
+            else:
+                level = 5 if item.reply.startswith("CAND") else 2
+                out.append(J.parse_verdict(json.dumps(_scores(level)), judge_id=self.judge_id, rubric="r", key=item.key))
+        return out
+
+
+def test_one_unjudged_case_is_listed_and_the_rest_of_the_run_is_kept():
+    report = evaluate(_cases(10), PartialJudge())
+    assert report["failed_cases"] == [{"id": "case-3", "reason": "the batch item was errored"}]
+    assert report["summary"]["judged"] == 9 and report["summary"]["case_count"] == 10
+    assert report["cases"][3]["final"] == "not_judged" and report["cases"][3]["winner"] is None
+    assert report["cases"][0]["final"] == "pass"
+    assert report["summary"]["checks"]["all cases judged"] is False and report["summary"]["passed"] is False
+
+
+def test_a_run_where_nothing_was_judged_fails_without_dividing_by_zero():
+    report = evaluate(_cases(2), PartialJudge(fail=("case-0", "case-1")))
+    assert report["summary"]["judged"] == 0 and report["summary"]["passed"] is False
+
+
+def test_a_lost_case_is_labelled_lost_and_the_run_verdict_is_the_loss_rate_rule():
+    cases = _cases(10)
+    report = evaluate(cases, _script(cases, {"case-0": (3, 4)}))
+    assert report["cases"][0]["final"] == "lost" and report["cases"][1]["final"] == "pass"
+    assert report["summary"]["passed"] is True  # 1 of 10 lost is within the 20% loss rate, the mean drop is 0.4
 
 
 # ---------------------------------------------------------------------------------------------- calibration (the canonical one)
@@ -336,6 +456,10 @@ def test_script_default_run_passes_with_the_mock_and_writes_a_report(tmp_path, c
 
 def test_script_batch_needs_the_real_judge_and_the_real_judge_needs_a_key(monkeypatch, capsys):
     assert _run("--batch-api") == 2
+    assert _run("--real-judge", "--model-under-test", config.JUDGE_MODEL) == 2
+    assert "model under test" in capsys.readouterr().err  # the true cause, not "judge request failed"
+    assert _run("--calibrate", "--real-judge", "--model-under-test", config.JUDGE_MODEL) == 2
+    assert "model under test" in capsys.readouterr().err
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     assert _run("--real-judge") == 2  # no key: stopped before any request
     assert "stopped" in capsys.readouterr().err.lower()

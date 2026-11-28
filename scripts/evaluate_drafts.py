@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
             passed = report["passed"]
         else:
             cases = load_cases(args.input)
-            deterministic = load_deterministic(args.checks_report, [case.case_id for case in cases]) if args.checks_report else None
+            deterministic = load_deterministic(args.checks_report, cases) if args.checks_report else None
             report = evaluate(cases, judge or mock_judge(), model_under_test=args.model_under_test, deterministic=deterministic,
                               require_deterministic=args.require_checks)
             passed = report["summary"]["passed"]

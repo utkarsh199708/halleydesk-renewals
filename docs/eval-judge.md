@@ -54,17 +54,41 @@ environment and is never printed. The mock gives every reply 4 on each dimension
 Equal quality passes: ten identical drafts give ten ties and `passed: true`. `candidate_win_rate` is reported for information
 only.
 
-## Deterministic checks always win
+## Deterministic checks always win, and they run here
 
-Pass the report of `scripts/eval_run.py` (C-03) with `--checks-report`: any case with a failed check gets
-`final: "fail_deterministic"` however well the judge scored it, and the run fails. `deterministic_status` is `all_passed`,
-`failed`, `partial` or `not_supplied`; without a report it is `not_supplied` and says so, and `--require-checks` turns that into
-a failure.
+Before the judge is asked, the text-only checks of C-03 (`tests/eval/checks.py`) run on every **candidate** reply:
+
+| Check | What fails it |
+|---|---|
+| `grounding` | a figure that is in no tool result (give the case `tool_results` to ground one), banned wording ("last chance", "hurry", "guaranteed", and the Hinglish forms), a field name |
+| `hygiene` | a retired name, a mobile-shaped number, an e-mail address or phone outside the synthetic shapes, a key-shaped string, an unknown titled person |
+| `language` | the reply is not in the case's `language` |
+| `length`, `forbidden_phrases` | the case's optional `labels` (`max_chars`, `forbidden_phrases`) |
+| `options_wording` | "the card is just below" when the case does not say `card_sent: true` |
+
+A failure gives the case `final: "fail_deterministic"` however well the judge scored it, and the run fails. The state-dependent
+checks (R-1, hand-off, opt-out, state labels) need a conversation: run `scripts/eval_run.py`, key a case to its golden
+conversation with `golden_case` and `golden_turn`, and pass the report with `--checks-report`. A report that shares no case with
+the cases is an error (exit 2), not a silent skip. `deterministic_status` is `failed`, `all_passed` (every case has a runner
+result) or `text_only`; `--require-checks` fails the run unless it is `all_passed`.
+
+## When the judge cannot score a case
+
+The canonical judge keeps what worked. A malformed answer is asked again once; an API error that is transient (429, 5xx, 529)
+fails that item only; a failed batch item goes into one more batch with only the failed items (so only they are paid for twice).
+A case that still fails is listed in `failed_cases`, scored `final: "not_judged"`, and the rest of the run is kept; the run does
+not pass (`all cases judged`). A batch that does not end in time is cancelled before the timeout is raised, so it is not billed on.
+A bad key or a client error (4xx other than 408, 409, 429) stops the run (exit 2). An answer with a sentence around the JSON or
+its code fence is read; what is inside the JSON is still checked strictly.
+
+`final` is per case: `pass`, `lost` (the baseline scored higher on this case; whether that fails the run is the loss-rate rule
+above), `fail_deterministic` or `not_judged`.
 
 ## Input and reports
 
 Inputs must set `"synthetic_only": true` and give a nonempty `id`, `owner_message`, `context` (the turn context summary),
-`language` (`en` or `hinglish`), `candidate` and `baseline` for each case; the built-in fixture has 12. Reports hold scores, the
+`language` (`en` or `hinglish`), `candidate` and `baseline` for each case, and optionally `labels`, `tool_results`, `card_sent`,
+`golden_case` and `golden_turn` (see above); the built-in fixture has 12. Reports hold scores, the
 judge's redacted one-line reasons, the judge id and rubric version, never the owner message, the context or a reply. No token
 counts or cost are reported here (the canonical judge returns none); prices live in `tests/eval/pricing.py`. Fixtures must not
 contain real customer data, and none of this holds a Halley Desk price.

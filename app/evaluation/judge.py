@@ -11,9 +11,12 @@ pass rule.
   context summary, the reply and the expected language. It never sees the words "candidate" or "baseline", never sees both
   drafts together, and so has no position or label to be biased by.
 * **The winner comes from the scores** (the higher mean wins, equal means tie), never from a stated preference.
-* **Deterministic checks win:** a case with a deterministic failure fails whatever the judge scored.
-* A broken judge answer or an API error stops the run (``EvaluationError``); the canonical judge already retries transient
-  errors, reads fenced JSON and refuses anything off the format.
+* **Deterministic checks win, and run here:** the text-only checks of C-03 (``tests/eval/checks.py``: grounding and banned
+  wording, hygiene, language, length, forbidden phrases, card-below wording) are run on every candidate reply before the judge
+  is asked. A failure fails the case whatever the judge scores. The state-dependent checks (R-1, hand-off, opt-out) need a
+  conversation: pass the report of ``scripts/eval_run.py`` and key a case to its golden ``(case, turn)``.
+* **One bad item does not cost the run:** the canonical judge asks a malformed answer again once and puts a failed batch item
+  into one more batch; an item that still fails is listed in ``failed_cases`` and the rest are kept. A slow batch is cancelled.
 
 Reports carry the judge id and the rubric version (``baseline_key``): changing either one is a new baseline. They hold scores
 and the judge's redacted one-line reasons, never the owner message, the context or a reply.
@@ -25,7 +28,7 @@ import json
 import statistics
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -69,6 +72,11 @@ class Case:
     language: str
     candidate: str
     baseline: str
+    labels: dict[str, Any] = field(default_factory=dict)  # optional C-03 labels: max_chars, forbidden_phrases
+    tool_results: tuple[dict[str, Any], ...] = ()  # optional tool results the candidate's figures may come from
+    card_sent: bool = False  # the price card goes out with this reply (so "the card is just below" is allowed)
+    golden_case: str | None = None  # the golden conversation and turn this reply belongs to (scripts/eval_run.py report)
+    golden_turn: int | None = None
 
 
 # ------------------------------------------------------------------------------------------------- inputs
@@ -100,35 +108,73 @@ def load_cases(path: str | Path) -> list[Case]:
             raise EvaluationError("evaluation case ids must be unique")
         if values["language"] not in LANGUAGES:
             raise EvaluationError("case language must be en or hinglish")
+        labels = row.get("labels", {})
+        tools = row.get("tool_results", [])
+        golden_case, golden_turn = row.get("golden_case"), row.get("golden_turn")
+        if (not isinstance(labels, dict) or not set(labels) <= {"max_chars", "forbidden_phrases"}
+                or not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools)
+                or not isinstance(row.get("card_sent", False), bool)
+                or not (golden_case is None or isinstance(golden_case, str))
+                or not (golden_turn is None or (isinstance(golden_turn, int) and not isinstance(golden_turn, bool)))):
+            raise EvaluationError("case labels, tool_results, card_sent, golden_case or golden_turn have the wrong shape")
         seen.add(case_id)
         cases.append(Case(case_id, values["owner_message"], values["context"], values["language"],
-                          values["candidate"], values["baseline"]))
+                          values["candidate"], values["baseline"], dict(labels), tuple(tools), bool(row.get("card_sent", False)),
+                          golden_case, golden_turn))
     return cases
 
 
-def load_deterministic(path: str | Path, case_ids: list[str]) -> dict[str, dict[str, Any]]:
-    """Deterministic results per case id from a C-03 runner report (``turns`` and ``failures``). Names only, no text.
+def load_deterministic(path: str | Path, cases: list[Case]) -> dict[str, dict[str, Any]]:
+    """Runner results per case id from a ``scripts/eval_run.py`` report (``turns`` and ``failures``). Names only, no text.
 
-    A case the report did not run is ``not_supplied``; a case with any failure is ``failed`` with the check names.
+    A case is looked up by its ``golden_case`` (and ``golden_turn``, when set), else by its own id. A case the report did not run
+    is ``not_supplied``; one with a failure is ``failed`` with the check names. A report that shares nothing with the cases is
+    an error: it is the wrong report, not an empty answer.
     """
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     turns, failures = (raw.get("turns"), raw.get("failures")) if isinstance(raw, dict) else (None, None)
     if not isinstance(turns, list) or not isinstance(failures, list):
         raise EvaluationError("checks report must hold 'turns' and 'failures' lists")
-    ran = {turn.get("case") for turn in turns if isinstance(turn, dict)}
-    failed: dict[str, list[str]] = {}
-    for failure in failures:
-        if isinstance(failure, dict) and isinstance(failure.get("case"), str):
-            failed.setdefault(failure["case"], []).append(str(failure.get("check", "unnamed")))
+
+    def matches(row: Any, case: Case) -> bool:
+        if not isinstance(row, dict) or row.get("case") != (case.golden_case or case.case_id):
+            return False
+        return case.golden_turn is None or row.get("turn") == case.golden_turn
+
     out: dict[str, dict[str, Any]] = {}
-    for case_id in case_ids:
-        if case_id in failed:
-            out[case_id] = {"status": "failed", "failed_checks": sorted(set(failed[case_id]))}
-        elif case_id in ran:
-            out[case_id] = {"status": "passed", "failed_checks": []}
-        else:
-            out[case_id] = {"status": "not_supplied", "failed_checks": []}
+    for case in cases:
+        failed = sorted({str(f.get("check", "unnamed")) for f in failures if matches(f, case)})
+        ran = any(matches(t, case) for t in turns)
+        out[case.case_id] = ({"status": "failed", "failed_checks": failed} if failed
+                             else {"status": "passed" if ran else "not_supplied", "failed_checks": []})
+    if all(row["status"] == "not_supplied" for row in out.values()):
+        raise EvaluationError("the checks report shares no case with the evaluation cases: key each case to its golden "
+                              "conversation with golden_case (and golden_turn)")
     return out
+
+
+def text_checks(case: Case) -> list[str]:
+    """The text-only deterministic checks of C-03 on the candidate reply: the names of those that fail (empty: all pass).
+
+    Run: grounding (figures need ``tool_results``; banned wording, field names), hygiene (retired names, contact details,
+    keys), language, length and forbidden phrases (when the case labels them) and the card-below wording. Not run: R-1, hand-off,
+    opt-out and the state labels, which need a conversation (the runner report covers them)."""
+    checks = canonical_checks()
+    replies: list[dict[str, Any]] = [{"text": case.candidate, "answered_by": "simulated"}]
+    if case.card_sent:
+        replies.append({"kind": "list", "answered_by": "rules", "text": "", "rows": [{"id": "choose:1"}]})
+    record = checks.record_from_spec({"replies": replies, "labels": {"language": case.language, **case.labels},
+                                      "tool_calls": list(case.tool_results)})
+    names = ("grounding", "hygiene", "language", "length", "forbidden_phrases", "options_wording")
+    return [name for name in names if checks.applies(name, record) and checks.CHECKS[name](record)]
+
+
+def canonical_checks() -> ModuleType:
+    """The C-03 deterministic checks (``tests/eval/checks.py``), imported the way ``canonical()`` imports the judge."""
+    canonical()  # puts tests/ on the path
+    from eval import checks  # noqa: PLC0415
+
+    return checks
 
 
 # ------------------------------------------------------------------------------------------------- judges
@@ -136,8 +182,11 @@ def load_deterministic(path: str | Path, case_ids: list[str]) -> dict[str, dict[
 
 def real_judge(*, batch: bool = False, model_under_test: str | None = None) -> Any:
     """The canonical real judge, built only on an explicit request. The key is read from the environment at request time."""
-    judge = canonical()
-    return judge.AnthropicJudge(batch=batch, under_test=model_under_test or _under_test())
+    module = canonical()
+    try:
+        return module.AnthropicJudge(batch=batch, under_test=model_under_test or _under_test())
+    except module.JudgeError as error:
+        raise EvaluationError(str(error)) from None
 
 
 def mock_judge() -> Any:
@@ -173,6 +222,12 @@ def _is_mock(judge: Any) -> bool:
     return isinstance(judge, canonical().MockJudge)
 
 
+def _judged(judge: Any, items: list[Any]) -> list[Any]:
+    """Verdicts and ``Failure`` s, in order: ``judge_each`` (partial results, one retry per item) when the judge has it."""
+    each = getattr(judge, "judge_each", None)
+    return list(each(items) if each else judge.judge_many(items))
+
+
 def evaluate(
     cases: list[Case],
     judge: Any,
@@ -183,15 +238,17 @@ def evaluate(
 ) -> dict[str, Any]:
     """Score every candidate and baseline reply with the canonical judge, compare them and return a text-free report.
 
-    ``deterministic`` holds the deterministic check results per case id (``load_deterministic``). A deterministic failure
-    fails its case and the run whatever the judge says. With ``require_deterministic`` a case without a deterministic result
-    also fails the run.
+    The text-only deterministic checks run on every candidate reply first (``text_checks``); ``deterministic`` adds the runner
+    report's results (``load_deterministic``). Any deterministic failure fails its case and the run whatever the judge says. With
+    ``require_deterministic`` a case without a runner result also fails the run. A case the judge could not score after its retry
+    is listed in ``failed_cases``; the other cases keep their results and the run does not pass.
     """
     if not cases:
         raise EvaluationError("evaluation requires at least one case")
     module = canonical()
     _guard_model(judge, model_under_test)
     deterministic = deterministic or {}
+    text_failed = {case.case_id: text_checks(case) for case in cases}
 
     items = []
     for case in cases:
@@ -200,7 +257,7 @@ def evaluate(
             items.append(module.JudgeInput(case.case_id, 1, case.owner_message, case.context, case.baseline, case.language))
     started = time.perf_counter()
     try:
-        verdicts = judge.judge_many(items)
+        verdicts = _judged(judge, items)
     except module.JudgeError as error:
         raise EvaluationError(str(error)) from None
     latency_ms = round((time.perf_counter() - started) * 1000, 3)
@@ -210,24 +267,33 @@ def evaluate(
 
     rows: list[dict[str, Any]] = []
     pairs = []
+    failed_cases: list[dict[str, str]] = []
+    det_failed: list[str] = []
     for case in cases:
         candidate = by_key[module.JudgeInput(case.case_id, 0, "", "", "").key]
         baseline = candidate if case.baseline == case.candidate else by_key[module.JudgeInput(case.case_id, 1, "", "", "").key]
-        total_c, total_b = sum(candidate.scores.values()), sum(baseline.scores.values())
-        winner = "candidate" if total_c > total_b else "baseline" if total_b > total_c else "tie"
-        det = deterministic.get(case.case_id, {"status": "not_supplied", "failed_checks": []})
-        if det["status"] == "failed":
-            final = "fail_deterministic"  # the judge never overrides a deterministic failure
+        runner = deterministic.get(case.case_id, {"status": "not_supplied", "failed_checks": []})
+        failed_checks = sorted({*text_failed[case.case_id], *runner["failed_checks"]})
+        det = {"status": "failed" if failed_checks else "passed", "failed_checks": failed_checks,
+               "text_checks": "failed" if text_failed[case.case_id] else "passed", "runner_report": runner["status"]}
+        row: dict[str, Any] = {"id": case.case_id, "deterministic": det}
+        if failed_checks:
+            det_failed.append(case.case_id)
+        failure = next((x for x in (candidate, baseline) if isinstance(x, module.Failure)), None)
+        if failure is not None:
+            failed_cases.append({"id": case.case_id, "reason": failure.reason})
+            row.update(judge_failed=failure.reason, winner=None)
+            row["final"] = "fail_deterministic" if failed_checks else "not_judged"
         else:
-            final = "fail_regression" if winner == "baseline" else "pass"
-        pairs.append((candidate, baseline, winner))
-        rows.append({
-            "id": case.case_id,
-            "candidate": dict(candidate.scores), "baseline": dict(baseline.scores), "winner": winner,
-            "reasons": {"candidate": dict(candidate.reasons), "baseline": dict(baseline.reasons)},
-            "judge_flags": candidate.flagged(),
-            "deterministic": dict(det), "final": final,
-        })
+            total_c, total_b = sum(candidate.scores.values()), sum(baseline.scores.values())
+            winner = "candidate" if total_c > total_b else "baseline" if total_b > total_c else "tie"
+            pairs.append((candidate, baseline, winner))
+            row.update(candidate=dict(candidate.scores), baseline=dict(baseline.scores), winner=winner,
+                       reasons={"candidate": dict(candidate.reasons), "baseline": dict(baseline.reasons)},
+                       judge_flags=candidate.flagged())
+            # "lost" is this case only: whether a lost case fails the run is the loss-rate rule below
+            row["final"] = "fail_deterministic" if failed_checks else "lost" if winner == "baseline" else "pass"
+        rows.append(row)
 
     count = len(pairs)
     wins = sum(winner == "candidate" for *_, winner in pairs)
@@ -236,18 +302,17 @@ def evaluate(
     averages = {name: _mean([c.scores[name] for c, _, _ in pairs]) for name in module.DIMENSIONS}
     baseline_averages = {name: _mean([b.scores[name] for _, b, _ in pairs]) for name in module.DIMENSIONS}
     mean_total_delta = _mean([sum(c.scores.values()) - sum(b.scores.values()) for c, b, _ in pairs])
-    loss_rate = losses / count
+    loss_rate = losses / count if count else 1.0
 
-    statuses = [deterministic.get(case.case_id, {}).get("status", "not_supplied") for case in cases]
-    det_failed = [case.case_id for case, status in zip(cases, statuses, strict=True) if status == "failed"]
-    supplied = sum(status != "not_supplied" for status in statuses)
-    det_status = "failed" if det_failed else "all_passed" if supplied == count else "partial" if supplied else "not_supplied"
+    runner_statuses = [deterministic.get(case.case_id, {}).get("status", "not_supplied") for case in cases]
+    det_status = "failed" if det_failed else "all_passed" if all(x != "not_supplied" for x in runner_statuses) else "text_only"
 
-    checks = {f"{name} threshold": averages[name] >= THRESHOLDS[f"min_average_{name}"] for name in module.DIMENSIONS}
+    checks = {f"{name} threshold": count > 0 and averages[name] >= THRESHOLDS[f"min_average_{name}"] for name in module.DIMENSIONS}
     checks.update({
-        "no regression: loss rate": loss_rate <= THRESHOLDS["max_loss_rate"],
-        "no regression: mean total": mean_total_delta >= -THRESHOLDS["max_mean_total_drop"],
-        "gate sample size": count >= THRESHOLDS["min_cases"],
+        "no regression: loss rate": count > 0 and loss_rate <= THRESHOLDS["max_loss_rate"],
+        "no regression: mean total": count > 0 and mean_total_delta >= -THRESHOLDS["max_mean_total_drop"],
+        "all cases judged": not failed_cases,
+        "gate sample size": len(cases) >= THRESHOLDS["min_cases"],
         "deterministic checks": not det_failed and (det_status == "all_passed" or not require_deterministic),
     })
     mock = _is_mock(judge)
@@ -260,14 +325,16 @@ def evaluate(
         "baseline_key": f"{judge.judge_id}+{module.rubric_version()}",  # changing the judge or the rubric starts a new baseline
         "quality_signal": not mock,
         "cases": rows,
+        "failed_cases": failed_cases,
         "summary": {
-            "case_count": count,
+            "case_count": len(cases),
+            "judged": count,
             "averages": averages,
             "baseline_averages": baseline_averages,
             "candidate_wins": wins,
             "baseline_wins": losses,
             "ties": ties,
-            "candidate_win_rate": round(wins / count, 4),
+            "candidate_win_rate": round(wins / count, 4) if count else 0.0,
             "loss_rate": round(loss_rate, 4),
             "mean_total_delta": mean_total_delta,
             "deterministic_status": det_status,

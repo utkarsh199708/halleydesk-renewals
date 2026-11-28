@@ -1,6 +1,6 @@
 {
   "synthetic_only": true,
-  "version": 2,
+  "version": 3,
   "baseline_id": "rules-sample-v1",
   "cases": [
     {
@@ -9,7 +9,8 @@
       "owner_message": "Can you explain the sample renewal price?",
       "context": "Sample renewal due soon; three sample options are on the price card; nothing chosen yet.",
       "candidate": "I can help. The sample renewal price is based on this year's vehicle value and cover. You can compare the options on the card below.",
-      "baseline": "The sample renewal price is here. You must pick an option."
+      "baseline": "The sample renewal price is here. You must pick an option.",
+      "card_sent": true
     },
     {
       "id": "hinglish-clear-next-step",
@@ -25,7 +26,8 @@
       "owner_message": "Which sample option should I choose?",
       "context": "Three sample options are on the card; the rules do not rank them for the owner.",
       "candidate": "I can lay out the trade-offs, but the choice is yours. The card below shows the sample prices and cover details.",
-      "baseline": "Obviously choose the cheapest. It is guaranteed to be best."
+      "baseline": "Obviously choose the cheapest. It is guaranteed to be best.",
+      "card_sent": true
     },
     {
       "id": "english-wait-a-day",
