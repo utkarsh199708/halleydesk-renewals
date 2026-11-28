@@ -184,7 +184,7 @@ def sign_token(payload: dict[str, Any], ttl_seconds: int, *, key: bytes | None =
     return f"{_b64(raw)}.{_b64(signature)}"
 
 
-def verify_token(token: str, *, key: bytes | None = None) -> dict[str, Any]:
+def verify_token(token: str, *, key: bytes | None = None, ignore_expiry: bool = False) -> dict[str, Any]:
     """Return the payload of a token made by ``sign_token`` with the same ``key``.
 
     Raises TokenInvalid for a malformed or tampered token, or one made before
@@ -205,7 +205,7 @@ def verify_token(token: str, *, key: bytes | None = None) -> dict[str, Any]:
         expires = int(payload["exp"])
     except (ValueError, KeyError, TypeError):
         raise TokenInvalid("This link is not valid.") from None
-    if clock.now().timestamp() > expires:
+    if clock.now().timestamp() > expires and not ignore_expiry:
         raise TokenExpired("This link has expired.")
     return payload
 
@@ -240,15 +240,33 @@ def peek_token(token: str) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-def verify_row_token(token: str, stamp: str | None) -> dict[str, Any]:
+MAX_ROW_ID = 2**63 - 1  # the largest id SQLite can hold
+
+
+def row_id(value: Any) -> int | None:
+    """An id read from an unverified token as a row id, or None when no row can have it (RR-101).
+
+    Checked before the lookup: SQLite cannot take an integer beyond 64 bits, and such a link is simply
+    not valid, never a server error.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_ROW_ID:
+        return None
+    return value
+
+
+def verify_row_token(token: str, stamp: str | None, *, ignore_expiry: bool = False) -> dict[str, Any]:
     """Verify a link against the row it names. Raises TokenInvalid or TokenExpired like ``verify_token``.
 
     A token that is not bound to this row never opens it. A token that is not bound to any row but is
     otherwise genuine (made before this rule) is only told apart when it has expired, so the owner reads
     "expired" (410), never another owner's row.
+
+    ``ignore_expiry`` lets a genuine link to this row past its time through, for a reader that has a reason
+    to answer about a settled row (a paid payment: the "already paid" page). The signature and the row
+    binding are always checked; an unbound link never benefits.
     """
     try:
-        return verify_token(token, key=row_key(stamp))
+        return verify_token(token, key=row_key(stamp), ignore_expiry=ignore_expiry)
     except TokenInvalid:
         verify_token(token)  # raises TokenExpired (or TokenInvalid) for an unbound link
         raise TokenInvalid("This link is not valid.") from None

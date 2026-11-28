@@ -39,7 +39,7 @@ def policy_pdf(policy_id: int, t: str | None = None) -> Response:
     if not t:
         return _refuse(403, "This document needs its signed link.")
     named = security.peek_token(t)  # only to find the row; nothing is shown before the check below
-    if named is None or named.get("scope") != SCOPE or named.get("policy_id") != policy_id:
+    if security.row_id(policy_id) is None or named is None or named.get("scope") != SCOPE or named.get("policy_id") != policy_id:
         return _refuse(403, "This link is not valid.")
     conn = db.connect()
     try:

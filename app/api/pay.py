@@ -176,9 +176,8 @@ def _on_hold_page(status: int) -> HTMLResponse:
 
 def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
     """The payment and the page view for a token, or the page to return instead."""
-    try:
-        payment_id = int((security.peek_token(token) or {})["payment_id"])  # only to find the row
-    except (KeyError, TypeError, ValueError):
+    payment_id = security.row_id((security.peek_token(token) or {}).get("payment_id"))  # only to find the row
+    if payment_id is None:
         return _bad_link(security.TokenInvalid("This link is not valid."))
     conn = db.connect()
     try:
@@ -189,7 +188,9 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
         if payment is None:
             security.verify_token(token)
         else:
-            security.verify_row_token(token, payment["created_at"])  # a link opens its own row only (RR-101)
+            # A link opens its own row only (RR-101). The link of a PAID payment keeps opening the "already paid"
+            # page after its time: the money moved, and "expired, nothing was charged" would be untrue (RR-105).
+            security.verify_row_token(token, payment["created_at"], ignore_expiry=payment["status"] == "paid")
     except (security.TokenInvalid, security.TokenExpired) as error:
         return _bad_link(error)
     conn = db.connect()

@@ -480,10 +480,13 @@ def _before_the_assistant(
         return inbound_id, None
 
     # "I have paid" is a status check and nothing else. Only the payment provider confirms a payment.
+    # RR-105: a payment confirmed after its hold ended waits for a person's decision. No typed turn goes to the
+    # assistant, which would read "paid" and promise the policy; the facts are repeated instead.
+    if inbound.kind == "text" and renewal["state"] == "payment_pending" and answer_late_paid(conn, renewal_id):
+        audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
+        return inbound_id, None
+
     if renewal["state"] == "payment_pending" and consent.says_paid(text):
-        if answer_late_paid(conn, renewal_id):  # RR-105: the payment is recorded; never "I do not see a payment"
-            audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
-            return inbound_id, None
         payment = _open_payment(conn, renewal)
         expires = clock.parse(payment["link_expires_at"]) if payment is not None else None
         if payment is not None and expires is not None and expires <= clock.now():
