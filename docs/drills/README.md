@@ -101,7 +101,7 @@ Nothing is skipped to get a green suite.
 | F-SEC-4 | observation | The payment callback is behind the access gate, so a real provider could not reach it on a hosted demo | Only if a real provider is wired here: open the callback (it has its own signature) |
 
 What held, in short: 1,200 renewals and about 5,700 reminders with no error, no duplicate and no
-message to an owner without consent or opted out, the slowest tick 5 s against a 60 s interval; two
+message to an owner without consent or opted out, the slowest tick about 6 s against a 60 s interval; two
 ticks at once never send twice; the model falling back every way it can fail, labelled and audited;
 a payment never undone by a failing channel or adapter; every duplicate, concurrent or
 out-of-order payment event leaving exactly one payment, one policy and one receipt; a crash never
