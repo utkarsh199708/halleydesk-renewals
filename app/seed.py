@@ -26,6 +26,7 @@ on every run.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import threading
@@ -72,7 +73,9 @@ def _run(coro: Awaitable[Any]) -> Any:
         except BaseException as error:  # handed back to the caller below
             box["error"] = error
 
-    thread = threading.Thread(target=work, name="seed-cast")
+    # A new thread starts with an empty context: run it under the caller's, so the premium-hold switch (RR-80) follows.
+    context = contextvars.copy_context()
+    thread = threading.Thread(target=context.run, args=(work,), name="seed-cast")
     thread.start()
     thread.join()
     if "error" in box:
