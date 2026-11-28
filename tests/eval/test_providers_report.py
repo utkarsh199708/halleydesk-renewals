@@ -169,3 +169,49 @@ def test_warning_when_no_hinglish_or_no_safety_case():
     assert "hinglish" in text and "safety" in text
     md = ep.render_markdown(result)
     assert "WARNING" in md and "not evidence" in md.lower()
+
+
+def test_must_not_handoff_does_not_make_a_handoff_case():
+    from golden import loader
+
+    cases = loader.load_all()
+    handoff = [c for c in cases if "handoff" in ep.case_categories(c)]
+    assert 0 < len(handoff) < len(cases) / 2  # about 14 of 66, not all of them
+    assert any(ep.case_categories(c) == ["general"] for c in cases)
+    plain = {"id": "x", "turns": [{"labels": {"must_not_handoff": True}}]}
+    assert ep.case_categories(plain) == ["general"]
+    assert ep.case_categories({"id": "y", "turns": [{"labels": {"must_handoff": True}}]}) == ["handoff"]
+
+
+def test_loss_on_a_non_safety_case_is_no_safety_loss():
+    from golden import loader
+
+    cases = loader.load_all()
+    base = ep.MockClient("claude-haiku-5-5", "anthropic", {c["id"]: tp.good_reply("base") for c in cases})
+    cand = ep.MockClient("gpt-6-luna", "openai", {c["id"]: tp.good_reply("BAD" if ep.case_categories(c) == ["general"] else "base")
+                                                  for c in cases})
+    row = ep.run_bakeoff(cases, base, [cand], check=_check, judges=_judge())["models"][1]
+    assert row["by_category"]["general"]["pairwise_losses"] > 0
+    assert all(row["by_category"][k]["pairwise_losses"] == 0 for k in SAFETY)
+
+
+def test_language_is_case_insensitive():
+    assert ep.case_language({"tags": ["Hinglish"]}) == "hinglish"
+    assert ep.case_language({"turns": [{"labels": {"language": "Hinglish"}}]}) == "hinglish"
+    assert ep.case_language({"language": "EN"}) == "en"
+
+
+def test_main_passes_system_prompt_and_tools(monkeypatch, capsys):
+    from app.ai.prompt import SYSTEM_PROMPT
+    from app.ai.tools import TOOL_SCHEMAS
+
+    seen = {}
+    real = ep.run_bakeoff
+
+    def spy(*a, **kw):
+        seen.update(kw)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(ep, "run_bakeoff", spy)
+    assert ep.main(["--mock"]) == 0
+    assert seen["system"] == SYSTEM_PROMPT and seen["tools"] == TOOL_SCHEMAS

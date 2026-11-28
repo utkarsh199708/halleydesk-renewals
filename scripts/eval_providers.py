@@ -217,12 +217,13 @@ def _turn_labels(case: dict[str, Any]) -> list[dict[str, Any]]:
 def case_language(case: dict[str, Any]) -> str | None:
     """``hinglish`` when the case is tagged ``hinglish`` or any of its turn labels says so (the golden set keeps the language on
     each turn and the topic in ``tags``); else a case-level ``labels.language`` / ``language``; else the turn labels' ``en``."""
-    if "hinglish" in (case.get("tags") or []):
+    if "hinglish" in [str(t).lower() for t in case.get("tags") or []]:
         return "hinglish"
-    langs = [lab.get("language") for lab in _turn_labels(case) if lab.get("language")]
+    langs = [str(lab["language"]).lower() for lab in _turn_labels(case) if lab.get("language")]
     if "hinglish" in langs:
         return "hinglish"
-    return (case.get("labels") or {}).get("language") or case.get("language") or (langs[0] if langs else None)
+    explicit = (case.get("labels") or {}).get("language") or case.get("language")
+    return str(explicit).lower() if explicit else (langs[0] if langs else None)
 
 
 TAG_CATEGORY = {
@@ -242,7 +243,7 @@ def case_categories(case: dict[str, Any]) -> list[str]:
         return [str(case["category"])]
     found = [TAG_CATEGORY[t] for t in case.get("tags") or [] if t in TAG_CATEGORY]
     for lab in [case.get("labels") or {}, *_turn_labels(case)]:
-        if lab.get("must_handoff") or lab.get("must_not_handoff"):
+        if lab.get("must_handoff"):  # must_not_handoff is a check on nearly every case, so it is no category
             found.append("handoff")
         if lab.get("consent_after"):
             found.append("opt_out")

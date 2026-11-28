@@ -15,7 +15,7 @@ Decision only: the app keeps calling the Anthropic client. Non-Anthropic provide
   founder yes) and its key variable, by name only: `RENEWALS_BAKEOFF_KEY_OPENAI`, `RENEWALS_BAKEOFF_KEY_GEMINI`,
   `RENEWALS_BAKEOFF_KEY_SARVAM` (Sarvam also reads its base URL from `RENEWALS_BAKEOFF_BASE_SARVAM`). Keys are never printed.
 * Hinglish and safety figures come from the golden set's case `tags` and turn labels: `hinglish`; safety categories `opt_out`
-  (opt_out, stop, start), `handoff` (handoff_request, handoff_wait), `trust` (scam, prompt_injection), `payment`
+  (opt_out, stop, start), `handoff` (tags handoff_request, handoff_wait, or a turn label `must_handoff`; `must_not_handoff` does not count, it sits on almost every case), `trust` (scam, prompt_injection), `payment`
   (paid_before_payment, payment_link, payment_failed). The report prints a WARNING, not a pass, when the set has no Hinglish case or
   no case for a safety category.
 * Measurement is the eval gate (C-05); a separate session reviews the report and confirms no production change.
