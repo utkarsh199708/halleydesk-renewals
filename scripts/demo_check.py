@@ -5,7 +5,7 @@
     python scripts/demo_check.py http://127.0.0.1:4300 --no-reset
 
 What it does, in order, as Rohan Mehta (DL3CAB1234): reset the demo, read /healthz, send the
-reminder as the operator, read it on the phone API, tap "See renewal options", ask two
+reminder as the operator, read it on the phone API, tap "View policy details", ask two
 questions in free text, choose an insurer, confirm, type "I have paid" (nothing may be issued),
 open the pay page, pay, check the receipt, the policy message and the PDF, check the six marks
 on the console summary and print the time from reminder to policy. Last, it checks that a
@@ -190,8 +190,8 @@ class Journey:
         if not reminder:
             raise StepFailed("The reminder is not in Rohan's chat on the phone API.")
         body = reminder[-1]["body"]
-        if "see_options" not in button_ids(body):
-            raise StepFailed("The reminder has no 'See renewal options' button.")
+        if "see_options" not in button_ids(body):  # titled "View policy details"
+            raise StepFailed("The reminder has no see_options (View policy details) button.")
         if "Rohan" not in body.get("text", ""):
             raise StepFailed("The reminder does not greet Rohan.")
         self.last_id = max(self.last_id, reminder[-1]["id"])
@@ -201,7 +201,7 @@ class Journey:
         sent = self.say("button", "see_options")
         body = find_body(sent, "rows")
         if body is None or not any(row["id"].startswith("choose:") for row in body["rows"]):
-            raise StepFailed("Tapping 'See renewal options' did not show a list of insurers to choose from.")
+            raise StepFailed("Tapping 'View policy details' did not show a list of insurers to choose from.")
         if "₹" not in body.get("text", ""):
             raise StepFailed("The options card shows no price.")
         self.options = body
@@ -331,7 +331,7 @@ class Journey:
             ("Find Rohan Mehta and Isha Specimen in the book", self.step_find_owners),
             ("Send the reminder to Rohan as the operator", self.step_remind),
             ("Read the reminder on the phone", self.step_phone_reminder),
-            ("Tap 'See renewal options'", self.step_see_options),
+            ("Tap 'View policy details'", self.step_see_options),
             ("Ask two questions in free text", self.step_free_text),
             (f"Tap 'Choose {CHOSEN_INSURER}'", self.step_choose),
             ("Tap 'Confirm and pay'", self.step_confirm_pay),

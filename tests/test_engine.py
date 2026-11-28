@@ -159,7 +159,7 @@ async def test_happy_path_ends_in_one_issued_policy(conn, make_renewal) -> None:
 
     assert send_reminder(renewal_id, "operator").sent is True
     clock.advance(minutes=2)
-    prices = await handle_inbound(renewal_id, tap("see_options", "See renewal options"), assistant=stub)
+    prices = await handle_inbound(renewal_id, tap("see_options", "View policy details"), assistant=stub)
     assert row(conn, renewal_id)["state"] == "quotes_shown"
     assert len(prices) == 1 and "sample prices" in prices[0]["body"]["text"]
 
@@ -1125,7 +1125,7 @@ async def test_a_tap_on_an_expired_price_changes_nothing(conn, journey) -> None:
     clock.advance(days=8)
     before = row(conn, renewal["id"])
     (reply,) = await handle_inbound(renewal["id"], tap(choose_id(prices, "SBI_GENERAL")), assistant=StubAssistant())
-    assert reply["body"]["text"] == "That price is no longer held. Tap See renewal options for today's prices."
+    assert reply["body"]["text"] == "That price is no longer held. Tap View policy details for today's prices."
     assert [button["id"] for button in reply["body"]["buttons"]] == ["see_options"]
     assert changed(before, row(conn, renewal["id"])) <= {"window_expires_at"} and count(conn, "payments") == 0
 
@@ -1136,7 +1136,7 @@ async def test_a_tap_on_an_expired_price_changes_nothing(conn, journey) -> None:
     assert reply["body"]["text"].startswith("That price is no longer held.")
     assert changed(before, row(conn, chosen["id"])) <= {"window_expires_at"} and count(conn, "payments") == 0
 
-    # See renewal options then gives today's prices in a new quote set.
+    # View policy details then gives today's prices in a new quote set.
     (card,) = await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
     assert card["kind"] == "list" and count(conn, "quote_sets") == 3
 

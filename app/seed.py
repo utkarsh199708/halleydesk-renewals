@@ -311,7 +311,7 @@ class _Cast:
         """Reminder, see options, choose the current insurer, confirm and pay: a policy issued ``issued_ago`` before the reset."""
         paid_at = self.reset_at - issued_ago
         current = db.from_json(self.row(renewal_id)["record"], {})["policy"]["insurer_code"]
-        prices = await self.tap(renewal_id, paid_at - timedelta(minutes=12), "see_options", "See renewal options")
+        prices = await self.tap(renewal_id, paid_at - timedelta(minutes=12), "see_options", "View policy details")
         picked = await self.tap(renewal_id, paid_at - timedelta(minutes=9), _choose_id(prices, current), "Choose")
         if not picked:
             raise RuntimeError(f"Seeding: no summary came back for renewal {renewal_id}.")
@@ -342,7 +342,7 @@ async def _drive(cast: _Cast, scenario: str, renewal_id: int) -> None:
         cast.reminders(renewal_id, 5)
     elif scenario == "luxury_handoff":
         cast.reminders(renewal_id, 1)
-        await cast.tap(renewal_id, cast.ago(hours=3, minutes=4), "see_options", "See renewal options")
+        await cast.tap(renewal_id, cast.ago(hours=3, minutes=4), "see_options", "View policy details")
         await cast.say(renewal_id, cast.ago(hours=3), HANDOFF_TEXT)
     elif scenario == "luxury_issued":
         cast.reminders(renewal_id, 1)
@@ -352,7 +352,7 @@ async def _drive(cast: _Cast, scenario: str, renewal_id: int) -> None:
         await cast.full_journey(renewal_id, timedelta(days=3))
     elif scenario == "fail_first_payment":
         cast.reminders(renewal_id, 1)
-        prices = await cast.tap(renewal_id, cast.ago(days=1, minutes=6), "see_options", "See renewal options")
+        prices = await cast.tap(renewal_id, cast.ago(days=1, minutes=6), "see_options", "View policy details")
         current = db.from_json(cast.row(renewal_id)["record"], {})["policy"]["insurer_code"]
         await cast.tap(renewal_id, cast.ago(days=1, minutes=3), _choose_id(prices, current), "Choose")
         await cast.tap(renewal_id, cast.ago(days=1), "confirm_pay", "Confirm and pay")
@@ -363,7 +363,7 @@ async def _drive(cast: _Cast, scenario: str, renewal_id: int) -> None:
         cast.reminders(renewal_id, 1)
     elif scenario == "mid_funnel":
         cast.reminders(renewal_id, 1)
-        await cast.tap(renewal_id, cast.ago(days=2), "see_options", "See renewal options")
+        await cast.tap(renewal_id, cast.ago(days=2), "see_options", "View policy details")
     elif scenario == "closed_sold":
         cast.reminders(renewal_id, 1)
         await cast.tap(renewal_id, cast.ago(days=1), "sold", "I sold the car")

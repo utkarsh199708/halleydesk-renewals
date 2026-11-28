@@ -3,8 +3,9 @@
 ``send`` is the only code in the engine that calls the channel. It:
 
 * refuses when the owner has opted out, with exactly these exceptions (PRD 4.8): the one
-  opt-out confirmation, the fixed "messages are stopped" line in answer to an owner who
-  writes again, and the receipt and policy templates of a payment that is confirmed;
+  confirmation of each opt-out, the fixed "messages are stopped" line in answer to an owner
+  who writes again, and the receipt and policy templates of a payment that is confirmed;
+  after START the owner is no longer opted out, and messages go through as before;
 * audits ``message_out`` for a stored message;
 * turns a channel refusal (the 24-hour window, a size limit, or any other failure) into a
   result with ``ok=False`` and a ``send_refused`` audit row. It never raises for one, so a
@@ -120,11 +121,15 @@ def _allowed_after_opt_out(
     if purpose == OPT_OUT_CONFIRMATION:
         if not _is_fixed_line(renewal, message, cards.opt_out_confirmation):
             return False
+        # Exactly one confirmation for each opt-out. An owner who came back with START and opts out again is
+        # owed a confirmation again, so only the ones since the last START count.
+        restored = audit.list(conn, renewal_id, action="opted_in", limit=1, newest_first=True)
+        since = restored[0]["id"] if restored else 0
         earlier = [
             row for row in audit.list(conn, renewal_id, action="message_out")
-            if row["detail"].get("purpose") == OPT_OUT_CONFIRMATION
+            if row["detail"].get("purpose") == OPT_OUT_CONFIRMATION and row["id"] > since
         ]
-        return not earlier  # exactly one confirmation
+        return not earlier
     if purpose == MESSAGES_STOPPED:
         if not _is_fixed_line(renewal, message, cards.messages_stopped):
             return False

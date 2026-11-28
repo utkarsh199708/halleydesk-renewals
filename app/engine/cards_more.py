@@ -24,9 +24,14 @@ from app.quotes import compare
 
 HINGLISH = "hinglish"
 
-KEPT_IN_ENGLISH = ("optout.confirm", "optout.confirm_lapsed", "optout.confirm_closed")
+KEPT_IN_ENGLISH = (
+    "optout.confirm", "optout.confirm_lapsed", "optout.confirm_closed",
+    "optout.ask", "optout.ask_again", "list.optout_button", "row.optout_yes", "row.optout_no", "optout.expired", "optout.kept",
+    "optin.confirm", "optin.confirm_lapsed", "optin.confirm_closed", "optin.already_on",
+)
 """The lines the Hinglish table leaves out on purpose: the opt-out confirmation is the one fixed wording
-of PRD 4.8, so it is the same in every language (the engine's own tests also expect it in English)."""
+of PRD 4.8, so it is the same in every language (the engine's own tests also expect it in English). The
+confirm card, its two rows, the reply to "No, keep them" and the replies to START follow the same rule."""
 
 # The ids of the controls these cards carry.
 SNOOZE_3D = "snooze:3d"
@@ -234,8 +239,20 @@ HINGLISH_TABLE: dict[str, str] = {
         "{partner} team ke ek member abhi aapki madad kar rahe hain, isliye buttons abhi ruke hue hain. "
         "Woh yahin jawab denge."
     ),
-    "optout.stopped": "Is number par messages band hain. Dobara shuru karne ke liye {dealer} se sampark karein.",
-    "optout.stopped_closed": "Is number par messages band hain. Dobara shuru karne ke liye {partner} se sampark karein.",
+    "optout.stopped": (
+        "Is number par messages band hain. Dobara shuru karne ke liye START likh kar bhejiye ya {dealer} se sampark karein."
+    ),
+    "optout.stopped_closed": (
+        "Is number par messages band hain. Dobara shuru karne ke liye START likh kar bhejiye ya {partner} se sampark karein."
+    ),
+    "break.cannot": "Likhe hue message se main messages kuch din ke liye rok nahi sakti, isliye abhi kuch badla nahi hai.",
+    "break.snooze": "Break ke liye reminder message par \"Remind me later\" tap kijiye.",
+    "break.stop": (
+        "Messages hamesha ke liye band karne ke liye STOP likh kar bhejiye: isse sirf renewal messages band hote hain; "
+        "{policy}."
+    ),
+    "break.policy": "aapki policy waise hi rahegi aur {expiry} ko khatam hogi",
+    "break.policy_lapsed": "aapki policy {expiry} ko khatam ho chuki hai",
     "closed.not_my_car": "Takleef ke liye maaf kijiye. Main is car ke baare mein is number par dobara message nahi karungi.",
     "closed.sold": "Bataane ke liye shukriya. Maine yeh renewal band kar di hai aur is car ke baare mein ab reminders nahi bhejungi.",
     "closed.renewed_elsewhere": (
