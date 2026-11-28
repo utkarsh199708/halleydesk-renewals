@@ -339,12 +339,18 @@ def _payment_received(facts: _Facts, **params: Any) -> OutboundMessage:
     return _message("payment_received", text)
 
 
-def _policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
+def policy_figures(facts: _Facts, params: Mapping[str, Any]) -> tuple[str, Any, Any, str]:
+    """(insurer name, period start, period end, policy number) of the policy_issued template; shared with app.i18n.templates."""
     insurer = params.get("insurer") or params.get("insurer_name") or facts.insurer_code
     insurer = _panel().get(insurer, insurer)
     start = params.get("period_start") or facts.expiry + timedelta(days=1)
     end = params.get("period_end") or facts.expiry + timedelta(days=365)
     number = params.get("policy_number") or f"DEMO-{facts.insurer_code}-{facts.expiry.year}-000000"
+    return insurer, start, end, number
+
+
+def _policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
+    insurer, start, end, number = policy_figures(facts, params)
     document_url = params.get("document_url")
 
     first = f"Your policy is issued. {insurer}, policy number {number}, valid {format_date(start)} to {format_date(end)}."

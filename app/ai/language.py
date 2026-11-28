@@ -170,3 +170,13 @@ def requested_language(text: str | None) -> str | None:
         if pattern.search(lowered):
             return code
     return None
+
+
+_ASKS_FOR_CHOICE = re.compile(r"\b(?:hindi|marathi|language|languages|bhasha|bhasa|bhaasha)\b|भाषा|हिंदी|हिन्दी|मराठी")
+
+
+def asks_for_language_choice(text: str | None) -> bool:
+    """True for a short typed request such as 'hindi', 'marathi', 'language', 'bhasha', 'भाषा' or 'हिंदी में'. A longer
+    message that merely mentions a language ('which language is the policy document in?') is not a request."""
+    lowered = (text or "").strip().lower()
+    return bool(lowered) and len(lowered.split()) <= 4 and bool(_ASKS_FOR_CHOICE.search(lowered))

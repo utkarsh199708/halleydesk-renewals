@@ -42,7 +42,7 @@ def _body(name: str, facts: Any, lang: str, english: OutboundMessage, params: di
         lines = [intro("tpl.name_first"), t("tpl.lapsed", lang, vehicle=facts.vehicle_masked, date=date),
                  t("tpl.third_party_law", lang)]
         if int(params.get("ncb_percent", facts.ncb_percent)) > 0:
-            lines.append(t("tpl.ncb_grace", lang, grace=int(params.get("grace_days", get_settings().ncb_grace_days))))
+            lines.append(t("tpl.ncb_lapsed", lang, grace=int(params.get("grace_days", get_settings().ncb_grace_days)), date=date))
         return lines + [t("tpl.buttons_below", lang), stop]
     if name == "payment_received":
         from app.channel.templates import SAMPLE_PROVIDER_REF, rupees
@@ -62,14 +62,13 @@ def localise(name: str, message: OutboundMessage, facts: Any, language: str | No
     lang = normalise(language)
     if lang == "en":
         return message
+    from app.config import get_settings
+    if name in REMINDERS and get_settings().reminder_style == "marketing":
+        return message          # the promotional wording is not translated: no invented marketing copy
+
     if name == "policy_issued":
-        from datetime import timedelta
-        from app.channel.templates import _panel
-        insurer = params.get("insurer") or params.get("insurer_name") or facts.insurer_code
-        insurer = _panel().get(insurer, insurer)
-        start = params.get("period_start") or facts.expiry + timedelta(days=1)
-        end = params.get("period_end") or facts.expiry + timedelta(days=365)
-        number = params.get("policy_number") or f"DEMO-{facts.insurer_code}-{facts.expiry.year}-000000"
+        from app.channel.templates import policy_figures
+        insurer, start, end, number = policy_figures(facts, params)
         first = t("tpl.policy_issued", lang, insurer=insurer, number=number, start=format_date(start), end=format_date(end))
         if params.get("document_url"):
             first += " " + t("tpl.policy_doc", lang)
@@ -83,7 +82,7 @@ def localise(name: str, message: OutboundMessage, facts: Any, language: str | No
         changes["buttons"] = [Button(id=b.id, title=t(f"tpl.btn.{b.id}", lang) if f"tpl.btn.{b.id}" in _keys(lang) else b.title)
                               for b in message.buttons]
     if message.link_title:
-        changes["link_title"] = t("tpl.link_retry", lang)
+        changes["link_title"] = params.get("link_title") or t("tpl.link_retry", lang)
     return message.model_copy(update=changes)
 
 

@@ -13,6 +13,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Mapping
 
+from app import clock
+
 from app.i18n import hi, mr
 
 DEFAULT = "en"
@@ -40,6 +42,7 @@ ENGLISH_EXTRA: dict[str, str] = {
     "tpl.bought_through": "You bought this policy through {dealer}.",
     "tpl.followup_body": "After the end date the car is not insured. The buttons below show your policy details, or you can ask to be reminded later.",
     "tpl.ncb_grace": "No Claim Bonus is kept only if the policy is renewed within {grace} days of expiry.",
+    "tpl.ncb_lapsed": "No Claim Bonus is kept only if the policy is renewed within {grace} days of expiry; your policy expired on {date}.",
     "tpl.lapsed": "The insurance policy on your {vehicle} ended on {date}, so the car is not insured now.",
     "tpl.third_party_law": "Third-party cover is required by law to drive.",
     "tpl.buttons_below": "The buttons below show your policy details.",
@@ -115,10 +118,24 @@ def get_language(conn: sqlite3.Connection, renewal_id: int) -> str:
 
 
 def set_language(conn: sqlite3.Connection, renewal_id: int, code: str) -> None:
-    """Remember the owner's choice. Takes ``conn`` and never commits."""
+    """Remember the owner's choice and lock it, so a typed message never changes it. Takes ``conn`` and never commits."""
     if code not in CHOICES:
         raise ValueError(f"'{code}' is not a language the owner can choose.")
     conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (code, renewal_id))
+    conn.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES (?, '1', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = '1', updated_at = excluded.updated_at",
+        (_lock_key(renewal_id), clock.iso(clock.now())),
+    )
+
+
+def _lock_key(renewal_id: int) -> str:
+    return f"language_locked:{int(renewal_id)}"
+
+
+def is_locked(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """True when the owner picked a language: the engine then stops guessing it from each typed message."""
+    return conn.execute("SELECT 1 FROM settings WHERE key = ?", (_lock_key(renewal_id),)).fetchone() is not None
 
 
 def register_cards(register) -> None:
