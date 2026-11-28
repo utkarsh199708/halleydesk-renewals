@@ -19,7 +19,20 @@ a file whose identity does not match the active request scope. All application
 queries run on that scoped connection, including settings, audit, renewals,
 messages, payments, policies, and adapter outbox records.
 Each synthetic tenant also keeps its generated signing secret under its own
-`var/tenants/<tenant-id>/` directory.
+`var/tenants/<tenant-id>/` directory. When `RENEWALS_SECRET` is set, the demo
+tenant signs with it as it is and every other tenant signs with a key derived
+from it and the tenant id, so a pay link, policy link, access cookie or signed
+payment event made for one tenant never verifies in another.
+
+`RENEWALS_PARTNER_NAME` renames the broker of the deployment's own tenant only:
+the pinned tenant, or `demo` when the instance is not pinned. The other tenants
+keep the broker name from the registry.
+
+On an instance that is not pinned, a link opened without the tenant header (a
+pay link or policy link in a customer's browser) is checked in the `demo`
+scope, so a synthetic tenant's link is refused there rather than opening a demo
+record. Customer links for a synthetic tenant work on a pinned instance, or
+behind an ingress that sets `X-Tenant-ID` for that tenant's host.
 
 The two synthetic profiles have separate insurer panels, vehicle catalogues,
 dealer groups, dealers, and renewal feeds. Those records are sample data only.

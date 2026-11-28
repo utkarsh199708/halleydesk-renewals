@@ -7,6 +7,8 @@ the settings only know whether one is set.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import ipaddress
 import os
 import re
@@ -15,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, time
 from pathlib import Path
 
-from app.tenancy import DEFAULT_TENANT_ID, UnknownTenant, tenant_config
+from app.tenancy import DEFAULT_TENANT_ID, UnknownTenant, deployment_tenant_id, tenant_config
 
 ROOT = Path(__file__).resolve().parent.parent
 """The project folder (the one that holds ``app/`` and ``web/``)."""
@@ -209,6 +211,19 @@ def _bool(name: str, default: bool) -> bool:
     raise ConfigError(f"{name} must be true or false, not {raw!r}.")
 
 
+def _tenant_secret(configured: str | None, tenant_id: str) -> str | None:
+    """The signing secret for one tenant.
+
+    The demo tenant uses ``RENEWALS_SECRET`` as it is. Every other tenant gets a key
+    derived from it and its own id, so one configured secret never lets a link or a
+    signed event made for one tenant verify in another. Unset stays unset: each
+    tenant then generates and saves its own secret under its own runtime folder.
+    """
+    if configured is None or tenant_id == DEFAULT_TENANT_ID:
+        return configured
+    return hmac.new(configured.encode("utf-8"), b"renewals-tenant:" + tenant_id.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def get_settings() -> Settings:
     """Read the settings from the environment. Raises ConfigError on a bad value."""
     llm = (_text("RENEWALS_LLM") or "auto").lower()
@@ -253,7 +268,12 @@ def get_settings() -> Settings:
         llm=llm,
         llm_model=_text("RENEWALS_LLM_MODEL") or DEFAULT_MODEL,
         llm_effort=(_text("RENEWALS_LLM_EFFORT") or "low").lower(),
-        partner_name=_text("RENEWALS_PARTNER_NAME") or tenant.broker_name or DEFAULT_PARTNER_NAME,
+        # The override names the deployment's own tenant (the pinned one, else demo), never the others.
+        partner_name=(
+            (_text("RENEWALS_PARTNER_NAME") if tenant.tenant_id == deployment_tenant_id() else None)
+            or tenant.broker_name
+            or DEFAULT_PARTNER_NAME
+        ),
         tenant_id=tenant.tenant_id,
         brand_name=tenant.brand_name,
         dealer_group_name=tenant.dealer_group_name,
@@ -265,7 +285,7 @@ def get_settings() -> Settings:
         port=port,
         public_base_url=public.rstrip("/") if public else None,
         db_path=db_path,
-        secret=_text("RENEWALS_SECRET"),
+        secret=_tenant_secret(_text("RENEWALS_SECRET"), tenant.tenant_id),
         access_code=_text("RENEWALS_ACCESS_CODE"),
         quiet_hours=quiet,
         reminder_cap=_int("RENEWALS_REMINDER_CAP", 5),

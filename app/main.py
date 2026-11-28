@@ -10,7 +10,6 @@ import asyncio
 import importlib
 import logging
 import mimetypes
-import os
 import pkgutil
 from contextlib import asynccontextmanager
 from html import escape
@@ -23,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__, db
 from app.config import WEB_DIR, check_startable, get_settings
 from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware
-from app.tenancy import TenantScopeMiddleware, configured_tenant_ids, tenant_scope
+from app.tenancy import TenantScopeMiddleware, configured_tenant_ids, pinned_tenant_id, tenant_scope
 
 log = logging.getLogger("renewals")
 
@@ -78,8 +77,7 @@ def _optional_module(name: str) -> Any | None:
 def _start_data(problems: list[str]) -> None:
     """Fill the demo with its established cast and import synthetic tenant feeds."""
     try:
-        pinned = os.environ.get("RENEWALS_TENANT_ID")
-        tenant_ids = (get_settings().tenant_id,) if pinned else configured_tenant_ids()
+        tenant_ids = (get_settings().tenant_id,) if pinned_tenant_id() else configured_tenant_ids()
         for tenant_id in tenant_ids:
             with tenant_scope(tenant_id):
                 if tenant_id == "demo":
@@ -165,11 +163,12 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     )
     app.state.problems = problems
 
-    # The middleware added last runs first: headers, then the body cap, then the access gate.
+    # The middleware added last runs first: headers, then the tenant scope, then the body cap,
+    # then the access gate. A refused tenant's 404 still carries the safety headers.
     app.add_middleware(AccessGateMiddleware)
     app.add_middleware(BodyLimitMiddleware)
-    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(TenantScopeMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
 
     app.state.routers = _include_routers(app, problems)
 

@@ -95,9 +95,19 @@ def configured_tenant_ids() -> tuple[str, ...]:
     return tuple(_registry()["tenants"])
 
 
+def pinned_tenant_id() -> str | None:
+    """The tenant ``RENEWALS_TENANT_ID`` pins this deployment to, or None when it is not pinned."""
+    return (os.environ.get("RENEWALS_TENANT_ID") or "").strip() or None
+
+
+def deployment_tenant_id() -> str:
+    """The deployment's own tenant: the pinned one, else the demo tenant."""
+    return pinned_tenant_id() or DEFAULT_TENANT_ID
+
+
 def current_tenant_id() -> str:
     """The request tenant, then a deployment-pinned tenant, then the demo tenant."""
-    return _current_tenant.get() or os.environ.get("RENEWALS_TENANT_ID", DEFAULT_TENANT_ID).strip() or DEFAULT_TENANT_ID
+    return _current_tenant.get() or deployment_tenant_id()
 
 
 def set_tenant(tenant_id: str) -> Token[str | None]:
@@ -132,7 +142,7 @@ class TenantScopeMiddleware:
             await self.app(scope, receive, send)
             return
         values = [value for name, value in scope.get("headers", []) if name.lower() == TENANT_HEADER]
-        pinned = (os.environ.get("RENEWALS_TENANT_ID") or "").strip() or None
+        pinned = pinned_tenant_id()
         try:
             if len(values) > 1:
                 raise UnknownTenant
