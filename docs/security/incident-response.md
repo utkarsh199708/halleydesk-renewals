@@ -24,7 +24,9 @@ message anyway.
 1. **Detect.** From monitoring (Planned), a staff report, the broker, an owner, a provider notice, or a tester.
 2. **Log.** Open an incident record: time found, who found it, what is known. Times are kept in IST.
 3. **Confirm and grade.** The incident lead decides real or not, and the level. Start the 1-2 hour clock.
-4. **Contain.** Examples: rotate `RENEWALS_SECRET` (this voids every pay and document link, `app/security.py`); change
+4. **Contain.** Examples: rotate `RENEWALS_SECRET` (this voids every pay and document link and ends every console
+   session, because the access cookie is signed with a key derived from it, `app/security.py`; when the variable is
+   unset the secret is the file `<var_dir>/secret`, so rotating means replacing that file); change
    `RENEWALS_ACCESS_CODE` (this ends every console session, `app/security.py`); revoke the AI key or channel token;
    take the service offline.
 5. **Notify the broker** (template below), within 1-2 hours of step 3.
