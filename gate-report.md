@@ -1,0 +1,53 @@
+GATE FAILED
+
+# Cloud gate: rr-bug-sim-handoff (RR-107, 114, 115, 116, 127), round 7
+
+- Branch tip judged: `89ebce0` (a merge of `origin/main` `c45c29d` into the branch).
+- **No fix for the previous findings has been pushed.** Since the writer's last product commit (`dae7d60`, "review of PR 38"), the branch has only merges from main and `9d3ded6`. That commit adds `encoding="utf-8"` to three `read_text()` calls in `tests/eval/test_providers_guards.py`. `app/ai/simulated.py` still has the exact lines named in the previous findings (`:556-558`, `:718-720`, `:728`).
+- **Already on main.** PR #38 (`22805c4`) merged this work. `git diff origin/main HEAD` touches only `.github/workflows/ci.yml` (main is 5 lines ahead). There is no difference in `app/` or `tests/`. Any fix for the findings below has to go on a new branch off main.
+- No Anthropic key exists in this VM. Claude-mode `demo_check` and `scripts/llm_smoke.py` were **not run here**. A separate local step runs them. The Claude-mode results below come from the scripted model the repo's own tests use (`tests/test_rr_sim_bugs_handoff.py` `_claude_turn`, which goes through `handle_inbound` and `ClaudeAssistant`).
+
+## Results
+
+| # | Step | Result |
+|---|------|--------|
+| 0.1 | Previous finding 1 (simulated: "it" / "its" after a refused removal, not handed over) | **Still fails.** All 4 inputs get "Sorry, I didn't follow that." with no handoff, on both the engine path and HTTP `POST /api/sim/conversations/{id}/inbound`. The base (`1edc452`) handed each one over. |
+| 0.2 | Previous finding 2 (Claude: code forces a handoff with the refused removal as the reason) | **Still fails.** `policy_change_reason("Don't remove the bank's name, just change it to my new bank.")` = `policy change: remove the bank's name (endorsement)` (base: `None`). With a model that answers in the chat, code still sets `handled_by=operator` with that reason. The same happens for "Please don't remove the bank's name, just correct it." and "Don't remove the bank's name, please update it.". |
+| 0.3 | Previous finding 3 (Claude: code withdraws the model's correct handoff) | **Still fails.** For both inputs, `only_asks_about_a_change` = `True` (base: `False`). When the model hands over, the row ends `handled_by=assistant`, `handoff_reason=None`. Simulated mode answers "That is outside what I can answer … nothing has been changed" with no handoff (base: handed over). |
+| 0.4 | Previous finding 4 (simulated names the refused removal) | **Still fails.** All 4 inputs: in Claude mode, code gives `policy change: the loan or the bank's name on the policy`. Simulated mode (engine and HTTP) hands over with `policy change: remove the bank's name (endorsement)` and replies "Removing the bank's name after a loan is closed…". |
+| 1 | `git diff origin/main...HEAD --stat` | 1 file: `tests/eval/test_providers_guards.py` (+3/−3, `read_text(encoding="utf-8")`). This file is outside the writer's list. **Justified, not a finding:** it is the same change main made in `12d2d71`, and `git diff origin/main HEAD -- tests/eval` is empty. No edit to `tests/test_hygiene.py`, `tests/hygiene_hashes.json`, `docs/**`, `scripts/*smoke*` or `scripts/demo_check.py`. |
+| 2 | Full no-key pytest (`env -u ANTHROPIC_API_KEY nice -n 10 … pytest -q -p no:cacheprovider`), run because this is round 7 and a file outside the list changed | **6858 passed**, 0 failed, 250.5 s. The real-Chrome ui_smoke tests ran inside this and passed. |
+| 2b | `tests/test_hygiene.py` on its own | 35 passed |
+| 2c | Files the fix commits touched: `tests/eval/test_providers_guards.py` | 13 passed |
+| 2d | Branch tests on the branch | direction 38/38, expired_price 10/10, handoff 343/343 |
+| 3 | Simulated demo_check (port 4651, temp DB under /tmp, throwaway code) | **15/15 passed** in 0.4 s. Server stopped, temp DB removed. Port 4300 not used. |
+| 4a | New tests against `git archive 1edc452` (the pre-change base) | direction 37 failed / 1 passed. expired_price 8 failed / 2 passed. handoff 209 failed / 134 passed. They fail first, as required. |
+| 4b | Adversarial, refused clause plus a request about the bank (engine path, then HTTP) | 17 inputs. **6 regressions** against the base (finding 2 below), and 3 good results that the base got wrong. |
+| 4c | Adversarial, RR-114/115 pure questions | "I'd like to know whether…", "Just curious, can…", "I need to know: is a refund possible…", "Don't remove the bank's name. Can the spelling be corrected later?", "… I only want to know if the spelling can be corrected.", "… I'm just asking whether it can be updated later?": all 6 stay in the chat in simulated mode (HTTP too). In Claude mode, code withdraws the model's handoff. |
+| 4d | Adversarial, RR-116 plain requests | "Kindly remove the bank's name from my policy.", "Remove the hypothecation please.", "I want my address changed on the policy.", "Don't change my address, but remove the bank's name please.", "Please don't cancel my policy, just change my address.": all 5 are handed over with a true reason in both modes (HTTP too). Each reply says "I've asked" with no offer first. |
+| 4e | Adversarial, RR-107 expired hold (7 days later, engine path) | "price of bajaj allianz please", "tell me the premium for ICICI Lombard", "what will SBI General cost now?", and the Hinglish "SBI General ka price kya hai?": all 4 start with the expired-link wording (EN and Hinglish). No unsupported figure, no handoff. With the link still open, nothing says "expired". |
+| 4f | Adversarial, RR-127 `direction_slips` | Slips found: "badhkar … ₹0", "badh ke … ₹0", "went up from ₹3,548 to ₹0". No false positive on "kam hokar", "ghatkar", or rises (₹14,948→₹15,508, ₹0→₹3,548). As documented before, nothing in `app/` calls it yet. |
+| 5 | `git merge-tree --write-tree origin/main HEAD` | Clean, no conflicts. The result tree `f10a711…` equals `origin/main`'s tree, so merging is a no-op. |
+
+## Findings
+
+1. **Previous findings 1–4 are all still open; no fix was pushed.** Each original probe was re-run on `89ebce0` (engine path and HTTP; Claude mode via the scripted model). Every result is the same as in the previous report:
+   - **Finding 1 (simulated, RR-116 regression).** "Don't remove the bank's name, just change it to my new bank.", "Please don't remove the bank's name, just correct it.", "Don't remove the bank's name, please update it." and "Don't remove the bank's name, but correct its spelling please." get "Sorry, I didn't follow that." with no handoff. The cause is the guard at `simulated.py:720`.
+   - **Finding 2 (Claude, code forces a refused reason).** The first input gives `policy_change_reason` = `policy change: remove the bank's name (endorsement)` (base `None`). Code forces `operator` with that reason when the model answers in the chat. The second and third inputs do the same. The cause is that the `_INSTRUCTION_ON_IT` fallback at `simulated.py:556-558` tests `BANK_REMOVAL` against `words`, the full text.
+   - **Finding 3 (Claude, code withdraws a correct handoff).** For "Don't remove the bank's name but fix it, the spelling is wrong." and "Don't remove the bank's name, but fix the spelling.", `only_asks_about_a_change` = `True`. The model's handoff is withdrawn (`handled_by=assistant`, no reason). Simulated mode hands nothing over either.
+   - **Finding 4 (simulated names the refused removal).** For the four "… but update / change / correct the bank's name …" inputs, simulated mode hands over with `policy change: remove the bank's name (endorsement)` and tells the owner "Removing the bank's name…". Claude-mode code gives the loan reason. The cause is `simulated.py:728` `removal = bool(BANK_REMOVAL.search(text))`.
+
+   What the writer must do is unchanged from the previous report. The fix goes on a new branch off main, because PR #38 is merged.
+
+2. **New examples of the same defects (these regress against the base `1edc452`).** They should go into the tests with the fix:
+   - `Do not remove the financier, but change it to HDFC Bank.`: simulated mode (engine and HTTP) answers with a **price quote**: "HDFC ERGO is ₹15,508 for the same cover as today. That is ₹560 more th…". It reads the lender "HDFC Bank" as the insurer HDFC ERGO, and nothing is handed over (the base said "outside what I can answer"). In Claude mode `only_asks_about_a_change` = `True`, so code withdraws the model's handoff (same on base). The owner asked to change the lender on the policy. They are shown a premium and nobody is asked to help.
+   - `Don't take the bank's name off, just update it.`: `policy_change_reason` = `remove the bank's name (endorsement)` (base `None`). Claude-mode code forces `operator` with the removal reason the owner refused. Simulated mode gives "Sorry, I didn't follow that." (base: handed over with the loan reason, which is correct).
+   - `Don't remove my bank's name, correct it please.`: Claude-mode code forces the removal reason (same as base). Simulated mode now gives "Sorry, I didn't follow that." with no handoff (base: handed over).
+   - `Don't delete the bank's name; amend it to the new lender.` and `Don't remove the bank, just fix the spelling of it.`: simulated mode gives "Sorry, I didn't follow that." with no handoff (base: handed over). In Claude mode the model's handoff stands.
+   - `Don't remove the bank's name, the spelling is wrong, please fix it.`: `only_asks_about_a_change` = `True` (base `False`). In Claude mode code withdraws the model's correct handoff. Simulated mode answers "outside what I can answer … nothing has been changed" with no handoff (base: handed over, with the wrong removal reason).
+
+## Lines for the orchestrator to add to docs (not added here)
+
+- KNOWN_ISSUES item 24, until the follow-up fix lands on main: "A refused change followed by a request about the bank's name that names it only as 'it'/'its' or 'the spelling' ('Don't remove the bank's name, just correct it.', 'Don't remove the bank's name, but fix the spelling.', 'Do not remove the financier, but change it to HDFC Bank.') is not handed over in simulated mode: the reply is 'didn't follow', 'outside what I can answer' or a price quote. In Claude mode code may force the refused removal as the reason, or withdraw the model's handoff. Where simulated mode does hand over a bank-name change after 'don't remove', the reason still says 'remove the bank's name'."
+- RR-107 / RR-114–116 PR: Claude-mode `demo_check` and `llm_smoke` were not run in the cloud gate (no key). The local step is the evidence.
+- RR-127: `app.ai.language.direction_slips` is still not called from the reply check (`app.ai.grounding`, owned by another branch).
