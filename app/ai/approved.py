@@ -3,11 +3,12 @@
 **What it holds.** One file per common question in ``app/data/approved_answers/`` (``TOPICS``): who is writing / is
 this a scam, commission, what a lapse means, NCB, IDV, zero dep, cashless, who handles claims, how to opt out, and
 where to complain. Each file has an ``id`` (``AA-NCB``), a ``version``, the ``approver`` field, English and Hinglish
-wording, the questions it answers (``asked_as``), for a term the knowledge base defines the note it starts with
-(``kb_note``: the definitions are the reviewed notes in ``app/data/kb``, one text per term, as RR-93 decided; the
-note's digest is stored with the version, so a changed note is refused until the answer is reviewed again), the figures it may carry (``figures``: fields of tool results,
+wording, the questions it answers (``asked_as``), the figures it may carry (``figures``: fields of tool results,
 nothing else), optional figure lines that state the owner's own figure by reference, and its ``bounds`` (read by
-``app.ai.bounds``).
+``app.ai.bounds``). For a term the knowledge base defines, the answer starts with that term's note (``kb_note``): the
+definitions are the reviewed notes in ``app/data/kb``, one text per term, as RR-93 decided, and the note's digest is
+stored with the version, so a changed note is refused until the answer is reviewed again. The opt-out answer is kept
+for review only and never bounds a reply (``NOT_BOUNDED``).
 
 **Not approved.** Every entry is a draft for the compliance team to review: ``status`` is ``draft``, ``approver`` holds
 the placeholder ``PENDING`` ("pending compliance review") and ``approved_on`` is empty. ``load`` refuses anything else,
@@ -20,7 +21,8 @@ has answered a turn the rules did not, ``RulesFirstAssistant`` passes the reply 
 default) the router is not in place and nothing here runs, so every reply is byte-identical to before. In simulated
 mode every reply is already rule-written and nothing here runs either.
 
-**What ``bound`` does.** When the owner's message is one of the library's questions (``topic_for``: every sentence is
+**What ``bound`` does.** When the owner's message is one of the library's questions (``topic_for``; never the
+opt-out question, whose path stays untouched as in RR-93: every sentence is
 about that one topic, no insurer named, no figure typed, nothing near a person, consent, a break, a change to the
 policy or a past claim), the model's reply is checked with ``bounds.check`` against that topic's bounds, with the
 figures the topic may carry as they stand in this turn's tool results (``allowed_figures``). Inside, the reply goes out
@@ -59,6 +61,10 @@ log = logging.getLogger("renewals.assistant")
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "approved_answers"
 TOPICS = ("identity", "commission", "lapse", "ncb", "idv", "zero_dep", "cashless", "claims_handler", "opt_out",
           "grievance")
+NOT_BOUNDED = ("opt_out",)
+"""Topics whose answer the library keeps for review but never uses to bound a reply. Opt-out: consent and opt-out paths
+stay untouched, as in RR-93 (orchestrator decision, 28 Nov 2026)."""
+BOUNDED = tuple(topic for topic in TOPICS if topic not in NOT_BOUNDED)
 LANGUAGES = ("en", "hinglish")
 FIELDS = ("id", "topic", "version", "status", "approver", "approved_on", "review_note", "asked_as", "kb_note", "answer",
           "figure_line", "figures", "bounds")
@@ -263,6 +269,14 @@ def _near_a_person_consent_or_change(text: str) -> bool:
 
 
 def topic_for(text: str | None, *, operator_note: str | None = None) -> str | None:
+    """The library topic whose bounds apply to the model's reply to this message, or None.
+
+    The topic the message reads as (``read_topic``), unless it is one the library never bounds (``NOT_BOUNDED``)."""
+    topic = read_topic(text, operator_note=operator_note)
+    return topic if topic in BOUNDED else None
+
+
+def read_topic(text: str | None, *, operator_note: str | None = None) -> str | None:
     """The library topic the owner's message asks about, or None (precision first: when in doubt, None)."""
     text = text or ""
     if operator_note or not text.strip() or len(text) > MAX_CHARS or re.search(r"\d", text):

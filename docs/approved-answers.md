@@ -50,7 +50,7 @@ outside the bounds when it:
 * **holds a contact detail**: a web address, an email address or a phone number. No answer carries one, so a reply
   that does made it up;
 * **makes a claim the topic forbids** (`must_not_say` in the topic's file): "a discount on your whole premium" (NCB),
-  "every garage" (cashless), "we settle your claim" (claims), "I have stopped your messages" (opt-out), "you are still
+  "every garage" (cashless), "we settle your claim" (claims), "you are still
   covered during the grace period" (lapse), "you get the full IDV" (IDV), "covers everything" (zero dep), "zero
   commission" (commission), "compensation" (grievance), "I'm a real person" (identity);
 * **strays into another library topic** that is not one of the topic's `related_topics` (an NCB answer that also
@@ -62,6 +62,11 @@ outside the bounds when it:
 
 Outside the bounds, the check **fails closed**: the library's answer for the topic goes out instead of the model's
 words. A check that cannot run fails closed too.
+
+**Not for opt-out.** The opt-out answer (`AA-OPT_OUT`) is in the library as a draft for review, but it never bounds
+a reply: a model reply to an opt-out question is never checked or replaced, so the consent and opt-out paths stay
+untouched, as in RR-93 (orchestrator decision, 28 Nov 2026; `approved.NOT_BOUNDED`). A message that asks about
+opt-out together with another topic is not matched to any topic either.
 
 ## Where it runs, and the switch
 

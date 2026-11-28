@@ -17,7 +17,7 @@ marked approved, or given a person's name, by editing these files. Never describ
 | `zero_dep.json` | What does zero dep cover? |
 | `cashless.json` | What does cashless mean? |
 | `claims_handler.json` | Who handles and settles a claim? |
-| `opt_out.json` | How do I stop these messages? |
+| `opt_out.json` | How do I stop these messages? (kept for review; never bounds a reply) |
 | `grievance.json` | Where do I complain? |
 
 Fields: `id` (`AA-<TOPIC>`), `topic`, `version` (raise it on any change to the wording, the figure lines or the
