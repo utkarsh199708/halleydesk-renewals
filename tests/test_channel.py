@@ -44,9 +44,10 @@ def _rows(n: int, title: str = "Row") -> list[ListRow]:
         OutboundMessage(kind="buttons", text="Hi", buttons=_buttons(1, "x" * 21)),
         OutboundMessage(kind="list", text="Hi", list_button="Choose", rows=_rows(11)),
         OutboundMessage(kind="list", text="Hi", list_button="Choose", rows=_rows(1, "y" * 25)),
-        OutboundMessage(kind="text", text="z" * 1025),
+        OutboundMessage(kind="buttons", text="z" * 1025, buttons=_buttons(1)),
+        OutboundMessage(kind="text", text="z" * 4097),  # RR-96: a plain text message may hold 4,096 characters
     ],
-    ids=["four buttons", "button title 21", "eleven rows", "row title 25", "body 1025"],
+    ids=["four buttons", "button title 21", "eleven rows", "row title 25", "body 1025", "plain text 4097"],
 )
 def test_over_a_limit_raises_and_stores_nothing(conn, make_renewal, message) -> None:
     renewal = make_renewal(window_expires_at=clock.iso(clock.now() + timedelta(hours=5)))
@@ -158,10 +159,11 @@ def test_send_does_not_commit(conn, make_renewal) -> None:
 # ---------------------------------------------------------------- templates
 
 
-def test_registry_has_the_eight_templates() -> None:
+def test_registry_has_the_templates() -> None:
     assert set(TEMPLATE_NAMES) == {
         "renewal_first", "renewal_followup", "renewal_last_week", "renewal_lapsed",
         "payment_received", "policy_issued", "payment_failed", "person_followup",
+        "payment_received_policy_issued",  # RR-96: the receipt and the policy in one message
         "payment_received_no_policy",  # RR-104
         "payment_received_hold_ended",  # RR-105
     }
