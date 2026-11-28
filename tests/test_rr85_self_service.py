@@ -200,3 +200,27 @@ async def test_odd_typed_ratings_never_escalate(conn, make_renewal, words) -> No
     assert row(conn, rid)["handled_by"] == "assistant" and stub.calls == []
     stored = self_service.rating_of(conn, rid)
     assert stored == (5 if words in ("rate 5/5", "5 stars") else None)
+
+
+@pytest.mark.parametrize("words", ["rate", "feedback", "rating", "review", "rate 10", "100 stars", "rate 0"])
+async def test_a_typed_rating_request_after_a_rating_still_gets_a_reply(conn, make_renewal, words) -> None:
+    rid = await _issued(conn, make_renewal)
+    await handle_inbound(rid, tap("rate:4"), assistant=StubAssistant())
+    n = len(out_messages(conn, rid))
+    await handle_inbound(rid, say(words), assistant=StubAssistant())
+    new = out_messages(conn, rid)[n:]
+    assert len(new) == 1 and new[0]["kind"] == "list"
+
+
+def test_a_negated_copy_request_is_not_a_request() -> None:
+    from app.engine import self_service
+    assert not self_service.wants_policy_copy("I don't need the policy copy")
+
+
+async def test_a_refused_offer_does_not_use_up_the_once(conn, make_renewal) -> None:
+    from app.engine import self_service
+    rid = await _issued(conn, make_renewal)
+    conn.execute("DELETE FROM settings WHERE key LIKE 'self_service.rating_offered.%'")
+    conn.execute("UPDATE renewals SET opted_out_at = ? WHERE id = ?", (clock.iso(clock.now()), rid))
+    self_service.offer_rating(conn, rid, once=True)
+    assert conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'self_service.rating_offered.%'").fetchone()[0] == 0

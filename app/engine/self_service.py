@@ -39,7 +39,7 @@ _COPY = re.compile(
     r"\bpolicy (?:copy|document|pdf|file|link)\b|\b(?:copy|document|pdf|link) of (?:my|the|our) policy\b"
     r"|\bsend (?:it |that |the policy |my policy )?again\b|\bresend\b.*\bpolicy\b"
 )
-_NOT_A_REQUEST = re.compile(r"^(?:what|why|which|does|do|how|is|are|who|when)\b")
+_NOT_A_REQUEST = re.compile(r"^(?:what|why|which|does|do|how|is|are|who|when|i don t|i don't|i do not|i dont|no need|dont|don t|don't|not)\b")
 _RATE = re.compile(r"(?:please |i want to |let me )?(?:rate|rating|feedback|review)(?: us| you| this| the service)?[.!]?")
 _RATE_N = re.compile(
     r"(?:please |i want to |let me )?(?:rate (?:us |you )?(\d+)(?: ?/ ?5| stars?| out of 5)?|(\d+)(?: ?/ ?5| stars?| out of 5))"
@@ -150,14 +150,17 @@ def offer_rating(conn: sqlite3.Connection, renewal_id: int, *, once: bool = Fals
     if _issued_policy(conn, renewal_id) is None:
         outbound.send(conn, renewal_id, cards_self.rating_not_yet())
         return
-    if rating_of(conn, renewal_id) is not None:
-        return
     if once:
+        # An automatic offer: silent when already rated or already offered.
+        if rating_of(conn, renewal_id) is not None:
+            return
         if conn.execute("SELECT 1 FROM settings WHERE key = ?", (_key(OFFERED_PREFIX, renewal_id),)).fetchone():
             return
-        conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+    # A typed request always gets a reply: the card again, so a rating can be given or changed.
+    outcome = outbound.send(conn, renewal_id, cards_self.rating_card())
+    if once and outcome.ok:  # a refused send (opted out, window) does not use up the one offer
+        conn.execute("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
                      (_key(OFFERED_PREFIX, renewal_id), "1", clock.iso(clock.now())))
-    outbound.send(conn, renewal_id, cards_self.rating_card())
 
 
 def offer_rating_after_issue(conn: sqlite3.Connection, renewal_id: int) -> None:
