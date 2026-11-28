@@ -16,7 +16,9 @@ One JSON object per line on stderr (or the stream given), so a log shipper can f
   ``password=``, ``pwd=``, ``secret=``, ``token=`` and ``api_key=`` values, the current value
   of every secret-named environment variable (``*_KEY``, ``*_SECRET``, ``*_TOKEN``, ``*_PASSWORD``, ``*ACCESS_CODE``)
   and of every ``*_URL`` / ``*_DSN`` / ``*_URI`` variable that carries credentials (and its bare password) are masked;
-* exception messages: an exception keeps its type and its frames (file, line, function), not its text.
+* exception messages: an exception keeps its type and its frames (file, line, function), not its text;
+* the raw record on an error: a record that cannot be formatted becomes a ``[withheld]`` line naming only the error
+  type (``log_error``), and a failed write never falls back to logging's own stderr dump of template and arguments.
 
 Limits: a single lower-case word given as an argument (``haan``) passes as an identifier. The log template itself
 (the first argument to ``log.info``) is trusted as developer prose. Pass owner words
@@ -201,7 +203,7 @@ def _render(record: logging.LogRecord) -> str:
             text = template % tuple(_safe_arg(a) for a in args)
         else:
             text = template
-    except (TypeError, ValueError, KeyError):
+    except Exception:  # noqa: BLE001  any formatting error (OverflowError from "%d" % inf, ...) fails closed
         text = template + " " + WITHHELD
     return redact(text)
 
@@ -220,6 +222,13 @@ class JsonFormatter(logging.Formatter):
     """One redacted JSON object per record."""
 
     def format(self, record: logging.LogRecord) -> str:
+        """The redacted line; on any error a withheld line naming only the error type. Never the raw record."""
+        try:
+            return self._format(record)
+        except Exception as error:  # noqa: BLE001  fail closed: logging's own fallback would print the raw arguments
+            return _withheld_line(record, type(error).__name__)
+
+    def _format(self, record: logging.LogRecord) -> str:
         out: dict[str, Any] = {
             "ts": datetime.fromtimestamp(record.created, IST).isoformat(timespec="milliseconds"),
             "level": record.levelname,
@@ -239,12 +248,39 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(out, ensure_ascii=False, default=lambda _v: WITHHELD)
 
 
+def _withheld_line(record: logging.LogRecord | None, error: str) -> str:
+    """A line that carries only time, level, logger, ``[withheld]`` and the error type."""
+    try:
+        ts = datetime.fromtimestamp(record.created, IST).isoformat(timespec="milliseconds")
+        level, name = str(record.levelname), str(record.name)
+    except Exception:  # noqa: BLE001
+        ts, level, name = datetime.now(IST).isoformat(timespec="milliseconds"), "ERROR", "renewals.logsetup"
+    return json.dumps({"ts": ts, "level": level, "logger": name, "msg": WITHHELD, "log_error": error})
+
+
+class SafeStreamHandler(logging.StreamHandler):
+    """A stream handler whose error path never prints the record.
+
+    ``logging.Handler.handleError`` writes the template and the raw arguments to stderr when a write fails; owner
+    words are passed as arguments, so that fallback would leak them. Here a failure writes one withheld line to stderr
+    at most, and is otherwise swallowed.
+    """
+
+    def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
+        error = sys.exc_info()[0]
+        try:
+            if sys.stderr is not None and sys.stderr is not self.stream:
+                sys.stderr.write(_withheld_line(record, error.__name__ if error else "Error") + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 _UVICORN = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 
 def configure(stream: IO[str] | None = None, level: int = logging.INFO) -> None:
     """Send every log record (the app's and uvicorn's) through one JSON handler."""
-    handler = logging.StreamHandler(stream or sys.stderr)
+    handler = SafeStreamHandler(stream or sys.stderr)
     handler.setFormatter(JsonFormatter())
     root = logging.getLogger()
     root.handlers[:] = [handler]
