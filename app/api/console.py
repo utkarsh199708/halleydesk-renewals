@@ -319,6 +319,11 @@ def _owner_quote_set(conn: Any, row: Any) -> Any:
     return conn.execute("SELECT * FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)).fetchone()
 
 
+def _with_answered_by(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """RR-135: each audit row with ``answered_by`` (rules or model; None where nobody answered), read from its action."""
+    return [{**row, "answered_by": audit.AnsweredBy.event(row["actor"], row["action"], row["detail"])} for row in rows]
+
+
 @router.get("/renewals/{renewal_id}")
 def detail(renewal_id: RenewalId) -> dict[str, Any]:
     """One renewal: record, timeline, conversation, quotes, payment, policy, audit and the next reminder."""
@@ -370,7 +375,7 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
                 "quotes": quotes,
                 "payment": dict(payment_row) if payment_row is not None else None,
                 "policy": policy,
-                "audit": audit.list(conn, renewal_id),
+                "audit": _with_answered_by(audit.list(conn, renewal_id)),
                 "next_reminder": next_reminder,
                 "relationship_manager": rm_route.case_view(record),  # RR-80
                 "taken_over": bool(row["handoff_at"]) and metrics._taken_over(conn, renewal_id, row["handoff_at"]),
@@ -492,7 +497,7 @@ def audit_rows(
         rows = audit.list(conn, renewal_id, limit=limit, newest_first=True)
     finally:
         conn.close()
-    return _scrub({"count": len(rows), "rows": rows})
+    return _scrub({"count": len(rows), "rows": _with_answered_by(rows)})
 
 
 # --------------------------------------------------------------------------
@@ -616,9 +621,10 @@ def audit_csv(limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT), ren
         conn.close()
     _audit_export("audit", len(found))
     table = [
-        [row["id"], row["at"], row["renewal_id"], row["actor"], row["action"], json.dumps(row["detail"], sort_keys=True)]
+        [row["id"], row["at"], row["renewal_id"], row["actor"], row["action"], json.dumps(row["detail"], sort_keys=True),
+         audit.AnsweredBy.event(row["actor"], row["action"], row["detail"]) or ""]
         for row in found
     ]
-    response = _csv_response("audit-trail-demo.csv", AUDIT_CSV_COLUMNS, table)
+    response = _csv_response("audit-trail-demo.csv", (*AUDIT_CSV_COLUMNS, "answered_by"), table)
     response.headers["X-Export-Note"] = f"Newest rows first, capped at the newest {AUDIT_MAX_LIMIT} rows; older rows are not in this file."
     return response
