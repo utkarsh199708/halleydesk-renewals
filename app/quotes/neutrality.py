@@ -5,10 +5,12 @@
   that answered), the lowest premium from an insurer outside the group is shown too: marked with
   the reason ``next_best_non_group`` when it is already on the card, added at the end when it is
   not. ``next_best_non_group: false`` in the rule file turns this off. It never re-orders anything.
-* **Group share.** The share of placements (policies issued) with group insurers, by count and by
-  premium, against ``group_share_cap_percent`` (25 by default). ``REGULATION`` says where the cap
-  comes from; the regulation reference is to be confirmed with compliance. The share is watched,
-  not steered: the product never changes what an owner is shown to meet the cap.
+* **Group share.** The share of placements with group insurers, counted in policies issued (not
+  premium), over a rolling 12 months, against ``group_share_cap_percent`` (25 by default), with a
+  financial-year view and a per-month view for the report. Sample-history policies are left out.
+  ``REGULATION`` says where the cap comes from; the reference is to be confirmed with compliance.
+  Monitoring and alerting only: ``alert`` is set near or over the cap, and the product never
+  changes what an owner is shown to meet it.
 * **Reason log.** Each ``quotes_shown`` audit row joined to the ranking decision that produced the
   card (``app.quotes.ranking_rules`` decision log): the rule version, its approver and why each
   insurer was shown. A showing with no logged decision says so.
@@ -31,9 +33,16 @@ from app.quotes.ranking_rules import Decision, Reason, Row
 
 REGULATION = (
     "IRDAI (Insurance Brokers) Regulations 2018, Reg 37: business placed with insurers of the broker's own group "
-    "is capped at 25% (to confirm with compliance: the regulation number, whether the cap counts premium or "
-    "policies, and the period it is measured over). Placements here are policies issued through this product only."
+    "is capped at 25% (regulation reference to confirm with compliance). Measured here as the share of policies "
+    "issued (count, not premium) over a rolling 12 months, with a financial-year view; sample-history policies are "
+    "left out. Placements are policies issued through this product only. Monitoring and alerting only: what owners "
+    "are shown never changes to meet the cap."
 )
+
+PERIOD_ROLLING = "rolling 12 months"
+PERIOD_FINANCIAL_YEAR = "financial year to date"
+PERIOD_MONTH = "calendar month"
+MEASURED_ON = "policies issued (count), not premium"
 
 NEXT_BEST = Reason(
     "next_best_non_group",
@@ -123,14 +132,28 @@ def _start_of(day: date) -> str:
 def placements(conn: sqlite3.Connection, start: date, end: date, at: datetime | None = None) -> list[dict[str, Any]]:
     """Policies issued from ``start`` up to (not including) ``end``, oldest first.
 
-    ``group_insurer`` follows the rule file in force at ``at`` (now by default).
+    ``group_insurer`` follows the rule file in force at ``at`` (now by default). Policies of
+    sample-history renewals are left out.
     """
+    return _placements(conn, start, end, at)[0]
+
+
+def _placements(conn: sqlite3.Connection, start: date, end: date, at: datetime | None) -> tuple[list[dict[str, Any]], int]:
+    """(real placements in the period, number of sample-history policies left out)."""
     group = set(ranking_rules.active(at).rules.group_insurer_codes)
     low, high = clock.to_ist(datetime.combine(start, time(0, 0))), clock.to_ist(datetime.combine(end, time(0, 0)))
     found = []
-    for row in conn.execute("SELECT renewal_id, policy_number, policy, issued_at FROM policies ORDER BY issued_at, id"):
+    left_out = 0
+    rows = conn.execute(
+        "SELECT p.renewal_id, p.policy_number, p.policy, p.issued_at, r.is_sample_history FROM policies p"
+        " JOIN renewals r ON r.id = p.renewal_id ORDER BY p.issued_at, p.id"
+    )
+    for row in rows:
         issued = clock.parse(row["issued_at"])
         if issued is None or not low <= issued < high:
+            continue
+        if row["is_sample_history"]:
+            left_out += 1
             continue
         body = db.from_json(row["policy"], {})
         code = body.get("insurer_code", "")
@@ -143,60 +166,92 @@ def placements(conn: sqlite3.Connection, start: date, end: date, at: datetime | 
             "issued_at": clock.iso(issued),
             "group_insurer": code in group,
         })
-    return found
+    return found, left_out
 
 
 def _percent(part: int, whole: int) -> float | None:
     return round(100.0 * part / whole, 1) if whole else None
 
 
-def share(conn: sqlite3.Connection, start: date, end: date, at: datetime | None = None) -> dict[str, Any]:
-    """The group share of placements from ``start`` up to (not including) ``end``, against the cap in force."""
+def _alert(status: str, count_share: float | None, cap: float, period: str) -> dict[str, Any] | None:
+    """The alert for a near or over status, in plain words; None otherwise."""
+    if status not in (STATUS_NEAR, STATUS_OVER):
+        return None
+    level = "over" if status == STATUS_OVER else "near"
+    return {
+        "level": level,
+        "message": (
+            f"Group insurers hold {count_share:.1f}% of policies issued ({period}), "
+            f"{'above' if level == 'over' else 'close to'} the {cap:g}% cap. Monitoring only: nothing shown to "
+            "owners changes. Compliance should review."
+        ),
+    }
+
+
+def share(
+    conn: sqlite3.Connection, start: date, end: date, at: datetime | None = None, period: str = PERIOD_MONTH
+) -> dict[str, Any]:
+    """The group share of policies issued from ``start`` up to (not including) ``end``, against the cap in force.
+
+    The cap counts policies, not premium; the premium figures are for information only.
+    """
     active = ranking_rules.active(at)
     rules = active.rules
-    rows = placements(conn, start, end, at)
+    rows, left_out = _placements(conn, start, end, at)
     group_rows = [row for row in rows if row["group_insurer"]]
-    premium_total = sum(row["premium"] for row in rows)
-    group_premium = sum(row["premium"] for row in group_rows)
     count_share = _percent(len(group_rows), len(rows))
-    premium_share = _percent(group_premium, premium_total)
     if not rules.group_insurer_codes:
         status = STATUS_NO_GROUP
     elif not rows:
         status = STATUS_NO_PLACEMENTS
     else:
-        measure = max(count_share or 0.0, premium_share or 0.0)
-        status = STATUS_OVER if measure > rules.group_share_cap_percent else (
-            STATUS_NEAR if measure >= rules.group_share_warn_percent else STATUS_WITHIN)
+        status = STATUS_OVER if count_share > rules.group_share_cap_percent else (
+            STATUS_NEAR if count_share >= rules.group_share_warn_percent else STATUS_WITHIN)
     return {
+        "period": period,
         "from": start.isoformat(),
         "to": (end - timedelta(days=1)).isoformat(),
         "placements": len(rows),
         "group_placements": len(group_rows),
         "count_share_percent": count_share,
-        "premium_total": premium_total,
-        "group_premium": group_premium,
-        "premium_share_percent": premium_share,
+        "sample_history_left_out": left_out,
+        "premium_total_for_information": sum(row["premium"] for row in rows),
+        "group_premium_for_information": sum(row["premium"] for row in group_rows),
         "cap_percent": rules.group_share_cap_percent,
         "warn_percent": rules.group_share_warn_percent,
         "status": status,
-        "measured_on": "the higher of the policy-count share and the premium share",
+        "alert": _alert(status, count_share, rules.group_share_cap_percent, period),
+        "measured_on": MEASURED_ON,
         "group_insurer_codes": list(rules.group_insurer_codes),
         "rule_version": active.version,
         "regulation": REGULATION,
     }
 
 
+def _a_year_before(day: date) -> date:
+    try:
+        return day.replace(year=day.year - 1)
+    except ValueError:  # 29 February
+        return day.replace(year=day.year - 1, day=28)
+
+
 def running_share(conn: sqlite3.Connection, at: datetime | None = None) -> dict[str, Any]:
-    """The share from 1 April of this financial year to today (``at``) inclusive."""
+    """The cap measure: the rolling 12 months that end on the day of ``at`` (today by default), inclusive."""
     moment = clock.to_ist(at) if at is not None else clock.now()
-    return share(conn, financial_year_start(moment), moment.date() + timedelta(days=1), moment)
+    today = moment.date()
+    return share(conn, _a_year_before(today) + timedelta(days=1), today + timedelta(days=1), moment, PERIOD_ROLLING)
+
+
+def financial_year_share(conn: sqlite3.Connection, at: datetime | None = None) -> dict[str, Any]:
+    """The report view: from 1 April of this financial year to the day of ``at`` inclusive."""
+    moment = clock.to_ist(at) if at is not None else clock.now()
+    return share(conn, financial_year_start(moment), moment.date() + timedelta(days=1), moment, PERIOD_FINANCIAL_YEAR)
 
 
 def month_share(conn: sqlite3.Connection, month: str) -> dict[str, Any]:
     """The share for one calendar month (YYYY-MM)."""
     start, end = parse_month(month)
-    return share(conn, start, end, _period_end(end))
+    return share(conn, start, end, _period_end(end), PERIOD_MONTH)
 
 
 def _period_end(end: date) -> datetime:
@@ -326,12 +381,15 @@ def monthly_export(conn: sqlite3.Connection, month: str) -> dict[str, Any]:
         "regulation": REGULATION,
         "rules": book,
         "month_share": month_share(conn, month),
-        "year_to_date_share": share(conn, financial_year_start(until), until.date() + timedelta(days=1), until),
+        "rolling_12_months_share": running_share(conn, until),
+        "financial_year_share": financial_year_share(conn, until),
         "placements": placements(conn, start, end, until),
         "shown": reason_log(conn, month),
         "decisions_logged": len(decisions),
         "notes": [
-            "Placements are policies issued through this product.",
+            "Placements are policies issued through this product; sample-history policies are left out.",
+            "The cap counts policies over a rolling 12 months; the financial-year and month views are for the report.",
+            "Monitoring and alerting only: nothing shown to owners changes to meet the cap.",
             "Shown: every time the prices card was sent, with the rule version and why each insurer was on it.",
             "Demo: sample data, no real customers or policies.",
         ],

@@ -2,8 +2,9 @@
 
 * ``GET /api/ranking/rules``: the approval record of the ranking rule file. Every version, its status,
   who drafted it, who approved it (name, role, time, digest) and which version is in force now.
-* ``GET /api/ranking/neutrality?month=YYYY-MM``: the group-insurer share of placements against the cap,
-  for this financial year to date and for one month (this month when none is given).
+* ``GET /api/ranking/neutrality?month=YYYY-MM``: the group-insurer share of policies issued against the cap,
+  over the rolling 12 months (the cap measure, with ``alert`` near or over it), for this financial year to
+  date and for one month (this month when none is given). Monitoring only.
 * ``GET /api/ranking/log?month=YYYY-MM&renewal_id=&limit=``: the reason log, each showing of prices with
   the rule version and why each insurer was shown.
 * ``GET /api/ranking/export?month=YYYY-MM``: the monthly export (``scripts/neutrality_export.py`` writes
@@ -45,13 +46,14 @@ def rules() -> dict[str, Any]:
 
 @router.get("/neutrality")
 def neutrality_share(month: str | None = None) -> dict[str, Any]:
-    """The running group-insurer share (financial year to date) and one month's share."""
+    """The rolling 12-month group-insurer share (the cap measure), the financial-year view and one month."""
     chosen = _month(month)
     active = ranking_rules.active()
     conn = db.connect()
     try:
         return {
-            "year_to_date": neutrality.running_share(conn),
+            "rolling_12_months": neutrality.running_share(conn),
+            "financial_year_to_date": neutrality.financial_year_share(conn),
             "month": neutrality.month_share(conn, chosen),
             "group_insurer_codes": list(active.rules.group_insurer_codes),
             "next_best_non_group": active.rules.next_best_non_group,

@@ -88,19 +88,25 @@ Code: `app/quotes/neutrality.py`; endpoints in `app/api/ranking.py`; export scri
 `group_insurer_codes` in the rule file names the panel insurers that belong to the broker's own
 group. The shipped version 1 names none, so nothing below changes what the demo shows.
 
-**Regulation (to confirm with compliance):** IRDAI (Insurance Brokers) Regulations 2018, Reg 37
-caps the business a broker places with insurers of its own group at 25%. To confirm: the
-regulation number, whether the cap counts premium or policies, and the period it is measured over.
-Until then the product measures both and judges on the higher of the two, over the Indian
-financial year (1 April to 31 March), and per calendar month.
+**Regulation (reference to confirm with compliance):** IRDAI (Insurance Brokers) Regulations
+2018, Reg 37 caps the business a broker places with insurers of its own group at 25%.
 
-* **Placements** are policies issued through this product (the `policies` table), by count and by
-  premium total.
+How the product measures it (orchestrator's decision):
+
+* **Policies, not premium.** The share is group-insurer policies issued divided by all policies
+  issued through this product. Premium totals are shown for information only.
+* **Rolling 12 months** is the cap measure: the 12 months ending today (for a report, ending on the
+  report's last day, or today while the month is still running).
+* The report also has a **financial-year view** (1 April to date) and a **calendar-month view**.
+* **Sample-history policies are left out** (renewals marked `is_sample_history`); each view says
+  how many were left out.
 * **Status**: `within the cap`, `near the cap` (at or above `group_share_warn_percent`, 20 by
   default), `over the cap` (above `group_share_cap_percent`, 25 by default), `no placements in this
   period`, or `no group insurer named in the rule file`.
-* The share is **watched, not steered**: the product never changes what an owner is shown to stay
-  under the cap. Acting on a `near` or `over` status is the broker's decision.
+* **Monitoring and alerting only.** Near or over the cap, each view carries an `alert` (level and
+  a plain message); the export script prints it and records its level in the audit row. The
+  product never re-ranks or changes what an owner is shown to meet the cap: acting on the alert is
+  the broker's decision. Showing the alert on the console page is a follow-up.
 
 ### Next-best non-group option
 
@@ -129,8 +135,8 @@ logged decision (for example sample history written before RR-71) has `decision_
     python scripts/neutrality_export.py                     # last month, into <var>/exports
     python scripts/neutrality_export.py --month 2026-11 --out some/folder
 
-Writes `neutrality-YYYY-MM.json` (approval record, month and year-to-date shares, placements,
-every showing with reasons) and `neutrality-YYYY-MM.csv` (one row per insurer shown per showing),
+Writes `neutrality-YYYY-MM.json` (approval record, rolling 12-month, financial-year and month
+shares, placements, every showing with reasons) and `neutrality-YYYY-MM.csv` (one row per insurer shown per showing),
 and audits `neutrality_export_made`. `GET /api/ranking/export?month=YYYY-MM` returns the same JSON
 without writing or auditing anything. No owner name or mobile number is exported.
 
@@ -139,7 +145,7 @@ without writing or auditing anything. No owner name or mobile number is exported
 | Route | What |
 | --- | --- |
 | `GET /api/ranking/rules` | approval record: versions, status, author, approver, in force |
-| `GET /api/ranking/neutrality?month=` | year-to-date and month share against the cap |
+| `GET /api/ranking/neutrality?month=` | rolling 12-month share against the cap (with alert), financial-year and month views |
 | `GET /api/ranking/log?month=&renewal_id=&limit=` | the reason log |
 | `GET /api/ranking/export?month=` | the monthly export as JSON |
 

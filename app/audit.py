@@ -78,7 +78,7 @@ OTHER_ACTIONS = (
     # earlier_consent_source}: the consent record that the restoration replaced.
     "opted_in",
     # RR-72: scripts/neutrality_export.py wrote the monthly neutrality export. Detail {month, files,
-    # shown_events, placements, group_placements, decisions_logged}.
+    # shown_events, placements, group_placements, decisions_logged, alert}.
     "neutrality_export_made",
 )
 

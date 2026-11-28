@@ -3,9 +3,9 @@
     python scripts/neutrality_export.py                    # last month, into <var>/exports
     python scripts/neutrality_export.py --month 2026-11 --out some/folder
 
-The JSON holds the ranking rule file's approval record, the group-insurer share for the month and for
-the financial year to date against the cap, the policies placed, and every showing of prices with the
-rule version and why each insurer was shown. The CSV has one row per insurer shown per showing. The
+The JSON holds the ranking rule file's approval record, the group-insurer share of policies issued
+(rolling 12 months against the cap, with financial-year and month views; sample history left out),
+the policies placed, and every showing of prices with the rule version and why each insurer was shown. The CSV has one row per insurer shown per showing. The
 database is the one RENEWALS_DB_PATH names. Writing the files audits ``neutrality_export_made``.
 No owner name or mobile number is written. Exit codes: 0 written, 2 bad arguments.
 """
@@ -60,14 +60,18 @@ def main(argv: list[str] | None = None) -> int:
                 "placements": export["month_share"]["placements"],
                 "group_placements": export["month_share"]["group_placements"],
                 "decisions_logged": export["decisions_logged"],
+                "alert": (export["rolling_12_months_share"]["alert"] or {}).get("level"),
             })
     finally:
         conn.close()
 
     share = export["month_share"]
+    rolling = export["rolling_12_months_share"]
     print(f"Neutrality export for {export['month']}: {json_path} and {csv_path}")
-    print(f"  {len(export['shown'])} showings of prices; {share['placements']} placements, "
-          f"{share['group_placements']} with group insurers ({share['status']}).")
+    print(f"  {len(export['shown'])} showings of prices; {share['placements']} policies this month, "
+          f"{share['group_placements']} with group insurers. Rolling 12 months: {rolling['status']}.")
+    if rolling["alert"]:
+        print(f"  ALERT: {rolling['alert']['message']}")
     return 0
 
 
