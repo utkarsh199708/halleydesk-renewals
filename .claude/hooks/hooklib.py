@@ -639,7 +639,7 @@ class Cmd:
             self.unsure = True  # an alias table written by name is not tracked
         if self.command_token and self.command_token not in ("[", "[[") and has_glob(self.command_token):
             self.unsure = True  # /usr/bin/g?t: the shell picks the program
-        if ("IFS" in self.assigns and name not in ("read", "mapfile", "readarray")) or (name in IFS_WRITERS and any(a == "IFS" or a.startswith("IFS=") for a in self.args)):
+        if ("IFS" in self.assigns and name not in ("read", "mapfile", "readarray")) or (name in IFS_WRITERS and any(re.search(r"\bIFS\b", a) for a in self.args)):
             self.unsure = True
         if name and ("$" in name or "`" in name):
             self.unsure = True
@@ -967,6 +967,11 @@ def _runner_dir(cmd, cwd: str) -> str:
     return cwd
 
 
+def is_nameref_declaration(cmd) -> bool:
+    """declare -n / typeset -n / local -n: a name that stands for another variable, IFS included."""
+    return cmd.name in ("declare", "typeset", "local") and any(a.startswith("-") and not a.startswith("--") and "n" in a[1:] for a in cmd.args)
+
+
 def _split_words(text: str) -> list:
     try:
         return shlex.split(text)
@@ -1039,6 +1044,8 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
     _ifs = bool(_ifs) or bool(re.search(r"\bIFS\b", command))
     aliases: dict = {}
     for cmd in iter_commands(command):
+        if not _ifs and (any(re.search(r"\bIFS\b", t) for t in cmd.tokens) or is_nameref_declaration(cmd)):
+            _ifs = True  # judged on the words the shell sees (I''FS is IFS), and any nameref may point at IFS
         if aliases:
             cmd = apply_aliases(cmd, aliases)
         track_assignments(cmd, variables)

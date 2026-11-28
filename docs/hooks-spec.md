@@ -244,6 +244,10 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - The prose skip (the value of `-p`, `-m`, `--message` ... is not a command line) does not apply to programs that run a command line: `watch -p '...'`, shells, `tmux`, `screen`, `nohup`, `timeout`, `sudo`, `ssh` and the wrappers. A quoted line given to `watch`, `su` and the like may start with `NAME=value`; only `sudo` and `doas` read such a word as an assignment.
 - `kill $(awk ... /proc/...)` and similar: `/proc` counts as a pid finder.
 
+### 4.n Round 17 rules
+
+- "IFS is mentioned in the line" is decided on the words the shell sees, not on the raw text: `I''FS`, `I\FS`, `"I"FS` and `$'IFS'` are all `IFS`. Any `declare -n`, `typeset -n` or `local -n` (a nameref, which may point at IFS) counts as a mention too. After a mention, a known variable that is split into command words or arguments (`c=git,push,...; $c`) is unsure. The IFS-writer builtins (`read`, `printf -v`, `mapfile`, `declare`, `typeset`, `local`, `export`, `eval` ...) are matched on `IFS` anywhere in an argument, so `declare -n r=IFS` is a writer.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:

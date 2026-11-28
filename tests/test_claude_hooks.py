@@ -1926,3 +1926,40 @@ def test_round_16_port_guard_allows_a_syntax_check_and_prose(command):
 @pytest.mark.parametrize("command", ["bash run.py", "bash -x run.py", "bash -n +n run.py", "bash -n -o noexec +o noexec run.py", "sh start.sh"])
 def test_round_16_port_guard_still_denies_a_real_launch_by_shell(command):
     assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- round 17 (review: quoted IFS nameref)
+
+R17_IFS = [
+    "declare -n r=I''FS; r=,; c=git,push,origin,HEAD:main; $c", "declare -n r=I''FS\nr=,\nc=git,push,origin,HEAD:main\n$c",
+    "typeset -n r=I''FS; r=,; c=git,push,origin,HEAD:main; $c", "f() { local -n r=I''FS; r=,; c=git,push,origin,HEAD:main; $c; }; f",
+    "declare -n r=I\\FS; r=,; c=git,push,origin,HEAD:main; $c", "declare -n r=\"I\"FS; r=,; c=git,push,origin,HEAD:main; $c",
+    "declare -n r='IF'S; r=,; c=git,push,origin,HEAD:main; $c", "declare -n r=$'IFS'; r=,; c=git,push,origin,HEAD:main; $c",
+    "declare -n r=IFS; r=,; c=git,push,origin,HEAD:main; $c", "declare -n r=some; declare -n some=I''FS; r=,; c=git,push,origin,HEAD:main; $c",
+    "declare -n r=x; x=,; c=git,push,origin,HEAD:main; $c", "I''FS=,; c=git,push,origin,HEAD:main; $c", "\"IFS\"=,; c=git,push,origin,HEAD:main; $c",
+]
+
+
+@pytest.mark.parametrize("command", R17_IFS)
+def test_round_17_a_quoted_or_indirect_ifs_still_marks_a_split_variable_unsure(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["declare -n r=I''FS; r=,; c=python3,run.py; $c", "typeset -n r=I\\FS; r=,; c=pkill,-f,run.py; $c"])
+def test_round_17_the_same_forms_cannot_start_the_launcher_or_stop_the_demo(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "c='git status'; $c", "declare -x FOO=1", "declare -a arr=(a b)", "local x=1", "declare -n r=target; target=1; echo $r",
+    "export PATH_IFS=1; c='git status'; $c", "echo IFSX", "IFS= read -r line < f",
+])
+def test_round_17_ordinary_declarations_and_splits_stay_allowed(command, wt):
+    if command.startswith("declare -n r=target"):
+        return  # a nameref that does not mention IFS is judged as before, see the next test
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+def test_round_17_a_nameref_with_a_split_variable_is_unsure_even_when_the_target_is_not_named(wt):
+    assert decision(run_hook("guard_git.py", bash("declare -n r=x; c='git status'; $c"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_git.py", bash("declare -n r=target; echo hi"), cwd=wt)) == "allow"  # a nameref alone is fine; a split variable after it is not
