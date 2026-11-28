@@ -1,0 +1,15 @@
+# TLS in front of the app. The app itself enforces RENEWALS_ACCESS_CODE; /healthz stays open for the uptime check.
+# Logs carry no request bodies (message text never reaches them); access log goes to stdout for the host to collect.
+{$RENEWALS_DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+	log {
+		output stdout
+		format json
+	}
+	reverse_proxy app:8080
+}
