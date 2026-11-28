@@ -486,3 +486,78 @@ def test_an_unreadable_retry_after_falls_back_to_the_computed_backoff(conn, make
     assert v2.push_status(conn, _status()).accepted
     assert fake.sleeps == [0.5]  # base delay for attempt 1: the header was ignored
     assert stub.stored_count(f"{V2_ID}-insurer_chosen-1") == 1
+
+
+# ------------------------------------------------------------------ review finding: a torn last line from a crash
+
+
+def _status_with(note: str, event: str = "replied", n: int = 1) -> StatusUpdate:
+    return StatusUpdate(
+        renewal_id=V2_ID, event=event, occurred_at=clock.now().replace(microsecond=0), channel="whatsapp",
+        detail={"note": note}, idempotency_key=f"{V2_ID}-{event}-{n}",
+    )
+
+
+def _tear(drop: FileDropStub, fragment: bytes) -> Path:
+    """Append a line cut off mid-write, with no newline, as a crash would leave it."""
+    path = sorted(drop.outbound_dir.glob("v2_out_*.jsonl"))[-1]
+    with path.open("ab") as handle:
+        handle.write(fragment)
+    return path
+
+
+@pytest.mark.parametrize("fragment", [
+    '{"kind":"status","idempotency_key":"torn-1","payload":{"n":"र'.encode("utf-8")[:-1],  # cuts a character
+    b'{"kind":"status","idempotency_key":"torn-1","payl',  # plain ASCII cut
+], ids=["multi-byte", "ascii"])
+def test_a_torn_last_line_never_blocks_later_pushes(conn, make_renewal, drop, fragment):
+    make_renewal(renewal_id=V2_ID)
+    v2 = _client(FileTransport(drop.inbound_dir, drop.outbound_dir))
+    assert v2.push_status(conn, _status_with("नमस्ते", n=1)).accepted
+    path = _tear(drop, fragment)
+
+    second = v2.push_status(conn, _status_with("नमस्ते", n=2))
+    assert second.accepted and second.code is None  # written, not mistaken for a duplicate
+    # The new line is a line of its own, not glued onto the torn one, so the ledger can read its key back.
+    again = _client(FileTransport(drop.inbound_dir, drop.outbound_dir))
+    conn.execute("DELETE FROM v2_outbox")
+    assert again.push_status(conn, _status_with("नमस्ते", n=2)).code == "DUPLICATE"
+    assert again.push_status(conn, _status_with("नमस्ते", n=1)).code == "DUPLICATE"
+    assert again.retry_pending(conn) == []
+
+    keys = [line["idempotency_key"] for line in drop.read_outbound()]
+    assert keys == [f"{V2_ID}-replied-1", f"{V2_ID}-replied-2"]  # the torn line is not counted as written
+    assert path.read_bytes().count(b"\n") == 3  # line 1, the torn fragment closed off, line 2
+
+
+def test_a_torn_line_with_a_pending_outbox_row_is_sent_again_by_retry_pending(conn, make_renewal, drop):
+    """What a crash mid-write leaves: the outbox row pending and half the line in the file. The key was never
+    confirmed, so retry_pending writes it again, once, as a whole line."""
+    make_renewal(renewal_id=V2_ID)
+    v2 = _client(FileTransport(drop.inbound_dir, drop.outbound_dir))
+    assert v2.push_status(conn, _status_with("ok", n=1)).accepted
+    pending = _status_with("नमस्ते", n=2).model_dump(mode="json")
+    line = json.dumps({"kind": "status", "idempotency_key": pending["idempotency_key"], "payload": pending},
+                      ensure_ascii=False).encode("utf-8")
+    _tear(drop, line[: line.index("नमस्ते".encode("utf-8")) + 4])  # cut inside the Devanagari text
+    conn.execute("INSERT INTO v2_outbox (kind, renewal_id, payload, idempotency_key, ack, at) "
+                 "SELECT 'status', id, ?, ?, NULL, '2026-11-25T10:00:00+05:30' FROM renewals WHERE v2_renewal_id = ?",
+                 (db.to_json(pending), pending["idempotency_key"], V2_ID))
+    results = v2.retry_pending(conn)
+    assert [(key, ack.accepted, ack.code) for key, ack in results] == [(f"{V2_ID}-replied-2", True, None)]
+    assert [line["idempotency_key"] for line in drop.read_outbound()] == [f"{V2_ID}-replied-1", f"{V2_ID}-replied-2"]
+    assert v2.retry_pending(conn) == []
+
+
+def test_an_unreadable_outbound_folder_is_a_transient_error_not_a_crash(conn, make_renewal, drop, monkeypatch):
+    make_renewal(renewal_id=V2_ID)
+    transport = FileTransport(drop.inbound_dir, drop.outbound_dir)
+    v2 = _client(transport)
+    assert v2.push_status(conn, _status_with("ok", n=1)).accepted
+
+    def unreadable(self, *args, **kwargs):
+        raise PermissionError("simulated")
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable)
+    ack = v2.push_status(conn, _status_with("ok", n=2))
+    assert ack.accepted is False and "outbox" in ack.message  # kept pending, not raised

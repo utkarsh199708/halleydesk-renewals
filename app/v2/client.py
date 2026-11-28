@@ -452,35 +452,51 @@ class FileTransport:
                     unnamed.append(item)
         return _page_of(list(merged.values()) + unnamed, due_from, due_to, cursor, limit)
 
+    def _outbound_files(self) -> list[Path]:
+        return sorted(self.outbound_dir.glob(f"{OUTBOUND_PREFIX}*.jsonl")) if self.outbound_dir.is_dir() else []
+
     def _written_keys(self) -> set[str]:
+        """The keys of every complete, readable line. Raises OSError when a file cannot be read.
+
+        Each line is decoded on its own, so a line torn by a crash (cut mid-write, perhaps inside a multi-byte
+        character) is skipped and never stops the rest: its key was never confirmed, so it is written again.
+        """
         keys: set[str] = set()
-        for path in sorted(self.outbound_dir.glob(f"{OUTBOUND_PREFIX}*.jsonl")) if self.outbound_dir.is_dir() else []:
-            for line in path.read_text(encoding="utf-8").splitlines():
+        for path in self._outbound_files():
+            for raw in path.read_bytes().split(b"\n"):
+                if not raw.strip():
+                    continue
                 try:
-                    keys.add(json.loads(line)["idempotency_key"])
-                except (ValueError, KeyError, TypeError):
-                    continue  # a torn last line from a crash: its key was never confirmed, so it is sent again
+                    keys.add(json.loads(raw.decode("utf-8"))["idempotency_key"])
+                except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+                    continue  # a torn line from a crash
         return keys
 
     def send(self, kind: str, payload: dict[str, Any], idempotency_key: str) -> dict[str, Any]:
         now = clock.now().replace(microsecond=0)
+        day = now.strftime("%Y%m%d")
         with self._lock:
-            if idempotency_key in self._written_keys():
-                return {"accepted": False, "code": "DUPLICATE",
-                        "message": "This idempotency key is already in an outbound file. Nothing was written again."}
             try:
+                if idempotency_key in self._written_keys():
+                    return {"accepted": False, "code": "DUPLICATE",
+                            "message": "This idempotency key is already in an outbound file. Nothing was written again."}
                 self.outbound_dir.mkdir(parents=True, exist_ok=True)
-                day = now.strftime("%Y%m%d")
                 path = self.outbound_dir / f"{OUTBOUND_PREFIX}{day}.jsonl"
                 line = json.dumps({"kind": kind, "idempotency_key": idempotency_key, "written_at": clock.iso(now),
                                    "payload": payload}, ensure_ascii=False, separators=(",", ":"))
-                with path.open("a", encoding="utf-8") as handle:
-                    handle.write(line + "\n")
+                data = line.encode("utf-8") + b"\n"
+                with path.open("ab") as handle:
+                    if handle.tell() > 0:
+                        with path.open("rb") as reader:
+                            reader.seek(-1, os.SEEK_END)
+                            if reader.read(1) != b"\n":
+                                data = b"\n" + data  # close off a torn last line so this one stands alone
+                    handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
-                number = len(path.read_text(encoding="utf-8").splitlines())
+                number = path.read_bytes().count(b"\n")
             except OSError as error:
-                raise TransientError(f"The outbound file could not be written ({type(error).__name__}).") from None
+                raise TransientError(f"The outbound file could not be read or written ({type(error).__name__}).") from None
         return {"accepted": True, "v2_reference": f"FILE-{day}-{number:06d}", "received_at": clock.iso(now)}
 
     def read_acks(self) -> dict[str, Ack]:
