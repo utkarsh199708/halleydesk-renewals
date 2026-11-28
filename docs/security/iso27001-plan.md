@@ -1,8 +1,9 @@
 # ISO/IEC 27001 plan
 
 **Status: DRAFT.** This is a plan, not a commitment. No certification is held today. Every date below is a target, not
-a commitment, and counts from a start date (M0) that is itself TBD. The certification body is `[CERTIFICATION BODY]`,
-to be chosen; it must be accredited.
+a commitment, and counts from a start date (M0) that is itself TBD. No calendar date is committed anywhere: the plan
+names no month or year, only offsets from M0. The certification body is `[CERTIFICATION BODY]`, to be chosen; it must
+be accredited.
 
 ## Scope (proposed)
 
