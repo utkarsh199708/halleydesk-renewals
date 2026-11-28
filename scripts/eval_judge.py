@@ -9,7 +9,7 @@
 
 The judge is the scripted mock (no key, no network, deterministic, labelled simulated) unless ``--judge anthropic`` or
 ``RENEWALS_EVAL_JUDGE=anthropic`` asks for the real one: the model pinned in ``app.config.JUDGE_MODEL`` at effort
-``JUDGE_EFFORT``, never the model under test. ``--batch`` / ``RENEWALS_EVAL_BATCH=1`` sends the judge requests through the Message
+``JUDGE_EFFORT``, never the model under test. ``--batch`` / ``RENEWALS_EVAL_BATCH=1`` (or ``true``, ``yes``, ``on``) sends the judge requests through the Message
 Batches API (non-blocking and nightly runs); a PR run may use the synchronous API, or ``--sync-fallback`` to switch to it when the
 batch is slow.
 
@@ -251,7 +251,15 @@ def _main(args: argparse.Namespace) -> int:
     if args.mode == "model" and not has_key:
         print("ANTHROPIC_API_KEY is not set. Model mode needs the real assistant; set the key in the environment and run again.")
         return 2
-    under_test = (os.environ.get("RENEWALS_LLM_MODEL") or config.DEFAULT_MODEL) if args.mode == "model" else None
+    under_test = None
+    if args.mode == "model":
+        from app.config import ConfigError, get_settings
+
+        try:
+            under_test = get_settings().llm_model  # exactly the value the run uses (_run), not the raw variable
+        except ConfigError as exc:
+            print(f"Cannot read the settings: {exc}")
+            return 2
     try:
         judge_impl = _pick_judge(args, under_test)
     except judge.JudgeError as exc:
