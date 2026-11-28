@@ -452,6 +452,7 @@ class Decision:
                     "insurer_code": row.quote.insurer_code,
                     "insurer_name": row.quote.insurer_name,
                     "premium": _total(row.quote),
+                    "group_insurer": row.quote.insurer_code in self.rules.rules.group_insurer_codes,
                     "reasons": [{"code": reason.code, "text": reason.text} for reason in row.reasons],
                 }
                 for position, row in enumerate(self.rows, start=1)

@@ -77,6 +77,9 @@ OTHER_ACTIONS = (
     # The owner typed START after an opt-out. Detail {source, opted_out_at, earlier_consent_at,
     # earlier_consent_source}: the consent record that the restoration replaced.
     "opted_in",
+    # RR-72: scripts/neutrality_export.py wrote the monthly neutrality export. Detail {month, files,
+    # shown_events, placements, group_placements, decisions_logged}.
+    "neutrality_export_made",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS

@@ -77,3 +77,70 @@ already chosen and logs nothing of its own.
 `GET /api/ranking/rules` (behind the console's access gate, read-only) returns the version in
 force and every version with its status, author, approver, role, approval time, digest and
 whether it is in force. Showing it on the console page is a follow-up.
+
+## 2. Neutrality controls (RR-72)
+
+Code: `app/quotes/neutrality.py`; endpoints in `app/api/ranking.py`; export script
+`scripts/neutrality_export.py`.
+
+### Group insurers and the cap
+
+`group_insurer_codes` in the rule file names the panel insurers that belong to the broker's own
+group. The shipped version 1 names none, so nothing below changes what the demo shows.
+
+**Regulation (to confirm with compliance):** IRDAI (Insurance Brokers) Regulations 2018, Reg 37
+caps the business a broker places with insurers of its own group at 25%. To confirm: the
+regulation number, whether the cap counts premium or policies, and the period it is measured over.
+Until then the product measures both and judges on the higher of the two, over the Indian
+financial year (1 April to 31 March), and per calendar month.
+
+* **Placements** are policies issued through this product (the `policies` table), by count and by
+  premium total.
+* **Status**: `within the cap`, `near the cap` (at or above `group_share_warn_percent`, 20 by
+  default), `over the cap` (above `group_share_cap_percent`, 25 by default), `no placements in this
+  period`, or `no group insurer named in the rule file`.
+* The share is **watched, not steered**: the product never changes what an owner is shown to stay
+  under the cap. Acting on a `near` or `over` status is the broker's decision.
+
+### Next-best non-group option
+
+When a group insurer **leads** a comparison (it is shown first, for example as the owner's current
+insurer, or it has the lowest premium of all insurers that answered), the lowest premium from an
+insurer outside the group is shown as well:
+
+* already on the card: its row gets the extra reason `next_best_non_group`;
+* not on the card (the group fills it): it is added at the end, with that reason.
+
+Nothing is re-ordered. `next_best_non_group: false` in an approved version turns this off. Each
+decision line in the log carries `group_insurer_leads`, `next_best_non_group`, `next_best_added` and,
+per insurer, `group_insurer`. Saying this on the card in words is a follow-up for the card owners.
+
+### Reason log
+
+`neutrality.reason_log(conn, "YYYY-MM")` and `GET /api/ranking/log?month=YYYY-MM` list every
+showing of prices (audit `quotes_shown`) with the decision that produced the card: the rule
+version, its digest, whether it was approved and by whom, and why each insurer was shown. The
+decision is matched by renewal, quote set (created at the same moment, so an id reused after a
+demo reset never matches), time and the insurers on the card's Choose rows. A showing with no
+logged decision (for example sample history written before RR-71) has `decision_logged: false`.
+
+### Monthly export
+
+    python scripts/neutrality_export.py                     # last month, into <var>/exports
+    python scripts/neutrality_export.py --month 2026-11 --out some/folder
+
+Writes `neutrality-YYYY-MM.json` (approval record, month and year-to-date shares, placements,
+every showing with reasons) and `neutrality-YYYY-MM.csv` (one row per insurer shown per showing),
+and audits `neutrality_export_made`. `GET /api/ranking/export?month=YYYY-MM` returns the same JSON
+without writing or auditing anything. No owner name or mobile number is exported.
+
+### Console endpoints (read-only, behind the access gate)
+
+| Route | What |
+| --- | --- |
+| `GET /api/ranking/rules` | approval record: versions, status, author, approver, in force |
+| `GET /api/ranking/neutrality?month=` | year-to-date and month share against the cap |
+| `GET /api/ranking/log?month=&renewal_id=&limit=` | the reason log |
+| `GET /api/ranking/export?month=` | the monthly export as JSON |
+
+Showing these on the console page is a follow-up (console files belong to another branch).

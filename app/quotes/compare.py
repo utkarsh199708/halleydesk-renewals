@@ -15,7 +15,7 @@ from typing import Any
 
 from app.config import get_settings
 from app.models import PremiumBreakdown, Quote, QuoteSet
-from app.quotes import catalog, pricing, ranking_rules
+from app.quotes import catalog, neutrality, pricing, ranking_rules
 from app.quotes.rules import as_record
 
 LABEL_LOWEST = "lowest premium"
@@ -42,19 +42,20 @@ def order(quote_set: QuoteSet, current_insurer_code: str | None) -> list[Quote]:
 
     Version 1 (and the built-in order) is the current insurer first, then premium from low to high.
     """
-    decision = ranking_rules.decide_order(quote_set, current_insurer_code)
+    decision = neutrality.disclose_next_best(ranking_rules.decide_order(quote_set, current_insurer_code))
     ranking_rules.record_decision(decision)
     return decision.quotes
 
 
 def shortlist(quote_set: QuoteSet, current_insurer_code: str | None, also: str | None = None) -> list[Quote]:
     """The insurers shown first, by the rule file in force: in version 1 the current insurer, then the
-    three lowest premiums among the rest.
+    three lowest premiums among the rest. When an insurer of the broker's group leads, the next-best
+    option from outside the group is shown too (RR-72, ``app.quotes.neutrality``).
 
     ``also`` (an insurer code, or a name the owner typed) appends that one insurer when
     it answered and is not already there. The rule file is the only other input.
     """
-    decision = ranking_rules.decide_shortlist(quote_set, current_insurer_code, also)
+    decision = neutrality.disclose_next_best(ranking_rules.decide_shortlist(quote_set, current_insurer_code, also))
     ranking_rules.record_decision(decision)
     return decision.quotes
 
