@@ -1775,6 +1775,33 @@ def _topic_and_time(sentence: _Sentence, reply: _Reply) -> list[Problem]:
     return problems
 
 
+MOMENT_FIELDS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("ncb", "now"): ("get_renewal.ncb_percent_now", "explain_price_change.previous_ncb_percent"),
+    ("ncb", "renewal"): ("get_renewal.ncb_percent_at_renewal", "explain_price_change.new_ncb_percent", "get_quotes.ncb_percent"),
+    ("idv", "now"): ("get_renewal.insured_value_now", "explain_price_change.previous_idv"),
+    ("idv", "renewal"): ("get_quotes.idv", "compare_quotes.idv", "explain_price_change.new_idv"),
+}
+"""RR-109: the fields that hold the bonus and the insured value, by moment. The note for a retry names the ones
+of a tool the conversation has called, so the model can write the figure it meant."""
+MOMENT_WORDS = {
+    ("ncb", "now"): "the No Claim Bonus on the expiring policy (today's)",
+    ("ncb", "renewal"): "the No Claim Bonus at renewal",
+    ("idv", "now"): "the insured value on the expiring policy (today's)",
+    ("idv", "renewal"): "the insured value at renewal",
+}
+
+
+def moment_fields(ledger: Ledger, topic: str, when: str) -> list[str]:
+    """The fields of tools called in this conversation that hold the bonus or the insured value of that moment."""
+    called = {name for name, result in ledger.results if isinstance(result, dict) and "error" not in result}
+    found = []
+    for ref in MOMENT_FIELDS.get((topic, when), ()):
+        tool, _, key = ref.partition(".")
+        if tool in called and any(name == tool and isinstance(result, dict) and key in result for name, result in ledger.results):
+            found.append(ref)
+    return found
+
+
 def _moment(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
     """A bonus or an insured value stated by reference: its field says whether it is the one on the
     expiring policy or the one at renewal, and the sentence must not say the other. The word that stands
@@ -1797,10 +1824,13 @@ def _moment(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -
     in_order = partner is not None and ((own == "now") == (figure.start < partner.start))
     label = "No Claim Bonus" if source.topic == "ncb" else "insured value"
     when = {"now": "on the expiring policy", "renewal": "at renewal"}
+    other = "renewal" if own == "now" else "now"
+    hint = moment_fields(reply.ledger, source.topic, other)
     problem = Problem(
         figure.text,
         f'"{figure.text}" is the {label} {when[own]} in the tool results, and the sentence says it of another time. '
-        f'Write "{"now" if own == "now" else "at renewal"}" right beside it.',
+        f'Write "{"now" if own == "now" else "at renewal"}" right beside it.'
+        + (f" For {MOMENT_WORDS[(source.topic, other)]}, use {{{{{hint[0]}}}}}." if hint else ""),
     )
     contrast = False
     if partner is not None:

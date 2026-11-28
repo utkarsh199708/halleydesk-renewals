@@ -318,6 +318,22 @@ def _insurer_of(result: Any, path: str) -> str:
     return _code(found)
 
 
+def _called_instead(tool: str, segments: list[tuple[str, str]], ledger: Ledger) -> str:
+    """RR-109: for a reference to a tool not called, the field of a called tool that holds the same figure, if any
+    ("or use {{explain_price_change.previous_ncb_percent}}, which holds the No Claim Bonus on the expiring policy")."""
+    from app.ai.binding import MOMENT_FIELDS, MOMENT_WORDS, moment_fields
+
+    if not segments or segments[0][0] != "key":
+        return ""
+    wanted = f"{tool}.{segments[0][1]}"
+    for (topic, when), refs in MOMENT_FIELDS.items():
+        if wanted in refs:
+            held = [ref for ref in moment_fields(ledger, topic, when) if ref != wanted]
+            if held:
+                return f", or use {{{{{held[0]}}}}}, a field of a tool already called that holds {MOMENT_WORDS[(topic, when)]}"
+    return ""
+
+
 def _operand(text: str, ledger: Ledger) -> _Found:
     """Find the field one operand names, among the tool results of this conversation."""
     match = _OPERAND.match(text.strip())
@@ -334,7 +350,8 @@ def _operand(text: str, ledger: Ledger) -> _Found:
     calls = [(position, result, ledger.inputs[position - 1] if position <= len(ledger.inputs) else None)
              for position, (name, result) in enumerate(ledger.results, start=1) if name == tool]
     if not calls:
-        raise _Unfilled(f"{tool} has not been called in this conversation: call it before you refer to its result")
+        raise _Unfilled(f"{tool} has not been called in this conversation: call it before you refer to its result"
+                        + _called_instead(tool, segments, ledger))
     if wanted is not None:
         calls = [call for call in calls if _input_matches(wanted, call[2])]
         if not calls:
