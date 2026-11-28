@@ -58,12 +58,14 @@ def dispatch(tap_id: str | None) -> TapHandler | None:
         return None
     _load_choose_taps()
     handler = _exact.get(tap_id)
-    if handler is not None:
-        return handler
-    matches = [prefix for prefix in _prefix if tap_id.startswith(prefix)]
-    if not matches:
-        return None
-    return _prefix[max(matches, key=len)]
+    if handler is None:
+        matches = [prefix for prefix in _prefix if tap_id.startswith(prefix)]
+        if not matches:
+            return None
+        handler = _prefix[max(matches, key=len)]
+    from app.engine import cards_tata  # RR-12: with RENEWALS_TATA_FIT on, two taps use quotes with no sample figure
+
+    return cards_tata.tap_handler(tap_id, handler)
 
 
 def is_registered(tap_id: str) -> bool:
