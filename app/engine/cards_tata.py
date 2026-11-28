@@ -7,7 +7,8 @@ With the flag on:
    Customer Information Sheet (CIS) has a hook, ``cis_link``; until a link is loaded into ``CIS_LINKS`` it gives
    a placeholder address and the card says it is a placeholder.
 2. Claims-paid and garage figures are shown only when the panel names a source for them (``sourced_only``); a
-   sample figure is left out, not labelled. A price factor is never shown, except as one neutral sentence when the
+   sample figure is left out, not labelled. The assistant is not given one either: ``for_the_assistant`` filters
+   every tool result, and takes out the claims-paid or garage ranking read from sample figures. A price factor is never shown, except as one neutral sentence when the
    panel names a ``price_factor_source`` for every insurer shown (no panel row has one today).
 3. An own-damage-only card opens with a line that says so and gives the end date of the separate third-party
    cover: the ``tp_expiry_date`` on the record when there is one, else three years from the registration date for
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from datetime import date, timedelta
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -49,6 +51,24 @@ LONG_TERM_TP_FROM = date(2018, 9, 1)
 """Cars registered from this date carry three years of third-party cover from the registration date."""
 
 SAMPLE_LABEL = "sample figure"
+PLACEHOLDER_SOURCES = frozenset({
+    "", "n a", "na", "none", "nil", "null", "unknown", "tbd", "tba", "todo", "sample", "sample figure", "sample data",
+    "not known", "not available", "placeholder",
+})
+"""Source names that name no source (compared lower case, with punctuation taken out)."""
+
+NO_SOURCED_FIGURE = {
+    "en": "I do not have a published claims-paid share or garage count for these insurers, so I can't compare them on that.",
+    "hinglish": (
+        "In insurers ke liye mere paas claims-paid share ya garage count ka koi published figure nahi hai, "
+        "isliye main us par compare nahi kar sakti."
+    ),
+}
+"""The line the assistant is given (and the simulated reply states) when the flag hides every service figure."""
+
+_SERVICE_FIGURES = ("claims_paid", "garages")
+_SERVICE_RANKINGS = {"claims_paid": ("highest_claims_paid_overall", compare.LABEL_CLAIMS),
+                     "garages": ("largest_network_overall", compare.LABEL_GARAGES)}
 
 STRINGS: dict[str, str] = {
     # Section headings.
@@ -166,7 +186,55 @@ def is_sourced(figure: Mapping[str, Any] | None) -> bool:
     if not colon or head.strip().lower() != "source":
         return False
     name = rest.rsplit(",", 1)[0] if "," in rest else rest
-    return bool(name.strip())
+    plain = " ".join(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
+    return plain not in PLACEHOLDER_SOURCES
+
+
+def for_the_assistant(result: Any, language: str = cards.DEFAULT_LANGUAGE) -> Any:
+    """A tool result as the assistant may see it. Flag off: the result itself, untouched.
+
+    Flag on: a copy with every claims-paid or garage figure that ``is_sourced`` rejects taken out, wherever it sits.
+    When one of a kind was taken out, the ranking read from that kind goes too (``highest_claims_paid_overall`` or
+    ``largest_network_overall``, and its label on each option), since it was read from sample figures. A result that
+    lost a figure says so in ``service_figures_hidden`` and ``service_figures_note`` (``NO_SOURCED_FIGURE``).
+    """
+    if not enabled() or not isinstance(result, (dict, list)):
+        return result
+    removed: set[str] = set()
+
+    def strip(value: Any) -> Any:
+        if isinstance(value, dict):
+            kept = {}
+            for key, item in value.items():
+                if key in _SERVICE_FIGURES and isinstance(item, dict) and "value" in item and not is_sourced(item):
+                    removed.add(key)
+                    continue
+                kept[key] = strip(item)
+            return kept
+        if isinstance(value, list):
+            return [strip(item) for item in value]
+        return value
+
+    cleaned = strip(result)
+    if not removed:
+        return cleaned
+    drop_keys = {_SERVICE_RANKINGS[kind][0] for kind in removed}
+    drop_labels = {_SERVICE_RANKINGS[kind][1] for kind in removed}
+
+    def unrank(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: ([label for label in item if label not in drop_labels] if key == "labels" and isinstance(item, list)
+                          else unrank(item))
+                    for key, item in value.items() if key not in drop_keys}
+        if isinstance(value, list):
+            return [unrank(item) for item in value]
+        return value
+
+    cleaned = unrank(cleaned)
+    if isinstance(cleaned, dict):
+        cleaned["service_figures_hidden"] = True
+        cleaned["service_figures_note"] = NO_SOURCED_FIGURE.get(language, NO_SOURCED_FIGURE["en"])
+    return cleaned
 
 
 def sourced_only(options: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
