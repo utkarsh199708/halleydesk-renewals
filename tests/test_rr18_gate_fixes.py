@@ -199,9 +199,15 @@ def _status_doc(**fields: Any) -> dict[str, Any]:
         _status_doc(id={"not": "a string"}),
         _status_doc(status=["sent"]),
         _status_doc(errors=[{"code": 131050, "title": {"a": 1}}], status="failed"),
+        _status_doc(id="wamid.SYNTHETIC-UNKNOWN", biz_opaque_callback_data="msg:" + "9" * 30),
+        _status_doc(id="wamid.SYNTHETIC-UNKNOWN", biz_opaque_callback_data="msg:9223372036854775808"),
+        _status_doc(errors=[{"code": 10**30, "title": "x"}], status="failed"),
+        _status_doc(errors=[{"code": 2**63, "title": "x"}], status="failed"),
+        _status_doc(errors=[{"code": -1, "title": "x"}], status="failed"),
     ],
     ids=["category object", "pricing_model list", "type object", "callback non-ascii digit", "id object",
-         "status list", "error title object"],
+         "status list", "error title object", "callback 30 digits", "callback 2**63", "error code 10**30",
+         "error code 2**63", "error code negative"],
 )
 def test_odd_values_after_a_real_send_are_ignored_not_a_crash(conn, make_renewal, mock, document) -> None:
     renewal = make_renewal(window_expires_at=clock.iso(clock.now() + timedelta(hours=5)))
@@ -212,7 +218,7 @@ def test_odd_values_after_a_real_send_are_ignored_not_a_crash(conn, make_renewal
         assert record[column] is None or isinstance(record[column], str)
 
 
-_ODD_VALUES = ({"a": 1}, ["x"], "msg:²", 1.5, None, True, "", "²")
+_ODD_VALUES = ({"a": 1}, ["x"], "msg:²", 1.5, None, True, "", "²", 2**63, -(2**63) - 1, "msg:9223372036854775808")
 
 
 def _leaf_paths(node: Any, path: tuple = ()) -> list[tuple]:
@@ -256,3 +262,30 @@ def test_no_odd_value_anywhere_in_a_recorded_payload_makes_the_webhook_raise(con
                     pytest.fail(f"{fixture.name} {path} = {value!r}: {type(error).__name__}: {error}")
                 tried += 1
     assert tried > 1000
+
+
+def test_an_out_of_range_error_code_is_stored_as_absent(conn, make_renewal, mock) -> None:
+    renewal = make_renewal(window_expires_at=clock.iso(clock.now() + timedelta(hours=5)))
+    message_id = _cloud_send(conn, renewal["id"])
+    wc.process_webhook(conn, *_signed(_status_doc(errors=[{"code": 2**63, "title": "x"}], status="failed")))
+    record = wc.delivery_record(conn, message_id)
+    assert record["status"] == "failed" and record["error_code"] is None
+    wc.process_webhook(conn, *_signed(_status_doc(errors=[{"code": 2**63 - 1, "title": "x"}], status="sent")))
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(131047, 131047), ("131047", 131047), (0, 0), (2**63 - 1, 2**63 - 1), (2**63, None), (-1, None), (True, None),
+     ("²", None), ("9" * 30, None), ("", None), (None, None), (1.5, None), ({"a": 1}, None), ("12a", None)],
+)
+def test_a_number_from_outside_is_used_only_when_sqlite_can_hold_it(value, expected) -> None:
+    assert wc._sqlite_int(value) == expected
+
+
+@pytest.mark.parametrize("code", ["²", "9" * 30, {"a": 1}, -5])
+def test_an_odd_error_code_in_a_send_answer_is_still_a_refusal(code) -> None:
+    import httpx
+
+    response = httpx.Response(400, json={"error": {"code": code, "message": "synthetic"}})
+    answer = wc._answer_from(response)
+    assert answer.outcome == "refused" and answer.code is None
