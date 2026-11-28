@@ -114,6 +114,7 @@ def _tick() -> TickResult:
         schedule = Schedule.load()
         _release_queue(conn, now, result)
         _send_due(conn, now, schedule, result)
+        queue.prune(conn, now=now)
         runtime.set(conn, LAST_TICK_KEY, json.dumps(result.as_dict()))
     finally:
         conn.close()
@@ -174,7 +175,8 @@ def _release_one(conn: sqlite3.Connection, queue_id: int, now: datetime) -> tupl
         why = queue.STEP_SENT_SINCE
     if why is None:
         trail = {"by": BY_SCHEDULER, "queue_id": queue_id, "queued_by": held["queued_by"], "queued_at": held["queued_at"]}
-        sent = reminders.deliver(conn, renewal, step, "system", now=now, trail=trail)
+        actor = "operator" if held["queued_by"] == "operator" else "system"
+        sent = reminders.deliver(conn, renewal, step, actor, now=now, trail=trail)
         if sent.sent:
             queue.mark_sent(conn, queue_id, sent.message_id, now)
             return ("sent", renewal_id, number)

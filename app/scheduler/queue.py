@@ -21,7 +21,7 @@ the two audit actions written here; a reminder that goes out is audited by the s
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Mapping
 
 from app import audit, clock
@@ -30,6 +30,15 @@ from app.config import get_settings
 QUEUED, SENT, DROPPED = "queued", "sent", "dropped"
 ACTION_QUEUED = "reminder_queued"
 ACTION_DROPPED = "reminder_dropped"
+
+LAST_QUEUED_LIMIT = 2000
+"""How many of the newest queue rows ``last_queued`` reads. The table is pruned too, so this is a belt
+and braces bound; the first look it serves is re-checked exactly inside the send transaction."""
+
+PRUNE_AFTER_DAYS = 3
+"""A sent queue row is kept for this many days, then pruned on a tick. Queued and dropped rows are
+never pruned: a queued row is still owed its release, and a dropped row is what stops the tick
+re-attempting the step until its day of the schedule has passed."""
 
 OPTED_OUT_SINCE = "The owner opted out after this reminder was queued"
 PAID_SINCE = "The owner paid after this reminder was queued"
@@ -71,12 +80,18 @@ def waiting_for(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] | N
 
 
 def last_queued(conn: sqlite3.Connection) -> dict[int, datetime]:
-    """For each renewal, when the scheduler last queued or dropped a reminder for it."""
+    """For each renewal, when the scheduler last queued or dropped a reminder for it.
+
+    Only the ``LAST_QUEUED_LIMIT`` newest rows are read: this is the scheduler's first look, and a
+    renewal it misses is read again, exactly, by ``last_queued_for`` inside the send transaction.
+    """
     found: dict[int, datetime] = {}
-    for row in conn.execute("SELECT renewal_id, queued_at FROM reminder_queue ORDER BY id"):
+    for row in conn.execute(
+        "SELECT renewal_id, queued_at FROM reminder_queue ORDER BY id DESC LIMIT ?", (LAST_QUEUED_LIMIT,)
+    ):
         moment = clock.parse(row["queued_at"])
         if moment is not None:
-            found[int(row["renewal_id"])] = moment  # a later row replaces an earlier one
+            found.setdefault(int(row["renewal_id"]), moment)  # the newest row for a renewal is seen first
     return found
 
 
@@ -164,3 +179,20 @@ def record_dropped(
     queue_id = int(cursor.lastrowid)
     audit.record(conn, renewal_id, "system", ACTION_DROPPED, {"step": int(step), "queue_id": queue_id, "reason": reason})
     return get(conn, queue_id) or {}
+
+
+def prune(conn: sqlite3.Connection, *, now: datetime | None = None, days: int = PRUNE_AFTER_DAYS) -> int:
+    """Delete ``sent`` rows older than ``days``. Queued and dropped rows are never pruned.
+
+    A sent row is no longer needed once it is a few days old: what went out is recorded by
+    ``renewals.last_reminder_at`` and the audit trail. A dropped row is kept, because it is the only
+    thing that stops the tick re-attempting the step until its day of the schedule has passed. Returns
+    how many rows were deleted. Called by the scheduler's tick.
+    """
+    now = clock.to_ist(now) if now is not None else clock.now()
+    cutoff = clock.iso(now - timedelta(days=int(days)))
+    cursor = conn.execute(
+        "DELETE FROM reminder_queue WHERE status = ? AND done_at IS NOT NULL AND done_at < ?",
+        (SENT, cutoff),
+    )
+    return int(cursor.rowcount)

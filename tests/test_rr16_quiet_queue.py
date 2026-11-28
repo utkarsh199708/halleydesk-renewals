@@ -498,7 +498,7 @@ def test_the_console_button_in_quiet_hours_queues_when_the_scheduler_is_on(conn,
     clock.set_fixed(at(26, 9, 0))
     assert tick().sent == [(renewal["id"], 1)]
     (sent,) = audit.list(conn, renewal["id"], action="reminder_sent")
-    assert sent["actor"] == "system" and sent["detail"]["queued_by"] == "operator"
+    assert sent["actor"] == "operator" and sent["detail"]["queued_by"] == "operator"
 
 
 def test_the_console_route_reports_a_queued_reminder_as_a_normal_answer(conn, make_renewal, quiet_nights) -> None:

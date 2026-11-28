@@ -305,6 +305,18 @@ def detail(renewal_id: int) -> dict[str, Any]:
             next_reminder = reminders.preview(row)
         except Exception:  # a preview is a convenience; the page still works without it
             next_reminder = None
+        from app.scheduler import queue as reminder_queue
+
+        queued_row = reminder_queue.waiting_for(conn, renewal_id)
+        queued = None
+        if queued_row is not None:
+            queued = {
+                "step": queued_row["step"],
+                "queued_at": queued_row["queued_at"],
+                "release_at": queued_row["release_at"],
+                "by": queued_row["queued_by"],
+                "reason": queued_row["held_reason"],
+            }
         book_row = _book_row(row)
         renewal = {key: row[key] for key in row.keys() if key not in ("record", "llm_history", "llm_history_key", "mobile")}
         renewal["mobile"] = book_row["mobile"]
@@ -321,6 +333,7 @@ def detail(renewal_id: int) -> dict[str, Any]:
                 "policy": policy,
                 "audit": audit.list(conn, renewal_id),
                 "next_reminder": next_reminder,
+                "queued": queued,
                 "contactable": book_row["contactable"],
                 "reason": book_row["reason"],
             }

@@ -85,15 +85,18 @@ def send_time() -> time:
         return DEFAULT_SEND_TIME
 
 
-def day_before_end(renewal_row: Mapping[str, Any], now: datetime | None = None) -> datetime | None:
+def day_before_end(
+    renewal_row: Mapping[str, Any], now: datetime | None = None, at_time: time | None = None
+) -> datetime | None:
     """``send_time`` on the day before the policy ends, while that moment is still ahead; else None.
 
     It is the "A day before it ends" choice of Remind me later. None once it has passed: the policy
-    ends tomorrow and the time has gone by, ends today, or has ended.
+    ends tomorrow and the time has gone by, ends today, or has ended. ``at_time`` lets a caller that
+    already read the schedule's time of day pass it in, so the file is not read again.
     """
     now = clock.to_ist(now) if now is not None else clock.now()
     expiry = date.fromisoformat(str(renewal_row["expiry_date"])[:10])
-    moment = datetime.combine(expiry - timedelta(days=1), send_time(), tzinfo=clock.IST)
+    moment = datetime.combine(expiry - timedelta(days=1), send_time() if at_time is None else at_time, tzinfo=clock.IST)
     return moment if now < moment else None
 
 

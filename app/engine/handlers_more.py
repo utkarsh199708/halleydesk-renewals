@@ -63,11 +63,11 @@ def _is_open(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
 # --------------------------------------------------------------------------
 
 
-def snooze_moment(renewal: dict[str, Any], choice: dict[str, Any], now: Any = None) -> Any:
+def snooze_moment(renewal: dict[str, Any], choice: dict[str, Any], now: Any = None, at_time: Any = None) -> Any:
     """The moment this choice would store as ``snooze_until``, or None when the choice is not on offer now."""
     now = clock.to_ist(now) if now is not None else clock.now()
     if choice["days"] is None:
-        return reminders.day_before_end(renewal, now)
+        return reminders.day_before_end(renewal, now, at_time=at_time)
     until = now + timedelta(days=int(choice["days"]))
     expiry = date.fromisoformat(str(renewal["expiry_date"])[:10])
     if now.date() <= expiry < until.date():
@@ -81,9 +81,14 @@ def snooze_on_offer(renewal: dict[str, Any]) -> bool:
 
 
 def _offered(renewal: dict[str, Any]) -> list[str]:
-    """The ids of the snooze rows that are on offer for this renewal now."""
+    """The ids of the snooze rows that are on offer for this renewal now.
+
+    The schedule's time of day is read once here and handed to each choice, so the list never
+    re-reads ``reminder_schedule.json`` per row.
+    """
     now = clock.now()
-    return [choice["id"] for choice in SNOOZE_CHOICES if snooze_moment(renewal, choice, now) is not None]
+    at_time = reminders.send_time()
+    return [choice["id"] for choice in SNOOZE_CHOICES if snooze_moment(renewal, choice, now, at_time) is not None]
 
 
 @on_tap("remind_later")
