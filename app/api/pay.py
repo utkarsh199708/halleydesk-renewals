@@ -155,13 +155,27 @@ def _bad_link(error: Exception) -> HTMLResponse:
     return _html(page.problem_page("This link is not valid", "Please use the link from the chat."), 400)
 
 
-def _load(token: str, *, pressing: bool = False) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
-    """The payment and the page view for a token, or the page to return instead.
+class _OnHoldPage(HTMLResponse):
+    """The "on hold" page, so that a press of Pay can tell it from the other pages ``_load`` returns."""
 
-    ``pressing`` is True for a press of Pay. The "on hold" page is an expected state while a person holds
-    the conversation, so opening the link gets it with 200 and the browser logs no error (RR-125); a press
-    on a page held open from before the hold is a refused action and gets it with 409.
+
+def _on_hold_page(status: int) -> HTMLResponse:
+    """The page while a person holds the conversation: no payment details and no Pay button.
+
+    Opening the link gets it with 200: the hold is an expected state, not a client error, and the browser
+    logs nothing (RR-125). A press on a page held open from before the hold is a refused action: 409.
     """
+    partner = get_settings().partner_name
+    markup = page.problem_page(
+        ON_HOLD_TITLE,
+        f"A member of the {partner} team is helping with this renewal, so payment is paused. "
+        "Nothing was charged. They will reply in the chat.",
+    )
+    return _OnHoldPage(markup, status_code=status, headers=NO_STORE)
+
+
+def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
+    """The payment and the page view for a token, or the page to return instead."""
     try:
         payload = security.verify_token(token)
         payment_id = int(payload["payment_id"])
@@ -203,12 +217,7 @@ def _load(token: str, *, pressing: bool = False) -> tuple[dict[str, Any], dict[s
     if refusal == "superseded":
         return _html(page.problem_page(NOT_VALID_TITLE, "Please use the latest payment link in the chat."), 410)
     if payment["status"] != "paid" and renewal["handled_by"] == "operator":
-        partner = get_settings().partner_name
-        return _html(page.problem_page(
-            ON_HOLD_TITLE,
-            f"A member of the {partner} team is helping with this renewal, so payment is paused. "
-            "Nothing was charged. They will reply in the chat.",
-        ), 409 if pressing else 200)
+        return _on_hold_page(200)
     vehicle = (from_json(renewal["record"], {}) or {}).get("vehicle", {})
     view = {
         "insurer": page.insurer_name(payment["insurer_code"]),
@@ -244,7 +253,9 @@ def pay_page(token: str) -> HTMLResponse:
 @router.post("/pay/{token}/submit")
 async def pay_submit(token: str, request: Request) -> HTMLResponse:
     """The owner pressed a button. The simulator signs the event and the same code as the callback handles it."""
-    loaded = _load(token, pressing=True)
+    loaded = _load(token)
+    if isinstance(loaded, _OnHoldPage):
+        return _on_hold_page(409)  # the press is refused; nothing is charged
     if isinstance(loaded, HTMLResponse):
         return loaded
     payment, view = loaded
