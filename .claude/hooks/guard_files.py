@@ -17,6 +17,8 @@ HYGIENE_MESSAGE = ("Blocked: tests/test_hygiene.py and tests/hygiene_hashes.json
                    "dedicated change if a skip path is truly required, and have a gate session review it.")
 GIT_CONFIG_MESSAGE = ("Blocked: a git config file may not be written from a task. An alias or include in it can hide a push to main. "
                       "Use git config for ordinary settings, or ask the orchestrator.")
+UNREADABLE_MESSAGE = ("Blocked: this command line hides what it runs (a command word from a substitution or variable, or a shell that reads "
+                      "its commands from stdin), so the hook cannot tell which files it writes. Write the command out in full.")
 WORKTREE_MESSAGE = "Blocked: that path is in another Renewals worktree. Edit only files in this session's worktree."
 SYNTHETIC_MESSAGE = ("Blocked: only synthetic demo data may be written (example.com emails, seed phones, the named seed owners "
                      "and 'Demo Motors Insurance Broking').")
@@ -210,6 +212,9 @@ def main(data: dict) -> None:
         if isinstance(path, str) and path:
             check_path(path, session, inp, cwd, warnings)
     elif tool in ("Bash", "Monitor"):
+        for walked, _ in h.walk(str(inp.get("command") or ""), cwd):
+            if walked.unsure:
+                h.deny(UNREADABLE_MESSAGE)  # a command word or script the hook cannot read could write any file
         for path, here in bash_write_targets(str(inp.get("command") or ""), cwd):
             if path and path not in ("/dev/null", "-") and not path.startswith(("&", "/dev/")):
                 check_path(path, session, None, here, [])

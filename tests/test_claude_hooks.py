@@ -719,7 +719,7 @@ def test_key_guard_sees_through_other_command_runners(command):
     ("guard_port.py", "taskset -c 0 python -m pytest -q"), ("guard_port.py", "xargs python -m pytest -q"),
     ("guard_port.py", "systemd-run --user python -m pytest -q"), ("guard_key.py", "xargs grep -n foo"),
     ("guard_key.py", "find . -name '*.py' | xargs wc -l"), ("guard_key.py", "flock /tmp/l .venv/bin/python -m pytest -q"),
-    ("guard_key.py", "flock /tmp/l git status"), ("guard_key.py", "script -q /tmp/typescript"),
+    ("guard_key.py", "flock /tmp/l git status"), 
 ])
 def test_everyday_use_of_command_runners_is_allowed(hook, command, wt):
     assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"
@@ -1556,3 +1556,118 @@ def test_round_12_git_guard_denies_gh_merges_and_api_writes_to_main(command, wt)
 ])
 def test_round_12_git_guard_allows_ordinary_gh_use(command, wt):
     assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- round 13 (gate findings 1-9)
+
+R13_GIT_DENY = [
+    # 1: a command line held in a variable
+    "c=\"git push origin HEAD:main\"; $c", "c=\"git push origin HEAD:main\"; ${c}", "c='git push --force origin rr-x'; $c",
+    "c=\"git merge rr-x\"; git checkout main; $c", "a=\"origin HEAD:main\"; git push $a", "r=\"git push\"; $r origin HEAD:main",
+    # 2: a substitution inside the command word
+    "gi$(echo t) push origin HEAD:main", "bash -c \"gi$(echo t) push origin HEAD:main\"", "gi`echo t` push origin HEAD:main",
+    "g${X}t push origin HEAD:main", "git$(echo) push origin HEAD:main",
+    # 3: push arguments from a substitution
+    "git push $(echo origin HEAD:main)", "git push `echo origin HEAD:main`", "git push origin $(echo main)", "git push \"$(git remote)\" rr-x",
+    # 4: a shell that reads stdin, in other spellings
+    "echo 'git push origin HEAD:main' | bash /dev/stdin", "echo 'git push origin HEAD:main' | bash /proc/self/fd/0",
+    "echo 'git push origin HEAD:main' | bash /dev/fd/0", "echo 'git push origin HEAD:main' | bash -o posix",
+    "echo 'git push origin HEAD:main' | bash -O extglob", "echo 'git push origin HEAD:main' | bash +o posix",
+    "echo 'git push origin HEAD:main' | bash --rcfile /dev/null", "echo 'git push origin HEAD:main' | script -q /dev/null",
+    "echo 'git push origin HEAD:main' | script", "cat <<EOF | sh\ngit push origin HEAD:main\nEOF", "echo 'git push origin HEAD:main' | xargs -0 sh -c",
+    "echo 'git push origin HEAD:main' | xargs sh -c", "echo 'git push origin HEAD:main' | sh -s -- x",
+    # 5: aliases that carry part of the command
+    "alias g=git\ng push origin HEAD:main", "alias p='git push'\np origin HEAD:main", "alias g='git ' p='push'\ng p origin HEAD:main",
+    "shopt -s expand_aliases\nalias g=git\ng push origin HEAD:main", "alias g=git; g push origin HEAD:main",
+    # 6: IFS by a builtin, extglob refspecs
+    "read -r IFS <<< ,; c=git,push,origin,HEAD:main; $c", "printf -v IFS ,; c=git,push,origin,HEAD:main; $c",
+    "mapfile -t IFS < /tmp/x; $c", "touch HEAD:main\nshopt -s extglob\ngit push origin HEAD:@(main)", "git push origin 'HEAD:+(main)'",
+    "git push origin 'HEAD:!(x)'", "git push origin 'HEAD:?(main)'",
+    # 8: hygiene restore through a source revision
+    "git checkout a0b8876 -- tests", "git checkout HEAD~1 -- .", "git checkout HEAD~1 .", "git checkout HEAD~1 -- :/", "git checkout HEAD~1 -- tests/",
+    "git checkout HEAD~1 -- 'tests/test_hyg*'", "git checkout HEAD~1 -- tests/test_hygiene.p?", "git checkout HEAD~1 -- ':(glob)tests/*hygiene*'",
+    "git checkout HEAD~1 -- ':(icase)TESTS/TEST_HYGIENE.PY'", "git checkout HEAD~1 -- $(echo tests/test_hygiene.py)", "git restore --source=HEAD~1 -- tests",
+    "git restore --source=HEAD~1 .", "git restore -s HEAD~1 --pathspec-from-file=/tmp/list", "git restore --source HEAD~1 :/",
+    "git archive HEAD~1 tests/test_hygiene.py | tar -x", "git archive HEAD~1 | tar -x", "git archive HEAD~1 tests | tar x",
+    "git reset HEAD~1 -- tests/test_hygiene.py", "git checkout-index -a -f", "git checkout-index --all", "git checkout HEAD~1 --pathspec-from-file=/tmp/l",
+    "git checkout abc123 -- ../tests/test_hygiene.py",
+]
+
+
+@pytest.mark.parametrize("command", R13_GIT_DENY)
+def test_round_13_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "c=\"git status\"; $c", "c='git log --oneline -3'; ${c}", "a=\"origin rr-99-sample\"; git push $a", "echo gi$(echo t)", "git push origin rr-99-sample",
+    "bash -o posix script.sh", "bash -O extglob script.sh", "bash --rcfile x script.sh", "script -c 'ls' /dev/null", "bash ./scripts/x.sh",
+    "xargs sh -c 'echo hi' _", "alias g=git\ng status", "alias ll='ls -l'\nll", "read -r line < /tmp/x", "printf -v x %s y", "git push origin 'HEAD:rr-99-sample'",
+    "git checkout -- app/x.py", "git checkout HEAD~1 -- app/x.py", "git restore --source=HEAD~1 app/x.py", "git checkout rr-99-other", "git archive HEAD | tar -x -C /tmp/x",
+    "git archive -o /tmp/a.tar HEAD", "git restore .", "git checkout .", "git reset HEAD -- app/x.py", "git checkout HEAD~1 -- docs/PRD.md",
+    "git restore --source=HEAD~1 -- app", "git checkout-index -f -- app/x.py",
+])
+def test_round_13_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+R13_PORT_DENY = [
+    "c=\"python3 run.py\"; $c", "c=\"python3 -m app\"; $c", "c=\"pkill -f run.py\"; $c", "pyth$(echo on3) run.py", "gi$(echo t) status; py$(echo thon) run.py",
+    "echo 'RENEWALS_PORT=4300 python3 run.py' | bash -o posix", "echo 'python3 run.py' | bash /dev/stdin", "echo 'python3 run.py' | script -q /dev/null",
+    "echo 'python3 run.py' | xargs -0 sh -c", "alias r=python3\nr run.py", "alias go='python3 run.py'\ngo",
+    # 7: kill patterns are regular expressions
+    "pkill -f 'ru[n].py'", "pkill -f 'run\\.py'", "pkill -f run", "pkill -f pyth", "pkill -f app", "pkill -f 'p[y]thon'", "pkill -f 'r?n.py'", "pkill -f .",
+    "pkill -fx '.*'", "killall -r 'pyth.*'", "killall -u box", "pkill -u $USER", "pkill -P 1", "pkill -g 1", "pkill -s 1", "pkill -t pts/0", "kill -9 -1",
+    "kill -- -1", "kill 0", "kill -TERM -1", "for p in $(pgrep -f run.py); do kill $p; done", "pgrep -f run.py | while read p; do kill $p; done",
+    "kill -9 $(ps aux | awk '/run\\.py/ {print $2}')", "kill $(pgrep -f 'ru[n].py')", "pgrep -f x | xargs kill", "lsof -ti :8000 | xargs kill", "fuser -k 8000/tcp",
+    "if true; then pkill -f run.py; fi", "{ pkill -f run.py; }", "pkill -f '[r]un.py'", "pkill 'p.*'", "killall python3", "pkill -9 -f 'python run.py'",
+]
+
+
+@pytest.mark.parametrize("command", R13_PORT_DENY)
+def test_round_13_port_guard_denies(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "c=\"python -m pytest -q\"; $c", "pkill -f pytest", "pkill -f 'node build'", "killall firefox", "kill 12345", "kill -9 12345", "kill -TERM 777", "kill -s KILL 77",
+    "pgrep -f run.py", "kill $SERVER", "kill -0 $$", "ps aux | grep run.py", "pkill sleep", "pkill -f 'sleep 5'", "alias ll='ls -l'\nll",
+    "for f in a b; do echo $f; done", "if true; then ls; fi",
+])
+def test_round_13_port_guard_allows(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+R13_KEY_DENY = [
+    "echo env | bash /dev/stdin", "echo env | script -q /dev/null", "echo env | bash -o posix", "echo printenv | xargs -0 sh -c", "c=\"printenv\"; $c",
+    "c=\"cat /workspace/halleydesk/secrets/k\"; $c", "gi$(echo t) status; pr$(echo intenv)",
+    "find /workspace -type f | xargs cat", "find /workspace -type f -print0 | xargs -0 cat", "find /workspace -type f -printf '%p\\n' | xargs cat",
+    "ls -R /workspace | xargs cat", "du -a /workspace | cut -f2 | xargs cat", "tree -fi /workspace | xargs cat",
+    "find /workspace/halleydesk -name '*.env' | while read f; do cat $f; done", "find / -type f | xargs grep sk-", "ls -R /workspace/halleydesk | xargs -I{} cat {}",
+]
+
+
+@pytest.mark.parametrize("command", R13_KEY_DENY)
+def test_round_13_key_guard_denies(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "find app -type f | xargs wc -l", "ls -R app | head", "find /workspace -name x | wc -l", "find . -name '*.py' | xargs wc -l", "c=\"ls app\"; $c",
+    "echo env | cat", "script -c 'ls' /dev/null", "find /workspace | head", "du -a app | cut -f2 | xargs wc -c",
+])
+def test_round_13_key_guard_allows(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "echo 'echo x > tests/test_hygiene.py' | bash /dev/stdin", "echo x | bash -o posix", "gi$(echo t) status", "echo y | script -q /dev/null",
+    "echo y | xargs -0 sh -c",
+])
+def test_round_13_file_guard_denies_commands_it_cannot_read(command, wt):
+    assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny"
+
+
+def test_round_13_file_guard_still_allows_ordinary_commands(wt):
+    for command in ("ls app", "cat run.py", "echo hi | cat", "bash -c 'echo hi'", "git status"):
+        assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "allow", command

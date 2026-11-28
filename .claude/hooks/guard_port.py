@@ -117,17 +117,70 @@ def is_interpreter_word(word: str, prev: str, nxt=None) -> bool:
     return word.startswith("python") or word in INTERPRETERS or word in LAUNCHER_FILES
 
 
-LAUNCHER_PATTERN = re.compile(r"run\.py|start\.(?:sh|ps1)|python|uvicorn|gunicorn|hypercorn|flask|-m\s+app\b|app/__main__")
+LAUNCHER_COMMAND_LINES = ("python run.py", "python3 run.py", "python3.10 run.py", "python3.11 run.py", "python3.12 run.py", "python3.13 run.py",
+                          ".venv/bin/python run.py", ".venv/bin/python3 run.py", "python -m app", "python3 -m app", ".venv/bin/python -m app",
+                          ".venv/bin/python3 -m app", "scripts/start.sh", "bash scripts/start.sh", "./start.sh", "sh start.sh", "pwsh start.ps1",
+                          "powershell start.ps1", "uvicorn app.main:app", "gunicorn app:app", "flask run")
+LAUNCHER_PROCESS_NAMES = ("python", "python3", "python3.10", "python3.11", "python3.12", "python3.13", "uvicorn", "gunicorn", "flask",
+                          "hypercorn", "run.py", "start.sh")
 PID_FINDER = re.compile(r"\b(?:pgrep|pidof|ps|lsof|fuser|ss|netstat)\b")
+PKILL_SELECTORS = {"-u", "-U", "-s", "-P", "-g", "-G", "-t", "-T", "--euid", "--uid", "--session", "--parent", "--pgroup", "--group", "--terminal"}
+KILLALL_SELECTORS = {"-u", "--user", "-g", "--process-group", "-y", "--younger-than", "-o", "--older-than", "-Z", "--context"}
+
+
+def pattern_hits_launcher(pattern: str, regex: bool = True) -> bool:
+    """True when a pkill / killall pattern, read as a regular expression, matches a launcher command line or process name. An
+    invalid pattern counts as a hit: the hook cannot tell what it would select."""
+    if not regex:
+        return pattern in LAUNCHER_PROCESS_NAMES
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return True
+    return any(rx.search(line) for line in (*LAUNCHER_COMMAND_LINES, *LAUNCHER_PROCESS_NAMES))
+
+
+def kill_targets_everything(args: list) -> bool:
+    """kill with pid 0 or a negative pid (a process group or every process)."""
+    seen_signal, operands, i = False, [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            operands += args[i + 1:]
+            break
+        if a in ("-s", "-n", "-l", "-L"):
+            seen_signal = True
+            i += 2
+            continue
+        if re.fullmatch(r"-\d+|-[A-Za-z][A-Za-z0-9]*", a) and not seen_signal:
+            seen_signal = True
+        else:
+            operands.append(a)
+        i += 1
+    for op in operands:
+        if re.fullmatch(r"-?\d+", op) and int(op) <= 0:
+            return True
+    return False
 
 
 def stops_the_launcher(cmd: h.Cmd, command: str) -> bool:
-    """True when a kill command would stop the demo without naming 4300: pkill / killall with a launcher pattern, or kill fed by
-    a process finder that searches for the launcher."""
-    if cmd.name in ("pkill", "killall"):
-        return any(LAUNCHER_PATTERN.search(a) for a in cmd.args if not a.startswith("-"))
+    """True when a kill command could stop the demo without naming 4300: pkill / killall whose pattern, read as a regular expression,
+    matches the launcher; selection by user, session, parent, group or terminal; kill of pid 0 or a negative pid; kill or fuser -k
+    fed by a process finder."""
+    args = cmd.args
+    if cmd.name == "pkill":
+        if any(a in PKILL_SELECTORS or a.startswith(("--parent=", "--session=", "--pgroup=", "--euid=", "--uid=", "--group=", "--terminal=")) for a in args):
+            return True
+        return any(pattern_hits_launcher(a) for a in args if not a.startswith("-"))
+    if cmd.name == "killall":
+        if any(a in KILLALL_SELECTORS for a in args):
+            return True
+        regex = any(a in ("-r", "--regexp") for a in args)
+        return any(pattern_hits_launcher(a, regex) for a in args if not a.startswith("-"))
     if cmd.name == "kill":
-        return bool(PID_FINDER.search(command) and LAUNCHER_PATTERN.search(command))
+        return kill_targets_everything(args) or bool(PID_FINDER.search(command))
+    if cmd.name == "fuser":
+        return any(a == "--kill" or (a.startswith("-") and not a.startswith("--") and "k" in a[1:]) for a in args)
     return False
 
 
@@ -145,7 +198,7 @@ def blocked(command: str) -> bool:
         for cmd in [cmd0, *h.embedded(cmd0, is_interpreter_word, skip=("git",))]:
             if judge(cmd, exported, cmd0):
                 return True
-    if re.search(r"\bxargs\b(?:\s+-\S+)*\s+kill\b", command) and PID_FINDER.search(command) and LAUNCHER_PATTERN.search(command):
+    if re.search(r"\bxargs\b(?:\s+-\S+)*\s+kill\b", command) and PID_FINDER.search(command):
         return True
     if "4300" in command and KILL_WORD.search(command):
         return True

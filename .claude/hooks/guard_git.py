@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """H-03 and H-04: nothing moves main, and nothing is force-pushed (including --force-with-lease)."""
 import os
+import posixpath
 import re
 import sys
 from pathlib import Path
@@ -89,6 +90,53 @@ def short_ref(ref: str) -> str:
     return ref
 
 
+def dangerous_pathspec(p: str) -> bool:
+    """A pathspec that is, covers or may expand to tests/test_hygiene.py or tests/hygiene_hashes.json."""
+    if not p or p.startswith(":") or any(c in p for c in "*?[$`"):
+        return True
+    norm = posixpath.normpath(p)
+    return norm in (".", "..", "tests") or norm.startswith("../") and norm.rstrip("/").endswith("tests") or \
+        os.path.basename(norm) in HYGIENE_FILE_NAMES
+
+
+def hygiene_restore(sub_name: str, args: list) -> bool:
+    """True when git would restore, replace or extract the hygiene files from another revision: checkout, restore, reset, checkout-index
+    and archive with a pathspec that is or may cover them. A plain checkout of a branch, or of other files, is fine."""
+    flat = [a for a in args if not a.startswith("-")]
+    if any(os.path.basename(a.split(":")[-1]) in HYGIENE_FILE_NAMES for a in flat):
+        return sub_name in ("checkout", "restore", "checkout-index", "reset", "archive")
+    if sub_name == "checkout-index":
+        return any(a in ("-a", "--all") or (a.startswith("-") and not a.startswith("--") and "a" in a[1:]) for a in args)
+    if any(a.startswith("--pathspec-from-file") for a in args) and sub_name in ("checkout", "restore", "reset"):
+        return True
+    if sub_name == "archive":
+        return any(dangerous_pathspec(a) for a in flat[1:])
+    if sub_name == "restore":
+        has_source = any(a in ("-s", "--source") or a.startswith("--source=") for a in args)
+        paths, skip, after_dd = [], False, False
+        for a in args:
+            if skip:
+                skip = False
+                continue
+            if a == "--":
+                after_dd = True
+                continue
+            if not after_dd and a in ("-s", "--source"):
+                skip = True
+                continue
+            if after_dd or not a.startswith("-"):
+                paths.append(a)
+        return has_source and any(dangerous_pathspec(p) for p in paths)
+    if sub_name in ("checkout", "reset"):
+        if "--" in args:
+            before, after = args[:args.index("--")], args[args.index("--") + 1:]
+            has_rev = any(not a.startswith("-") for a in before)
+            return has_rev and any(dangerous_pathspec(p) for p in after)
+        if len(flat) >= 2:
+            return any(dangerous_pathspec(p) for p in flat[1:])
+    return False
+
+
 def gh_message(args: list) -> bool:
     """True when a gh command merges a pull request or writes main through the API. -R/--repo and other flags may stand between
     the words, so pr ... merge is judged on the whole argument list."""
@@ -115,6 +163,8 @@ def gh_message(args: list) -> bool:
 
 def check_push(args: list, branch: str | None) -> str | None:
     """A deny message for a git push, or None. args are the arguments after 'push'."""
+    if any(h.has_unresolved(a) for a in args):
+        return MAIN_MESSAGE  # a substitution or variable among the arguments could be a refspec for main
     positional, i = [], 0
     while i < len(args):
         a = args[i]
@@ -186,6 +236,7 @@ def main(data: dict) -> None:
     cwd = data.get("cwd") or str(root)
     simulated: dict = {}
     variables: dict = {}
+    archive_seen = False
     for cmd0, here in h.walk(command, cwd):
         h.track_assignments(cmd0, variables)
         # walk() already expanded plain assignments
@@ -194,6 +245,9 @@ def main(data: dict) -> None:
                 h.deny(MAIN_MESSAGE)
         if cmd0.name == "gh":
             continue
+        if cmd0.name in ("tar", "bsdtar", "unzip") and archive_seen and not any(a in ("-C", "--directory") or a.startswith("--directory=") for a in cmd0.args):
+            if any(a == "x" or a == "--extract" or (a.startswith("-") and not a.startswith("--") and "x" in a) or a.startswith("x") for a in cmd0.args[:2]):
+                h.deny(HYGIENE_MESSAGE)  # git archive piped into tar -x would overwrite the working tree
         if cmd0.unsure:
             h.deny(MAIN_MESSAGE)
         # the command itself, then any git that an unlisted runner (parallel, fakeroot, chroot ...) would run
@@ -205,9 +259,10 @@ def main(data: dict) -> None:
             message = config_message(sub, args, config_options(cmd.args), [*variables, *cmd.assigns, *cmd0.assigns], cmd.args)
             if message:
                 h.deny(message)
-            if sub in ("checkout", "restore", "checkout-index") and any(
-                    os.path.basename(a.split(":")[-1]) in HYGIENE_FILE_NAMES for a in args if not a.startswith("-")):
+            if hygiene_restore(sub, args):
                 h.deny(HYGIENE_MESSAGE)  # git can bring back an older, weaker hygiene test
+            if sub == "archive":
+                archive_seen = True
             if any(t.startswith("ext::") for t in cmd.args):
                 h.deny(MAIN_MESSAGE)  # the ext:: transport runs a shell command
             if sub not in KNOWN_GIT:

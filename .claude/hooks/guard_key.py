@@ -131,9 +131,35 @@ def as_grep(cmd: h.Cmd) -> h.Cmd:
     return cmd
 
 
+def lists_an_ancestor(cmd: h.Cmd, here: str) -> bool:
+    """True for a lister that walks a directory holding secrets/ and prints file names (find, ls -R, du -a, tree, fd, rg --files)."""
+    args = cmd.args
+    if cmd.name == "find":
+        points = []
+        for a in args:
+            if a.startswith(("-", "(", "!")):
+                break
+            points.append(a)
+    elif cmd.name == "ls" and any(a in ("-R", "--recursive") or (a.startswith("-") and not a.startswith("--") and "R" in a[1:]) for a in args):
+        points = [a for a in args if not a.startswith("-")]
+    elif cmd.name == "du" and any(a == "--all" or (a.startswith("-") and not a.startswith("--") and "a" in a[1:]) for a in args):
+        points = [a for a in args if not a.startswith("-")]
+    elif cmd.name in ("tree", "fd", "fdfind", "locate", "mlocate"):
+        points = [a for a in args if not a.startswith("-")]
+    elif cmd.name == "rg" and "--files" in args:
+        points = [a for a in args if not a.startswith("-")]
+    else:
+        return False
+    return any(holds_secrets(h.resolve(p, here)) for p in points) or (not points and holds_secrets(here))
+
+
 def reaches_secrets(command: str, cwd: str) -> bool:
     """Operand checks per simple command, each resolved against the directory that command runs in (cd and pushd followed)."""
+    listed = False
     for cmd, here in h.walk(command, cwd):
+        if listed and (cmd.stdin_args or cmd.name == "read"):
+            return True  # a listing of the key directory's parent is fed to xargs or a read loop
+        listed = listed or lists_an_ancestor(cmd, here)
         here = git_dir(cmd, here)
         cmd = as_grep(cmd)
         operands = path_operands(cmd)

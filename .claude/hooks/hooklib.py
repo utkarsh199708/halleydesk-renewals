@@ -16,7 +16,7 @@ from pathlib import Path
 SHARED_DOCS = ("README.md", "docs/KNOWN_ISSUES.md", "docs/PRD.md")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 
 
 # ------------------------------------------------------------------------------------------------ hook input and output
@@ -129,12 +129,13 @@ def is_key_path(path: str) -> bool:
 
 # ------------------------------------------------------------------------------------------------ shell parsing
 
-QUOTED_HEREDOC = re.compile(r"<<-?\s*(['\"])(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+QUOTED_HEREDOC = re.compile(r"<<-?\s*(['\"])(\w+)\1([^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 
 
 def strip_heredocs(command: str, quoted_only: bool = False) -> str:
     """Remove heredoc bodies. With quoted_only, only <<'EOF' bodies go: an unquoted heredoc expands $VARIABLES."""
-    return (QUOTED_HEREDOC if quoted_only else HEREDOC).sub(" ", command)
+    # the rest of the operator line (| sh, && git push ...) is a command and stays; only the body goes
+    return (QUOTED_HEREDOC if quoted_only else HEREDOC).sub(lambda m: " " + m.group(3), command)
 
 
 def strip_comments(text: str) -> str:
@@ -171,6 +172,8 @@ def strip_comments(text: str) -> str:
 def split_segments(command: str) -> list[list[str]]:
     """Simple commands of a shell line as token lists, split at ; && || | & and newlines. Heredoc bodies are dropped."""
     text = strip_comments(strip_heredocs(command)).replace("\n", " ; ")
+    # an extended glob inside a word (HEAD:@(main), x+(a|b)) is a pattern, not a subshell: make it a bracket glob so it stays one word
+    text = re.sub(r"(?<=[^\s;&|()$])([@+!?*])\(([^()]*)\)", r"\1[\2]", text)
     try:
         lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -208,7 +211,7 @@ NON_RUNNERS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "p
                "which", "type", "man", "less", "more", "sed", "awk", "tee", "diff", "cmp", "sort", "uniq", "tr", "cut", "basename",
                "dirname", "test", "true", "false", "mkdir", "touch", "rm", "cp", "mv", "stat", "file", "du"}
 BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*|[^{},\s]+\.\.[^{},\s]+)\}")
-GLOB_CHARS_RE = re.compile(r"[?*\[]")
+GLOB_CHARS_RE = re.compile(r"[?*\[]|[@+!]\(")
 
 
 def has_glob(text: str) -> bool:
@@ -425,6 +428,37 @@ def _shell_string(base: str, cur: str, nxt):
     return None
 
 
+SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "!"}
+SHELL_VALUED_OPTS = {"-o", "-O", "+o", "+O", "--rcfile", "--init-file"}
+STDIN_SCRIPT = re.compile(r"^(?:-|/dev/stdin|/dev/fd/\d+|/proc/[^/]+/fd/\d+)$")
+IFS_WRITERS = ("read", "printf", "mapfile", "readarray", "declare", "typeset", "local", "export", "readonly", "getopts", "eval")
+
+
+def shell_reads_stdin(args: list) -> bool:
+    """True when a shell (sh, bash ...) with these arguments takes its commands from stdin: no script operand, a script operand
+    that is /dev/stdin, /dev/fd/N or /proc/.../fd/N, or -s. The values of -o, -O, +o, --rcfile and --init-file are not scripts."""
+    if any(re.fullmatch(r"-[A-Za-z]*c", a) for a in args):
+        return False
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in SHELL_VALUED_OPTS:
+            skip = True
+            continue
+        if a in ("--version", "--help"):
+            return False
+        if a == "-":
+            return True
+        if a.startswith(("-", "+")):
+            if re.fullmatch(r"-[A-Za-z]*s", a):
+                return True
+            continue
+        return bool(STDIN_SCRIPT.match(a))
+    return True
+
+
 class Cmd:
     """One simple command: env assignments, the program name and its arguments. Wrappers such as nice, timeout, sudo and env
     are skipped together with their own options. unsure is set when a wrapper option is not understood."""
@@ -462,20 +496,21 @@ class Cmd:
                 self.args = [a.replace(r, "{}") for a in self.args]
 
     def _flag_hidden_commands(self) -> None:
-        """Mark the command unsure when what it runs cannot be read from the line: a command word that comes from a substitution
-        or an unresolved variable, a shell that reads its commands from stdin, source of a stream, and any IFS change (it
-        re-splits every later word)."""
+        """Mark the command unsure when what it runs cannot be read from the line: a command word with a substitution or variable
+        in it, a shell that reads its commands from stdin (a pipe, a heredoc, /dev/stdin, -s, script), source of a stream, and
+        any change of IFS (it re-splits every later word)."""
         name = self.name
-        if "IFS" in self.assigns or (name in ("export", "declare", "typeset", "readonly", "local") and any(a.startswith("IFS=") for a in self.args)):
+        if "IFS" in self.assigns or (name in IFS_WRITERS and any(a == "IFS" or a.startswith("IFS=") for a in self.args)):
             self.unsure = True
-        if name and (name.startswith("$") or "`" in name):
+        if name and ("$" in name or "`" in name):
             self.unsure = True
         if name in SHELLS:
-            has_c = any(re.fullmatch(r"-[A-Za-z]*c", a) for a in self.args)
-            positional = [a for a in self.args if not a.startswith("-")]
-            reads_stdin = any(re.fullmatch(r"-[A-Za-z]*s", a) or a == "-" for a in self.args)
-            if not has_c and (not positional or reads_stdin) and not any(a in ("--version", "--help") for a in self.args):
+            if shell_reads_stdin(self.args):
                 self.unsure = True
+            if self.stdin_args and self.args and re.fullmatch(r"-[A-Za-z]*c", self.args[-1]):
+                self.unsure = True  # xargs sh -c: the command string comes from stdin
+        if name == "script" and not any(re.fullmatch(r"-[A-Za-z]*c|--command(?:=.*)?", a) for a in self.args):
+            self.unsure = True  # script starts $SHELL, which reads the pipe
         if name in ("source", ".") and any(a.startswith(("/dev/", "/proc/")) for a in self.args):
             self.unsure = True
 
@@ -492,6 +527,9 @@ class Cmd:
         i, n = 0, len(tokens)
         while i < n:
             tok = tokens[i]
+            if tok in SHELL_KEYWORDS and i + 1 < n:
+                i += 1  # do / then / else / { / ! ... : the command follows
+                continue
             if ASSIGN.match(tok):
                 k, v = tok.split("=", 1)
                 self.assigns[k] = v
@@ -785,16 +823,63 @@ def _runner_dir(cmd, cwd: str) -> str:
     return cwd
 
 
+def _split_words(text: str) -> list:
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def expand_tokens(tokens: list, variables: dict) -> list:
+    """Substitute known variables. A word that was only a variable reference ($c, HEAD:$b) is split on blanks the way the shell
+    splits an unquoted expansion, so c="git push origin HEAD:main"; $c becomes the words git push origin HEAD:main."""
+    out = []
+    for t in tokens:
+        if "$" not in t:
+            out.append(t)
+            continue
+        new = expand_vars(t, variables)
+        if new != t and not re.search(r"\s", t) and not ASSIGN.match(t):
+            out += new.split()
+        else:
+            out.append(new)
+    return out
+
+
+def apply_aliases(cmd, aliases: dict):
+    """Replace an alias name at the start of a command by its value (and, after a value that ends in a blank, the next word too,
+    as bash does), so alias g=git followed by g push origin HEAD:main is judged as git push origin HEAD:main."""
+    tokens = list(cmd.tokens)
+    pos = next((i for i, t in enumerate(tokens) if not ASSIGN.match(t) and t not in SHELL_KEYWORDS), None)
+    changed = False
+    for _ in range(6):
+        if pos is None or pos >= len(tokens) or tokens[pos] not in aliases:
+            break
+        value = aliases[tokens[pos]]
+        words = _split_words(value)
+        tokens[pos:pos + 1] = words
+        changed = True
+        if value.endswith((" ", "\t")):
+            nxt = pos + len(words)
+            if nxt < len(tokens) and tokens[nxt] in aliases:
+                tokens[nxt:nxt + 1] = _split_words(aliases[tokens[nxt]])
+            break
+    return Cmd(tokens) if changed else cmd
+
+
 def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None):
     """(simple command, working directory) for every command in a shell line, following cd and pushd. A plain NAME=value
     assignment earlier in the line is substituted into $NAME and ${NAME} of later commands. A quoted command line that a
     program is given (tmux new -d '...', sh -c '...', parallel ::: '...') is walked too, starting in the directory the
     program runs it in; its own cd does not move the outer line."""
     variables: dict = dict(_variables or {})
+    aliases: dict = {}
     for cmd in iter_commands(command):
+        if aliases:
+            cmd = apply_aliases(cmd, aliases)
         track_assignments(cmd, variables)
         if variables and any("$" in t for t in cmd.tokens):
-            cmd = Cmd([expand_vars(t, variables) for t in cmd.tokens])
+            cmd = Cmd(expand_tokens(cmd.tokens, variables))
         if cmd.name in ("cd", "pushd") and cmd.args:
             target = [a for a in cmd.args if not a.startswith("-")]
             if target:
@@ -806,6 +891,10 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
                 for inner, inner_dir in walk(line, where, _depth + 1, variables):
                     inherit_env(inner, cmd)
                     yield inner, inner_dir
+        if cmd.name == "alias":
+            for a in cmd.args:
+                if "=" in a and not a.startswith("-"):
+                    aliases[a.split("=", 1)[0]] = a.split("=", 1)[1]
         if _depth < 3 and cmd.name == "alias":
             values = [a.split("=", 1)[1] for a in cmd.args if "=" in a and not a.startswith("-")]
             for line in [*values, " ".join(values)] if len(values) > 1 else values:
