@@ -430,3 +430,58 @@ def test_the_earliest_and_latest_months_still_work(conn):
     assert neutrality.parse_month("0002-01")[0] == date(2, 1, 1)
     assert neutrality.monthly_export(conn, "0002-04")["month"] == "0002-04"
     assert neutrality.parse_month("9999-11")[1] == date(9999, 12, 1)
+
+
+# ---------------------------------------------------------------- gate finding: the cap is judged on the exact share
+
+
+def place_many(conn, make_renewal, group: int, total: int) -> None:
+    for index in range(total):
+        place(conn, make_renewal, "SBI_GENERAL" if index < group else "HDFC_ERGO", 10000, "2026-11-02T12:00:00+05:30")
+
+
+def test_a_share_just_over_the_cap_is_over_even_when_it_rounds_to_the_cap(group_rules, conn, make_renewal):
+    group_rules(["SBI_GENERAL"])
+    place_many(conn, make_renewal, 126, 503)  # 25.0497%
+    share = neutrality.running_share(conn)
+    assert share["count_share_percent"] == 25.0  # rounded for display only
+    assert share["status"] == "over the cap" and share["alert"]["level"] == "over"
+    message = share["alert"]["message"]
+    assert "126 of 503" in message and "25.05%" in message and "above the 25% cap" in message
+
+
+def test_a_share_just_under_the_warning_is_within_even_when_it_rounds_to_it(group_rules, conn, make_renewal):
+    group_rules(["SBI_GENERAL"])
+    place_many(conn, make_renewal, 99, 496)  # 19.9597%
+    share = neutrality.running_share(conn)
+    assert share["count_share_percent"] == 20.0
+    assert share["status"] == "within the cap" and share["alert"] is None
+
+
+def test_exactly_at_the_cap_is_near_and_exactly_at_the_warning_is_near(group_rules, conn, make_renewal):
+    group_rules(["SBI_GENERAL"])
+    place_many(conn, make_renewal, 1, 4)  # exactly 25%: not above the cap
+    share = neutrality.running_share(conn)
+    assert share["status"] == "near the cap" and share["alert"]["level"] == "near"
+    assert "1 of 4" in share["alert"]["message"] and "25.0%" in share["alert"]["message"]
+
+
+def test_exactly_at_the_warning_is_near(group_rules, conn, make_renewal):
+    group_rules(["SBI_GENERAL"])
+    place_many(conn, make_renewal, 1, 5)  # exactly 20%
+    assert neutrality.running_share(conn)["status"] == "near the cap"
+
+
+@pytest.mark.parametrize(
+    "group, total, cap, warn, status",
+    [
+        (126, 503, 25, 20, "over the cap"),
+        (1, 4, 25, 20, "near the cap"),
+        (99, 496, 25, 20, "within the cap"),
+        (1, 5, 25, 20, "near the cap"),
+        (1, 3, 33.3, 20, "over the cap"),       # 33.333...% is above a 33.3% cap
+        (333, 1000, 33.3, 20, "near the cap"),  # 33.3% exactly
+    ],
+)
+def test_the_status_compares_the_exact_ratio(group, total, cap, warn, status):
+    assert neutrality.cap_status(group, total, cap, warn) == status
