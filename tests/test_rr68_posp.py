@@ -127,6 +127,65 @@ def test_a_blank_or_partial_person_is_no_person(renewal_record, block):
     assert resolve_person(record) is None
 
 
+PARTIAL_BLOCKS = [
+    {"person_id": "POSP-DEMO-0099", "name": "", "role": "POSP"},
+    {"person_id": "POSP-DEMO-0099", "name": "   ", "role": "POSP"},
+    {"person_id": "", "name": "Tara Placeholder (sample POSP)", "role": "POSP"},
+    {"person_id": "POSP-DEMO-0099", "name": "Tara Placeholder (sample POSP)", "role": "agent"},
+    {"person_id": "POSP-DEMO-0099", "name": "Tara Placeholder (sample POSP)"},
+    {"person_id": "POSP-DEMO-0099"},
+    {"role": "POSP"},
+]
+
+
+@pytest.mark.parametrize("block", PARTIAL_BLOCKS)
+def test_a_partial_block_at_a_listed_dealer_is_refused_not_replaced(conn, make_renewal, renewal_record, block):
+    # DLR-014 has a listed person; a block v2.0 sent for this sale must never be swapped for them.
+    assert resolve_person(renewal_record(qualified_person=block)) is None
+    _, payment = paid_renewal(conn, make_renewal, record={"qualified_person": block})
+    with pytest.raises(PolicyRefused):
+        issue_policy(conn, payment["id"])
+    assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("block", [None, {}, {"person_id": None, "name": None, "role": None},
+                                   {"person_id": "", "name": " ", "role": ""}])
+def test_an_absent_or_empty_block_asks_the_dealer_list(renewal_record, block):
+    record = renewal_record()
+    record["qualified_person"] = block
+    assert resolve_person(record) == ROHAN_PERSON
+
+
+INVISIBLE = {
+    "zero width space": "​",
+    "word joiner": "⁠",
+    "byte order mark": "﻿",
+    "zero width joiner": "‍",
+    "soft hyphen": "­",
+    "left-to-right mark": "‎",
+    "control character": "\u0007",
+    "mixed": "​⁠ ﻿ ",
+}
+
+
+@pytest.mark.parametrize("field", ["name", "person_id"])
+@pytest.mark.parametrize("label", sorted(INVISIBLE))
+def test_an_invisible_name_or_id_refuses_the_issue(conn, make_renewal, renewal_record, field, label):
+    block = {"person_id": "POSP-DEMO-0099", "name": "Tara Placeholder (sample POSP)", "role": "POSP"}
+    block[field] = INVISIBLE[label] * 3
+    assert resolve_person(renewal_record(qualified_person=block)) is None
+    _, payment = paid_renewal(conn, make_renewal, record={"qualified_person": block})
+    with pytest.raises(PolicyRefused):
+        issue_policy(conn, payment["id"])
+    assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
+
+
+def test_invisible_characters_inside_a_real_name_are_dropped(renewal_record):
+    block = {"person_id": "POSP-​DEMO-0099﻿", "name": "Tara⁠ Placeholder (sample POSP)", "role": "POSP"}
+    assert resolve_person(renewal_record(qualified_person=block)) == {
+        "person_id": "POSP-DEMO-0099", "name": "Tara Placeholder (sample POSP)", "role": "POSP"}
+
+
 # ------------------------------------------------------------------ fail closed
 
 
