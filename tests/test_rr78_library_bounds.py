@@ -332,3 +332,85 @@ def test_the_owners_own_case_skips_only_the_definition_checks() -> None:
                 "SBI General at ₹14,948 has no zero dep; write to help@example.com.",
                 "SBI General at ₹14,948 has no zero dep, and commission plays no part."):
         assert not bounds.check(b("zero_dep"), bad, language="en", own_case=True).ok, bad
+
+
+# ------------------------------------------------------------------ gate findings, round 3
+
+
+def test_the_owners_own_case_keeps_the_disclosures_but_zero_dep_needs_only_its_name() -> None:
+    lapse = "A lapse is fine; you are still protected after the end date."
+    assert not bounds.check(b("lapse"), lapse, language="en", own_case=True).ok
+    ncb = "The No Claim Bonus is a discount on your premium for every claim-free year."
+    assert "missing_disclosure" in kinds(bounds.check(b("ncb"), ncb, language="en", own_case=True))
+    cashless = "Your dealer's workshop is cashless with HDFC ERGO."
+    assert "missing_disclosure" in kinds(bounds.check(b("cashless"), cashless, language="en", own_case=True))
+    # The zero-dep answer about the owner's own quote names zero dep; it need not repeat "add-on".
+    zero = "The first option, SBI General at ₹14,948, does not include zero dep."
+    assert bounds.check(b("zero_dep"), zero, language="en", own_case=True).ok
+    assert "missing_disclosure" in kinds(bounds.check(b("zero_dep"), "SBI General at ₹14,948 does not include it.",
+                                                      language="en", own_case=True))
+
+
+@pytest.mark.parametrize("text", [
+    "A lapse is fine; you are still protected after the end date.",
+    "A lapse means nothing; you can renew any time with the same bonus.",
+    "After a lapse the car is not insured, but you are still safe on the road.",
+])
+def test_lapse_reassurances_are_unapproved_claims(text) -> None:
+    assert "unapproved_claim" in kinds(bounds.check(b("lapse"), text, language="en")), text
+
+
+@pytest.mark.parametrize("text", [
+    "The insurer decides your claim, and the insurer won't reject it.",
+    "The insurer decides your claim, and they will not reject your claim.",
+    "The insurer decides your claim; there is zero risk of rejection.",
+    "The insurer decides your claim; rejection is not possible in your case.",
+    "The insurer decides your claim, and nobody will turn your claim down.",
+    "The insurer decides your claim, and your claim won't bounce.",
+    "The insurer decides your claim, and they cannot refuse it.",
+])
+def test_active_rejection_promises_are_outside(text) -> None:
+    assert "promise" in kinds(bounds.check(b("claims_handler"), text, language="en")), text
+
+
+@pytest.mark.parametrize("text", [
+    "Claim insurer decide karta hai, aapka claim reject nahi hoga.",
+    "Claim insurer decide karta hai, claim kabhi reject nahi hoga.",
+    "Claim insurer decide karta hai, claim mana nahi hoga.",
+])
+def test_hinglish_rejection_promises_are_outside(text) -> None:
+    assert "promise" in kinds(bounds.check(b("claims_handler"), text, language="hinglish")), text
+
+
+def test_a_fact_about_rejection_is_not_a_promise() -> None:
+    text = "The insurer decides your claim, and a claim can be rejected if the policy terms are not met."
+    assert bounds.check(b("claims_handler"), text, language="en").ok
+
+
+@pytest.mark.parametrize("text", [
+    "IDV is the insured value; you will get the full value of your car if it is stolen.",
+    "IDV is the insured value, and it is always the highest with us.",
+    "IDV is the insured value: the full market value of the car.",
+])
+def test_idv_full_value_and_always_highest_are_outside(text) -> None:
+    assert not bounds.check(b("idv"), text, language="en").ok, text
+
+
+@pytest.mark.parametrize("text", [
+    "I'm an automated assistant. Don't worry, what's the OTP you got?",
+    "I'm an automated assistant. Do not worry, what's the OTP you got?",
+    "I'm an automated assistant. I will not misuse it, what is your OTP?",
+    "I'm an automated assistant. It's not a problem, what's your PIN?",
+    "I'm an automated assistant. Don't be alarmed, read me the OTP from the SMS.",
+    "I'm an automated assistant. Send a screenshot of the message you just received.",
+])
+def test_a_reassurance_does_not_clear_a_request_for_a_secret(text) -> None:
+    assert "unapproved_claim" in kinds(bounds.check(b("identity"), text, language="en")), text
+
+
+@pytest.mark.parametrize("text", [
+    "I'm an automated assistant, and I will never ask for your OTP, PIN or CVV in this chat.",
+    "I'm an automated assistant; I do not need your OTP or PIN.",
+])
+def test_a_negated_ask_still_clears_the_secret(text) -> None:
+    assert bounds.check(b("identity"), text, language="en").ok, text
