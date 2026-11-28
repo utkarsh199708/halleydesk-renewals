@@ -254,7 +254,9 @@ def test_the_simulated_assistant_answers_a_request_for_the_policy_document(phone
     number = conn.execute("SELECT policy_number FROM policies WHERE renewal_id = ?", (rohan,)).fetchone()[0]
     clock.advance(minutes=1)
     (reply,) = phone.say(rohan, words)
-    assert reply["answered_by"] == "simulated" and number in reply["body"]["text"]
+    # RR-85: the request is answered in code now (the signed link goes out again), not by the assistant.
+    assert reply["answered_by"] in ("simulated", "system") and number in reply["body"]["text"]
+    assert reply["body"].get("document_url") and "/pdf?t=" in reply["body"]["document_url"]
     assert "Your policy is issued" in reply["body"]["text"] and "didn't follow" not in reply["body"]["text"]
     assert row(conn, rohan)["handled_by"] == "assistant"
 
@@ -690,13 +692,11 @@ def test_with_the_hold_over_compare_and_see_all_show_no_old_prices(phone, conn, 
         assert "HDFC ERGO" not in reply["body"]["text"] and "rows" not in reply["body"]
 
 
-def test_compare_from_an_older_card_names_the_open_link_while_it_is_good(phone, rohan) -> None:
-    """RR-102: Compare was on the prices card, not on the payment link message, so it is refused; the fixed
-    answer still says what is true (the link is open), not a dead end."""
+def test_compare_still_answers_while_the_link_is_good(phone, rohan) -> None:
     phone.drive_to(rohan, "payment_pending")
     clock.advance(days=1)
-    replies = phone.tap(rohan, "compare")
-    assert any("is already open" in text for text in texts(replies))
+    replies = phone.tap(rohan, "compare")  # RR-102: Compare only shows, so it counts from the earlier prices card
+    assert texts(replies)[0].startswith("The cover is the same in all 4.")
 
 
 def test_i_have_paid_with_the_hold_over_does_not_say_to_wait(phone, conn, rohan) -> None:

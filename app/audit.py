@@ -81,9 +81,18 @@ OTHER_ACTIONS = (
     # The owner typed START after an opt-out. Detail {source, opted_out_at, earlier_consent_at,
     # earlier_consent_source}: the consent record that the restoration replaced.
     "opted_in",
+    # The stop conditions (RR-25, PRD 11; app.engine.pause). A condition was found or reported: detail
+    # {condition, detail, evidence (table:id each), by}. Sending was paused: {condition, by, paused_at}. A
+    # reviewer resumed sending: {reviewer, note, paused_at, paused_by, conditions, evidence}.
+    "stop_condition_found",
+    "sends_paused",
+    "sends_resumed",
     # One assistant turn's cost (RR-100). Numbers only, never text. Detail {model, outcome, requests,
     # input_tokens, output_tokens, cache_read_tokens, cache_write_tokens}.
     "assistant_turn_cost",
+    # RR-72: scripts/neutrality_export.py wrote the monthly neutrality export. Detail {month, files,
+    # shown_events, placements, group_placements, decisions_logged, alert}.
+    "neutrality_export_made",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS

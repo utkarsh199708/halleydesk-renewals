@@ -151,14 +151,15 @@ def test_rr102_snooze_and_cover_taps_from_an_older_card_change_nothing_with_an_o
     assert [item["detail"]["tap_id"] for item in audit.list(conn, rohan, action="unknown_tap")] == [tap_id]
 
 
-def test_rr102_an_older_card_answers_only_with_the_fixed_line_while_a_link_is_open(phone, conn, rohan) -> None:
+def test_rr102_an_older_card_answers_with_the_fixed_line_while_a_link_is_open(phone, conn, rohan) -> None:
     """View policy details and Confirm and pay were on older cards: refused (unknown_tap), with the fixed line that
     names the open link, so the owner is not left without an answer and no second payment is made."""
     phone.drive_to(rohan, "payment_pending")
     for tap_id in ("see_options", "confirm_pay"):
         replies = phone.tap(rohan, tap_id)
         assert any("is already open" in text for text in texts(replies))
-    assert [item["detail"]["tap_id"] for item in audit.list(conn, rohan, action="unknown_tap")] == ["see_options", "confirm_pay"]
+    # View policy details only shows (it may come from any card of the chat); Confirm and pay acts: refused
+    assert [item["detail"]["tap_id"] for item in audit.list(conn, rohan, action="unknown_tap")] == ["confirm_pay"]
     assert conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_id = ?", (rohan,)).fetchone()[0] == 1
 
 

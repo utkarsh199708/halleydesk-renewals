@@ -489,3 +489,7 @@ def missing_keys(lang: str) -> Sequence[str]:
     """The English keys that ``lang`` has no entry for (Hinglish should have none)."""
     table = cards.STRINGS.get(lang, {})
     return [key for key in cards.STRINGS[DEFAULT_LANGUAGE] if key not in table]
+
+
+# RR-14 (FR-15): the cover card and its taps live in cards_cover; loading them here registers them.
+from app.engine import cards_cover  # noqa: E402,F401

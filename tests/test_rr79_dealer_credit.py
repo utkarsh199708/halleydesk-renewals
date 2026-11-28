@@ -168,10 +168,10 @@ def test_api_is_behind_the_access_gate(monkeypatch):
         assert c.get("/api/dealer/weekly").status_code == 200
 
 
-@pytest.mark.parametrize("week", ["9999-12-31", "9999-12-27", "0001-01-01"])
-def test_api_out_of_range_week_is_422(client, week):
-    assert client.get("/api/dealer/weekly", params={"week": week}).status_code in (200, 422)
-    assert client.get("/api/dealer/weekly", params={"week": "9999-12-31"}).status_code == 422
+@pytest.mark.parametrize("week,status", [("9999-12-31", 422), ("9999-12-27", 422), ("0001-01-01", 200),
+                                         ("not-a-date", 422), ("2026-11-23", 200)])
+def test_api_week_status(client, week, status):
+    assert client.get("/api/dealer/weekly", params={"week": week}).status_code == status
 
 
 def test_script_out_of_range_week_is_a_clean_error(db_path):

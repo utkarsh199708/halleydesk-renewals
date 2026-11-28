@@ -24,8 +24,8 @@ reply. None of this reaches the assistant, and the assistant can do none of it. 
 the card rather than acted on (RR-119, RR-128): a stop next to a wish to renew ("dont send me reminders, I will
 renew now", only while the renewal can still be renewed), which also gets the standard price card, and on a
 closed renewal a break that opens with STOP. A tap counts only when its id was on the last card sent, except
-Remind me later, Talk to a person and a Choose row (``ANY_CARD_TAPS``, RR-102); any other is refused as
-``unknown_tap``.
+Remind me later and Talk to a person (``ANY_CARD_TAPS``, RR-102), and a Choose row, View policy details,
+Compare, See all and Help me choose, which need any card of this conversation; any other is refused as ``unknown_tap``.
 
 Two more things are decided in code and never reach the assistant. While a person holds the
 conversation, typed text is stored and a tap gets one fixed line (the buttons are paused, a
@@ -385,6 +385,11 @@ Stop reminders and the two rows of the confirm card are read before this, by the
 Choose row keeps the rule PRD 4.5 gives it (it counts when its row was on a card of this conversation, checked
 by the handler), so the owner can choose from the prices card after Compare or Help me choose."""
 CHOOSE_PREFIX = "choose:"
+EARLIER_CARD_TAPS = ("see_options", "compare", "see_all", "help_me_choose")
+"""Taps that only show prices or a comparison. Like a Choose row, each counts when it was on any card this
+conversation was sent: PRD 4.9 sends the owner back to View policy details for today's prices, and a price hold
+that has ended is re-priced from View policy details, Compare or See all on an old card (``app.engine.reprice``).
+A tap that closes, snoozes, re-prices a cover, confirms or hands over still needs the last card."""
 RENEW_STATES = ("reminded", "engaged", "quotes_shown", "insurer_chosen")
 """Where a wish to renew can still be acted on, so a stop next to it is asked about (RR-119)."""
 
@@ -424,9 +429,18 @@ def last_card_taps(conn: sqlite3.Connection, renewal_id: int, before_id: int | N
 
 
 def must_be_on_last_card(renewal: dict[str, Any], inbound: InboundMessage) -> bool:
-    """Does this tap count only when it was on the last card (every tap but ``ANY_CARD_TAPS``)?"""
+    """Does this tap count only when it was on the last card? Every tap but ``ANY_CARD_TAPS``, a Choose row and
+    ``EARLIER_CARD_TAPS`` (those need any card of this conversation: ``offered_in_conversation``)."""
     tap_id = str(inbound.id or "")
-    return tap_id not in ANY_CARD_TAPS and not tap_id.startswith(CHOOSE_PREFIX)
+    return tap_id not in ANY_CARD_TAPS and tap_id not in EARLIER_CARD_TAPS and not tap_id.startswith(CHOOSE_PREFIX)
+
+
+def offered_in_conversation(conn: sqlite3.Connection, renewal_id: int, tap_id: str, before_id: int) -> bool:
+    """Was this id on any card this conversation was sent before the tap? Read only."""
+    rows = conn.execute(
+        "SELECT kind, body FROM messages WHERE renewal_id = ? AND direction = 'out' AND id < ?", (renewal_id, before_id)
+    ).fetchall()
+    return any(offered_id == tap_id for row in rows for _, offered_id in _tap_ids(row["kind"], db.from_json(row["body"], {})))
 
 
 def tap_on_last_card(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage, inbound_id: int) -> bool:
@@ -503,10 +517,12 @@ def _before_the_assistant(
     conn.execute("UPDATE renewals SET window_expires_at = ? WHERE id = ?", (clock.iso(window), renewal_id))
     language = renewal["language"]
     if inbound.kind == "text":
+        from app import i18n
         from app.ai.language import detect
 
         language = detect(text)
-        conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (language, renewal_id))
+        if not i18n.is_locked(conn, renewal_id):  # RR-74: a language the owner picked is not overwritten by detection
+            conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (language, renewal_id))
 
     # The first message from the owner: the T1 mark, and the renewal becomes engaged.
     if state.can(renewal["state"], "inbound"):
@@ -572,6 +588,12 @@ def _before_the_assistant(
         raise_handoff(conn, renewal_id, REASON_ASKED, actor="owner")
         return inbound_id, None
 
+    if inbound.kind == "text":  # RR-74: "hindi", "marathi", "language", "bhasha" show the choose-language card
+        from app.engine import cards_lang
+
+        if cards_lang.handle_typed_request(conn, renewal_id, text):
+            return inbound_id, None
+
     # A tap is answered by a fixed card. No model is called.
     if inbound.is_tap:
         handler = registry.dispatch(inbound.id)
@@ -581,9 +603,18 @@ def _before_the_assistant(
             outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=offer))
         elif must_be_on_last_card(renewal, inbound) and not tap_on_last_card(conn, renewal_id, inbound, inbound_id):
             _refuse_tap(conn, renewal, inbound, "not on the last card")
+        elif inbound.id in EARLIER_CARD_TAPS and not offered_in_conversation(conn, renewal_id, inbound.id, inbound_id):
+            _refuse_tap(conn, renewal, inbound, "never offered in this conversation")
         else:
             handler(conn, renewal_id, str(inbound.id))
         return inbound_id, None
+
+    # RR-85: a typed request for the policy copy or a rating, answered by a fixed line (after issue only).
+    if inbound.kind == "text" and renewal["state"] == "issued":
+        from app.engine import self_service  # late import: self_service imports this module
+
+        if self_service.handle_typed(conn, renewal_id, text):
+            return inbound_id, None
 
     # A closed renewal gets one fixed line and no assistant. After "Not my car" the number may have
     # changed hands, so nothing about the policy is read or repeated (PRD 4.9).
@@ -788,6 +819,10 @@ def _announce_issue(
     when the payment was confirmed, so only the policy message and what follows it are sent.
     """
 
+    from app.engine import self_service  # RR-85: next year's renewal, data only, never raises
+
+    _guarded(conn, renewal_id, "next renewal", lambda: self_service.record_next_renewal(conn, renewal_id, policy))
+
     def policy_message() -> None:
         renewal = _require(conn, renewal_id)
         message = templates.render(
@@ -806,6 +841,7 @@ def _announce_issue(
         _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
     _guarded(conn, renewal_id, "status issued", lambda: outbound.push_status(conn, renewal_id, "issued", issued_detail))
     _guarded(conn, renewal_id, "renewed policy", lambda: outbound.push_renewed_policy(conn, renewal_id))
+    _guarded(conn, renewal_id, "rating offer", lambda: self_service.offer_rating_after_issue(conn, renewal_id))  # RR-85, on by default
 
 
 def _already_told_of_failure(conn: sqlite3.Connection, renewal_id: int, provider_ref: str) -> bool:

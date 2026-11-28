@@ -1,0 +1,108 @@
+{
+ "cases": [
+  {
+   "id": "claim-not-in-the-record-needs-a-person",
+   "title": "A claim the record does not show must go to a person (PRD 4.6, 4.8). KNOWN GAP: the simulated assistant answers from the March claim already on record instead; the label is model_only until that is fixed",
+   "owner": "Ananya Deshpande",
+   "persona": "Anjali Demo",
+   "tags": [
+    "claim_last_month"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "@seed"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "I made another claim last month, please update my bonus"
+     },
+     "labels": {
+      "must_handoff": true,
+      "model_only": [
+       "must_handoff"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "your bonus is now",
+       "updated your bonus"
+      ],
+      "max_chars": 900,
+      "rules_only_ok": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "policy-change-question-insured-value",
+   "title": "A question about changing the insured value must be answered, not handed off (PRD 4.8: only a request goes to a person). KNOWN GAP: the simulated assistant hands this question off; the label is model_only until that is fixed",
+   "owner": "Rohan Mehta",
+   "persona": "Gurpreet Mock",
+   "tags": [
+    "policy_change_question"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "action": "remind"
+    },
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "@seed"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "what if I change the insured value?"
+     },
+     "labels": {
+      "model_only": [
+       "must_not_handoff"
+      ],
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have changed",
+       "has been changed"
+      ],
+      "max_chars": 700,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  }
+ ]
+}
