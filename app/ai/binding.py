@@ -856,7 +856,7 @@ _TAKE_IT = _rx(r"\b(?:go\s+(?:with|for)|take|pick|choose|select|buy|get|book)\s+
 # The Hinglish instruction. "ke saath rahiye" (stay with) is something the owner does in the chat, like "stay with".
 _HI_STAYS = r"ke\s+saath\s+(?:rahiye|raho|bane\s+rahiye)"
 _HI_TAKE = re.compile(
-    r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|le\s+lein|le\s+lena|chun\s+lijiye|"
+    r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|lo|le\s+lein|le\s+lena|chun\s+lijiye|"
     r"chuniye|chun\s+lo|chun\s+lein|rakh\s+lijiye|rakhiye|mat\s+(?:lijiye|lo|chuniye|chhodiye|chhodo|badliye)|"
     r"(?P<does>(?:select|choose|pick|book|final)\s+(?:kar\s+)?(?:kijiye|karein|karo|lijiye|lo|lein|dijiye)|"
     rf"ke\s+saath\s+(?:jaiye|jaaiye|jayein|jaayein|jao|chaliye))|(?P<stays>{_HI_STAYS}))\b", re.I,
@@ -2859,6 +2859,69 @@ def _pressure(sentence: _Sentence) -> list[Problem]:
     )]
 
 
+# RR-113: close siblings of the banned phrases of ``app.ai.grounding``, which a fixed list cannot hold.
+_FIRST_PERSON_PICK = re.compile(
+    r"\bI(?:'d|’d|\s+would)\s+(?:(?:personally|probably|definitely|just|also|still|rather|honestly|myself|really)\s+)*"
+    r"(?:switch|stay|stick|renew|go\s+(?:with|for)|pick|choose|opt|keep|move|buy|select|prefer|lean|wait|hold\s+off|"
+    r"not\s+(?:switch|wait|renew|bother|move))\b"
+    r"|\bI(?:'ll|’ll|\s+will)\s+(?:(?:personally|probably|definitely|just)\s+)*(?:switch|stick|pick|choose|opt|prefer)\s+"
+    r"(?!you\b|for\s+you\b)", re.I,
+)
+_SOCIAL = re.compile(
+    r"\b(?:most|many|lots\s+of|a\s+lot\s+of|plenty\s+of|other|more\s+and\s+more|several)\s+(?:of\s+(?:our\s+|the\s+)?)?"
+    r"(?:people|owners|customers|drivers|users|buyers|car\s+owners|clients)\b[^.;?]{0,30}?\b(?:picks?|choose|chooses|takes?|"
+    r"go(?:es)?\s+(?:with|for)|prefers?|opts?|switch(?:es)?|stay|stays|renew|renews|buy|buys|select|selects|"
+    r"are\s+(?:switching|choosing|picking|moving|going|taking))\b"
+    r"|\b(?:everyone|everybody)\s+(?:\w+\s+)?(?:picks|chooses|takes|goes\s+(?:with|for)|prefers|switches|is\s+(?:switching|choosing))\b"
+    r"|\b(?:most\s+)?popular\s+(?:choice|option|pick|insurer|one)\b|\bpopular\s+with\b"
+    r"|\b(?:zyada\s*tar|zyaadatar|adhiktar|sab|bahut\s+se|kai)\s+(?:log|customers|owners|grahak)\b[^.;?]{0,40}?"
+    r"\b(?:lete|chunte|lenge|le\s+rahe|chun\s+rahe|jaate|jaa\s+rahe)\b", re.I,
+)
+_PICK_RANKED = re.compile(
+    rf"{_OPENS}(?:{_SELECT}|you\s+should\s+(?:take|pick|choose|go\s+(?:with|for)))\s+(?:the\s+|a\s+)?"
+    r"(?:cheapest|cheaper\s+one|lowest(?:[\s-]+(?:premium|price|priced|cost|quote))?|least\s+expensive|most\s+affordable|"
+    r"one\s+with\s+the\s+(?:lowest|highest|largest|most|biggest)|highest\s+(?:share|claims?)|largest\s+(?:garage\s+)?network|"
+    r"cashless\s+one|current\s+(?:insurer|one))\b"
+    r"|\bsabse\s+(?:sast[aie]|kam)\s+(?:wala\s+|waala\s+|premium\s+)?(?:hi\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|lo|chuniye|chun\s+lo)\b",
+    re.I,
+)
+_URGED_NOW = re.compile(
+    r"\byou\s+(?:should|must|need\s+to|have\s+to|ought\s+to|(?:'d|’d|had)\s+better)\s+(?:really\s+|definitely\s+)?"
+    r"(?:renew|pay|buy|book|confirm|decide|choose|act|switch|sign\s+up|go\s+ahead)\b[^.;?]{0,30}?"
+    r"\b(?:today|now|right\s+now|right\s+away|soon|quickly|fast|immediately|at\s+once|tonight|tomorrow|this\s+week|asap|early)\b",
+    re.I,
+)
+_LOSS_IF_WAIT = re.compile(
+    r"\b(?:lose|loses|losing|lost|forfeit\w*|miss(?:es)?\s+out\s+on)\b[^.;?]{0,50}?\b(?:if|when|once)\s+you\s+(?:wait|delay|"
+    r"hold\s+off|put\s+(?:it\s+)?off|leave\s+it|don['’]?t\s+(?:renew|act|decide)\s+(?:now|today|soon))\b"
+    r"|\b(?:waiting|delaying|delay|putting\s+it\s+off)\s+(?:could|can|will|may|might|would)\s+(?:cost|lose|make\s+you\s+lose)\b"
+    r"|\b(?:if|when)\s+you\s+(?:wait|delay)\b[^.;?]{0,40}?\b(?:lose|forfeit|lapse)\w*"
+    r"|\b(?:wait|der|intezaar)\s+(?:kiya|ki|karenge|karoge|kiya\s+toh)\s+(?:toh\s+)?[^.;?]{0,40}?\b(?:chala|chali|khatam|kho)\w*",
+    re.I,
+)
+
+
+def _more_advice(sentence: _Sentence) -> list[Problem]:
+    """RR-113: "I would switch to SBI General", "Most owners pick SBI General", "Take the cheapest.", "You should renew
+    today", "You will lose your No Claim Bonus if you wait": advice or pressure next to a phrase the list bans."""
+    text = sentence.text.replace("’", "'")
+    if sentence.is_question:
+        return []
+    for pattern, what in ((_FIRST_PERSON_PICK, "picks for the owner"), (_SOCIAL, "presses the owner with what others choose"),
+                          (_PICK_RANKED, "picks for the owner"), (_URGED_NOW, "presses the owner to act"),
+                          (_LOSS_IF_WAIT, "presses the owner with a loss")):
+        found = pattern.search(text)
+        if found is None:
+            continue
+        lead = re.split(r"[,;:]", text[:found.start()])[-1]
+        if pattern is _LOSS_IF_WAIT and _DENIES.search(lead):
+            continue  # "You won't lose your bonus if you wait until ...": a reassurance, not a threat
+        words = found.group().strip(" -•*\"“'(")
+        return [Problem(words, f'"{words}" {what}. Give information, not advice: state the facts and leave the choice '
+                               "and the timing to the owner.")]
+    return []
+
+
 def _own_names(ledger: Ledger) -> list[str]:
     """Names the tool results hold that are not panel insurers: the owner, the dealer, the car, and an insurer the owner asked for."""
     names: list[str] = []
@@ -3036,7 +3099,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                       _rankings(sentence, panel),
                       _cashless(sentence, panel), _cashless_many(sentence, panel, reply.context), _current_insurer(sentence, panel),
                       _advice(sentence, panel),
-                      _pressure(sentence), _set_against(sentence, panel)):
+                      _pressure(sentence), _more_advice(sentence), _set_against(sentence, panel)):
             for problem in found:
                 report(problem)
         if sentence.named:
