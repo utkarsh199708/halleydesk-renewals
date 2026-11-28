@@ -52,7 +52,7 @@ def ledger():
     "SBI General is Rs 14948, which is ₹560 less than HDFC ERGO.",                     # the tool's own difference
     "Your policy ends on 25 Dec 2026, in 30 days. Your No Claim Bonus goes to 35%.",
     "The insured value is ₹7.5 lakh. HDFC ERGO paid 99.5% of claims (sample figure) and has 6,800 garages.",
-    "Both add-ons together: ₹15,508 + ₹14,948 would be ₹30,456.",                      # a sum of two tool amounts
+    "HDFC ERGO at ₹15,508 plus SBI General at ₹14,948 would be ₹30,456.",              # a sum of two tool amounts
     "The new policy would run until 25 December 2027.",
     "The team works 9:30 am to 6:30 pm and replies within 24 hours.",                  # the allow-list
     "Your car is DL3CAB1234, a 2022 Tata Nexon.",                                      # an identifier is not a figure

@@ -6,7 +6,8 @@ Every figure comes from the stored quote sets (or the stored payment), never fro
 ``payment_link_expired_restart`` is the expired-link card for when the engine can restart from an open
 payment (``app.engine.reprice.restart_after_payment_allowed``).
 
-Strings are English; another language falls back to English for a key it does not have.
+Strings are English and Hinglish (FR-26); another language falls back to English for a key it does not have,
+and ``with_earlier_choice`` then leaves the extra row out rather than mix languages in the footer.
 """
 
 from __future__ import annotations
@@ -41,6 +42,31 @@ STRINGS: dict[str, dict[str, str]] = {
         "pay.expired_restart": (
             "The payment link for {amount} to {insurer} has expired, and that price is no longer held. "
             "Tap View policy details for today's prices."
+        ),
+    },
+    # Roman-script Hinglish in the style of app/engine/cards_more.py. Button names are its Hinglish titles
+    # ("Options dekhein" is View policy details). Past actions are said with "ho gaya" or "nikala".
+    "hinglish": {
+        "reprice.ended": "{hold} tak ke prices ab held nahi hain, isliye maine aaj ke liye renewal ka price phir se nikala hai.",
+        "reprice.role.choice": ", aapki pehli choice,",
+        "reprice.role.current": ", aapka current insurer,",
+        "reprice.same": "{insurer}{role} aaj {new} hai, pehle jitna hi.",
+        "reprice.more": "{insurer}{role} pehle {old} tha, aaj {new} hai: {difference} zyada.",
+        "reprice.less": "{insurer}{role} pehle {old} tha, aaj {new} hai: {difference} kam.",
+        "reprice.gone": "{insurer}{role} pehle {old} tha, aur aaj usne price nahi bheja.",
+        "reprice.payment": "{insurer} ke liye {old} ka payment link expire ho gaya hai.",
+        "reprice.payment_same": "{insurer} aaj {new} hai, pehle jitna hi.",
+        "reprice.payment_more": "{insurer} aaj {new} hai: {difference} zyada.",
+        "reprice.payment_less": "{insurer} aaj {new} hai: {difference} kam.",
+        "reprice.payment_gone": "{insurer} ne aaj price nahi bheja.",
+        "prices.footer_choice": (
+            "Prices mein GST shaamil hai aur {hold} tak valid hain. Main ek tay niyam se {panel} mein se {shown} insurers "
+            "dikha rahi hoon: aapka current insurer, phir sabse kam premium wale teen, aur {insurer}, aapki pehli choice. "
+            "Yeh chunne mein madad ke liye jaankari hai, salah nahi. (Demo: sample prices.)"
+        ),
+        "pay.expired_restart": (
+            "{insurer} ke liye {amount} ka payment link expire ho gaya hai, aur woh price ab held nahi hai. "
+            "Aaj ke prices ke liye Options dekhein dabayein."
         ),
     },
 }
