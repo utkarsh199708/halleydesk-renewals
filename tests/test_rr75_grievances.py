@@ -74,6 +74,11 @@ COMPLAINTS = [
     "Don't cheat me", "My complaint number is 1234, still no reply after 20 days",
     "That's a scam!", "That is fraud", "This whole thing is a scam", "aapne fraud kiya hai",
     "Bima Bharosa pe complaint dalunga", "Is this a scam? Answer me now!!", "I will file an FIR against you",
+    "Cheated! paid 12000, where is my insurance?", "I got scammed, 12000 gone, is this how insurance works?",
+    "My claim was rejected, total fraud. Why?", "Scam! I paid for insurance and got nothing. Where is my policy?",
+    "dhokha hua, claim kab milega?", "I thought it was a scam and now I know it is",
+    "I suspected fraud and I was right, no policy after paying 12000", "I complained to them many times, no reply",
+    "Claim rejected for no reason, I will lodge an FIR", "I complained, you say it is resolved but it is not",
     "I will file an FIR", "complaint nahi suni aapne", "my father was cheated by your agent",
     "still no refund, I will go to court if not done by Friday", "you scammed my brother and me",
 ]
@@ -135,6 +140,11 @@ NOT_COMPLAINTS = [
     "I complained to my brother about the price, he said renew anyway",
     "I will complain to my wife if you send messages at night haha", "cheat code",
     "I am going to court tomorrow for a hearing, will pay after",
+    "mujhe koi complaint nahi karni, bas renew karo", "shikayat nahi karunga, bas link bhejo",
+    "I am going to court tomorrow for a hearing, if you call I may not pick up",
+    "Going to court tomorrow, send the link or call later",
+    "My old agent cheated me, that's why I switched to you",
+    "my car was stolen, I will file an FIR tomorrow, then claim",
 ]
 
 
@@ -337,3 +347,9 @@ async def test_complaint_while_a_person_holds_it_for_another_reason_still_gets_t
     sent = await handle_inbound(r["id"], InboundMessage(kind="text", text="This is fraud, legal notice"), assistant=Boom())
     assert len(grievance.list_grievances(conn)) == 1
     assert grievance_line.officer()["name"] in str(sent)
+
+
+def test_grievance_id_beyond_sqlite_is_refused_not_a_500(client):
+    for big in (2**63, 2**70):
+        assert client.post(f"/api/console/grievances/{big}", json={"status": "resolved"}).status_code == 422
+    assert client.post("/api/console/grievances/0", json={"status": "resolved"}).status_code == 422

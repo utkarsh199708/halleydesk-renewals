@@ -8,13 +8,13 @@ Behind the console access code like every other route. Mobile numbers are masked
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import db
-from app.api.console import mask_mobile
+from app.api.console import SQLITE_MAX_INT, mask_mobile
 from app.channel import grievance_line
 from app.engine import grievance
 
@@ -47,7 +47,7 @@ def list_grievances(include_resolved: bool = False) -> dict:
 
 
 @router.post("/grievances/{grievance_id}")
-def update_grievance(grievance_id: int, body: GrievanceUpdate) -> dict:
+def update_grievance(grievance_id: Annotated[int, Path(ge=1, le=SQLITE_MAX_INT)], body: GrievanceUpdate) -> dict:
     conn = db.connect()
     try:
         with db.transaction(conn):

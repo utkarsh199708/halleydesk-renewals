@@ -66,6 +66,7 @@ _THREAT = re.compile(
 # "I will file an FIR": a threat, unless it is the FIR of a claim (an accident, a theft).
 _FIR_FUTURE = re.compile(r"\b(?:will|going to|gonna) (?:file|lodge)\w* (?:an |a )?fir\b")
 _CLAIM_WORDS = re.compile(r"\b(?:accident|theft|stolen|chori|claim|damage|collision|break|burglary|robbery)\b")
+_CLAIM_GRIEVANCE = re.compile(r"\b(?:rejected|denied|refused|no reason|not paid|unpaid|not settled|delay\w*|harass\w*)\b")
 _STRONG_CASED = re.compile(r"\bFIR (?:karunga|karungi|karuga|darj|lodge)\b")
 # Open anger or an accusation of cheating. Said about someone else, it is not a complaint.
 _ANGER = re.compile(
@@ -82,6 +83,13 @@ _OWN_LIFE = re.compile(
     r"land|property|divorce|family|personal|my own)\b"
 )
 _ULTIMATUM = re.compile(r"\b(?:or|if|agar|warna|varna|otherwise|unless|else)\b")
+# An ultimatum is a demand with a deadline; "call me or send the link" is not one.
+_DEMAND = re.compile(
+    r"\b(?:refund\w*|money|paisa|paise|wapas|back|reply|respond|resolve\w*|compensat\w*|settle\w*|"
+    r"not (?:received|paid|settled|given)|nahi mila|nahi mili)\b"
+)
+# "My old agent cheated me, that's why I switched to you": the anger is about another company.
+_SWITCHED = re.compile(r"\b(?:switched|moved|came|shifted|changed)\b(?: \w+){0,3} to (?:you|your|u)\b")
 # A regulator or the police named next to a threat. Reading the website, an IRDAI rule or a police report
 # for a theft is not one.
 _REG = r"(?:the )?irdai?\b(?! (?:site|website|portal|page|rules?|guidelines?|regulations?))"
@@ -102,13 +110,13 @@ _OWN_COMPLAINT = re.compile(
     rf"\b{_ME}\b(?: \w+){{0,4}} (?:complain\w*|grievance)\b|\b(?:this is|ek) (?:a |my )?(?:formal )?complaint\b"
     r"|\b(?:complain\w*|shikayat|grievance)(?: (?!(?:number|id|form|ref)\b)\w+){0,2} \w*(?:unga|ungi)\b"
     r"|\b(?:complain\w*|shikayat|grievance) (?:\w+ )?(?:karna|karni)\b"
-    r"|\b(?:complain\w*|shikayat) (?:nahi|nahin) (?!(?:hai|hain|he|h|thanks|thank|dhanyawad|bas|ji)\b)\w+"
+    r"|\b(?:complain\w*|shikayat) (?:nahi|nahin) (?!(?:hai|hain|he|h|thanks|thank|dhanyawad|bas|ji|kar\w*|dal\w*|likh\w*|de|dun\w*)\b)\w+"
 )
 _FILE_COMPLAINT = re.compile(r"\b(?:file|lodge|raise|make|register|submit|put in)(?: \w+){0,2} (?:complaint|grievance)\b")
 _FIRST_PERSON = re.compile(rf"\b(?:{_ME}|me)\b")
 # Complaining to family is not a complaint: "I complained to my brother about the price".
 _COMPLAIN_TO_FAMILY = re.compile(
-    r"\bcomplain\w* to (?:my |the )?(?:brother|sister|wife|husband|friend|father|mother|son|daughter|colleague|neighbou?r|boss|him|her|them)\b"
+    r"\bcomplain\w* to (?:my |the )?(?:brother|sister|wife|husband|friend|father|mother|son|daughter|colleague|neighbou?r)\b"
 )
 # Asking for the machinery of a complaint is not making one: "grievance officer", "complaint form".
 _MACHINERY = re.compile(
@@ -122,10 +130,15 @@ _CLOSED_WORD = re.compile(r"\b(?:resolved|fixed|solved|sorted)\b")
 _NEGATORS = re.compile(r"\b(?:not|still|nothing|never|nahi|nahin|without|yet|no)\b")
 
 
+_DISPUTED_BEFORE = re.compile(r"\b(?:say|says|said|claim|claims|claimed|kehte|bol)\b")
+_BUT_NOT_AFTER = re.compile(r"\b(?:but|however|though|lekin)\b.*\b(?:not|nahi|nahin|no)\b")
+
+
 def _closed_for_real(plain: str) -> bool:
     for found in _CLOSED_WORD.finditer(plain):
         before = " ".join(plain[:found.start()].split()[-4:])
-        if not _NEGATORS.search(before):
+        after = " ".join(plain[found.end():].split()[:6])
+        if not _NEGATORS.search(before) and not _DISPUTED_BEFORE.search(before) and not _BUT_NOT_AFTER.search(after):
             return True
     return False
 
@@ -143,6 +156,10 @@ _CLAUSE = re.compile(rf"(?:^|[,.!;:\-]\s*){_NOUNS}\s*(?:[!.,?]|$)")
 _YOU_FRAUD = re.compile(r"\b(?:you|u|aap|tum)\b(?: \w+){0,3} (?:fraud\w*|scam\w*|cheat\w*|thie\w+|crooks?)")
 # A doubt the owner has taken back: "I was worried it is a scam but the policy arrived".
 _DOUBT_TAKEN_BACK = re.compile(r"\b(?:worried|thought|feared|afraid|suspected|doubt\w*|wondered)(?: \w+){0,4} (?:scam|fraud|fake)\w*")
+_RETRACTED = re.compile(r"\b(?:sorry|thanks|thank you|arrived|received|genuine|please renew|relieved|all good|fine now)\b")
+# A doubt that turned out true: "I suspected fraud and I was right".
+_CONFIRMED = re.compile(r"\b(?:was right|were right|turned out|confirmed|now i know|knew it|proved)\b")
+_FRAUD_WORD = re.compile(r"\b(?:fraud\w*|scam\w*|fake)\b")
 # A negator right before the word, in the same clause: "no complaints", "not fake", "no cheating", "koi shikayat
 # nahi" (when "nahi" ends the clause or goes with "hai"/"thanks", not when a verb follows). A comma or full stop in
 # between ("Refund nahi, fraud") breaks it.
@@ -153,6 +170,7 @@ _NEGATED = re.compile(
     r"|\b(?:no|without|zero)\b(?: (?:any|a|an|the))? cheat\w*"
     rf"|\b(?:complain\w*|grievances?|shikay[ae]t\w*|dhokh?a) {_NAHI_END}|\bnothing to complain\b"
     r"|\b(?:do not|have no) (?:have )?(?:any )?(?:complain\w*|grievances?)"
+    r"|\b(?:complain\w*|shikay[ae]t\w*|grievances?) (?:nahi|nahin) (?:kar\w*|dal\w*|likh\w*|de\b|dun\w*)"
 )
 # Questions that only ask. "Why is this a scam", "What a fraud company" and "How dare you" are not among them.
 _ASKS = re.compile(
@@ -184,12 +202,19 @@ def _only_asks(raw: str, plain: str) -> bool:
 
 
 def _angry_at_us(raw: str) -> bool:
-    """Anger words, looked at one clause at a time: a clause about someone else is skipped."""
-    for clause in _CLAUSE_SPLIT.split(raw):
-        if _ANGER.search(clause) and not (
-            _THIRD.search(clause) and not _YOU.search(clause) and not _ME_VICTIM.search(clause)
-        ):
-            return True
+    """Anger words, looked at one clause at a time. A clause about someone else is skipped, and so is a clause
+    that is only a question about what is covered ("does insurance cover it?")."""
+    for sentence in re.split(r"(?<=[.!?])\s+", raw):
+        clauses = [c for c in _CLAUSE_SPLIT.split(sentence)]
+        last = max((i for i, c in enumerate(clauses) if c.strip()), default=-1)
+        for i, clause in enumerate(clauses):
+            asks = bool(_ASKS.match(_GREETING.sub("", clause.strip()))) or (sentence.endswith("?") and i == last)
+            if _COVER_WORDS.search(clause) and asks and not _YOU.search(clause):
+                continue
+            if _ANGER.search(clause) and not (
+                _THIRD.search(clause) and not _YOU.search(clause) and not _ME_VICTIM.search(clause)
+            ):
+                return True
     return False
 
 
@@ -208,7 +233,9 @@ def is_complaint(text: str | None) -> bool:
     if _STRONG_CASED.search(text or ""):
         return True
     raw = _NEGATED.sub(" ", _prepare(text))  # the negator is looked for with punctuation kept
-    raw = _DOUBT_TAKEN_BACK.sub(" ", _COMPLAIN_TO_FAMILY.sub(" ", raw))
+    raw = _COMPLAIN_TO_FAMILY.sub(" ", raw)
+    if _RETRACTED.search(raw) and not _CONFIRMED.search(raw):
+        raw = _DOUBT_TAKEN_BACK.sub(" ", raw)
     plain = consent.normalise(raw)
     if not plain:
         return False
@@ -219,17 +246,17 @@ def is_complaint(text: str | None) -> bool:
     raw = _MACHINERY.sub(" ", raw)
     if _THREAT.search(plain) or _THREATENS.search(plain):
         return True
-    if _FIR_FUTURE.search(plain) and not _CLAIM_WORDS.search(plain):
+    if _FIR_FUTURE.search(plain) and (_CLAIM_GRIEVANCE.search(plain) or not _CLAIM_WORDS.search(plain)):
         return True
-    if _COURT_GO.search(plain) and (_ULTIMATUM.search(plain) or not _OWN_LIFE.search(plain)):
+    if _COURT_GO.search(plain) and (
+        (_ULTIMATUM.search(plain) and _DEMAND.search(plain)) or not _OWN_LIFE.search(plain)
+    ):
         return True
     if _OWN_COMPLAINT.search(plain) or (_FILE_COMPLAINT.search(plain) and _FIRST_PERSON.search(plain)):
         return True
-    asks_about_cover = (_ASKS.match(_GREETING.sub("", plain)) or "?" in raw) and _COVER_WORDS.search(plain) \
-        and not _YOU.search(plain)
-    if asks_about_cover:
-        return False
-    if _angry_at_us(raw):
+    if _CONFIRMED.search(raw) and _FRAUD_WORD.search(plain):
+        return True
+    if not _SWITCHED.search(raw) and _angry_at_us(raw):
         return True
     if _AIMED.search(plain) or _CLAUSE.search(raw) or _YOU_FRAUD.search(plain):
         return not _only_asks(raw, plain)
