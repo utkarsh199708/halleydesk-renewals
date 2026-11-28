@@ -8,8 +8,9 @@ on a row that was never offered, changes nothing. The prices card says what the 
 what it is today.
 
 While a payment link is open, the move back to the prices is the state-table row
-``("payment_pending", "reprice") -> "quotes_shown"`` (added on the orchestrator's approval at the RR-13
-gate). One test takes the row out to pin the answer without it: a person.
+``("payment_pending", "reprice") -> "quotes_shown"`` in app/engine/state.py. It reverses PRD review
+decision 11 and waits for the founder's yes, so it is not on this branch: the tests pin today's answer
+(a person) and prove the engine side with the row patched in for the test only.
 """
 
 from __future__ import annotations
@@ -162,9 +163,11 @@ def raise_price(monkeypatch, insurer_code: str, factor: float) -> None:
 
 
 @pytest.fixture
-def restart_row():
-    """The state-table row is in app/engine/state.py now; the fixture checks it is there for the tests that use it."""
-    assert state.TABLE[("payment_pending", reprice.REPRICE_EVENT)] == "quotes_shown"
+def restart_row(monkeypatch):
+    """The state-table row the restart needs (a founder decision, not on this branch), patched in for one test."""
+    monkeypatch.setitem(state.TABLE, ("payment_pending", reprice.REPRICE_EVENT), "quotes_shown")
+    monkeypatch.setitem(state.ACTORS_FOR, reprice.REPRICE_EVENT, ("owner",))
+    monkeypatch.setitem(state.AUDIT_FOR, reprice.REPRICE_EVENT, ("choice_cleared", ("payment_id",)))
 
 
 # ------------------------------------------------------------------ the gate is the clock
@@ -341,11 +344,10 @@ def test_the_ended_hold_is_read_from_the_last_card(conn, make_renewal) -> None:
 # ------------------------------------------------------------------ a payment link of an ended hold
 
 
-async def test_without_the_state_row_an_expired_payment_link_points_to_a_person(conn, journey, monkeypatch) -> None:
-    """The engine reads the table: with the row taken out it changes nothing and offers a person (PRD 4.9 before RR-13)."""
+async def test_without_the_state_row_an_expired_payment_link_points_to_a_person(conn, journey) -> None:
+    """Without the state-table row the engine changes nothing and says what PRD 4.9 says: a person."""
     renewal = await journey("payment_pending")
     to_hold_end(conn, renewal["id"])
-    monkeypatch.delitem(state.TABLE, ("payment_pending", reprice.REPRICE_EVENT))
     assert reprice.restart_after_payment_allowed() is False
     before = row(conn, renewal["id"])
     (reply,) = await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
@@ -412,10 +414,10 @@ async def test_with_the_state_row_a_double_tap_restarts_once(conn, journey, rest
     assert row(conn, renewal["id"])["state"] == "quotes_shown"
 
 
-def test_the_reprice_event_is_in_the_state_table() -> None:
-    """Added to app/engine/state.py on the orchestrator's approval (RR-13 gate, observation b)."""
+def test_the_reprice_event_is_not_in_the_state_table_of_this_branch() -> None:
+    """The founder decision for app/engine/state.py; until it is made, the restart stays dormant."""
     assert reprice.REPRICE_EVENT == "reprice"
-    assert state.can("payment_pending", reprice.REPRICE_EVENT) is True
+    assert state.can("payment_pending", reprice.REPRICE_EVENT) is False
 
 
 async def test_the_assistant_hook_only_offers_the_fixed_line_once_a_hold_has_ended(conn, journey) -> None:
@@ -438,7 +440,6 @@ async def test_the_assistant_hook_stays_quiet_on_an_expired_payment_without_the_
     to_hold_end(conn, renewal["id"])
     conn.execute("UPDATE renewals SET window_expires_at = ? WHERE id = ?", (clock.iso(clock.now() + timedelta(hours=1)), renewal["id"]))
     assert reprice.ended_hold(conn, renewal["id"]) is not None
-    monkeypatch.delitem(state.TABLE, ("payment_pending", reprice.REPRICE_EVENT))
     assert reprice.offer(conn, renewal["id"]) is False
     monkeypatch.setitem(state.TABLE, ("payment_pending", reprice.REPRICE_EVENT), "quotes_shown")
     assert reprice.offer(conn, renewal["id"]) is True  # with the row: the fixed line with View policy details
