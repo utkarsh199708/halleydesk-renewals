@@ -18,6 +18,20 @@ comes from a tool result and passes the figure check, and nothing is chosen, pai
 text is still a miss, and a second miss still hands over.
 
 Driven over HTTP, the way the phone does, with the simulated assistant and its own database.
+
+RR-10 step 1, the six items of the ticket checked on origin/main of 28 Nov 2026 (7e22b31):
+
+* Signed payment event while a person holds the chat: ALREADY FIXED (rr-24-payment-handoff, eecbf7d);
+  pinned in tests/test_engine.py after Take over; tests/test_rr10_payment_handoff.py adds the owner's
+  Talk to a person with the pay link open, over the real callback route.
+* Expired hold restart: ALREADY FIXED for price cards (RR-13, 35e7347; tests/test_rr13_reprice.py,
+  tests/test_rr13_gate.py). The restart from an expired pay link stays with a person by recorded decision
+  (e9ee5f0, PRD review decision 11); KNOWN_ISSUES item 20 stays as written. No code here.
+* Simulated "didn't follow" on plain questions: STILL OPEN, fixed by this branch (this file).
+* Never-offered taps accepted: ALREADY FIXED for Choose rows, cover rows and confirm-card rows
+  (tests/test_review_fixes.py, tests/test_rr14_cover_taps.py, tests/test_rr23_opt_out.py).
+* Phone keeps the old chat after a reset: ALREADY FIXED (rr-24-reset-chat, 69bb35b; tests/test_phone_reset.py).
+* Timing strip jump: ALREADY FIXED (rr-24-timing-strip, b1a8106; tests/test_console_strip_clock.py).
 """
 
 from __future__ import annotations
@@ -172,7 +186,8 @@ def test_the_end_date_comes_first_in_the_answer_about_the_policy_end(phone, conn
 
 NOT_THE_POLICY_END = ["Is zero dep cover valid for glass?", "Is the engine protect cover valid in floods?",
                       "Is my insurance valid in Nepal?", "how long is the policy valid?",
-                      "Is my policy still active? I sold the car"]
+                      "Is my policy still active? I sold the car", "when does the roadside cover end",
+                      "When does my zero dep cover end?"]
 
 
 @pytest.mark.parametrize("text", NOT_THE_POLICY_END)
