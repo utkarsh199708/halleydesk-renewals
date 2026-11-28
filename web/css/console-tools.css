@@ -1,0 +1,11 @@
+/* Console tools (RR-17): money tiles, bulk reminders, sortable tables, downloads. */
+.money-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0.75rem; }
+.money-tile { border: 1px solid var(--border, #d6d9e0); border-radius: 8px; padding: 0.6rem 0.8rem; }
+.money-value { font-size: 1.4rem; font-weight: 600; }
+.money-label { font-size: 0.85rem; opacity: 0.8; }
+.sort-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
+.sort-btn:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.bulk-bar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin: 0.5rem 0; }
+.bulk-list { margin: 0.25rem 0 0; padding-left: 1.2rem; }
+.bulk-scroll { max-height: 22rem; overflow: auto; }
+@media (max-width: 600px) { .money-value { font-size: 1.15rem; } }
