@@ -61,6 +61,18 @@ that question that names the options that are cashless at the dealer's workshop 
 such option on the card; a draft that leaves one out is sent back once like any failed draft,
 and a second such draft is replaced by the fixed reply (no person is asked for that alone).
 
+One rolling cache breakpoint covers the messages of every request (RR-92), next to the marker on the system
+block: the stored history and the tool results of the turn so far are read from the cache, and only what is new is
+sent as uncached input. The second request of a turn starts with the first one's messages, so it reads their prefix.
+By default (``HISTORY_CACHE = "automatic"``) it is the service's own top-level ``cache_control``, which marks the last
+cacheable block of whatever is sent, so no message is touched. ``"blocks"`` puts the marker on the last content block
+of a copy of the messages instead (``_with_history_marker``). Either way the marker is never stored (a save strips any
+that got in) and ``history_key()`` does not change. At most four markers go out (two do). If the service refuses a
+request that carries it and the refusal names ``cache_control``, no marker is sent again until the process restarts
+(``_history_cache_refused``), so that refusal costs one reset of the history at most and never a conversation that
+cannot continue; any other 400 is handled as before and leaves the marker on. Markers found in stored messages are
+not sent. The share of the prompt read from the cache is recorded with each turn, as numbers.
+
 The history is append-only: what is stored only ever grows, and the assistant's content blocks
 are stored exactly as returned, thinking blocks included. Two things are never stored because
 they could not be sent back: a final response that holds no text (only thinking), and the
@@ -99,6 +111,10 @@ TURN_TIMEOUT_S = 40.0
 MAX_TURNS = 60             # no old turns are cut, so a very long chat goes to a person
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 AUDIT_ACTOR = "assistant"
+MAX_CACHE_MARKERS = 4      # the service's limit on cache_control markers in one request
+HISTORY_CACHE = "automatic"   # "automatic": top-level cache_control, messages untouched; "blocks": marker on the last block
+CACHE_MARK = {"type": "ephemeral"}   # the default 5-minute lifetime: owners reply within minutes in a live chat
+UNCACHEABLE_BLOCKS = ("thinking", "redacted_thinking")
 
 SYSTEM_BLOCKS: list[dict[str, Any]] = [
     {"type": "text", "text": prompt.SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}},
@@ -231,6 +247,9 @@ PERSON_OFFER = {
     "hinglish": "Chahein toh main team ke ek person ko madad ke liye bula sakti hoon.",
 }
 
+_history_cache_refused = False
+"""Set when the service answered 400 to a request that carried the history marker: none is sent after that."""
+
 # One SDK client per event loop: the web app has one loop, tests and scripts bring their own.
 _clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Any]" = weakref.WeakKeyDictionary()
 _fallback_assistant: Any = None
@@ -306,6 +325,7 @@ class _Stats:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    cache_markers: int = 0   # cache_control markers in the last request sent (system block included)
     draft_retried: bool = False
     history_reset: bool = False
     model: str | None = None
@@ -322,6 +342,83 @@ class _Stats:
         self.output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
         self.cache_read_tokens += int(getattr(usage, "cache_read_input_tokens", 0) or 0)
         self.cache_write_tokens += int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+
+
+def cache_read_share(input_tokens: int, cache_read_tokens: int) -> float:
+    """The share of the prompt read from the cache: read / (uncached input + read). Numbers only; 0.0 when none."""
+    total = int(input_tokens) + int(cache_read_tokens)
+    return round(int(cache_read_tokens) / total, 4) if total > 0 else 0.0
+
+
+def cache_read_share_all(input_tokens: int, cache_read_tokens: int, cache_write_tokens: int) -> float:
+    """The same share with cache writes counted as prompt too: read / (uncached input + read + written)."""
+    return cache_read_share(int(input_tokens) + int(cache_write_tokens), cache_read_tokens)
+
+
+def _names_cache_control(error: BaseException) -> bool:
+    """Does a refusal say that the cache marker is the problem? Looks at the message and the error body only."""
+    parts = [str(getattr(error, "message", "") or ""), json.dumps(getattr(error, "body", None), default=str)]
+    return any("cache_control" in part for part in parts)
+
+
+def _count_cache_markers(value: Any) -> int:
+    """How many ``cache_control`` markers a request part holds, wherever they sit."""
+    if isinstance(value, dict):
+        return int("cache_control" in value) + sum(_count_cache_markers(item) for item in value.values())
+    if isinstance(value, list):
+        return sum(_count_cache_markers(item) for item in value)
+    return 0
+
+
+def _strip_block(block: Any) -> Any:
+    """A content block without its ``cache_control``. Only the block itself and the blocks inside a tool result are
+    looked at: a tool call's ``input`` is the model's own and is kept exactly as it was."""
+    if not isinstance(block, dict):
+        return block
+    clean = {key: item for key, item in block.items() if key != "cache_control"}
+    if clean.get("type") == "tool_result" and isinstance(clean.get("content"), list):
+        clean["content"] = [_strip_block(item) for item in clean["content"]]
+    return clean
+
+
+def _strip_cache_control(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A copy of a message list with every content block's ``cache_control`` removed. The marker is a property of
+    one request, never of the history; clean messages come back equal, so stored text does not change."""
+    return [
+        {**item, "content": [_strip_block(block) for block in item["content"]]}
+        if isinstance(item, dict) and isinstance(item.get("content"), list) else item
+        for item in messages
+    ]
+
+
+def _with_history_marker(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The messages as sent: a copy whose last cacheable content block carries the rolling cache marker.
+
+    Only the last message is rebuilt (a string becomes one text block, a list gets a marked copy of its block);
+    every other message is the same object, and nothing the turn keeps is changed. A thinking block or an empty
+    text block cannot carry a marker, so the one before it does. With nothing to mark the list comes back as it was.
+    """
+    sent = list(messages)
+    if not sent:
+        return sent
+    last = sent[-1]
+    content = last.get("content")
+    if isinstance(content, str):
+        blocks: list[dict[str, Any]] = [{"type": "text", "text": content}] if content.strip() else []
+    elif isinstance(content, list):
+        blocks = [dict(block) if isinstance(block, dict) else block for block in content]
+    else:
+        return sent
+    for index in range(len(blocks) - 1, -1, -1):
+        block = blocks[index]
+        if not isinstance(block, dict) or block.get("type") in UNCACHEABLE_BLOCKS:
+            continue
+        if block.get("type") == "text" and not str(block.get("text") or "").strip():
+            continue
+        block["cache_control"] = dict(CACHE_MARK)
+        sent[-1] = {**last, "content": blocks}
+        return sent
+    return list(messages)
 
 
 def _block_dict(block: Any) -> dict[str, Any]:
@@ -448,8 +545,10 @@ def _load_history(conn: Any, renewal_id: int) -> tuple[list[dict[str, Any]], str
 
 
 def _save_history(conn: Any, renewal_id: int, history: list[dict[str, Any]], key: str) -> None:
+    """Store the history. A cache marker is never stored: it would sit in every later request as a stale breakpoint."""
     conn.execute(
-        "UPDATE renewals SET llm_history = ?, llm_history_key = ? WHERE id = ?", (_json(history), key, renewal_id)
+        "UPDATE renewals SET llm_history = ?, llm_history_key = ? WHERE id = ?",
+        (_json(_strip_cache_control(history)), key, renewal_id),
     )
 
 
@@ -501,11 +600,26 @@ class ClaudeAssistant:
 
     # ------------------------------------------------------------------ the request
 
-    async def _request(self, client: Any, messages: list[dict[str, Any]], deadline: float) -> Any:
-        """One Messages API call, cut off when the turn's time is up."""
+    async def _request(self, client: Any, messages: list[dict[str, Any]], deadline: float, *,
+                       stats: _Stats | None = None) -> Any:
+        """One Messages API call, cut off when the turn's time is up.
+
+        The request carries the rolling cache marker (see ``HISTORY_CACHE``; ``messages`` itself is never changed)
+        unless the service has refused it. The system block keeps its own.
+        """
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise asyncio.TimeoutError()
+        # A marker in a stored message is not sent: the budget is the service's four, and ours is one rolling marker.
+        sent = _strip_cache_control(messages) if _count_cache_markers(messages) else list(messages)
+        extra: dict[str, Any] = {}
+        if not _history_cache_refused and _count_cache_markers([SYSTEM_BLOCKS, TOOL_SCHEMAS]) < MAX_CACHE_MARKERS:
+            if HISTORY_CACHE == "blocks":
+                sent = _with_history_marker(sent)
+            else:
+                extra["cache_control"] = dict(CACHE_MARK)  # the service marks the last cacheable block of the request
+        if stats is not None:
+            stats.cache_markers = _count_cache_markers([SYSTEM_BLOCKS, TOOL_SCHEMAS, sent, extra])
         # No temperature, top_p, top_k, thinking, prefill or fallbacks: this model refuses or ignores them.
         call = client.messages.create(
             model=get_settings().llm_model,
@@ -513,7 +627,8 @@ class ClaudeAssistant:
             output_config={"effort": _effort()},
             system=SYSTEM_BLOCKS,
             tools=TOOL_SCHEMAS,
-            messages=list(messages),
+            messages=sent,
+            **extra,
         )
         return await asyncio.wait_for(call, timeout=remaining)
 
@@ -638,8 +753,13 @@ class ClaudeAssistant:
 
         while True:
             try:
-                response = await self._request(client, messages, deadline)
+                response = await self._request(client, messages, deadline, stats=stats)
             except anthropic.BadRequestError as error:
+                if stats.cache_markers > _count_cache_markers(SYSTEM_BLOCKS) and _names_cache_control(error):
+                    # The service said the marker is what it refused: it is not sent again, whatever else is done.
+                    global _history_cache_refused
+                    _history_cache_refused = True
+                    log.warning("assistant request refused with a history cache marker: renewal=%s", renewal_id)
                 if history and not stats.history_reset:
                     # The stored history may no longer be valid for this account or model: start fresh, once.
                     history = self._reset_history(conn, renewal_id, key, "the service refused the stored history", stats)
@@ -831,14 +951,19 @@ class ClaudeAssistant:
             "tool_rounds": stats.tool_rounds, "draft_retried": stats.draft_retried, "history_reset": stats.history_reset,
             "input_tokens": stats.input_tokens, "output_tokens": stats.output_tokens,
             "cache_read_tokens": stats.cache_read_tokens, "cache_write_tokens": stats.cache_write_tokens,
-            "latency_ms": latency_ms, "model": stats.model, "drafts": list(stats.drafts), "trace": list(stats.trace),
+            "cache_read_share": cache_read_share(stats.input_tokens, stats.cache_read_tokens),
+            "cache_read_share_all": cache_read_share_all(stats.input_tokens, stats.cache_read_tokens, stats.cache_write_tokens),
+            "cache_markers": stats.cache_markers, "latency_ms": latency_ms, "model": stats.model, "drafts": list(stats.drafts), "trace": list(stats.trace),
             "ledger_calls": ledger_calls, "today": ctx.now.date().isoformat(),
         }
         log.info(
             "assistant turn: renewal=%s outcome=%s reason=%s requests=%s tool_rounds=%s input_tokens=%s "
-            "output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s latency_ms=%s",
+            "output_tokens=%s cache_read_tokens=%s cache_write_tokens=%s cache_read_share=%s cache_read_share_all=%s cache_markers=%s latency_ms=%s",
             ctx.renewal_id, outcome, reason, stats.requests, stats.tool_rounds, stats.input_tokens,
-            stats.output_tokens, stats.cache_read_tokens, stats.cache_write_tokens, latency_ms,
+            stats.output_tokens, stats.cache_read_tokens, stats.cache_write_tokens,
+            cache_read_share(stats.input_tokens, stats.cache_read_tokens),
+            cache_read_share_all(stats.input_tokens, stats.cache_read_tokens, stats.cache_write_tokens),
+            stats.cache_markers, latency_ms,
         )
         self._store_cost(ctx, stats, outcome)
         return reply
