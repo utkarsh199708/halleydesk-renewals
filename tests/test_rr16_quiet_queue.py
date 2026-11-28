@@ -521,6 +521,20 @@ def test_the_console_route_reports_a_queued_reminder_as_a_normal_answer(conn, ma
     assert tick().sent == [(renewal["id"], 1)]
 
 
+def test_sample_history_rows_and_the_queue(conn, make_renewal, quiet_nights, late_schedule) -> None:
+    """The scheduler does not queue a sample row on its own. One that a person queued from the console still
+    goes out in the morning: the console said it would."""
+    left_alone, pressed = make_renewal(is_sample_history=1), make_renewal(is_sample_history=1)
+    clock.set_fixed(at(25, 22, 30))
+    assert tick().queued == [] and queue(conn) == []
+    assert "queued" in send_reminder(pressed["id"], "operator").reason
+    assert tick().queued == [] and [item["renewal_id"] for item in queue(conn)] == [pressed["id"]]
+
+    clock.set_fixed(at(26, 9, 0))
+    assert tick().sent == [(pressed["id"], 1)]
+    assert sent_to(conn, left_alone["id"]) == [] and actions(conn, left_alone["id"]) == []
+
+
 def test_the_console_button_in_quiet_hours_refuses_when_the_scheduler_is_off(conn, make_renewal, monkeypatch) -> None:
     """With no scheduler nothing would ever release a queue, so the reminder is refused, as before."""
     monkeypatch.setenv("RENEWALS_QUIET_HOURS", QUIET)

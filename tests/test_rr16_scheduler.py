@@ -288,6 +288,29 @@ def test_the_gate_decides_and_a_blocked_renewal_is_not_audited_on_every_tick(con
     assert row(conn, renewal["id"]) == renewal
 
 
+def test_the_scheduler_skips_sample_history_rows(conn, make_renewal) -> None:
+    """The background rows of the demo book are sample history: the scheduler never sends to one on its own.
+    The console's button still does, because there a person pressed it."""
+    sample, real = make_renewal(is_sample_history=1), make_renewal()
+    moment, sent = at(25, 10), []
+    while moment <= at(31, 10, month=12):
+        clock.set_fixed(moment)
+        sent += tick().sent
+        moment += timedelta(hours=12)
+    assert [renewal_id for renewal_id, _ in sent] == [real["id"]] * 5
+    assert sent_to(conn, sample["id"]) == [] and actions(conn, sample["id"]) == []
+    assert row(conn, sample["id"]) == sample
+    assert conn.execute("SELECT COUNT(*) FROM reminder_queue").fetchone()[0] == 0
+
+    assert send_reminder(sample["id"], "operator").sent is True
+
+
+def test_the_scheduler_does_not_send_a_sample_rows_asked_for_reminder(conn, make_renewal) -> None:
+    sample = make_renewal(is_sample_history=1, state="engaged", reminders_sent=1, snooze_until=clock.iso(at(25, 9)))
+    assert reminders.can_send(sample, clock.now()) == (True, None)
+    assert tick().sent == [] and sent_to(conn, sample["id"]) == []
+
+
 def test_the_reminder_cap_holds_for_the_scheduler(conn, make_renewal, monkeypatch) -> None:
     monkeypatch.setenv("RENEWALS_REMINDER_CAP", "1")
     renewal = make_renewal()
