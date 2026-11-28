@@ -85,9 +85,14 @@ def test_agrees_with_can_send_on_consent(make_renewal):
     for changes in ({}, {"consent_at": None}, {"consent_source": None}, {"consent_opted_in": 0}):
         row = make_renewal(**changes)
         ok, _ = reminders.can_send(row)
+        allowed = may_contact_owner(row, contacting_dealer_code=row["dealer_code"]).allowed
         if not ok:  # whatever else stops a reminder, a consent gap must stop the rule too
+            if any(k in changes for k in ("consent_at", "consent_source", "consent_opted_in")):
+                assert allowed is False, changes
             continue
-        assert may_contact_owner(row, contacting_dealer_code=row["dealer_code"]).allowed
+        assert allowed is True, changes
+    # the happy path really ran, and every consent gap was refused by both
+    assert reminders.can_send(make_renewal(consent_at=None))[0] is False
 
 
 def test_works_on_a_real_sqlite_row(conn, make_renewal):
