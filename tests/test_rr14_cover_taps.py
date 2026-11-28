@@ -300,6 +300,8 @@ async def test_going_back_prices_again_and_never_reuses_the_old_set(conn, make_r
     prices, _ = await to_cover_card(renewal_id, stub)
     first = set_of(prices)
     dropped = await handle_inbound(renewal_id, tap("cover:drop:zero_dep"), assistant=stub)
+    card = await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)
+    assert "cover:add:zero_dep" in controls(card) and "cover:drop:zero_dep" not in controls(card)
     added = await handle_inbound(renewal_id, tap("cover:add:zero_dep"), assistant=stub)
     back = store.get_quote_set(conn, set_of(added))
     assert len({first, set_of(dropped), back.id}) == 3
@@ -334,7 +336,7 @@ async def test_third_party_only_drops_own_damage_ncb_and_add_ons(conn, make_rene
     sets = quote_set_count(conn, renewal_id)
     cover_card = await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)
     assert [item for item in controls(cover_card) if item.startswith("cover:")] == ["cover:comprehensive"]
-    refused = await handle_inbound(renewal_id, tap("cover:add:zero_dep"), assistant=stub)
+    refused = await handle_inbound(renewal_id, tap("cover:add:engine_protect"), assistant=stub)  # from the first card
     assert "third party only" in texts(refused).lower() and quote_set_count(conn, renewal_id) == sets
 
     # Back to comprehensive: the policy's own add-ons, in a new set.
