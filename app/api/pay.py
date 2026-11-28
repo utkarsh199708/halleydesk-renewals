@@ -16,6 +16,10 @@ link must not carry the owner past the person, any more than a tap may. After th
 same link works again, until its price hold ends. A signed event that still arrives meanwhile is
 recorded (the money has moved), but the policy waits for the hand-back; the "already paid" page
 then says that a member of the team has the renewal.
+
+A price hold ends at its stored time exactly, the same second the chat says so
+(``app.payments.service.link_refusal``), and only the renewal's latest payment link is valid: an
+older one is refused even while its hold lasts (FR-14).
 """
 
 from __future__ import annotations
@@ -29,13 +33,13 @@ from urllib.parse import parse_qs
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from app import audit, clock, db, security
+from app import audit, db, security
 from app.config import get_settings
 from app.db import from_json
 from app.models import PaymentEvent
 from app.payments import get_provider, page
 from app.payments.provider import CallbackRejected
-from app.payments.service import apply_event, get_payment, renewal_scenario
+from app.payments.service import apply_event, get_payment, link_refusal, renewal_scenario
 
 log = logging.getLogger("renewals.payments")
 
@@ -49,7 +53,21 @@ EXPIRED_TEXT = (
     "The price is no longer held, and nothing was charged. "
     "To renew at today's prices, tap Talk to a person in the chat."
 )
+EXPIRED_TEXT_RESTART = (
+    "The price is no longer held, and nothing was charged. "
+    "To renew at today's prices, tap View policy details in the chat."
+)
 ON_HOLD_TITLE = "This payment is on hold"
+
+
+def _expired_text() -> str:
+    """The way on from an expired link: the chat's View policy details once the engine can re-price from an
+    open payment (``app.engine.reprice``), else a person, as the chat says."""
+    try:
+        from app.engine import reprice
+    except Exception:  # the page never fails because the engine cannot be loaded
+        return EXPIRED_TEXT
+    return EXPIRED_TEXT_RESTART if reprice.restart_after_payment_allowed() else EXPIRED_TEXT
 
 
 # --------------------------------------------------------------------------
@@ -131,8 +149,8 @@ def _html(markup: str, status: int = 200) -> HTMLResponse:
 
 def _bad_link(error: Exception) -> HTMLResponse:
     if isinstance(error, security.TokenExpired):
-        # The chat cannot make a new link once the price hold has ended (PRD 4.9): say what the chat says.
-        return _html(page.problem_page(EXPIRED_TITLE, EXPIRED_TEXT), 410)
+        # Nothing can be paid on a price hold that has ended (PRD 4.9, FR-14): say what the chat says.
+        return _html(page.problem_page(EXPIRED_TITLE, _expired_text()), 410)
     return _html(page.problem_page("This link is not valid", "Please use the link from the chat."), 400)
 
 
@@ -167,9 +185,17 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
             return _html(page.problem_page(NOT_VALID_TITLE, "This renewal is closed. Nothing was charged."), 410)
         if renewal["state"] != "payment_pending":
             return _html(page.problem_page(NOT_VALID_TITLE, "Please use the latest payment link in the chat."), 410)
-    expires = clock.parse(payment["link_expires_at"])
-    if payment["status"] != "paid" and expires is not None and clock.now() > expires:
+    refusal = None
+    if payment["status"] != "paid":
+        conn = db.connect()
+        try:
+            refusal = link_refusal(conn, payment)  # the price hold rule the chat uses, to the second (FR-14)
+        finally:
+            conn.close()
+    if refusal == "expired":
         return _bad_link(security.TokenExpired("This link has expired."))
+    if refusal == "superseded":
+        return _html(page.problem_page(NOT_VALID_TITLE, "Please use the latest payment link in the chat."), 410)
     if payment["status"] != "paid" and renewal["handled_by"] == "operator":
         partner = get_settings().partner_name
         return _html(page.problem_page(

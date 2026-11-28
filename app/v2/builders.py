@@ -12,6 +12,7 @@ from typing import Any, Mapping
 
 from app import audit, clock, db
 from app.models import RenewedPolicy, StatusUpdate
+from app.policy.posp import clean_person, resolve_person
 
 DOCUMENT_LINK_SECONDS = 7 * 24 * 3600  # how long the signed policy document link lasts
 PERSON_ACTIONS = ("operator_takeover", "operator_reply")
@@ -87,7 +88,9 @@ def _premium_from_quote(conn: sqlite3.Connection, payment: Mapping[str, Any]) ->
 def build_renewed_policy(conn: sqlite3.Connection, renewal_id: int, *, n: int = 1) -> RenewedPolicy:
     """The ``RenewedPolicy`` of PRD 7.3 for an issued renewal.
 
-    Raises ValueError when the renewal has no policy or no paid payment yet.
+    Raises ValueError when the renewal has no policy or no paid payment yet, or when no
+    qualified person is named (RR-68): the one copied onto the policy at issue, else the
+    renewal's person in the v2.0 data (for a policy issued before the rule).
     """
     renewal = conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
     if renewal is None:
@@ -102,6 +105,9 @@ def build_renewed_policy(conn: sqlite3.Connection, renewal_id: int, *, n: int = 
     record = db.from_json(renewal["record"], {})
     policy = db.from_json(policy_row["policy"], {})
     premium = dict(policy.get("premium") or _premium_from_quote(conn, payment))
+    person = clean_person(policy.get("qualified_person")) or resolve_person(record)
+    if person is None:
+        raise ValueError("The renewed policy names no qualified person (POSP or BQP); nothing is written back.")
     url, expires_at = _document_link(policy_row["id"])
 
     issued_at = clock.parse(policy_row["issued_at"])
@@ -116,6 +122,7 @@ def build_renewed_policy(conn: sqlite3.Connection, renewal_id: int, *, n: int = 
             "idempotency_key": f"{v2_id}-renewed_policy-{n}",
             "previous_policy_number": record["policy"]["policy_number"],
             "dealer_code": renewal["dealer_code"],
+            "qualified_person": person,
             "new_policy": {
                 "policy_number": policy_row["policy_number"],
                 "insurer_code": policy.get("insurer_code", payment["insurer_code"]),
