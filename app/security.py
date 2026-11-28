@@ -172,7 +172,7 @@ def hmac_verify(raw_body: bytes, signature: str | None, purpose: str = "event") 
 # The access code (FR-52, D-19)
 # --------------------------------------------------------------------------
 
-_OPEN_EXACT = frozenset({"/healthz", "/api/healthz", LOGIN_PATH})
+_OPEN_EXACT = frozenset({"/healthz", "/api/healthz", LOGIN_PATH, "/webhooks/whatsapp"})
 _OPEN_PDF = re.compile(r"^/api/policies/[^/]+/pdf$")
 
 _failed_logins: deque[float] = deque(maxlen=64)
