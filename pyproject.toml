@@ -10,3 +10,7 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+
+[project.optional-dependencies]
+# RR-21: the optional PostgreSQL backend (RENEWALS_DATABASE_URL=postgresql://...). SQLite needs nothing extra.
+postgres = ["psycopg[binary]==3.2.10"]

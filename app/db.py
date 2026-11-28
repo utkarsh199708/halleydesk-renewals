@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -204,6 +205,10 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     by column name. The tables are created on first use, so a script can call
     this before the web app has ever started. Close the connection when done.
     """
+    if path is None and os.environ.get("RENEWALS_DATABASE_URL", "").strip():  # RR-21: optional other backend
+        from app import storage
+
+        return storage.connect()
     settings = get_settings()
     target = Path(path) if path is not None else settings.db_path
     if ":memory:" in str(target):
