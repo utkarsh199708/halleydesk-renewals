@@ -146,7 +146,8 @@ class TenantScopeMiddleware:
         try:
             if len(values) > 1:
                 raise UnknownTenant
-            requested = values[0].decode("ascii") if values else None
+            # Surrounding spaces and tabs are not part of a header value (uvicorn strips them too).
+            requested = values[0].decode("ascii").strip(" \t") if values else None
             if pinned and requested and requested != pinned:
                 raise UnknownTenant
             selected = requested if requested is not None else pinned or DEFAULT_TENANT_ID

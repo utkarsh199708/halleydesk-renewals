@@ -25,9 +25,19 @@ def _count(tenant_id: str) -> int:
             conn.close()
 
 
-@pytest.mark.parametrize("value", ["", "Orchid-Mobility", "orchid-mobility ", "demo;cedar-auto", "../demo"])
+@pytest.mark.parametrize("value", ["", "Orchid-Mobility", "demo;cedar-auto", "../demo", "orchid mobility"])
 def test_a_malformed_or_differently_spelled_tenant_is_refused(client, value) -> None:
     assert client.get(RENEWALS, headers={"X-Tenant-ID": value}).status_code == 404
+
+
+@pytest.mark.parametrize("value", ["orchid-mobility ", " orchid-mobility", "orchid-mobility\t"])
+def test_surrounding_whitespace_is_ignored_as_the_real_server_does(client, value) -> None:
+    # uvicorn strips header values; the app does the same so TestClient and the server agree.
+    rows = client.get(RENEWALS, headers={"X-Tenant-ID": value})
+    assert rows.status_code == 200
+    assert client.get("/healthz", headers={"X-Tenant-ID": value}).json()["partner"] == (
+        "Orchid Mobility Insurance (sample broker)"
+    )
 
 
 def test_two_tenant_headers_are_refused(client) -> None:
