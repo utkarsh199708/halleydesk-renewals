@@ -558,3 +558,58 @@ def test_the_transcript_review_is_for_reviewers_and_its_counts_for_everyone(web,
     assert web.get("/api/review/counts").status_code == 200
     refused = web.get("/api/review/sample", params={"seed": "test-seed"})
     assert refused.status_code == 403 and "needs the reviewer role" in refused.json()["detail"]
+
+
+# ----------------------------------------------------------------------------------------- reachable deployments
+
+
+@pytest.fixture
+def open_web(monkeypatch, app, tmp_path) -> TestClient:
+    """Sign-in on in a deployment other machines can reach: a public bind, so an access code is set too."""
+    monkeypatch.setenv("RENEWALS_AUTH", "on")
+    monkeypatch.setenv("RENEWALS_BIND_HOST", "0.0.0.0")
+    monkeypatch.setenv("RENEWALS_ACCESS_CODE", "test-access-code")
+    monkeypatch.setenv("RENEWALS_REVIEW_DIR", str(tmp_path / "review"))
+    with TestClient(app, follow_redirects=False) as test_client:
+        yield test_client
+
+
+def test_with_an_access_code_set_a_reviewer_still_reaches_the_transcript_review(open_web, people) -> None:
+    """Gate finding (round 4): RR-78's own access-code check must not shut out a signed-in reviewer."""
+    token = sign_in(open_web, "test-reviewer")
+    assert open_web.get("/api/console/summary").status_code == 200
+    assert open_web.get("/api/review/counts").status_code == 200
+    assert open_web.get("/api/review/sample", params={"seed": "s"}).status_code == 200
+    assert open_web.get("/api/review/transcripts/1").status_code in (200, 404)
+    ranged = open_web.get("/api/review/transcripts", params={"from": "2026-11-01", "to": "2026-11-25"})
+    assert ranged.status_code == 200, ranged.text
+    made = open_web.post("/api/review/worksheets", json={"seed": "s"}, headers={"X-CSRF-Token": token})
+    assert made.status_code == 201, made.text
+    open_web.cookies.clear()
+    sign_in(open_web, "test-operator")
+    assert open_web.get("/api/review/counts").status_code == 200
+    assert open_web.get("/api/review/sample", params={"seed": "s"}).status_code == 403
+
+
+def test_with_an_access_code_set_the_review_still_needs_a_session(open_web, people) -> None:
+    refused = open_web.get("/api/review/counts")
+    assert refused.status_code == 401 and refused.json()["detail"] == "Please sign in first."
+    open_web.cookies.set(security.ACCESS_COOKIE, security.make_access_cookie())  # the code's cookie is not enough
+    assert open_web.get("/api/review/sample", params={"seed": "s"}).status_code == 401
+
+
+def test_with_sign_in_off_the_review_keeps_its_own_access_code_check(monkeypatch, app) -> None:
+    monkeypatch.setenv("RENEWALS_BIND_HOST", "0.0.0.0")
+    monkeypatch.setenv("RENEWALS_ACCESS_CODE", "test-access-code")
+    from app.api import review
+
+    request = type("R", (), {"cookies": {}})()
+    with pytest.raises(review.HTTPException) as refused:
+        review.require_console_access(request)
+    assert refused.value.status_code == 401 and "access code" in refused.value.detail.lower()
+    request.cookies = {security.ACCESS_COOKIE: security.make_access_cookie()}
+    review.require_console_access(request)  # the right cookie passes
+    with TestClient(app, follow_redirects=False) as gated:
+        assert gated.get("/api/review/counts").status_code == 401
+        assert gated.post("/login", data={"code": "test-access-code"}).status_code == 303
+        assert gated.get("/api/review/counts").status_code == 200
