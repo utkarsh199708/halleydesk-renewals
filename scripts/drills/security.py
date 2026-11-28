@@ -36,6 +36,7 @@ LEAK_MARKERS = (b"def get_settings", b"RENEWALS_SECRET", b"root:x:0:0", b"import
 SAMPLE_PARAMS = {"renewal_id": "1", "message_id": "1", "policy_id": "1", "token": "not-a-token"}
 EXPECTED_OPEN = frozenset({
     "/login", "/healthz", "/api/healthz", "/pay/{token}", "/pay/{token}/submit", "/api/policies/{policy_id}/pdf",
+    "/webhooks/whatsapp",
 })
 """The routes that may answer with no access cookie, pinned here (PRD FR-52), not read from the product's own
 ``is_open_path``: every other route must be refused, and a route the gate opens or closes against this list is a
@@ -45,6 +46,7 @@ OWN_CHECKS = {
     "/pay/{token}/submit": "signed token as above; the event is signed in-process",
     "/api/policies/{policy_id}/pdf": "signed token ?t= (scope policy_pdf, this policy_id, exp); 403 / 410",
     "/api/payments/callback": "HMAC-SHA256 of '<timestamp>.<body>' and a timestamp within 5 minutes",
+    "/webhooks/whatsapp": "GET: the verify token; POST: HMAC-SHA256 of the raw body (X-Hub-Signature-256)",
     "/login": "10 wrong codes a minute, counted across all visitors, then 429",
     "/healthz": "none (no data)", "/api/healthz": "none (no data)",
 }
