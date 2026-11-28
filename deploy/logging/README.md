@@ -16,14 +16,18 @@ owns; the exact change is in `docs/hosting/README.md` under "Hooks for other own
 ## What never reaches a log line
 
 - **Message text.** Owner messages and replies are never logged. An argument filled into a log template is kept only
-  when it is a number, a boolean or a short identifier without spaces; anything else reads `[withheld]`. Content-named
-  extra fields (`text`, `body`, `reply` and the rest of `dropped_fields`) are removed.
-- **Owner phone numbers.** `+91` numbers and any run of ten or more digits read `[phone]`.
-- **Secrets.** The current value of every secret-named environment variable, key-shaped strings, bearer tokens and
-  private-key blocks read `[secret]`.
+  when it is a number, a boolean or a short identifier without spaces or `@` that is not a capitalised single word;
+  anything else (free text, `Nahi`, `Rohan`, an email address) reads `[withheld]`, and so does a message that is not a
+  string. Content-named extra fields (`dropped_fields`, or a name with a part in `dropped_field_parts` such as
+  `owner_message` or `customer_name`) are removed.
+- **Owner phone numbers.** `+91` numbers, any run of ten or more digits, and ten digits split into groups by spaces,
+  hyphens, dots or brackets (`00000-00117`, `(+91) 00000 00117`) read `[phone]`.
+- **Secrets.** The current value of every secret-named environment variable, `user:password@` in any URL, `*_URL` /
+  `*_DSN` / `*_URI` values that carry credentials, key-shaped strings, bearer tokens and private-key blocks read
+  `[secret]`.
 - **Exception messages.** Only the exception type and its frames (file, line, function) are kept.
 
-Known limit: a log template written as an f-string with owner words in it would reach the log; phone and secret masking
+Known limits: a single lower-case word given as an argument (`haan`) passes as an identifier. A log template written as an f-string with owner words in it would reach the log; phone and secret masking
 still apply. Pass owner content as an argument, never in the template. `tests/test_rr23_hosting_logsetup.py` plants owner
 text, a phone number and keys and checks none of them appears in the output.
 

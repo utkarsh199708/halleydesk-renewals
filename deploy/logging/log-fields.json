@@ -17,8 +17,11 @@
   "dropped_fields": ["text", "body", "message", "message_text", "owner_text", "reply", "reply_text", "draft", "prompt",
                      "completion", "content", "note", "notes", "transcript", "caption", "name", "owner_name", "address",
                      "email"],
-  "masked_everywhere": ["+91 numbers and any run of ten or more digits -> [phone]",
-                        "values of secret-named environment variables, key-shaped strings, bearer tokens, private-key blocks -> [secret]"],
+  "dropped_field_parts": ["owner", "customer", "message", "reply", "text", "body", "name", "email", "address",
+                          "transcript", "content"],
+  "withheld_arguments": "free text, anything with a space or @ (so email addresses), a capitalised single word (Nahi, Rohan), and any message that is not a string",
+  "masked_everywhere": ["+91 numbers, any run of ten or more digits, and ten digits split by spaces, hyphens, dots or brackets with an optional +91 / 91 / 0 prefix -> [phone]",
+                        "values of secret-named environment variables, user:password@ in URLs, *_URL / *_DSN / *_URI values carrying credentials, key-shaped strings, bearer tokens, private-key blocks -> [secret]"],
   "retention_days": 180,
   "store_region": "${INDIA_REGION}"
 }

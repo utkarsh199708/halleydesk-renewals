@@ -154,7 +154,7 @@ def test_uvicorn_loggers_are_routed_through_the_same_formatter(capture):
 @pytest.mark.parametrize("call", [
     lambda log: log.info("sent to %s", "00000-00117"),
     lambda log: log.info("sent to %s", "00000.00117"),
-    lambda log: log.info("x", extra={"owner": "00000-00117"}),
+    lambda log: log.info("x", extra={"ref": "00000-00117"}),  # a field name that is neither phone- nor content-like
     lambda log: log.info("owner 00000 00117 replied"),
     lambda log: log.info("owner (+91) 00000 00117"),
     lambda log: log.info("owner 91 00000 00117"),
@@ -200,3 +200,10 @@ def test_credentials_in_connection_strings_are_masked(capture, monkeypatch: pyte
     log.info("env db is " + "postgres://renewals:planted-db-pw-0004@db.example.com/r")
     out = buf.getvalue()
     assert "planted-db-pw" not in out, out
+
+
+def test_an_extra_field_named_for_the_owner_is_dropped_whole(capture):
+    log, buf = capture
+    log.info("x", extra={"owner": "00000-00117", "owner_message": "haan", "renewal_id": "RN-0004"})
+    [line] = _lines(buf)
+    assert "owner" not in line and "owner_message" not in line and line["renewal_id"] == "RN-0004"

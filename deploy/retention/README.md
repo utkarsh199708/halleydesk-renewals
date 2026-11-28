@@ -14,7 +14,7 @@ python deploy/retention/prune.py --class backups --root DIR --apply
 ```
 
 Safety rules (tested in `tests/test_rr23_hosting_retention.py`): dry run unless `--apply`; a window below 180 days is
-refused; only matching regular files directly in the root are touched (no sub-folders, no symbolic links); the root
+refused; `--now` (for tests) may not be later than the real clock; only matching regular files directly in the root are touched (no sub-folders, no symbolic links); the root
 must not be a system folder or inside the repository.
 
 If a backup is missed (`BackupMissed`) or the disk fills (`DiskNearlyFull`), do not shorten the window to make room:

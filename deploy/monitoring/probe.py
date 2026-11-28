@@ -6,7 +6,8 @@ Prints ``renewals_probe_up``, ``renewals_probe_latency_seconds``, ``renewals_hea
 counts in the Prometheus text format, so a scheduler or a node exporter's textfile folder can pick them up.
 
 Exit codes: 0 healthy, 1 unhealthy (not 200, status not ok, or problems listed), 2 refused. Only loopback addresses
-are probed unless ``--allow-remote`` is given: tests and local runs never reach a remote host.
+are probed unless ``--allow-remote`` is given, redirects are never followed and proxy variables are ignored: tests
+and local runs never reach a remote host.
 """
 
 from __future__ import annotations
@@ -30,12 +31,23 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Treat any 30x as the answer: the probe never follows a redirect off the host it was given."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+# No proxy from the environment and no redirects: the request goes to the given host and nowhere else.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
 def probe(base_url: str, timeout: float = 10.0) -> tuple[bool, dict[str, float]]:
     started = time.monotonic()
     body: dict = {}
     code = 0
     try:
-        with urllib.request.urlopen(base_url.rstrip("/") + "/healthz", timeout=timeout) as resp:  # noqa: S310
+        with _OPENER.open(base_url.rstrip("/") + "/healthz", timeout=timeout) as resp:
             code = resp.status
             body = json.loads(resp.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as error:

@@ -6,6 +6,7 @@
 Safety rules, each tested in tests/test_rr23_hosting_retention.py:
 
 * a window shorter than ``minimum_days`` in retention.json (180) is refused, so nothing younger is ever deleted;
+  ``--now`` (for tests) may only move the clock back, never forward;
 * only regular files directly in the root that match the class patterns are touched; sub-folders are not walked
   and symbolic links are neither followed nor deleted;
 * the root must be an existing folder that is not a system folder and not inside this repository.
@@ -79,7 +80,7 @@ def run(argv: list[str] | None = None) -> int:
     parser.add_argument("--class", dest="cls", required=True, help="a class name from retention.json")
     parser.add_argument("--root", help="folder to prune (default: the folder named by the class's root_env)")
     parser.add_argument("--keep-days", type=int, help="override the class window (never below minimum_days)")
-    parser.add_argument("--now", type=float, help="epoch seconds to treat as now (for tests)")
+    parser.add_argument("--now", type=float, help="epoch seconds to treat as now (for tests; never later than the real clock)")
     parser.add_argument("--apply", action="store_true", help="delete; without it the script only lists")
     args = parser.parse_args(argv)
 
@@ -96,6 +97,8 @@ def run(argv: list[str] | None = None) -> int:
         if not root_text:
             raise Refused(f"no --root and {cls['root_env']} is not set")
         root = _check_root(Path(root_text))
+        if args.now is not None and args.now > time.time() + 60:
+            raise Refused("--now is later than the real clock; that would make young files look old")
     except Refused as error:
         print(f"prune: refused: {error}", file=sys.stderr)
         return 2
