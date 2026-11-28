@@ -275,6 +275,9 @@ class ToolBox:
             except (LookupError, ValueError) as exc:
                 result = {"error": f"The tool could not answer: {exc}"}
         result = _plain(result)
+        from app.engine import cards_tata  # RR-12: with RENEWALS_TATA_FIT on, no figure without a source reaches the assistant
+
+        result = cards_tata.for_the_assistant(result, self.language)
         self.calls.append({"name": str(name), "input": _plain(given), "result": result})
         audit.record(self.conn, self.renewal_id, self.actor, "tool_called",
                      {"name": str(name), "input": _plain(given), "ok": "error" not in result})

@@ -710,7 +710,7 @@ def test_i_have_paid_with_the_hold_over_does_not_say_to_wait(phone, conn, rohan)
     assert [button["id"] for button in reply["body"]["buttons"]] == ["talk_to_person"]
     assert "usually confirms within a few minutes" not in reply["body"]["text"]
     assert row(conn, rohan)["state"] == "payment_pending"
-    assert audit.list(conn, rohan, action="typed_claim_ignored")[-1]["detail"] == {"state": "payment_pending"}
+    assert audit.list(conn, rohan, action="typed_claim_ignored")[-1]["detail"] == {"state": "payment_pending", "answered_by": "rules"}
 
 
 def test_the_expired_pay_page_says_what_the_chat_says(phone, client, rohan) -> None:
