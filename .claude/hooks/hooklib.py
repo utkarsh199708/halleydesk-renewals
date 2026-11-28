@@ -231,29 +231,27 @@ SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
 
 def embedded(cmd, wanted, skip=()):
     """Commands that some unlisted runner (parallel, sshpass, chroot, fakeroot, tmux ...) would run, found by looking at the later
-    words of cmd. wanted(basename, previous word, next word) says which words start a command the caller cares about. Also
-    parsed: a later sh/bash -c string, and a later quoted word that is itself a command line. Programs that only print or
-    search are skipped."""
+    words of cmd. wanted(basename, previous word, next word) says which words start a command the caller cares about. Quoted
+    command lines and sh -c strings are walked by walk(), not here. Programs that only print or search are skipped."""
     if cmd.name in NON_RUNNERS or cmd.name in skip:
         return
     toks = cmd.tokens
     for k in range(1, len(toks)):
         word = os.path.basename(toks[k])
         nxt = toks[k + 1] if k + 1 < len(toks) else None
-        if word in SHELLS and nxt is not None and re.match(r"^-[A-Za-z]*c$", nxt) and k + 2 < len(toks):
-            for sub, _ in walk(toks[k + 2], "/"):
-                yield sub
-            continue
-        if re.search(r"\s", toks[k]) and not toks[k].startswith("-"):
-            # a quoted command line (it may start with NAME=value): judge every command of it, variables expanded
-            for sub, _ in walk(toks[k], "/"):
-                sub.stdin_args = sub.stdin_args or cmd.stdin_args
-                yield sub
+        if re.search(r"\s", toks[k]):
             continue
         if wanted(word, toks[k - 1], nxt):
             sub = Cmd(["env"]) if word == "env" and nxt in (":::", "::::") else Cmd(toks[k:])
             sub.stdin_args = cmd.stdin_args
+            if cmd.name in FRESH_ENV_RUNNERS:
+                sub.clear_env = True
             yield sub
+
+
+FRESH_ENV_RUNNERS = {"tmux", "screen"}  # a running tmux or screen server does not hand its client's exported variables on
+NO_DESCENT = NON_RUNNERS | {"git", "gh", "cd", "pushd", "popd", "export", "declare", "typeset", "readonly", "pytest", "curl", "wget",
+                            "jq", "node", "perl", "ruby", "php"}
 
 
 # Wrapper programs that run another command: (options that take a value, options without one, positional words to skip).
@@ -360,6 +358,8 @@ class Cmd:
         self.name, self.args = sub.name, sub.args
         self.unset |= sub.unset
         self.clear_env = self.clear_env or sub.clear_env
+        self.keep_env |= sub.keep_env
+        self.env_dump = self.env_dump or sub.env_dump
         self.repl |= sub.repl
         self.unsure = self.unsure or sub.unsure
         self.stdin_args = self.stdin_args or sub.stdin_args
@@ -367,6 +367,8 @@ class Cmd:
     def __init__(self, tokens: list[str]):
         self.repl: set = set()
         self.clear_env = False
+        self.keep_env: set = set()
+        self.env_dump = False
         self._parse(tokens)
         for r in self.repl:  # an xargs replace string stands for text from stdin, like {}
             if r and r != "{}":
@@ -398,11 +400,16 @@ class Cmd:
                     if cur == "--":
                         i += 1
                         break
-                    if cur in ("-i", "--ignore-environment", "-"):
+                    if cur in ("--ignore-environment", "-") or re.fullmatch(r"-[0-9A-Za-z]*i[0-9A-Za-z]*", cur):
                         self.clear_env = True
                         self.assigns = {}
-                        i += 1
-                        continue
+                        if cur[-1] in "uC" and cur.startswith("-") and not cur.startswith("--") and len(cur) > 1 and i + 1 < n:
+                            if cur[-1] == "u":
+                                self.unset.add(tokens[i + 1])
+                            i += 1
+                        if "S" not in cur or cur in ("--ignore-environment", "-"):
+                            i += 1
+                            continue
                     split = _split_string(cur, tokens[i + 1] if i + 1 < n else None)
                     if split is not None:
                         value, used = split
@@ -425,6 +432,7 @@ class Cmd:
                     i += 1
                 if i >= n:
                     self.name, self.args = "env", tokens[start + 1:]
+                    self.env_dump = True  # options or assignments but no command: env prints the environment
                     return
                 continue
             if base in SCAN_FOR_C:
@@ -443,8 +451,13 @@ class Cmd:
                     if cur == "--":
                         i += 1
                         break
-                    if base in ("sudo", "doas") and (cur == "-E" or cur.startswith("--preserve-env")):
+                    if base in ("sudo", "doas") and (cur == "-E" or cur == "--preserve-env"):
                         preserve = True
+                    elif base == "sudo" and cur.startswith("--preserve-env="):
+                        self.keep_env |= set(cur.split("=", 1)[1].split(","))
+                    if base == "exec" and cur == "-c":
+                        self.clear_env = True
+                        self.assigns = {}
                     if base == "xargs":
                         if cur == "-I" and i + 1 < n:
                             self.repl.add(tokens[i + 1])
@@ -461,7 +474,7 @@ class Cmd:
                 i += positional
                 if base in ("sudo", "doas") and not preserve:
                     self.clear_env = True  # env_reset: exported variables and earlier assignments do not reach the command
-                    self.assigns = {}
+                    self.assigns = {k: v for k, v in self.assigns.items() if k in self.keep_env}
                 if base in STDIN_ARG_RUNNERS:
                     self.stdin_args = True
                 if i < n and re.search(r"\s", tokens[i]) and not ASSIGN.match(tokens[i]):
@@ -504,27 +517,39 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec
 
 
 def parse_git(cmd: Cmd):
-    """(directory option, subcommand, subcommand args) for a git command, or None for any other program."""
+    """(directory option, subcommand, subcommand args) for a git command, or None for any other program. Several -C options
+    combine in order, each relative to the one before."""
     if cmd.name != "git":
         return None
-    args, i, cdir = cmd.args, 0, None
+    args, i, cdirs = cmd.args, 0, []
     while i < len(args) and args[i].startswith("-"):
         opt = args[i]
         if opt == "-C" and i + 1 < len(args):
-            cdir = args[i + 1]
+            cdirs.append(args[i + 1])
             i += 1
         elif opt in GIT_VALUE_OPTS:
             i += 1
         i += 1
     if i >= len(args):
         return None
-    return cdir, args[i], args[i + 1:]
+    return (os.path.join(*cdirs) if cdirs else None), args[i], args[i + 1:]
 
 
-def walk(command: str, cwd: str):
+def _runner_dir(cmd, cwd: str) -> str:
+    """Where a command line given to cmd starts: the shell's directory, or tmux's -c DIR."""
+    if cmd.name == "tmux":
+        for i, t in enumerate(cmd.args[:-1]):
+            if t == "-c":
+                return resolve(cmd.args[i + 1], cwd)
+    return cwd
+
+
+def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None):
     """(simple command, working directory) for every command in a shell line, following cd and pushd. A plain NAME=value
-    assignment earlier in the line is substituted into $NAME and ${NAME} of later commands."""
-    variables: dict = {}
+    assignment earlier in the line is substituted into $NAME and ${NAME} of later commands. A quoted command line that a
+    program is given (tmux new -d '...', sh -c '...', parallel ::: '...') is walked too, starting in the directory the
+    program runs it in; its own cd does not move the outer line."""
+    variables: dict = dict(_variables or {})
     for cmd in iter_commands(command):
         track_assignments(cmd, variables)
         if variables and any("$" in t for t in cmd.tokens):
@@ -534,6 +559,15 @@ def walk(command: str, cwd: str):
             if target:
                 cwd = resolve(target[0], cwd)
         yield cmd, cwd
+        if _depth < 3 and cmd.name not in NO_DESCENT and not cmd.name.startswith("python"):
+            start = _runner_dir(cmd, cwd)
+            for tok in cmd.tokens[1:]:
+                if re.search(r"\s", tok) and not tok.startswith("-"):
+                    for inner, inner_dir in walk(tok, start, _depth + 1, variables):
+                        inner.stdin_args = inner.stdin_args or cmd.stdin_args
+                        if cmd.name in FRESH_ENV_RUNNERS:
+                            inner.clear_env = True
+                        yield inner, inner_dir
 
 
 FAILURE_MESSAGE = "Blocked: a guardrail hook failed and could not decide, so the call was stopped. Ask the orchestrator."

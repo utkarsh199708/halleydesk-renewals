@@ -120,10 +120,9 @@ def is_interpreter_word(word: str, prev: str, nxt=None) -> bool:
 def blocked(command: str) -> bool:
     exported: dict = {}
     variables: dict = {}
-    for cmd0 in h.iter_commands(command):
+    for cmd0, _ in h.walk(command, "/"):
         h.track_assignments(cmd0, variables)
-        if variables:
-            cmd0 = h.Cmd([h.expand_vars(t, variables) for t in cmd0.tokens])
+        # walk() already expanded plain assignments
         if cmd0.unsure:
             return True
         # the command itself, then any interpreter that an unlisted runner (parallel, fakeroot, chroot ...) would run
@@ -137,7 +136,7 @@ def blocked(command: str) -> bool:
 
 def judge(cmd: h.Cmd, exported: dict, outer: h.Cmd) -> bool:
     """True when this one command starts, binds or reuses port 4300 (or a port value that could be 4300)."""
-    if cmd.name == "export" and "-n" not in cmd.args:
+    if cmd.name == "export" and "-n" not in cmd.args and not cmd.clear_env:
         for a in cmd.args:
             if h.ASSIGN.match(a):
                 k, v = a.split("=", 1)
@@ -146,7 +145,9 @@ def judge(cmd: h.Cmd, exported: dict, outer: h.Cmd) -> bool:
         for a in cmd.args:
             exported.pop(a.split("=", 1)[0], None)
     if outer.clear_env or cmd.clear_env:
-        assigns = {**outer.assigns, **cmd.assigns}  # env -i, env - and sudo without -E drop exported variables
+        # env -i, env -, exec -c, sudo without -E and a tmux or screen command line drop exported variables (keep_env excepted)
+        kept = {k: v for k, v in exported.items() if k in outer.keep_env | cmd.keep_env}
+        assigns = {**kept, **outer.assigns, **cmd.assigns}
     else:
         assigns = {**exported, **outer.assigns, **cmd.assigns}
     assigns = {k: v for k, v in assigns.items() if k not in outer.unset | cmd.unset}

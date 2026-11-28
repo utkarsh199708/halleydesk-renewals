@@ -15,6 +15,8 @@ import hooklib as h  # noqa: E402
 
 HYGIENE_MESSAGE = ("Blocked: tests/test_hygiene.py and tests/hygiene_hashes.json may not be edited in a normal task. Open a "
                    "dedicated change if a skip path is truly required, and have a gate session review it.")
+GIT_CONFIG_MESSAGE = ("Blocked: a git config file may not be written from a task. An alias or include in it can hide a push to main. "
+                      "Use git config for ordinary settings, or ask the orchestrator.")
 WORKTREE_MESSAGE = "Blocked: that path is in another Renewals worktree. Edit only files in this session's worktree."
 SYNTHETIC_MESSAGE = ("Blocked: only synthetic demo data may be written (example.com emails, seed phones, the named seed owners "
                      "and 'Demo Motors Insurance Broking').")
@@ -140,6 +142,9 @@ def check_path(path: str, session: Path, inp: dict | None, cwd: str, warnings: l
     if root != session:
         h.deny(WORKTREE_MESSAGE)
     rel = os.path.relpath(resolved, root).replace(os.sep, "/")
+    parts = rel.split("/")
+    if ".git" in parts and parts[-1] in ("config", "config.worktree"):
+        h.deny(GIT_CONFIG_MESSAGE)
     if rel in HYGIENE_FILES:
         h.deny(HYGIENE_MESSAGE)
     if rel.startswith(".git/"):

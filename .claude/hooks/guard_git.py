@@ -12,11 +12,24 @@ MAIN_MESSAGE = ("Blocked: nobody commits to, pushes to, or merges into main. Ope
 FORCE_MESSAGE = ("Blocked: force-push is not allowed, including --force-with-lease. Recover without rewriting a remote "
                  "branch, or ask the orchestrator.")
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec", "--signed"}
+KNOWN_GIT = set("""add am annotate apply archive bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap
+check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects
+credential credential-cache credential-store describe diagnose diff diff-files diff-index diff-tree difftool fast-export fast-import
+fetch fetch-pack filter-branch fmt-merge-msg for-each-ref for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep
+hash-object help hook http-fetch imap-send index-pack init init-db interpret-trailers log ls-files ls-remote ls-tree mailinfo
+mailsplit maintenance merge merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive merge-resolve
+merge-subtree merge-tree mergetool mktag mktree multi-pack-index mv name-rev notes pack-objects pack-redundant pack-refs patch-id
+pickaxe prune prune-packed pull push range-diff read-tree rebase receive-pack reflog remote repack replace request-pull rerere reset
+restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-index show-ref sparse-checkout stage stash status
+stripspace submodule switch symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info upload-archive
+upload-pack var verify-commit verify-pack verify-tag version whatchanged worktree write-tree http-push""".split())
+PUSH_LIKE = {"push", "send-pack", "http-push"}
 WRITES_HEAD = {"commit", "merge", "rebase", "cherry-pick", "revert", "pull", "am", "apply"}
 MAIN_NAMES = {"main"}
 ALIAS_KEY = re.compile(r"^alias\.", re.I)
 PUSH_CONFIG_KEY = re.compile(r"^(?:remote\..*\.(?:push|mirror)|push\..*)$", re.I)
-CONFIG_ENV = re.compile(r"^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$")
+CONFIG_ENV = re.compile(r"^(?:GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS|GLOBAL|SYSTEM)|GIT_DIR|HOME|XDG_CONFIG_HOME)$")
+INCLUDE_KEY = re.compile(r"^include(?:if)?\.", re.I)
 
 
 def config_options(args: list) -> list:
@@ -37,21 +50,35 @@ def config_options(args: list) -> list:
     return out
 
 
-def config_message(sub: str, args: list, options: list, env_names) -> str | None:
+def uses_git_dir(args: list) -> bool:
+    """True when git is given --git-dir before the subcommand: its configuration, aliases included, would come from elsewhere."""
+    for a in args:
+        if not a.startswith("-"):
+            return False
+        if a == "--git-dir" or a.startswith("--git-dir="):
+            return True
+    return False
+
+
+def config_message(sub: str, args: list, options: list, env_names, raw_args: list = ()) -> str | None:
     """Deny aliases and configuration that can hide a push, a force or a merge: -c alias.*, GIT_CONFIG_* variables, a push
     refspec from -c remote.*.push, and writes of aliases or push settings with git config."""
     if any(CONFIG_ENV.match(name) for name in env_names):
         return MAIN_MESSAGE
     keys = [o.split("=", 1)[0] for o in options]
-    if any(ALIAS_KEY.match(k) for k in keys):
+    if any(ALIAS_KEY.match(k) or INCLUDE_KEY.match(k) for k in keys):
         return MAIN_MESSAGE
-    if sub == "push" and any(PUSH_CONFIG_KEY.match(k) for k in keys):
+    if uses_git_dir(raw_args):
+        return MAIN_MESSAGE
+    if sub in PUSH_LIKE and any(PUSH_CONFIG_KEY.match(k) for k in keys):
         return MAIN_MESSAGE
     if sub == "config":
         words = [a for a in args if not a.startswith("-")]
         for idx, word in enumerate(words):
             value = " ".join(words[idx + 1:])
-            if ALIAS_KEY.match(word) and value and (value.startswith("!") or re.search(r"push|merge", value) or h.has_unresolved(value)):
+            if ALIAS_KEY.match(word) and value and (value.startswith("!") or re.search(r"push|merge|send-pack", value) or h.has_unresolved(value)):
+                return MAIN_MESSAGE
+            if INCLUDE_KEY.match(word):
                 return MAIN_MESSAGE
             if PUSH_CONFIG_KEY.match(word) and value:
                 return MAIN_MESSAGE
@@ -101,7 +128,7 @@ def check_push(args: list, branch: str | None) -> str | None:
 
 
 def check_git(sub: str, args: list, branch: str | None) -> str | None:
-    if sub == "push":
+    if sub in PUSH_LIKE:
         return check_push(args, branch)
     on_main = branch in MAIN_NAMES
     flags = [a for a in args if a.startswith("-")]
@@ -139,8 +166,7 @@ def main(data: dict) -> None:
     variables: dict = {}
     for cmd0, here in h.walk(command, cwd):
         h.track_assignments(cmd0, variables)
-        if variables:
-            cmd0 = h.Cmd([h.expand_vars(t, variables) for t in cmd0.tokens])
+        # walk() already expanded plain assignments
         if cmd0.name == "gh":
             words = [a for a in cmd0.args if not a.startswith("-")]
             if words[:2] == ["pr", "merge"]:
@@ -156,10 +182,12 @@ def main(data: dict) -> None:
             if parsed is None:
                 continue
             cdir, sub, args = parsed
-            message = config_message(sub, args, config_options(cmd.args), [*variables, *cmd.assigns, *cmd0.assigns])
+            message = config_message(sub, args, config_options(cmd.args), [*variables, *cmd.assigns, *cmd0.assigns], cmd.args)
             if message:
                 h.deny(message)
-            if cmd.stdin_args and sub == "push":
+            if sub not in KNOWN_GIT:
+                h.deny(MAIN_MESSAGE)  # an alias (from any config file) or an external command: the real action is hidden
+            if cmd.stdin_args and sub in PUSH_LIKE:
                 h.deny(MAIN_MESSAGE)  # xargs supplies the refspec from stdin: it could be main
             where = h.resolve(cdir, here) if cdir else here
             repo = h.find_root(where)

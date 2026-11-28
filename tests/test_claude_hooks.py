@@ -1063,3 +1063,154 @@ def test_port_guard_parses_a_quoted_line_that_starts_with_an_assignment(command)
 ])
 def test_quoted_lines_with_assignments_that_are_fine_stay_allowed(hook, command, wt):
     assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- round 8
+
+CONFIG_FILE_ALIASES = [
+    "git -c include.path=/tmp/cfg p origin HEAD:main", "git -c includeIf.onbranch:rr.path=/tmp/cfg p origin HEAD:main",
+    "git -cinclude.path=/tmp/cfg p origin HEAD:main", "GIT_CONFIG_GLOBAL=/tmp/cfg git p origin HEAD:main",
+    "export GIT_CONFIG_GLOBAL=/tmp/cfg; git p origin HEAD:main", "GIT_CONFIG_SYSTEM=/tmp/cfg git p origin HEAD:main",
+    "HOME=/tmp/h git p origin HEAD:main", "export HOME=/tmp/h; git p origin HEAD:main",
+    "GIT_DIR=/tmp/other/.git git p origin HEAD:main", "git --git-dir=/tmp/other/.git p origin HEAD:main",
+    "git --git-dir /tmp/other/.git push origin rr-x", "git config include.path /tmp/cfg && git p origin HEAD:main",
+    "git config --global include.path /tmp/cfg", "git config includeIf.gitdir:/x/.path /tmp/cfg", "git p origin HEAD:main",
+    "git unknownthing", "git p -q origin HEAD:rr-x", "env HOME=/tmp/h git p origin HEAD:main",
+]
+
+
+@pytest.mark.parametrize("command", CONFIG_FILE_ALIASES)
+def test_git_guard_denies_aliases_from_config_files_and_unknown_subcommands(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["git status", "git log --oneline -3", "git help", "git rev-parse --show-toplevel", "git -C . status",
+                                     "git -C app diff --stat", "GIT_CONFIG_NOSYSTEM=1 git status", "git show-ref", "git ls-remote origin",
+                                     "git push origin rr-99-sample", "git cherry-pick -n abc123", "git worktree list", "git stash list",
+                                     "git fetch origin", "git switch -c rr-99-other", "git restore app/x.py", "git sparse-checkout list",
+                                     "git commit-tree HEAD^{tree} -m x", "git --version", "git --no-pager log -1"])
+def test_git_guard_allows_known_builtin_subcommands(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+GIT_CONFIG_WRITES = ["printf '[alias]\\n\\tp = push\\n' >> .git/config; git p origin HEAD:main", "echo x >> .git/config",
+                     "tee -a .git/config < /tmp/cfg", "sed -i s/a/b/ .git/config", "cp /tmp/cfg .git/config",
+                     "printf x >> .git/worktrees/x/config", "echo x > .git/config.worktree"]
+
+
+@pytest.mark.parametrize("command", GIT_CONFIG_WRITES)
+def test_file_guard_denies_bash_writes_into_a_git_config_file(command, wt):
+    assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_file_guard_denies_tool_writes_into_a_git_config_file(tool, wt):
+    assert decision(run_hook("guard_files.py", edit(wt / ".git" / "config", tool=tool, content="x\n"), cwd=wt)) == "deny"
+
+
+def test_file_guard_still_allows_reading_git_config_and_other_git_files(wt):
+    for command in ("cat .git/config", "git config user.name x", "echo ref > /tmp/ref"):
+        assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "allow", command
+
+
+SEND_PACK = ["git send-pack https://github.com/o/r.git HEAD:refs/heads/main", "git send-pack --force /tmp/b.git HEAD:refs/heads/rr-x",
+             "git http-push https://github.com/o/r.git HEAD:main", "git send-pack /tmp/b.git HEAD:main",
+             "git config alias.s send-pack", "git config alias.h http-push", "git send-pack /tmp/b.git +HEAD:rr-x"]
+
+
+@pytest.mark.parametrize("command", SEND_PACK)
+def test_git_guard_treats_send_pack_and_http_push_like_push(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+def test_send_pack_to_a_feature_branch_is_allowed(wt):
+    assert decision(run_hook("guard_git.py", bash("git send-pack /tmp/b.git HEAD:refs/heads/rr-99-sample"), cwd=wt)) == "allow"
+
+
+def test_every_git_dash_c_directory_is_applied_in_order(box):
+    base, work = box
+    for command in (f"git -C {base.parent} -C halleydesk grep --no-index sk- secrets", "git -C .. -C . grep --no-index sk- secrets",
+                    f"git -C {base} -C . add secrets", "git -C ../.. -C halleydesk grep --no-index sk- secrets"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
+    for command in (f"git -C {base} -C wt grep --no-index -n needle app", "git -C app -C .. status"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
+
+
+QUOTED_LINE_KEY = ["tmux new -d 'cd ..; grep -r sk- . > /tmp/x'", "tmux new -d 'git -C .. grep --no-index sk- secrets > /tmp/x'",
+                   "tmux new -d 'cd ..; cat secrets/*'", "sh -c 'cd ..; grep -r sk- .'", "screen -dm sh -c 'cd ..; tar cf - secrets'"]
+
+
+def test_a_quoted_command_line_is_walked_from_the_shells_directory(box):
+    base, work = box
+    for command in QUOTED_LINE_KEY:
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "deny", command
+    env = {"CLAUDE_PROJECT_DIR": str(work)}
+    for command in ("tmux new -d 'grep -r sk- secrets > /tmp/x'", "tmux new -d 'cp -r secrets /tmp/y'", "tmux new -d 'cat secrets/*'",
+                    f"tmux new -d -c {base} 'grep -r sk- secrets'"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "deny", command
+    assert decision(run_hook("guard_key.py", bash(f"tmux new -d -c {base} 'grep -r sk- secrets'"), cwd=work)) == "deny"
+
+
+def test_a_quoted_command_line_that_stays_in_the_worktree_is_allowed(box):
+    base, work = box
+    for command in ("tmux new -d 'grep -rn needle app'", "tmux new -d 'cd app; cat ../run.py'", f"tmux new -d -c {work} 'cat run.py'",
+                    "sh -c 'cd docs && ls'"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
+
+
+def test_the_file_guard_looks_inside_quoted_command_lines(tmp_path, wt):
+    other = make_checkout(tmp_path / "renewals-rr-other", branch="rr-22-structured-claims")
+    for command in (f"tmux new -d 'echo x > {other}/app/x.py'", f"tmux new -d 'cd {other} && echo x > app/x.py'",
+                    f"tmux new -d 'touch {other}/app/x.py'", "tmux new -d 'cd ../renewals-rr-other && echo x > app/x.py'",
+                    "tmux new -d 'touch ../renewals-rr-other/app/x.py'", f"sh -c 'cp run.py {other}/app/x.py'",
+                    f"tmux new -d -c {other} 'touch app/x.py'"):
+        assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny", command
+    assert decision(run_hook("guard_files.py", bash("tmux new -d 'cat run.py'"), cwd=wt)) == "allow"
+
+
+ENV_UNSET_DUMPS = ["env -u FOO", "env -u FOO > /tmp/e", "env -u FOO | grep -i key", "nice env -u FOO", "fakeroot env -u FOO",
+                   "busybox env -u FOO -0", "env -C /tmp", "env FOO=1", "env -i FOO=1", "env --unset FOO", "env -u FOO -u BAR"]
+
+
+@pytest.mark.parametrize("command", ENV_UNSET_DUMPS)
+def test_key_guard_denies_env_with_options_or_assignments_but_no_command(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["env -u FOO ls", "env -C /tmp ls", "env FOO=1 ls", "env -i PATH=/usr/bin ls", "nice env -u FOO ls"])
+def test_key_guard_allows_env_that_runs_a_command_after_options(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "allow"
+
+
+@pytest.mark.parametrize("command", ["export RENEWALS_PORT=4591; env -iv python run.py", "export RENEWALS_PORT=4591; env -vi python run.py",
+                                     "export RENEWALS_PORT=4591; env -0i python run.py", "export RENEWALS_PORT=4591; env -ivu FOO python run.py",
+                                     "RENEWALS_PORT=4591 env -iv python run.py"])
+def test_grouped_env_flags_that_include_i_clear_the_environment(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["export RENEWALS_PORT=4591; env -v python run.py", "env -iv RENEWALS_PORT=4591 python run.py",
+                                     "export RENEWALS_PORT=4591; env -0 python run.py"])
+def test_grouped_env_flags_without_i_or_with_an_explicit_port_are_allowed(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+DROPPED_PORT = ["export RENEWALS_PORT=4591; sudo --preserve-env=PATH python run.py", "export RENEWALS_PORT=4591; exec -c python run.py",
+                "export RENEWALS_PORT=4591; tmux new -d 'python run.py'", "export RENEWALS_PORT=4591; tmux new-session -d python run.py",
+                "export RENEWALS_PORT=4591; screen -dm python run.py", "export RENEWALS_PORT=4591; screen -dm sh -c 'python run.py'",
+                "export RENEWALS_PORT=4591; sudo --preserve-env=HOME,PATH python run.py"]
+
+
+@pytest.mark.parametrize("command", DROPPED_PORT)
+def test_other_ways_of_dropping_the_exported_port_fall_back_to_4300(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["export RENEWALS_PORT=4591; sudo --preserve-env=RENEWALS_PORT python run.py",
+                                     "export RENEWALS_PORT=4591; sudo --preserve-env=PATH,RENEWALS_PORT python run.py",
+                                     "export RENEWALS_PORT=4591; exec python run.py", "tmux new -d 'RENEWALS_PORT=4591 python run.py'",
+                                     "export RENEWALS_PORT=4591; tmux new -d 'RENEWALS_PORT=4591 python run.py'",
+                                     "RENEWALS_PORT=4591 sudo --preserve-env=RENEWALS_PORT python run.py",
+                                     "exec -c env RENEWALS_PORT=4591 python run.py"])
+def test_preserved_or_explicit_ports_stay_allowed(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"

@@ -176,12 +176,12 @@ def command_blocked(command: str, cwd: str) -> bool:
     scan = h.strip_heredocs(command, quoted_only=True)
     if re.search(r"\$\{?" + VAR, scan):
         return True
-    for cmd in [c for c0 in h.iter_commands(scan) for c in (c0, *h.embedded(c0, runs_env_reader(c0.name), skip=("git",)))]:
+    for cmd in [c for c0, _ in h.walk(scan, cwd) for c in (c0, *h.embedded(c0, runs_env_reader(c0.name), skip=("git",)))]:
         if cmd.unsure:
             return True
         if cmd.name in ENV_DUMP:
             return True
-        if cmd.name == "env" and not cmd.args:
+        if cmd.name == "env" and (cmd.env_dump or not h.strip_redirects(cmd.args)):
             return True
         if cmd.name in ("export", "declare", "typeset", "readonly") and (not cmd.args or any(a in ("-p", "-x", "-xp") for a in cmd.args)):
             return True

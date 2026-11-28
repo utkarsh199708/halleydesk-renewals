@@ -154,6 +154,7 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - The port value is read the way the app reads it, with `int()`: `04300`, `+4300`, `4_300` and `' 4300'` are 4300. `unset`, `export -n`, `env -u NAME`, `env --unset=NAME` and `env -uNAME` remove the value, and the launcher then uses 4300. With xargs, a `{}` where the script or the module belongs counts as the launcher.
 - The structural scan also parses a later `sh -c` / `bash -c` string, a later quoted word that is a command line (`tmux new -d '...'`, `parallel ::: '...'`), and in guard_key a later bare `env` (not after `cd`, `mkdir`, `python`, `git` and similar), `set` and `export`. `git -c alias.NAME=!...` is denied.
 - Left as documented observations: interpreter one-liners (`perl -e`, `node -e`, `expect -c`) that run `git push` from inside a string.
+- Also out of scope (round 8): `systemd-run --user` and `su -c` (no user bus and a password on the gate box), `git fetch origin main:main` and similar local-ref updates, and aliases that already sit in a config file written outside this session (a git command with an unknown subcommand is denied, so they cannot be used from a task).
 
 ### 4.w Round 7 rules
 
@@ -163,6 +164,16 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - Redirections are not arguments of a command (`hooklib.strip_redirects`); `env > file` and `env 2>&1` are env dumps. guard_files reads redirect targets from the raw tokens.
 - A later `env` under an unlisted runner is judged by the usual dump rules: nothing after it, or only options (`env -0`), is a dump; `env FOO=1 make` is not.
 - A quoted command line under a runner (tmux, screen, parallel, sh -c) is judged as a whole, even when it starts with `NAME=value`: every command in it goes through the normal walk, with assignments tracked.
+
+### 4.v Round 8 rules
+
+- guard_git allows only known built-in git subcommands. An alias from any config file (`-c include.path`, `GIT_CONFIG_GLOBAL`, `HOME`, `GIT_DIR`, `--git-dir`, an edited `.git/config`) therefore cannot hide a push: `git p origin HEAD:main` is denied because `p` is not a built-in. `-c include.*` / `includeIf.*`, `git config include*` writes, and the `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_DIR`, `HOME` and `XDG_CONFIG_HOME` variables used with git are denied.
+- `git send-pack` and `git http-push` are judged exactly like `git push`, and an alias value that names `send-pack` is denied.
+- guard_files denies Bash and tool writes into `.git/config`, `.git/**/config` and `config.worktree`.
+- Every `git -C` option is applied in order, each relative to the one before.
+- `hooklib.walk` also walks a quoted command line that a program is given (tmux, screen, `sh -c`, parallel), starting in the shell's directory or tmux's `-c DIR`; a `cd` inside it does not move the outer line. This lets guard_key and guard_files judge such lines.
+- `env` with options or assignments but no command (`env -u FOO`, `env -C /tmp`) is a dump. A short-option group that contains `i` (`-iv`, `-vi`, `-0i`) clears the environment.
+- `sudo --preserve-env=LIST` keeps only the listed names; `exec -c` clears the environment; a command line given to tmux or screen does not inherit exported variables from the calling shell.
 
 ## 5. Shape of the change (when it is built)
 
