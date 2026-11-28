@@ -80,7 +80,7 @@ function render(status) {
     const ids = (item.evidence || []).map((row) => `${row.table}:${row.id}`).join(", ");
     details.append(element("li", `${item.label}: ${item.detail}` + (ids ? ` (evidence ${ids})` : "")));
   }
-  banner.replaceChildren(element("strong", "Sending is paused. "), element("span", status.banner), details, resumeForm());
+  banner.replaceChildren(element("strong", status.banner), details, resumeForm());
   banner.hidden = false;
 }
 
