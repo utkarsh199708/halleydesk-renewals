@@ -80,6 +80,13 @@ def payment_id_from_key(key: str) -> int | None:
 
 
 def _web_address(url: str) -> bool:
+    """True for a plain web address we may hand to an owner: printable ASCII only, no whitespace.
+
+    urlsplit silently drops newlines and tabs and keeps spaces, so without this an address that starts with
+    v2.0's real host could carry text of its own (a second payment link) into the message the owner reads.
+    """
+    if not isinstance(url, str) or not url.isascii() or any(c.isspace() or not c.isprintable() for c in url):
+        return False
     try:
         parts = urlsplit(url)
     except ValueError:
