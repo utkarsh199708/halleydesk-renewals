@@ -146,6 +146,10 @@ A check of the fixes of the re-check found one of the five not closed and six sm
 7. A request for a change of address in other plain words ("I need to update my address on the policy.", "address change karna hai", "please update my address", "mera address badalna hai") was not read as a request for a change to the policy: in simulated mode it was a miss, and in Claude mode code did not make the handoff. It is handed over in both modes now, like "change my address" (item 24).
 8. Found while these were fixed: the build plan (`docs/TASKS.json`) named five files by their full path under one developer's own `Users` folder, and had done since the first commit. The paths now read `hdpr/ria/...`, as the specification writes them, and the hygiene tests scan every file for such a path. The earlier commits, the ones on GitHub among them, still hold the old text.
 
+## Fixed after the rehearsal brief (RR-24)
+
+1. After **Reset demo** the owner's phone kept the old chat for up to 10 seconds: a reset builds the chats again with message ids that start over, so the one-second poll (`?after=<last id>`) saw nothing new, and only every tenth poll re-read the whole chat. The messages endpoint now sends an `X-Demo-Reset` header that changes with every reset (the newest `demo_reset` audit row and a count of builds in this process, so two resets in the same second differ too), and the phone compares it on every poll and redraws from the new seed on the next one, about a second later. The full re-read every tenth poll stays as a backstop. After a server restart the phone redraws the unchanged chat once. Tests: `tests/test_phone_reset.py`.
+
 ## Changed with the opt-out confirm card and START
 
 On 28 November 2026 (RR-23). Each has tests that fail on the code before it (`tests/test_rr23_opt_out.py`). Nothing under `app/ai/` was changed, the prompt was not changed, and `scripts/llm_smoke.py` was not run.
