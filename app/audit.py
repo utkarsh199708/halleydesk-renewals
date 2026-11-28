@@ -119,6 +119,8 @@ class AnsweredBy:
         "choice_cleared", "reply_by_rules",
     })
 
+    REFUSALS = frozenset({"send_refused", "reminder_refused", "transition_rejected"})
+
     @staticmethod
     def reply(answered_by: str | None, direction: str | None = "out") -> str | None:
         """``rules`` or ``model`` for one stored reply; None for the owner's words and a person's reply.
@@ -135,6 +137,8 @@ class AnsweredBy:
         recorded = (detail or {}).get("answered_by")
         if recorded in AnsweredBy.PAIR:
             return recorded
+        if actor == "operator":  # a person decided; only a rule's refusal of the person is the rules' doing
+            return AnsweredBy.RULES if action in AnsweredBy.REFUSALS else None
         if action in AnsweredBy.RULES_ACTIONS:
             return AnsweredBy.RULES
         if action == "message_out":  # the actor says who worded it
@@ -161,6 +165,9 @@ def record(
         raise ValueError(f"Unknown audit actor {actor!r}. Use one of: {', '.join(ACTORS)}.")
     if not action or not isinstance(action, str):
         raise ValueError("An audit row needs an action name.")
+    stamp = AnsweredBy.event(actor, action, detail)  # RR-135: new rows carry who answered; old rows are derived on read
+    if stamp is not None and "answered_by" not in (detail or {}):
+        detail = {**(detail or {}), "answered_by": stamp}
     cursor = conn.execute(
         "INSERT INTO audit_log (at, renewal_id, actor, action, detail) VALUES (?, ?, ?, ?, ?)",
         (clock.iso(clock.to_ist(at) if at is not None else None), renewal_id, actor, action, to_json(detail or {})),

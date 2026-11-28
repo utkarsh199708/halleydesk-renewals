@@ -65,7 +65,7 @@ def get_renewal(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] | N
     return dict(row) if row is not None else None
 
 
-ANSWERED_RULES, ANSWERED_MODEL, ANSWERED_BY = audit.AnsweredBy.RULES, audit.AnsweredBy.MODEL, audit.AnsweredBy.PAIR
+ANSWERED_BY = audit.AnsweredBy.PAIR  # RR-135: ("rules", "model"); the one definition is audit.AnsweredBy
 
 
 def message_dict(row: Any) -> dict[str, Any]:

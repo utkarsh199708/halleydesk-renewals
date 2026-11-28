@@ -595,9 +595,10 @@ def audit_csv(limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT), ren
         conn.close()
     _audit_export("audit", len(found))
     table = [
-        [row["id"], row["at"], row["renewal_id"], row["actor"], row["action"], json.dumps(row["detail"], sort_keys=True)]
+        [row["id"], row["at"], row["renewal_id"], row["actor"], row["action"], json.dumps(row["detail"], sort_keys=True),
+         audit.AnsweredBy.event(row["actor"], row["action"], row["detail"]) or ""]
         for row in found
     ]
-    response = _csv_response("audit-trail-demo.csv", AUDIT_CSV_COLUMNS, table)
+    response = _csv_response("audit-trail-demo.csv", (*AUDIT_CSV_COLUMNS, "answered_by"), table)
     response.headers["X-Export-Note"] = f"Newest rows first, capped at the newest {AUDIT_MAX_LIMIT} rows; older rows are not in this file."
     return response
