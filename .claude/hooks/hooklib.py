@@ -166,6 +166,50 @@ def substitutions(command: str) -> list[str]:
     return found
 
 
+# Programs that only print, search or list: a program name seen later in their words is text, not a command to run.
+NON_RUNNERS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "pgrep", "pkill", "cat", "ls", "head", "tail", "wc",
+               "which", "type", "man", "less", "more", "sed", "awk", "tee", "diff", "cmp", "sort", "uniq", "tr", "cut", "basename",
+               "dirname", "test", "true", "false", "mkdir", "touch", "rm", "cp", "mv", "stat", "file", "du"}
+UNRESOLVED = re.compile(r"\$|`|\{\}")
+
+
+def has_unresolved(text: str) -> bool:
+    """True when a word carries a shell expansion the hooks cannot evaluate: $VAR, ${...}, a backtick or xargs {}."""
+    return bool(UNRESOLVED.search(text))
+
+
+def expand_vars(token: str, env: dict) -> str:
+    """Replace $NAME and ${NAME} with the value of a plain earlier NAME=value assignment. Anything else is left as it is."""
+    def sub(m):
+        name = m.group(1) or m.group(2)
+        return env.get(name, m.group(0))
+    return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", sub, token)
+
+
+def track_assignments(cmd, env: dict) -> None:
+    """Record a plain assignment line (NAME=value, export NAME=value) in env; a value with an expansion forgets the name."""
+    pairs = list(cmd.assigns.items()) if not cmd.name else (
+        [tuple(a.split("=", 1)) for a in cmd.args if ASSIGN.match(a)] if cmd.name in ("export", "declare", "typeset", "readonly") else [])
+    for k, v in pairs:
+        if has_unresolved(v):
+            env.pop(k, None)
+        else:
+            env[k] = v.strip("\"'")
+
+
+def embedded(cmd, wanted, skip=()):
+    """Commands that start at a later word of cmd whose basename satisfies wanted(basename). This finds a program that some
+    unknown runner (parallel, sshpass, chroot, fakeroot ...) would run. Programs that only print or search are skipped."""
+    if cmd.name in NON_RUNNERS or cmd.name in skip:
+        return
+    for k in range(1, len(cmd.tokens)):
+        word = os.path.basename(cmd.tokens[k])
+        if wanted(word, cmd.tokens[k - 1]):
+            sub = Cmd(cmd.tokens[k:])
+            sub.stdin_args = cmd.stdin_args
+            yield sub
+
+
 # Wrapper programs that run another command: (options that take a value, options without one, positional words to skip).
 # A dash word that is not listed marks the command as "unsure" and the guards deny it rather than allow it.
 WRAPPER_SPECS = {
@@ -204,6 +248,11 @@ WRAPPER_SPECS = {
                     {"--user", "--system", "--scope", "--pty", "--pipe", "--wait", "-t", "-d", "-q", "-P", "-S", "--quiet",
                      "--collect", "--no-block", "--no-ask-password", "--send-sighup", "--remain-after-exit", "--shell",
                      "--same-dir", "--no-pager", "--no-wall"}, 0),
+    "watch": ({"-n", "-q", "--interval", "--equexit"},
+              {"-d", "-g", "-e", "-c", "-x", "-t", "-b", "-p", "-w", "-r", "--differences", "--chgexit", "--errexit", "--color",
+               "--exec", "--no-title", "--beep", "--precise", "--no-wrap", "--no-color"}, 0),
+    "runuser": ({"-u", "-g", "-G", "-s", "-w", "--user", "--group", "--supp-group", "--shell", "--whitelist-environment"},
+                {"-l", "-m", "-p", "--login", "--preserve-environment"}, 0),
 }
 # Programs that read the real command's arguments from stdin (xargs): the hooks judge them as if any argument could follow.
 STDIN_ARG_RUNNERS = {"xargs"}
@@ -212,9 +261,13 @@ JOINED_FLAG = {"nice": re.compile(r"^-\d+$|^--adjustment=\S+$"), "stdbuf": re.co
                "sudo": re.compile(r"^--\w[\w-]*=\S+$"), "chrt": re.compile(r"^--[\w-]+=\S+$"), "flock": re.compile(r"^-[wE]\S+$|^--[\w-]+=\S+$"),
                "xargs": re.compile(r"^-[InLPdEsa]\S+$|^-[ile]\S*$|^--[\w-]+=\S*$"), "doas": re.compile(r"^-[uC]\S+$"),
                "nsenter": re.compile(r"^-[tSGN]\S+$|^--[\w-]+(?:=\S*)?$"), "taskset": re.compile(r"^--[\w-]+=\S+$"),
-               "systemd-run": re.compile(r"^-[pEuMHG]\S+$|^--[\w-]+=\S*$"), "time": re.compile(r"^-[fo]\S+$|^--(?:format|output)=\S+$")}
+               "systemd-run": re.compile(r"^-[pEuMHG]\S+$|^--[\w-]+=\S*$"), "time": re.compile(r"^-[fo]\S+$|^--(?:format|output)=\S+$"),
+               "watch": re.compile(r"^-n\S+$|^-q\S+$|^-[dgecxtbpwr]+$|^--[\w-]+=\S*$"),
+               "runuser": re.compile(r"^-[ugGsw]\S+$|^--[\w-]+=\S+$")}
 ENV_VALUE_OPTS = {"-u", "-C", "--unset", "--chdir"}
-SHELL_STRING_OPTS = {"flock": ("-c", "--command"), "script": ("-c", "--command")}
+SHELL_STRING_OPTS = {"flock": ("-c", "--command"), "script": ("-c", "--command"), "su": ("-c", "--command"),
+                     "runuser": ("-c", "--command")}
+SCAN_FOR_C = {"script", "su", "runuser"}  # programs whose -c string may sit anywhere among their words
 
 
 def _split_string(cur: str, nxt):
@@ -235,9 +288,9 @@ def _shell_string(base: str, cur: str, nxt):
         return nxt
     if cur.startswith("--command="):
         return cur.split("=", 1)[1]
-    if base == "script" and re.match(r"^-[A-Za-z]*c$", cur):
+    if base in SCAN_FOR_C and re.match(r"^-[A-Za-z]*c$", cur):
         return nxt
-    if base == "script" and re.match(r"^-[A-Za-z]*c.+", cur) and not cur.startswith("--"):
+    if base in SCAN_FOR_C and re.match(r"^-[A-Za-z]*c.+", cur) and not cur.startswith("--"):
         return cur.split("c", 1)[1]
     return None
 
@@ -303,6 +356,12 @@ class Cmd:
                     self.name, self.args = "env", tokens[start + 1:]
                     return
                 continue
+            if base in SCAN_FOR_C:
+                for j in range(i + 1, n):
+                    value = _shell_string(base, tokens[j], tokens[j + 1] if j + 1 < n else None)
+                    if value is not None:
+                        self._delegate(value, [])
+                        return
             if base in WRAPPER_SPECS and i + 1 < n:
                 valued, flags, positional = WRAPPER_SPECS[base]
                 joined = JOINED_FLAG.get(base)
@@ -321,18 +380,15 @@ class Cmd:
                 i += positional
                 if base in STDIN_ARG_RUNNERS:
                     self.stdin_args = True
+                if i < n and re.search(r"\s", tokens[i]) and not ASSIGN.match(tokens[i]):
+                    self._delegate(tokens[i], tokens[i + 1:])  # watch 'git push ...': the word is itself a command line
+                    return
                 if base in SHELL_STRING_OPTS and i + 1 < n:
                     value = _shell_string(base, tokens[i], tokens[i + 1])
                     if value is not None:
                         self._delegate(value, tokens[i + 2:])
                         return
                 continue
-            if base == "script":
-                for j in range(i + 1, n):
-                    value = _shell_string(base, tokens[j], tokens[j + 1] if j + 1 < n else None)
-                    if value is not None:
-                        self._delegate(value, [])
-                        return
             self.name = base
             self.args = tokens[i + 1:]
             if self.name.startswith("-"):

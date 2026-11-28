@@ -31,8 +31,8 @@ def is_launcher(cmd: h.Cmd) -> bool:
     if not (cmd.name.startswith("python") or cmd.name in INTERPRETERS):
         return False
     args = cmd.args
-    if cmd.stdin_args and not any(a == "-m" or a == "-c" or not a.startswith("-") for a in args):
-        return True  # xargs python: the script name comes from stdin and could be run.py
+    if cmd.stdin_args and (args[-1:] == ["-m"] or not any(a == "-m" or a == "-c" or not a.startswith("-") for a in args)):
+        return True  # xargs python [-m]: the script or module name comes from stdin and could be run.py or app
     if any(os.path.basename(a) in LAUNCHER_FILES for a in args[:5]):
         return True
     for i, a in enumerate(args[:-1]):
@@ -52,6 +52,11 @@ def runs_server(cmd: h.Cmd) -> bool:
     return False
 
 
+def maybe_default(value: str) -> bool:
+    """True for 4300 itself and for a value the hook cannot resolve ($X, ${P:-4300}, backtick, xargs {})."""
+    return value.strip("\"'") == DEFAULT_PORT or h.has_unresolved(value)
+
+
 def effective_port(command_assigns: dict, cmd: h.Cmd) -> str:
     port = None
     for key in ("RENEWALS_PORT", "PORT"):
@@ -62,6 +67,8 @@ def effective_port(command_assigns: dict, cmd: h.Cmd) -> str:
             port = cmd.args[i + 1]
         elif a.startswith("--port="):
             port = a.split("=", 1)[1]
+    if port is not None and h.has_unresolved(port):
+        return DEFAULT_PORT
     return port or DEFAULT_PORT
 
 
@@ -82,39 +89,50 @@ def docker_publishes_4300(args: list) -> bool:
     return False
 
 
+def is_interpreter_word(word: str, prev: str) -> bool:
+    return word.startswith("python") or word in INTERPRETERS or word in LAUNCHER_FILES
+
+
 def blocked(command: str) -> bool:
     exported: dict = {}
-    for cmd in h.iter_commands(command):
-        if cmd.unsure:
+    variables: dict = {}
+    for cmd0 in h.iter_commands(command):
+        h.track_assignments(cmd0, variables)
+        if variables:
+            cmd0 = h.Cmd([h.expand_vars(t, variables) for t in cmd0.tokens])
+        if cmd0.unsure:
             return True
-        if cmd.name == "export":
-            for a in cmd.args:
-                if h.ASSIGN.match(a):
-                    k, v = a.split("=", 1)
-                    exported[k] = v
-        assigns = {**exported, **cmd.assigns}
-        if not runs_server(cmd):
-            continue
-        if any(a in ("--check", "-h", "--help") for a in cmd.args):
-            continue
-        if is_launcher(cmd):
-            if effective_port(assigns, cmd).strip("\"'") == DEFAULT_PORT:
+        # the command itself, then any interpreter that an unlisted runner (parallel, fakeroot, chroot ...) would run
+        for cmd in [cmd0, *h.embedded(cmd0, is_interpreter_word, skip=("git",))]:
+            if judge(cmd, exported, cmd0):
                 return True
-            continue
-        text = " ".join(cmd.args)
-        if assigns.get("RENEWALS_PORT") == DEFAULT_PORT or assigns.get("PORT") == DEFAULT_PORT:
-            return True
-        if cmd.name in ("docker", "podman", "docker-compose"):
-            if docker_publishes_4300(cmd.args):
-                return True
-            continue
-        if BIND_4300.search(text) and cmd.name != "ssh":
-            return True
-        if re.search(r"TCP(?:4)?-LISTEN:4300|LISTEN:4300", text):
-            return True
     if "4300" in command and KILL_WORD.search(command):
         return True
     return False
+
+
+def judge(cmd: h.Cmd, exported: dict, outer: h.Cmd) -> bool:
+    """True when this one command starts, binds or reuses port 4300 (or a port value that could be 4300)."""
+    if cmd.name == "export":
+        for a in cmd.args:
+            if h.ASSIGN.match(a):
+                k, v = a.split("=", 1)
+                exported[k] = v
+    assigns = {**exported, **outer.assigns, **cmd.assigns}
+    if not runs_server(cmd):
+        return False
+    if any(a in ("--check", "-h", "--help") for a in cmd.args):
+        return False
+    if is_launcher(cmd):
+        return effective_port(assigns, cmd).strip("\"'") == DEFAULT_PORT
+    text = " ".join(cmd.args)
+    if any(maybe_default(assigns[k]) for k in ("RENEWALS_PORT", "PORT") if k in assigns):
+        return True
+    if cmd.name in ("docker", "podman", "docker-compose"):
+        return docker_publishes_4300(cmd.args)
+    if BIND_4300.search(text) and cmd.name != "ssh":
+        return True
+    return bool(re.search(r"TCP(?:4)?-LISTEN:4300|LISTEN:4300", text))
 
 
 def main(data: dict) -> None:

@@ -42,6 +42,8 @@ def check_push(args: list, branch: str | None) -> str | None:
             positional.append(a)
         i += 1
     refspecs = positional[1:]
+    if any(h.has_unresolved(r) for r in refspecs):
+        return MAIN_MESSAGE  # $VAR, backtick or xargs {}: the target could be main
     if any(r.startswith("+") for r in refspecs):
         return FORCE_MESSAGE
     if not refspecs:
@@ -62,6 +64,10 @@ def check_git(sub: str, args: list, branch: str | None) -> str | None:
     on_main = branch in MAIN_NAMES
     flags = [a for a in args if a.startswith("-")]
     names = [a for a in args if not a.startswith("-")]
+    if any(h.has_unresolved(n) for n in names) and (
+            (sub in ("checkout", "switch") and any(f in ("-B", "-C", "--force-create") for f in flags))
+            or (sub == "branch" and any(f in ("-f", "--force", "-M", "-m", "-D", "-d") for f in flags)) or sub == "update-ref"):
+        return MAIN_MESSAGE
     if sub in ("checkout", "switch") and any(f in ("-B", "-C", "--force-create") for f in flags) and any(n in MAIN_NAMES for n in names):
         return MAIN_MESSAGE
     if sub == "branch" and any(f in ("-f", "--force", "-M", "-m", "-D", "-d") for f in flags) and any(n in MAIN_NAMES for n in names):
@@ -88,38 +94,44 @@ def main(data: dict) -> None:
     command = str(inp.get("command") or "")
     cwd = data.get("cwd") or str(root)
     simulated: dict = {}
-    for cmd, here in h.walk(command, cwd):
-        if cmd.name == "gh":
-            words = [a for a in cmd.args if not a.startswith("-")]
+    variables: dict = {}
+    for cmd0, here in h.walk(command, cwd):
+        h.track_assignments(cmd0, variables)
+        if variables:
+            cmd0 = h.Cmd([h.expand_vars(t, variables) for t in cmd0.tokens])
+        if cmd0.name == "gh":
+            words = [a for a in cmd0.args if not a.startswith("-")]
             if words[:2] == ["pr", "merge"]:
                 h.deny(MAIN_MESSAGE)
-            if words[:1] == ["api"] and GH_MERGE_API.search(" ".join(cmd.args)):
+            if words[:1] == ["api"] and GH_MERGE_API.search(" ".join(cmd0.args)):
                 h.deny(MAIN_MESSAGE)
             continue
-        if cmd.unsure:
+        if cmd0.unsure:
             h.deny(MAIN_MESSAGE)
-        parsed = h.parse_git(cmd)
-        if parsed is None:
-            continue
-        cdir, sub, args = parsed
-        if cmd.stdin_args and sub == "push":
-            h.deny(MAIN_MESSAGE)  # xargs supplies the refspec from stdin: it could be main
-        where = h.resolve(cdir, here) if cdir else here
-        repo = h.find_root(where)
-        key = str(repo) if repo else None
-        branch = simulated.get(key, h.current_branch(repo)) if repo else h.current_branch(root)
-        message = check_git(sub, args, branch)
-        if message:
-            h.deny(message)
-        if sub in ("checkout", "switch") and repo:
-            names = [a for a in args if not a.startswith("-")]
-            create = [a for a in args if a in ("-b", "-B", "-c", "-C")]
-            if create:
-                idx = max(args.index(c) for c in create)
-                if idx + 1 < len(args):
-                    simulated[key] = args[idx + 1]
-            elif names and "--" not in args:
-                simulated[key] = names[0]
+        # the command itself, then any git that an unlisted runner (parallel, fakeroot, chroot ...) would run
+        for cmd in [cmd0, *h.embedded(cmd0, lambda word, prev: word == "git", skip=("git",))]:
+            parsed = h.parse_git(cmd)
+            if parsed is None:
+                continue
+            cdir, sub, args = parsed
+            if cmd.stdin_args and sub == "push":
+                h.deny(MAIN_MESSAGE)  # xargs supplies the refspec from stdin: it could be main
+            where = h.resolve(cdir, here) if cdir else here
+            repo = h.find_root(where)
+            key = str(repo) if repo else None
+            branch = simulated.get(key, h.current_branch(repo)) if repo else h.current_branch(root)
+            message = check_git(sub, args, branch)
+            if message:
+                h.deny(message)
+            if sub in ("checkout", "switch") and repo:
+                names = [a for a in args if not a.startswith("-")]
+                create = [a for a in args if a in ("-b", "-B", "-c", "-C")]
+                if create:
+                    idx = max(args.index(c) for c in create)
+                    if idx + 1 < len(args):
+                        simulated[key] = args[idx + 1]
+                elif names and "--" not in args:
+                    simulated[key] = names[0]
 
 
 if __name__ == "__main__":

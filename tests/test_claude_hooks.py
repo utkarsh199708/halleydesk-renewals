@@ -723,3 +723,116 @@ def test_key_guard_sees_through_other_command_runners(command):
 ])
 def test_everyday_use_of_command_runners_is_allowed(hook, command, wt):
     assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- round 5
+
+VAR_GIT = ["B=main; git push origin HEAD:$B", "git push origin HEAD:${B}", "git push origin $X", "git push origin HEAD:`echo main`",
+           "echo main | xargs -I{} git push origin HEAD:{}", "B=main git push origin HEAD:$B"]
+VAR_PORT = ["X=4300; RENEWALS_PORT=$X python run.py", "RENEWALS_PORT=${P:-4300} python run.py", "RENEWALS_PORT=$X python run.py",
+            "echo 4300 | xargs -I{} env RENEWALS_PORT={} python run.py", "RENEWALS_PORT=$(echo 4300) python run.py",
+            "export RENEWALS_PORT=4300; python run.py", "python run.py --port $P", "PORT=`echo 4300` python run.py"]
+
+
+@pytest.mark.parametrize("command", VAR_GIT)
+def test_git_guard_denies_an_unresolved_variable_in_a_push_target(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", VAR_PORT)
+def test_port_guard_denies_a_port_value_it_cannot_resolve(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("hook,command", [
+    ("guard_git.py", "B=rr-x; git push origin HEAD:$B"), ("guard_git.py", "B=rr-x\ngit push origin HEAD:${B}"),
+    ("guard_git.py", "git push origin HEAD:rr-hooks-guardrails"), ("guard_git.py", "git push origin rr-99-sample"),
+    ("guard_port.py", "RENEWALS_PORT=4591 python run.py"), ("guard_port.py", "X=4591; RENEWALS_PORT=$X python run.py"),
+    ("guard_port.py", "export RENEWALS_PORT=4591; python run.py"), ("guard_port.py", "python run.py --port 4591"),
+])
+def test_resolvable_variables_and_literal_values_stay_allowed(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"
+
+
+def test_a_variable_that_resolves_to_main_is_denied(wt):
+    assert decision(run_hook("guard_git.py", bash("B=main; git push origin HEAD:$B"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_git.py", bash("B=main; B=rr-x; git push origin HEAD:$B"), cwd=wt)) == "allow"
+
+
+WATCH_AND_SU_GIT = ["watch git push origin HEAD:main", "watch -n 1 git push origin HEAD:main", "watch -n1 git push origin main",
+                    "watch git push --force origin HEAD:rr-x", "watch 'git push origin HEAD:main'",
+                    "su -c 'git push origin HEAD:main'", "su --command='git push origin main' root", "su root -c 'git push origin main'",
+                    "runuser -u box -- git push origin HEAD:main", "runuser -l box -c 'git push origin main'",
+                    "parallel git push origin ::: HEAD:main", "sshpass -p x git push origin main", "chroot / git push origin main",
+                    "fakeroot git push origin main", "firejail git push origin main", "proxychains git push origin main",
+                    "busybox nohup git push origin main", "entr -r git push origin main"]
+WATCH_AND_SU_PORT = ["watch python run.py", "watch -n 5 python run.py", "watch 'python run.py'", "su -c 'python run.py'",
+                     "runuser -u box -- python run.py", "parallel python run.py ::: x", "fakeroot python run.py",
+                     "echo app | xargs python -m", "firejail python run.py", "chroot / python run.py"]
+WATCH_AND_SU_KEY = ["watch printenv", "watch -n 2 printenv", "su -c printenv", "runuser -u box -- printenv", "parallel printenv ::: x",
+                    "fakeroot printenv", "firejail printenv", "runuser -u box -- env", "watch 'env'", "sshpass -p x printenv"]
+
+
+@pytest.mark.parametrize("command", WATCH_AND_SU_GIT)
+def test_git_guard_sees_through_watch_su_runuser_and_unlisted_runners(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", WATCH_AND_SU_PORT)
+def test_port_guard_sees_through_watch_su_runuser_and_unlisted_runners(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", WATCH_AND_SU_KEY)
+def test_key_guard_sees_through_watch_su_runuser_and_unlisted_runners(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "deny"
+
+
+def test_commit_guard_sees_through_watch_and_su(tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad5", hygiene_ok=False)
+    for command in ("watch git commit -m x", "su -c 'git commit -m x'", "runuser -u box -- git commit -m x"):
+        assert decision(run_hook("guard_commit.py", bash(command), cwd=bad)) == "deny", command
+
+
+@pytest.mark.parametrize("hook,command", [
+    ("guard_git.py", "watch -n 5 git status"), ("guard_git.py", "watch ls"), ("guard_git.py", "su -c 'git status'"),
+    ("guard_git.py", "parallel git fetch ::: origin"), ("guard_git.py", "echo git push origin main"),
+    ("guard_port.py", "watch -n 5 git status"), ("guard_port.py", "watch ls"), ("guard_port.py", "xargs python -m pytest -q"),
+    ("guard_port.py", "parallel python -m pytest -q ::: x"), ("guard_port.py", "grep python run.py"),
+    ("guard_port.py", "python -m venv env"), ("guard_key.py", "watch -n 5 git status"), ("guard_key.py", "watch ls"),
+    ("guard_key.py", "xargs python -m pytest -q"), ("guard_key.py", "python -m venv env"), ("guard_key.py", "echo printenv"),
+    ("guard_key.py", "su -c 'git status'"),
+])
+def test_everyday_use_of_watch_su_and_generic_words_is_allowed(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"
+
+
+PARENT_ALLOWED = ["echo secrets", "echo 'no secrets here'", "git commit -m 'Never print secrets'", "grep -rn secrets docs",
+                  "grep -rn secrets renewals-hooks/docs", "git log --grep=secrets", "git grep -n secrets", "rg -n \"secrets/\" docs",
+                  "grep -n 'secrets' .gitignore", "ls docs/secrets_policy.md"]
+PARENT_DENIED = ["cd secrets; cat *", "cat secrets/*", "cat ./secrets/k.txt", "grep -r sk- secrets", "grep -r -e sk- secrets",
+                 "tar cf - secrets", "rg sk-ant- secrets", "cat ../halleydesk/secrets/k.txt", "git add secrets"]
+
+
+def test_a_word_that_merely_says_secrets_is_allowed_from_the_parent_directory(box):
+    base, work = box
+    env = {"CLAUDE_PROJECT_DIR": str(work)}
+    for command in PARENT_ALLOWED:
+        assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "allow", command
+        assert decision(run_hook("guard_key.py", bash(f"cd {base} && {command}"), cwd=work)) == "allow", command
+        assert decision(run_hook("guard_key.py", bash(f"cd .. && {command}"), cwd=work)) == "allow", command
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
+
+
+def test_real_path_operands_stay_denied_from_the_parent_directory(box):
+    base, work = box
+    env = {"CLAUDE_PROJECT_DIR": str(work)}
+    for command in PARENT_DENIED:
+        assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "deny", command
+        assert decision(run_hook("guard_key.py", bash(f"cd {base} && {command}"), cwd=work)) == "deny", command
+
+
+def test_the_fixed_box_path_parent_allows_plain_words(wt):
+    for command in ("cd /workspace/halleydesk && echo secrets", "cd /workspace/halleydesk && git log --grep=secrets",
+                    "cd /workspace/halleydesk; grep -rn secrets docs"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow", command

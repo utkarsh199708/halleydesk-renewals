@@ -140,6 +140,13 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - `env -S` / `--split-string` (also `-Sstring`, `--split-string=string`) is parsed as a command.
 - Command runners `chrt`, `taskset`, `flock` (also `-c`), `xargs`, `doas`, `unbuffer`, `nsenter`, `systemd-run` and `script -c` are looked through like `nice`. `xargs` takes its arguments from stdin, so `xargs git push` is denied outright and `xargs python` with no script or module is treated as starting the launcher.
 
+### 4.y Round 5 rules
+
+- Variables: a plain `NAME=value` line (or `export NAME=value`) earlier in the same command is substituted into `$NAME` and `${NAME}` before judging, so `B=rr-x; git push origin HEAD:$B` is allowed and `B=main; ...` is denied. A push target with an unresolved `$`, backtick or xargs `{}` is denied. A `RENEWALS_PORT` / `PORT` / `--port` value that cannot be resolved counts as possibly 4300, so a launcher is denied; a literal other port stays allowed.
+- Structural scan: besides the named runners, every simple command is scanned for a later word that is `git` (guard_git), an interpreter or launcher (guard_port), or `printenv`, a python word, or `env` after `--` (guard_key). This catches `parallel`, `sshpass`, `chroot`, `fakeroot`, `firejail` and any runner not yet listed. Commands that only print or search (`echo`, `grep`, `cat`, `ls` ...) are skipped.
+- Named runners added: `watch` (and a quoted command line after any wrapper), `su -c` / `--command`, `runuser`. `xargs python -m` with no module after it counts as the launcher.
+- The bare directory name is judged as a path operand only: not as an `echo` or message word, not as a search pattern (the first operand of grep, rg, ag, ack), not as a `--grep` value, and only for git subcommands that take paths. A word with a slash, or one that starts with `.`, `~` or `/`, is still a path.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:

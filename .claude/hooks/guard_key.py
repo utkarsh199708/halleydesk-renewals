@@ -26,16 +26,54 @@ RECURSIVE_ALWAYS = {"rg", "ag", "ack", "tar", "zip", "rsync", "7z", "bsdtar", "s
 
 
 def reads_key_path(command: str, cwd: str) -> bool:
-    """True when a word of the command names a key file or a secrets directory. A bare word such as secrets (a search
-    pattern, a message word, a --grep value) counts only when it is an existing directory of that name."""
+    """True when a word of the command names a key file or a path under a secrets directory (a word with a slash, or one that
+    starts with . or ~, or an absolute one). The bare word is judged per command by bare_secrets."""
     for w in WORD.findall(command):
         if ".env" in w or "anthropic" in w:
             if h.is_key_path(w):
                 return True
-        elif "secrets" in w.lower():
+        elif "secrets" in w.lower() and not is_bare(w):
             resolved = h.resolve(w, cwd)
-            if h.is_key_path(resolved) and (w.startswith(("/", "~", ".")) or "/" in w.strip("/") or os.path.isdir(resolved)
-                                            or resolved == BOX_SECRETS):
+            if h.is_key_path(resolved):
+                return True
+    return False
+
+
+def is_bare(word: str) -> bool:
+    """The directory name on its own, with or without a trailing slash: not yet a path into it."""
+    return word.strip("/").lower() == "secrets" and not word.startswith(("/", "~", "."))
+
+
+TEXT_ONLY = {"echo", "printf", "pgrep", "pkill", "which", "man", "type", "true", "false"}
+GIT_PATH_SUBS = {"add", "rm", "mv", "restore", "checkout", "archive", "show", "cat-file", "stash", "apply", "clean", "stage"}
+PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
+PATTERN_FLAGS = ("-e", "-f", "--regexp", "--file")
+
+
+def path_operands(cmd: h.Cmd) -> list:
+    """Non-option words of the command that are paths. For grep and friends the first one is the search pattern."""
+    operands = [a for a in cmd.args if not a.startswith("-")]
+    if cmd.name in PATTERN_FIRST and operands and not any(a in PATTERN_FLAGS for a in cmd.args):
+        operands = operands[1:]
+    return operands
+
+
+def bare_secrets(cmd: h.Cmd, here: str) -> bool:
+    """True when the bare directory name is a path operand of this command and names the key directory from where it runs.
+    A message word (echo, git commit -m), a search pattern or a --grep value is only text."""
+    if cmd.name in TEXT_ONLY:
+        return False
+    if cmd.name == "git":
+        parsed = h.parse_git(cmd)
+        if parsed is None or parsed[1] not in GIT_PATH_SUBS:
+            return False
+        operands = [a for a in parsed[2] if not a.startswith("-")]
+    else:
+        operands = path_operands(cmd)
+    for w in operands:
+        if is_bare(w):
+            resolved = h.resolve(w, here)
+            if h.is_key_path(resolved) and (os.path.isdir(resolved) or resolved == BOX_SECRETS):
                 return True
     return False
 
@@ -69,7 +107,7 @@ LISTERS = {"ls", "stat", "du", "file", "dir", "vdir", "tree"}  # show names or s
 def reaches_secrets(command: str, cwd: str) -> bool:
     """Operand checks per simple command, each resolved against the directory that command runs in (cd and pushd followed)."""
     for cmd, here in h.walk(command, cwd):
-        operands = [a for a in cmd.args if not a.startswith("-")]
+        operands = path_operands(cmd)
         recursive = is_recursive(cmd)
         for op in operands:
             if GLOB_CHARS.search(op) and cmd.name not in LISTERS and glob_could_match_secrets(op, here):
@@ -83,16 +121,24 @@ def reaches_secrets(command: str, cwd: str) -> bool:
     return False
 
 
+def runs_env_reader(word: str, prev: str) -> bool:
+    """A later word that an unlisted runner (parallel, fakeroot, sshpass ...) would run as an environment reader."""
+    return word == "printenv" or word.startswith("python") or (word == "env" and prev == "--")
+
+
 def command_blocked(command: str, cwd: str) -> bool:
     if KEY_VALUE.search(command) or PROC_ENV.search(command) or reads_key_path(command, cwd) or reaches_secrets(command, cwd):
         return True
+    before = cwd
     for cmd, here in h.walk(command, cwd):
-        if here != cwd and reads_key_path(" ".join(cmd.tokens), here):
+        where = before if cmd.name in ("cd", "pushd") else here
+        before = here
+        if bare_secrets(cmd, where) or (here != cwd and reads_key_path(" ".join(cmd.tokens), here)):
             return True
     scan = h.strip_heredocs(command, quoted_only=True)
     if re.search(r"\$\{?" + VAR, scan):
         return True
-    for cmd in h.iter_commands(scan):
+    for cmd in [c for c0 in h.iter_commands(scan) for c in (c0, *h.embedded(c0, runs_env_reader, skip=("git",)))]:
         if cmd.unsure:
             return True
         if cmd.name in ENV_DUMP:
