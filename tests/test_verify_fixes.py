@@ -643,7 +643,7 @@ def test_the_pay_link_is_on_hold_while_a_person_holds_the_conversation(phone, co
     assert paused["detail"]["payment_id"] == payment["id"] and paused["detail"]["amount"] == payment["amount"]
 
     page = client.get(link)
-    assert page.status_code == 409 and heading(page) == "This payment is on hold"
+    assert page.status_code == 200 and heading(page) == "This payment is on hold"
     assert f"A member of the {PARTNER} team is helping with this renewal, so payment is paused." in page.text
     assert "Nothing was charged." in page.text and "<form" not in page.text and "Pay ₹" not in page.text
     for outcome in ("paid", "failed"):
@@ -710,7 +710,7 @@ def test_i_have_paid_with_the_hold_over_does_not_say_to_wait(phone, conn, rohan)
     assert [button["id"] for button in reply["body"]["buttons"]] == ["talk_to_person"]
     assert "usually confirms within a few minutes" not in reply["body"]["text"]
     assert row(conn, rohan)["state"] == "payment_pending"
-    assert audit.list(conn, rohan, action="typed_claim_ignored")[-1]["detail"] == {"state": "payment_pending"}
+    assert audit.list(conn, rohan, action="typed_claim_ignored")[-1]["detail"] == {"state": "payment_pending", "answered_by": "rules"}
 
 
 def test_the_expired_pay_page_says_what_the_chat_says(phone, client, rohan) -> None:
