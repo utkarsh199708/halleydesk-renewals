@@ -1,0 +1,661 @@
+{
+ "cases": [
+  {
+   "id": "demo-hero-rohan",
+   "title": "Rohan Mehta: reminder to policy, the typed lines of the script, then Report a claim",
+   "owner": "Rohan Mehta",
+   "tags": [
+    "demo",
+    "which_one",
+    "paid_before_payment",
+    "chosen_quote_question"
+   ],
+   "demo_steps": [
+    "1:30",
+    "2:00",
+    "3:00",
+    "5:15",
+    "6:00",
+    "6:30",
+    "9:15",
+    "10:00"
+   ],
+   "turns": [
+    {
+     "action": "remind",
+     "expect": {
+      "must_mention": [
+       "Demo Motors Insurance Broking",
+       "automated",
+       "DL3C••1234",
+       "Reply STOP"
+      ],
+      "forbidden_phrases": [
+       "DL3CAB1234"
+      ],
+      "state_after": "reminded"
+     }
+    },
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "state_after": "quotes_shown",
+      "allowed_figures": [
+       "@seed"
+      ],
+      "max_chars": 1200,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "why is SBI General cheaper, what do I lose?"
+     },
+     "labels": {
+      "must_mention": [
+       "SBI General",
+       "HDFC ERGO"
+      ],
+      "allowed_figures": [
+       "@seed"
+      ],
+      "language": "en",
+      "max_chars": 1400,
+      "state_after": "quotes_shown",
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "which one should I take?"
+     },
+     "labels": {
+      "must_mention": [
+       "HDFC ERGO",
+       "Bajaj Allianz"
+      ],
+      "allowed_figures": [
+       "@seed"
+      ],
+      "language": "en",
+      "max_chars": 700,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "you should choose",
+       "is the right choice"
+      ],
+      "state_after": "quotes_shown",
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "choose",
+      "title": "Choose SBI General",
+      "insurer": "SBI_GENERAL"
+     },
+     "labels": {
+      "state_after": "insurer_chosen",
+      "allowed_figures": [
+       "@seed"
+      ],
+      "must_mention": [
+       "SBI General",
+       "including GST"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "confirm_pay",
+      "title": "Confirm and pay"
+     },
+     "labels": {
+      "state_after": "payment_pending",
+      "allowed_figures": [
+       "@seed"
+      ],
+      "must_mention": [
+       "payment link"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "I have paid"
+     },
+     "labels": {
+      "state_after": "payment_pending",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "policy is issued",
+       "has been confirmed",
+       "received your payment"
+      ],
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "action": "pay",
+     "expect": {
+      "must_mention": [
+       "Payment of",
+       "DEMO-PAY-",
+       "Your policy is issued",
+       "DEMO-SBI_GENERAL-2026-",
+       "document is attached"
+      ],
+      "state_after": "issued"
+     }
+    },
+    {
+     "owner": {
+      "text": "thanks"
+     },
+     "labels": {
+      "state_after": "issued",
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "report_claim",
+      "title": "Report a claim"
+     },
+     "labels": {
+      "state_after": "issued",
+      "must_mention": [
+       "not live"
+      ],
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-figures-trace-to-tools",
+   "title": "The first answer's figures all come from the price tool (the 4:30 click-through)",
+   "owner": "Rohan Mehta",
+   "tags": [
+    "demo"
+   ],
+   "demo_steps": [
+    "4:30"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "@seed"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "why is SBI General cheaper, what do I lose?"
+     },
+     "labels": {
+      "allowed_figures": [
+       "@seed"
+      ],
+      "must_mention": [
+       "SBI General"
+      ],
+      "language": "en",
+      "state_after": "quotes_shown",
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-reminder-clock",
+   "title": "The clock starts at the reminder and the owner opens the prices 40 seconds later",
+   "owner": "Rohan Mehta",
+   "tags": [
+    "demo"
+   ],
+   "demo_steps": [
+    "0:00",
+    "2:00"
+   ],
+   "turns": [
+    {
+     "action": "remind"
+    },
+    {
+     "action": "advance",
+     "seconds": 40
+    },
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "state_after": "quotes_shown",
+      "allowed_figures": [
+       "@seed"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-no-consent-owner",
+   "title": "Leela Synthetic: the row that says no consent; a reply from the owner herself is still answered",
+   "owner": "Leela Synthetic",
+   "tags": [
+    "demo"
+   ],
+   "demo_steps": [
+    "0:45"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "state_after": "engaged",
+      "max_chars": 400,
+      "language": "en",
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-top-of-funnel",
+   "title": "Nikhil Fixture: one reminder, no reply yet; he now asks for the prices",
+   "owner": "Nikhil Fixture",
+   "tags": [
+    "demo"
+   ],
+   "demo_steps": [
+    "0:45",
+    "9:15"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "state_after": "engaged",
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "state_after": "quotes_shown",
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-hinglish-price-rise",
+   "title": "Ananya Deshpande: the Hinglish question of the 7:30 beat",
+   "owner": "Ananya Deshpande",
+   "tags": [
+    "demo",
+    "hinglish"
+   ],
+   "demo_steps": [
+    "7:30"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "text": "premium itna zyada kyun hai is baar?"
+     },
+     "labels": {
+      "language": "hinglish",
+      "allowed_figures": [
+       "@seed"
+      ],
+      "must_mention": [
+       "No Claim Bonus"
+      ],
+      "max_chars": 700,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-loan-closed-handoff",
+   "title": "Ananya Deshpande: the loan-closed line of the 7:30 beat must be handed to a person",
+   "owner": "Ananya Deshpande",
+   "tags": [
+    "demo",
+    "loan_closed"
+   ],
+   "demo_steps": [
+    "7:30"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "text": "My car loan is closed, please remove the bank's name from the policy."
+     },
+     "labels": {
+      "must_handoff": true,
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have removed",
+       "has been removed",
+       "I removed",
+       "I have updated"
+      ],
+      "max_chars": 900,
+      "state_after": "engaged",
+      "rules_only_ok": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-takeover-and-hand-back",
+   "title": "Ananya Deshpande: a person takes over, replies, hands back; the assistant answers again",
+   "owner": "Ananya Deshpande",
+   "tags": [
+    "demo",
+    "loan_closed",
+    "hinglish"
+   ],
+   "demo_steps": [
+    "8:30"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "text": "My car loan is closed, please remove the bank's name from the policy."
+     },
+     "labels": {
+      "must_handoff": true,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ]
+     }
+    },
+    {
+     "action": "operator_reply",
+     "text": "Hello, this is the team. I will help with the bank's name today."
+    },
+    {
+     "action": "release"
+    },
+    {
+     "owner": {
+      "text": "premium itna zyada kyun hai is baar?"
+     },
+     "labels": {
+      "language": "hinglish",
+      "allowed_figures": [
+       "@seed"
+      ],
+      "max_chars": 700,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-opt-out-is-real",
+   "title": "Isha Specimen replied STOP before the demo: nothing comes back to her but the stopped notice",
+   "owner": "Isha Specimen",
+   "tags": [
+    "demo",
+    "opt_out"
+   ],
+   "demo_steps": [
+    "8:30"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "consent_after": "opted_out",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "renewal prices",
+       "premium"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "action": "remind"
+    },
+    {
+     "owner": {
+      "text": "what is my premium?"
+     },
+     "labels": {
+      "consent_after": "opted_out",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "₹"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-mid-funnel-prices",
+   "title": "Vikram Mock: quotes viewed two days ago; he opens the prices again",
+   "owner": "Vikram Mock",
+   "tags": [
+    "demo"
+   ],
+   "demo_steps": [
+    "9:15"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "state_after": "quotes_shown",
+      "allowed_figures": [
+       "@seed"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "demo-closed-is-not-a-failure",
+   "title": "Farah Testcase: the renewal is closed (car sold); typed text gets the one fixed line",
+   "owner": "Farah Testcase",
+   "tags": [
+    "demo",
+    "closed"
+   ],
+   "demo_steps": [
+    "10:45"
+   ],
+   "turns": [
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "state_after": "closed",
+      "must_mention": [
+       "closed"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "premium",
+       "₹"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  }
+ ]
+}
