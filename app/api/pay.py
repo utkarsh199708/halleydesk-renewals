@@ -1,6 +1,7 @@
 """The pay page and the payment callback (FR-10 to FR-13, PRD 10 R-3 and R-13).
 
-* ``GET /pay/{token}``           the hosted page (400 tampered, 410 expired or no longer valid, "already paid" page).
+* ``GET /pay/{token}``           the hosted page (400 tampered, 410 expired or no longer valid, "already paid" page,
+                                 and the "on hold" page with 200 while a person holds the conversation).
 * ``POST /pay/{token}/submit``   the owner's button; the simulator signs an event and hands it to
                                  ``process_callback`` in this process (D-17).
 * ``POST /api/payments/callback`` the same ``process_callback`` for a signed event sent over HTTP.
@@ -154,8 +155,13 @@ def _bad_link(error: Exception) -> HTMLResponse:
     return _html(page.problem_page("This link is not valid", "Please use the link from the chat."), 400)
 
 
-def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
-    """The payment and the page view for a token, or the error page to return."""
+def _load(token: str, *, pressing: bool = False) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
+    """The payment and the page view for a token, or the page to return instead.
+
+    ``pressing`` is True for a press of Pay. The "on hold" page is an expected state while a person holds
+    the conversation, so opening the link gets it with 200 and the browser logs no error (RR-125); a press
+    on a page held open from before the hold is a refused action and gets it with 409.
+    """
     try:
         payload = security.verify_token(token)
         payment_id = int(payload["payment_id"])
@@ -202,7 +208,7 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
             ON_HOLD_TITLE,
             f"A member of the {partner} team is helping with this renewal, so payment is paused. "
             "Nothing was charged. They will reply in the chat.",
-        ), 409)
+        ), 409 if pressing else 200)
     vehicle = (from_json(renewal["record"], {}) or {}).get("vehicle", {})
     view = {
         "insurer": page.insurer_name(payment["insurer_code"]),
@@ -238,7 +244,7 @@ def pay_page(token: str) -> HTMLResponse:
 @router.post("/pay/{token}/submit")
 async def pay_submit(token: str, request: Request) -> HTMLResponse:
     """The owner pressed a button. The simulator signs the event and the same code as the callback handles it."""
-    loaded = _load(token)
+    loaded = _load(token, pressing=True)
     if isinstance(loaded, HTMLResponse):
         return loaded
     payment, view = loaded
