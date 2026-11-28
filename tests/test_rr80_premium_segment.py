@@ -200,3 +200,103 @@ def test_the_feed_names_synthetic_managers_only():
         assert name_.endswith("(sample RM)")
     for m in RELATIONSHIP_MANAGERS.values():
         assert m["phone_e164"].startswith("+9100000")
+
+
+# ------------------------------------------------------------------ gate findings (round 2)
+
+def _premium(make_renewal, **extra):
+    return make_premium(make_renewal, None, **extra)
+
+
+def test_bulk_reminder_does_not_bypass_the_hold(client, conn, make_renewal):
+    row = _premium(make_renewal)
+    out = client.post("/api/console/reminders/bulk", json={"renewal_ids": [row["id"]]}).json()
+    assert out["sent"] == 0 and out["refused"] == 1
+    assert "relationship manager" in out["results"][0]["reason"].lower()
+    assert conn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ?", (row["id"],)).fetchone()[0] == 0
+    assert len(rm_route.notifications(conn)) == 1
+
+
+def test_the_send_path_itself_holds_a_premium_case(conn, make_renewal):
+    row = _premium(make_renewal)
+    result = reminders.send_reminder(row["id"], "operator")
+    assert result.sent is False and "relationship manager" in result.reason.lower()
+
+
+def test_an_opted_out_premium_owner_keeps_the_opt_out_reason_and_gets_no_entry(client, conn, make_renewal):
+    row = _premium(make_renewal, opted_out_at="2026-11-20T10:00:00+05:30")
+    for result in (
+        client.post(f"/api/console/renewals/{row['id']}/remind").json(),
+        client.post("/api/console/reminders/bulk", json={"renewal_ids": [row["id"]]}).json()["results"][0],
+    ):
+        assert result["sent"] is False and result["reason"] == reminders.OPTED_OUT
+    assert rm_route.notifications(conn) == []
+    assert rm_route.notify_first(conn, row["id"]) is False
+
+
+def test_a_premium_owner_with_no_consent_keeps_that_reason_and_gets_no_entry(client, conn, make_renewal):
+    row = make_renewal(
+        record={"vehicle": {"make": "Land Rover"}, "relationship_manager": dict(RM), "customer": {"whatsapp_opt_in": False, "opt_in_at": None, "opt_in_source": None}},
+    )
+    result = client.post(f"/api/console/renewals/{row['id']}/remind").json()
+    assert result["sent"] is False and result["reason"] == reminders.NO_CONSENT
+    assert rm_route.notifications(conn) == []
+
+
+@pytest.mark.parametrize("name", ["​​", "ㅤ", " ‍ ", "﻿", "...", ""])
+def test_an_invisible_manager_name_is_no_name_and_the_dealer_list_is_asked(renewal_record, name):
+    record = premium_record(renewal_record)
+    record["dealer"]["dealer_code"] = "DLR-L03"
+    record["relationship_manager"] = {"name": name, "phone_e164": "+910000000199"}
+    assert rm_route.manager_for(record)["name"].endswith("(sample RM)")
+    record["dealer"]["dealer_code"] = "DLR-999"
+    assert rm_route.manager_for(record) is None
+
+
+def test_invisible_characters_inside_a_manager_name_are_dropped(renewal_record):
+    record = premium_record(renewal_record)
+    record["relationship_manager"] = {"name": "Nisha​ Sample", "phone_e164": ""}
+    assert rm_route.manager_for(record)["name"] == "Nisha Sample"
+
+
+def test_the_book_and_detail_report_the_hold(client, make_renewal):
+    row = _premium(make_renewal)
+    plain = make_renewal()
+    book = {r["id"]: r for r in client.get("/api/console/renewals").json()["rows"]}
+    assert book[row["id"]]["contactable"] is False and "relationship manager" in book[row["id"]]["reason"].lower()
+    assert book[plain["id"]]["contactable"] is True and book[plain["id"]]["reason"] is None
+    detail = client.get(f"/api/console/renewals/{row['id']}").json()
+    assert detail["contactable"] is False and "relationship manager" in detail["reason"].lower()
+
+
+def test_the_import_notifies_only_where_the_hold_applies(conn, renewal_record, monkeypatch):
+    from app.v2.importer import import_due
+
+    class Fake:
+        def fetch_renewals_due(self, *a, **k):
+            vip = renewal_record(renewal_id="V2-RNW-900001")
+            vip["customer"]["vip"] = True
+            noconsent = renewal_record(renewal_id="V2-RNW-900002")
+            noconsent["vehicle"]["make"] = "Jaguar"
+            noconsent["customer"].update(whatsapp_opt_in=False, opt_in_at=None, opt_in_source=None)
+            return {"items": [RenewalDue.model_validate(vip), RenewalDue.model_validate(noconsent)], "next_cursor": None}
+
+    monkeypatch.setattr("app.v2.importer.get_adapter", lambda: Fake())
+    import_due(conn)
+    ids = {e["renewal_id"] for e in rm_route.notifications(conn)}
+    vip_id = conn.execute("SELECT id FROM renewals WHERE v2_renewal_id = 'V2-RNW-900001'").fetchone()[0]
+    assert ids == {vip_id}
+
+
+def test_the_demo_seed_writes_no_first_contact_entries_for_finished_cases(conn):
+    from app import seed
+
+    seed.reset()
+    assert rm_route.notifications(conn) == []
+
+
+@pytest.mark.parametrize("make", ["Jaguar Land Rover", "JLR", "Land​Rover", "JAGUAR ", "land rover"])
+def test_group_names_and_invisible_characters_are_still_premium(renewal_record, make):
+    record = renewal_record()
+    record["vehicle"]["make"] = make
+    assert segment.is_premium(record) is True
