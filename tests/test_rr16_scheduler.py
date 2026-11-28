@@ -131,8 +131,14 @@ def test_a_double_tick_sends_one_reminder(conn, make_renewal) -> None:
     assert len(audit.list(conn, renewal["id"], action="reminder_sent")) == 1
 
 
-def test_two_ticks_at_the_same_moment_send_one_reminder(conn, make_renewal) -> None:
-    """Two processes on one database (a deploy overlap, say) must not both send the step."""
+def test_two_ticks_at_the_same_moment_send_one_reminder(conn, make_renewal, monkeypatch) -> None:
+    """Two processes on one database (a deploy overlap, say) must not both send the step.
+
+    Inside one process the seeder's lock already keeps two ticks apart. Two processes share no lock, only
+    the database, so the lock is taken away here and the database alone has to keep the step single."""
+    import importlib
+
+    monkeypatch.setattr(importlib.import_module("app.scheduler.tick"), "_seeder_lock", lambda: None)
     renewals = [make_renewal() for _ in range(3)]
     gate, results, errors = threading.Barrier(2), [], []
 
