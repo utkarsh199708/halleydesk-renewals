@@ -289,6 +289,26 @@ def test_quiet_hours_switched_off_release_the_queue(conn, waiting, monkeypatch) 
     assert tick().sent == [(waiting["id"], 1)]
 
 
+def test_a_queued_reminder_that_fails_in_the_morning_is_dropped_and_the_rest_go_out(conn, make_renewal, quiet_nights) -> None:
+    ids = []
+    for minute in (0, 10):
+        asked = at(25, 22, minute)
+        ids.append(make_renewal(state="engaged", reminders_sent=1, last_reminder_at=clock.iso(at(20, 10)),
+                                snooze_until=clock.iso(asked))["id"])
+        clock.set_fixed(asked)
+        tick()
+    conn.execute("UPDATE renewals SET record = '{not json' WHERE id = ?", (ids[0],))
+
+    clock.set_fixed(at(26, 9, 0))
+    result = tick()
+    assert (result.sent, result.errors) == ([(ids[1], 2)], 1)
+    first, second = queue(conn)
+    assert (first["status"], second["status"]) == ("dropped", "sent") and "could not be sent" in first["outcome"]
+    clock.advance(minutes=1)
+    result = tick()
+    assert (result.sent, result.dropped, result.errors) == ([], [], 0)
+
+
 # ------------------------------------------------------------------ dropped, not sent
 
 
@@ -479,6 +499,26 @@ def test_the_console_button_in_quiet_hours_queues_when_the_scheduler_is_on(conn,
     assert tick().sent == [(renewal["id"], 1)]
     (sent,) = audit.list(conn, renewal["id"], action="reminder_sent")
     assert sent["actor"] == "system" and sent["detail"]["queued_by"] == "operator"
+
+
+def test_the_console_route_reports_a_queued_reminder_as_a_normal_answer(conn, make_renewal, quiet_nights) -> None:
+    """Over HTTP, as the console calls it. The app under test has no runner of its own: this test ticks."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    renewal = make_renewal()
+    clock.set_fixed(at(25, 22, 0))
+    web = TestClient(create_app(seed_on_start=False))  # no start-up, so no runner: the route alone is under test
+    answer = web.post(f"/api/console/renewals/{renewal['id']}/remind")
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["sent"] is False and body["message"] is None and body["step"] == 1
+    assert "queued" in body["reason"] and "RENEWALS_QUIET_HOURS" in body["reason"]
+    assert sent_to(conn, renewal["id"]) == [] and len(queue(conn)) == 1
+
+    clock.set_fixed(at(26, 9, 0))
+    assert tick().sent == [(renewal["id"], 1)]
 
 
 def test_the_console_button_in_quiet_hours_refuses_when_the_scheduler_is_off(conn, make_renewal, monkeypatch) -> None:

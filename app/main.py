@@ -148,6 +148,7 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
 
             runner = Runner()
             runner.start()
+            log.info("The reminder scheduler is on: one tick every %s seconds.", runner.interval)
         app.state.scheduler = runner
         try:
             yield

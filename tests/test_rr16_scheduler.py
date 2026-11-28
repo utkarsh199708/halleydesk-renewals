@@ -188,6 +188,66 @@ def test_a_renewal_that_arrives_late_gets_one_reminder_not_a_burst(conn, make_re
     assert row(conn, renewal["id"])["reminders_sent"] == 3  # the count is what was really sent
 
 
+def test_an_overdue_step_still_waits_for_the_time_of_day(conn, make_renewal) -> None:
+    """A renewal arrives at three in the night with steps overdue. Quiet hours are off, and still nothing goes
+    out before the schedule's time of day."""
+    clock.set_fixed(at(25, 3, 0))
+    renewal = make_renewal(policy=ends_in(5))
+    for moment in (at(25, 3, 0), at(25, 6, 30), at(25, 9, 59)):
+        clock.set_fixed(moment)
+        assert tick().sent == []
+    clock.set_fixed(at(25, 10, 0))
+    assert tick().sent == [(renewal["id"], 1)]
+
+
+def test_a_step_missed_while_the_process_was_down_goes_out_on_the_next_tick(conn, make_renewal) -> None:
+    renewal = make_renewal()
+    clock.set_fixed(at(25, 17, 45))  # the process was down from before 10:00 until now
+    assert tick().sent == [(renewal["id"], 1)]
+    clock.set_fixed(at(11, 0, 30, month=12))  # step 2 was due on 10 Dec at 10:00; the process is back after midnight
+    assert tick().sent == []
+    clock.set_fixed(at(11, 10, 0, month=12))
+    assert tick().sent == [(renewal["id"], 2)]
+
+
+def test_a_reminder_the_channel_refuses_is_written_down_and_not_tried_on_every_tick(conn, make_renewal, monkeypatch) -> None:
+    """There is no retry worker. A refusal is audited once, and the step is tried again on the next day of the schedule."""
+    from app.channel.simulator import SimulatorChannel
+    from app.interfaces import ChannelRefused
+
+    renewal = make_renewal()
+
+    def refuses(self, connection, renewal_id, message):
+        raise ChannelRefused("The channel is not taking messages.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SimulatorChannel, "send", refuses)
+        result = tick()
+        assert (result.sent, result.dropped) == ([], [(renewal["id"], 1)])
+        assert actions(conn, renewal["id"]) == ["send_refused", "reminder_refused", "reminder_dropped"]
+        (dropped,) = audit.list(conn, renewal["id"], action="reminder_dropped")
+        assert dropped["detail"]["step"] == 1 and dropped["detail"]["reason"] == "The channel is not taking messages."
+        for moment in (at(25, 10, 1), at(25, 15), at(26, 10), at(9, 10, month=12)):
+            clock.set_fixed(moment)
+            result = tick()
+            assert (result.sent, result.dropped, result.errors) == ([], [], 0)
+        assert len(actions(conn, renewal["id"])) == 3 and sent_to(conn, renewal["id"]) == []
+    assert row(conn, renewal["id"])["reminders_sent"] == 0
+
+    clock.set_fixed(at(10, 10, month=12))  # the next day of the schedule, and the channel is back
+    assert tick().sent == [(renewal["id"], 1)]
+
+
+def test_a_renewal_that_cannot_be_read_is_written_down_once(conn, make_renewal) -> None:
+    broken = make_renewal()
+    conn.execute("UPDATE renewals SET record = '{not json' WHERE id = ?", (broken["id"],))
+    assert tick().errors == 1
+    (dropped,) = audit.list(conn, broken["id"], action="reminder_dropped")
+    assert "could not be sent" in dropped["detail"]["reason"]
+    clock.advance(minutes=1)
+    assert tick().errors == 0 and len(audit.list(conn, broken["id"])) == 1
+
+
 def test_the_time_of_day_is_data(conn, make_renewal, tmp_path, monkeypatch) -> None:
     schedule = json.loads(reminders.SCHEDULE_PATH.read_text(encoding="utf-8"))
     assert schedule["send_time"] == "10:00"

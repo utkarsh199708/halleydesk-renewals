@@ -5,11 +5,13 @@ from the schedule file) on its day. Which step is next is the same count the con
 ``renewals.reminders_sent``. So the console and the scheduler never disagree about the next step,
 and the count stays what it says, the number of reminders really sent.
 
-The scheduler sends the next step when both of these hold:
+The scheduler sends the next step when all of these hold:
 
-1. the step's own day has come; and
+1. the step's own day has come;
 2. nothing has been done for this owner since the latest day of the schedule that has come: no
-   reminder sent (``last_reminder_at``), none queued and none dropped (``reminder_queue``).
+   reminder sent (``last_reminder_at``), none queued and none dropped (``reminder_queue``); and
+3. it is ``send_time`` or later today. A step on its own day meets this by rule 1; a step that is
+   overdue (the renewal arrived late, or the process was down) waits for it like any other.
 
 Rule 2 is what makes a tick safe to repeat, and what keeps a renewal that arrives late from
 getting a burst: with three steps already overdue it gets one reminder now, in step order, and the
@@ -77,6 +79,8 @@ def due_step(
         expiry = date.fromisoformat(str(renewal_row["expiry_date"])[:10])
         if now < schedule.due_at(expiry, step):
             return None
+        if now.time().replace(tzinfo=None) < schedule.send_time:
+            return None  # an overdue step waits for the time of day too: nothing goes out at three in the night
         day = schedule.latest_day(expiry, now) or schedule.due_at(expiry, step)
     dealt_with = [moment for moment in (clock.parse(renewal_row["last_reminder_at"]), last_queued_at) if moment]
     if dealt_with and max(dealt_with) >= day:
