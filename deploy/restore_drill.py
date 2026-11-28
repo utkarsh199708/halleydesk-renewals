@@ -18,8 +18,8 @@ import sys
 from pathlib import Path
 
 
-def restore(binary: str, config: str, db_path: str, output: Path) -> tuple[bool, str]:
-    cmd = [binary, "restore", "-config", config, "-o", str(output), db_path]
+def restore(binary: list[str], config: str, db_path: str, output: Path) -> tuple[bool, str]:
+    cmd = [*binary, "restore", "-config", config, "-o", str(output), db_path]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -33,7 +33,7 @@ def verify(output: Path, tables: list[str], expect_rows: int | None) -> list[str
     """Problems found; empty means the restored copy passed."""
     problems: list[str] = []
     try:
-        con = sqlite3.connect(f"file:{output}?mode=ro", uri=True)
+        con = sqlite3.connect(f"{output.resolve().as_uri()}?mode=ro", uri=True)
         try:
             result = con.execute("PRAGMA integrity_check").fetchone()[0]
             print(f"integrity_check: {result}")
@@ -61,7 +61,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--expect-rows", type=int)
     p.add_argument("--config", default="/etc/litestream.yml")
     p.add_argument("--db-path", default="/home/renewals/var/renewals.db", help="the database path named in the config")
-    p.add_argument("--litestream-bin", default="litestream")
+    p.add_argument("--litestream-bin", nargs="+", default=["litestream"],
+                   help="the litestream command; several words allowed, e.g. a Python interpreter and a stand-in script")
     a = p.parse_args(argv)
     out = Path(a.output)
     if out.exists():
