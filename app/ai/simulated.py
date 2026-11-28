@@ -702,6 +702,7 @@ class SimulatedAssistant:
 
         reply = self._price_answer(text, named, renewal, tools, partner, language, ctx.state)
         if reply is not None:
+            reply = self._expired_hold_first(ctx.state, tools, reply, language)
             if term_key and not reply.startswith(kb.explain(term_key, language).get("text") or "\0"):
                 note = tools.call("explain_term", {"term": term_key})
                 reply = reply + "\n" + render.term(note, language)
@@ -807,6 +808,20 @@ class SimulatedAssistant:
             card()
             return render.compare_options(facts, language)
         return None
+
+    @staticmethod
+    def _expired_hold_first(state: str, tools: Any, reply: str, language: str) -> str:
+        """A price answer given while the payment link has run out (RR-107, PRD 4.9): the same words as for "send me the link
+        again" come first, so a fresh price is never read as one the owner can pay from the chat. An answer that is already
+        about the closed card or the link (``_closed_list``) is left as it is."""
+        if state != "payment_pending" or reply == render.list_closed(language):
+            return reply
+        status = tools.call("get_status")
+        payment = status.get("payment") or {}
+        if payment.get("status") == "paid" or not payment.get("link_expired"):
+            return reply
+        expired = render.pay_on_link(status, language)
+        return reply if reply.startswith(expired) else f"{expired}\n{reply}"
 
     @staticmethod
     def _closed_list(state: str, tools: Any, language: str) -> str | None:
