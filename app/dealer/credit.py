@@ -17,7 +17,7 @@ from app.config import ROOT
 from app.dealer.rules import norm_code
 
 DEALERS_PATH: Path = ROOT / "app" / "data" / "dealers.json"
-WEEK_COLUMNS = ("due", "reminded", "engaged", "renewed", "lapsed")
+WEEK_COLUMNS = ("due", "reminded", "engaged", "renewed", "lapsed", "renewed_elsewhere")
 
 
 def known_dealers() -> dict[str, dict[str, Any]]:
@@ -78,7 +78,9 @@ def weekly_summary(conn: sqlite3.Connection, week: date | datetime | str | None 
     * due: policies whose expiry date falls in the week.
     * reminded / engaged / renewed: renewals with a ``reminder_sent`` / ``owner_replied`` /
       ``policy_issued`` audit row in the week (each renewal counted once).
-    * lapsed: due in the week, expiry already passed by the clock's today, and no policy issued.
+    * lapsed: due in the week, expiry already passed by the clock's today, no policy issued, and
+      not closed as renewed elsewhere (true lapses only).
+    * renewed_elsewhere: due in the week and closed by the owner as ``renewed_elsewhere``.
     """
     try:
         first = week_start_of(week)
@@ -96,12 +98,14 @@ def weekly_summary(conn: sqlite3.Connection, week: date | datetime | str | None 
         return rows.setdefault(code, {name: 0 for name in WEEK_COLUMNS})
 
     for r in conn.execute(
-        "SELECT dealer_code, state, expiry_date FROM renewals WHERE expiry_date >= ? AND expiry_date <= ?",
+        "SELECT dealer_code, state, closed_reason, expiry_date FROM renewals WHERE expiry_date >= ? AND expiry_date <= ?",
         (first.isoformat(), last.isoformat()),
     ):
         b = bucket(norm_code(r["dealer_code"]))
         b["due"] += 1
-        if date.fromisoformat(r["expiry_date"][:10]) < today and r["state"] not in ("paid", "issued"):
+        if r["state"] == "closed" and r["closed_reason"] == "renewed_elsewhere":
+            b["renewed_elsewhere"] += 1
+        elif date.fromisoformat(r["expiry_date"][:10]) < today and r["state"] not in ("paid", "issued"):
             b["lapsed"] += 1
     for action, column in (("reminder_sent", "reminded"), ("owner_replied", "engaged"), ("policy_issued", "renewed")):
         for rid in _audited(conn, action, start, end):

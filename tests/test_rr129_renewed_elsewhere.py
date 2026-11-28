@@ -1,0 +1,39 @@
+"""RR-129: renewed-elsewhere is its own bucket; lapsed counts true lapses only."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+from app import clock
+from app.dealer import credit, report
+
+WEEK = date(2026, 11, 23)
+
+
+def _expiry(offset):
+    return (clock.today() + timedelta(days=offset)).isoformat()
+
+
+def _row(conn):
+    return {r["dealer_code"]: r for r in credit.weekly_summary(conn, WEEK)["dealers"]}["DLR-027"]
+
+
+def test_renewed_elsewhere_is_not_lapsed(conn, make_renewal):
+    make_renewal(dealer_code="DLR-027", expiry_date=_expiry(-1), state="closed", closed_reason="renewed_elsewhere")
+    make_renewal(dealer_code="DLR-027", expiry_date=_expiry(-1), state="engaged")
+    row = _row(conn)
+    assert row["due"] == 2 and row["lapsed"] == 1 and row["renewed_elsewhere"] == 1
+
+
+def test_other_closures_still_lapse(conn, make_renewal):
+    make_renewal(dealer_code="DLR-027", expiry_date=_expiry(-1), state="closed", closed_reason="sold")
+    row = _row(conn)
+    assert row["lapsed"] == 1 and row["renewed_elsewhere"] == 0
+
+
+def test_report_keeps_old_columns_first_and_adds_new_last(conn, make_renewal):
+    make_renewal(dealer_code="DLR-027", expiry_date=_expiry(-1), state="closed", closed_reason="renewed_elsewhere")
+    header = report.to_csv(credit.weekly_summary(conn, WEEK)).splitlines()[0]
+    assert header.startswith('"dealer_code","dealer_name","due","reminded","engaged","renewed","lapsed"')
+    assert header.endswith('"renewed_elsewhere"')
+    assert "renewed_elsewhere" in report.to_text(credit.weekly_summary(conn, WEEK))
