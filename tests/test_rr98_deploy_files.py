@@ -5,7 +5,6 @@ import json
 import os
 import re
 import sqlite3
-import stat
 import subprocess
 import sys
 import threading
@@ -125,17 +124,19 @@ def make_source(path: Path) -> None:
     con.close()
 
 
-def fake_litestream(bin_dir: Path, replica: Path) -> Path:
-    """A stand-in for the litestream binary: 'restore -o OUT ...' copies the fake replica file to OUT."""
-    exe = bin_dir / "litestream"
-    exe.write_text(
-        "#!/bin/sh\n"
-        "[ \"$1\" = restore ] || exit 2\n"
-        "while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=\"$2\"; shift; done\n"
-        f"cp '{replica}/db.sqlite' \"$out\"\n"
+def fake_litestream(bin_dir: Path, replica: Path) -> list[str]:
+    """A stand-in for the litestream binary, run through this Python (portable): 'restore ... -o OUT ...' copies the fake replica."""
+    script = bin_dir / "fake_litestream.py"
+    script.write_text(
+        "import shutil, sys\n"
+        "args = sys.argv[1:]\n"
+        "if not args or args[0] != 'restore':\n"
+        "    sys.exit(2)\n"
+        "out = args[args.index('-o') + 1]\n"
+        f"shutil.copyfile({str(replica / 'db.sqlite')!r}, out)\n",
+        encoding="utf-8",
     )
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    return exe
+    return [sys.executable, str(script)]
 
 
 def run_drill(tmp_path: Path, *extra: str, replica_has_db: bool = True):
@@ -145,7 +146,7 @@ def run_drill(tmp_path: Path, *extra: str, replica_has_db: bool = True):
         make_source(replica / "db.sqlite")
     binary = fake_litestream(tmp_path, replica)
     out = tmp_path / "restored.db"
-    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", str(binary), "--output", str(out),
+    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", *binary, "--output", str(out),
            "--table", "renewals", *extra]
     return subprocess.run(cmd, capture_output=True, text=True, cwd=tmp_path), out
 
