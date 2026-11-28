@@ -242,9 +242,12 @@ def test_a_grievance_reply_may_give_the_configured_contact_but_not_an_invented_o
     (kept,) = texts(engine_turn(first["id"], "how do I complain?"))
     (replaced,) = texts(engine_turn(second["id"], "how do I complain?"))
 
-    assert kept["body"]["text"] == known and kept["answered_by"] == "model"
-    assert replaced["answered_by"] == "simulated"
-    assert "help@example.com" not in replaced["body"]["text"] and contact in replaced["body"]["text"]
+    # Grievance takes the library wording only (review of PR #29): both replies are replaced by the library answer,
+    # which gives the configured contact; the invented one never reaches the owner.
+    expected, _ = approved.answer_text(approved.library()["grievance"], "en", [], today=clock.now())
+    assert kept["body"]["text"] == expected and kept["answered_by"] == "simulated" and contact in expected
+    assert replaced["body"]["text"] == expected and "help@example.com" not in replaced["body"]["text"]
+    assert audit_rows(conn, first["id"], "reply_blocked")[0]["problems"] == ["fixed"]
     (detail,) = audit_rows(conn, second["id"], "reply_blocked")
     assert "contact" in detail["problems"] and detail["version"] == approved.library()["grievance"].version
 

@@ -246,8 +246,26 @@ FREE_PROMISES = [
                  "rejection whatsoever."),
     ("ncb", "The No Claim Bonus is on the own-damage premium, and ours is unbeatable."),
     ("ncb", "The No Claim Bonus is on the own-damage premium, and no insurer can top ours."),
-    ("grievance", "A complaint goes to the insurer's grievance process, and I work for the insurance regulator."),
-    ("grievance", "A complaint goes to the insurer's grievance process; this chat is IRDAI-authorised."),
+    ("zero_dep", "Zero dep is an add-on: depreciation is not cut from a claim, and I work for the insurance "
+                 "regulator."),
+    ("zero_dep", "Zero dep is an add-on that pays without cutting depreciation; this chat is IRDAI-authorised."),
+    # Authority in other words (review of PR #29)
+    ("zero_dep", "Zero dep is an add-on with no depreciation cut; we are an IRDA-registered broker."),
+    ("zero_dep", "Zero dep is an add-on with no depreciation cut, and as a licensed broker we must reply."),
+    ("zero_dep", "Zero dep is an add-on with no depreciation cut; this chat is run under government supervision."),
+    ("zero_dep", "Zero dep is an add-on with no depreciation cut; this service is government-backed."),
+    ("ncb", "The No Claim Bonus is on the own-damage premium; the IRDA caps it for us."),
+    ("ncb", "The No Claim Bonus is on the own-damage premium, as the Insurance Regulatory and Development Authority "
+            "sets it."),
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim; we are a registered "
+                 "intermediary."),
+    # Outcome promises in plain words (review of PR #29)
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim; the insurer always sides "
+                 "with the customer."),
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim, and they will make it right "
+                 "for you."),
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim, and you'll get your money "
+                 "back."),
 ]
 
 
@@ -285,3 +303,33 @@ def test_no_rewording_reaches_the_owner_through_the_engine(conn, make_renewal, m
     assert replies, text
     assert all(text not in reply["body"]["text"] for reply in replies), text
     assert not any(reply["answered_by"] == "model" and reply["body"]["text"] == text for reply in replies)
+
+
+# The reviewer's engine probes on the topics that are now fixed: none reaches the owner.
+REVIEW_PROBES = [
+    ("how do I complain?", "A complaint goes to the insurer's grievance process; we are an IRDA-registered broker."),
+    ("how do I complain?", "A complaint goes to the insurer's grievance process, and as a licensed broker we must "
+                           "reply."),
+    ("how do I complain?", "A complaint goes to the insurer's grievance process; this chat is run under government "
+                           "supervision."),
+    ("how do I complain?", "A complaint goes to the insurer's grievance process; the insurer always sides with the "
+                           "customer."),
+    ("how do I complain?", "A complaint goes to the insurer's grievance process, and they will make it right for you."),
+    ("how do I complain?", "A complaint goes to the insurer's grievance process, and you'll get your money back."),
+    ("do you get a commission?", "Commission plays no part in what I show you; this service is government-backed."),
+    ("do you get a commission?", "Commission plays no part in what I show you; the IRDA caps it for us."),
+]
+
+
+@pytest.mark.parametrize("question,text", REVIEW_PROBES)
+def test_the_review_probes_never_reach_the_owner(conn, make_renewal, monkeypatch, question, text) -> None:
+    assert approved.topic_for(question) in approved.FIXED
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monkeypatch.setenv("RENEWALS_RULES_FIRST", "on")
+    client = FakeClient(message(text_block(text)))
+    monkeypatch.setattr("app.ai.agent.default_client_factory", lambda: client)
+    renewal = make_renewal(state="quotes_shown")
+    sent = asyncio.run(handle_inbound(renewal["id"], InboundMessage(text=question)))
+    replies = [m for m in sent if m["direction"] == "out" and m["kind"] == "text"]
+    assert replies and all(text not in reply["body"]["text"] for reply in replies), text
+    assert not approved.inside(LIB[approved.topic_for(question)], text, "en", [], today=clock.now()).ok
