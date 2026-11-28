@@ -101,16 +101,17 @@ def every_card_passes_the_channel_limits(monkeypatch):
 def test_the_taps_are_registered_through_the_engine_package() -> None:
     import app.engine  # noqa: F401
 
-    for tap_id in ("remind_later", "snooze:3d", "stop_reminders", "change_cover", "cover:no_zero_dep", "cover:same",
-                   "help_me_choose", "report_claim"):
+    for tap_id in ("remind_later", "snooze:3d", "snooze:7d", "snooze:day_before", "stop_reminders", "change_cover",
+                   "cover:no_zero_dep", "cover:same", "help_me_choose", "report_claim"):
         assert registry.is_registered(tap_id), tap_id
-    assert handlers_more.SNOOZE_DAYS == 3
+    assert handlers_more.SNOOZE_DAYS == 3  # the first of the three choices (RR-16); the others are in SNOOZE_CHOICES
 
 
 # ------------------------------------------------------------------ remind me later
 
 
-async def test_remind_later_sends_the_four_rows(conn, make_renewal) -> None:
+async def test_remind_later_sends_the_six_rows(conn, make_renewal) -> None:
+    """Three snooze choices since RR-16 (one before), then the two closures and Stop reminders."""
     renewal_id = make_renewal()["id"]
     send_reminder(renewal_id, "operator")
     stub = Stub()
@@ -119,6 +120,8 @@ async def test_remind_later_sends_the_four_rows(conn, make_renewal) -> None:
     rows = sent[0]["body"]["rows"]
     assert [(item["id"], item["title"]) for item in rows] == [
         ("snooze:3d", "Remind me in 3 days"),
+        ("snooze:7d", "Remind me in 7 days"),
+        ("snooze:day_before", "A day before it ends"),
         ("renewed_elsewhere", "I already renewed"),
         ("sold", "I sold the car"),
         ("stop_reminders", "Stop reminders"),

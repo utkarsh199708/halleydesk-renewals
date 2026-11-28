@@ -56,6 +56,7 @@ def dispatch(tap_id: str | None) -> TapHandler | None:
     """The handler for a tapped id, or None when nothing is registered for it."""
     if not tap_id:
         return None
+    _load_choose_taps()
     handler = _exact.get(tap_id)
     if handler is not None:
         return handler
@@ -72,4 +73,26 @@ def is_registered(tap_id: str) -> bool:
 
 def registered_ids() -> list[str]:
     """Every registered id and prefix, sorted (for tests and for the hand-off note)."""
+    _load_choose_taps()
     return sorted([*_exact, *_prefix])
+
+
+_choose_loaded = False
+
+
+def _load_choose_taps() -> None:
+    """RR-15: register the 'Help me choose' question and its three sorts, once, when taps are first looked up.
+
+    Done lazily because ``cards_choose`` imports the handlers, which import this file.
+    """
+    global _choose_loaded
+    if _choose_loaded:
+        return
+    _choose_loaded = True
+    import importlib
+    import logging
+
+    try:
+        importlib.import_module("app.engine.cards_choose")
+    except Exception:
+        logging.getLogger("renewals.engine").exception("app/engine/cards_choose.py could not be loaded.")
