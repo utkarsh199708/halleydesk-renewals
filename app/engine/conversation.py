@@ -493,6 +493,13 @@ def _before_the_assistant(
             handler(conn, renewal_id, str(inbound.id))
         return inbound_id, None
 
+    # RR-85: a typed request for the policy copy or a rating, answered by a fixed line (after issue only).
+    if inbound.kind == "text" and renewal["state"] == "issued":
+        from app.engine import self_service  # late import: self_service imports this module
+
+        if self_service.handle_typed(conn, renewal_id, text):
+            return inbound_id, None
+
     # A closed renewal gets one fixed line and no assistant. After "Not my car" the number may have
     # changed hands, so nothing about the policy is read or repeated (PRD 4.9).
     if renewal["state"] == "closed":
@@ -684,6 +691,10 @@ def _announce_issue(
     when the payment was confirmed, so only the policy message and what follows it are sent.
     """
 
+    from app.engine import self_service  # RR-85: next year's renewal, data only, never raises
+
+    _guarded(conn, renewal_id, "next renewal", lambda: self_service.record_next_renewal(conn, renewal_id, policy))
+
     def policy_message() -> None:
         renewal = _require(conn, renewal_id)
         message = templates.render(
@@ -702,6 +713,7 @@ def _announce_issue(
         _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
     _guarded(conn, renewal_id, "status issued", lambda: outbound.push_status(conn, renewal_id, "issued", issued_detail))
     _guarded(conn, renewal_id, "renewed policy", lambda: outbound.push_renewed_policy(conn, renewal_id))
+    _guarded(conn, renewal_id, "rating offer", lambda: self_service.offer_rating_after_issue(conn, renewal_id))  # RR-85, on by default
 
 
 def _already_told_of_failure(conn: sqlite3.Connection, renewal_id: int, provider_ref: str) -> bool:
