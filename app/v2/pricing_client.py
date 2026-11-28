@@ -249,7 +249,7 @@ class _Answer(BaseModel):
 
 class V2Premium(_Answer):
     own_damage: StrictInt = Field(ge=0)
-    ncb_discount: StrictInt = Field(le=0)  # v2.0 writes the bonus as a negative line (an assumption)
+    ncb_discount: StrictInt = Field(ge=0)  # a positive amount taken off, never a negative line (rr-19's rule)
     addons: StrictInt = Field(ge=0)
     third_party: StrictInt = Field(ge=0)
     net: StrictInt
@@ -319,7 +319,7 @@ def _check_answer(answer: V2QuotesAnswer, *, rec: RenewalDue, cover: str, addons
         if quote.ncb_percent != answer.quotes[0].ncb_percent:
             problems.append(f"{at}.ncb_percent: bonuses differ within one set (not like for like)")
         p = quote.premium
-        if p.net != p.own_damage + p.ncb_discount + p.addons + p.third_party:
+        if p.net != p.own_damage - p.ncb_discount + p.addons + p.third_party:
             problems.append(f"{at}.premium.net: not the sum of the lines")
         if p.total != p.net + p.gst:
             problems.append(f"{at}.premium.total: not net plus GST")
@@ -441,7 +441,7 @@ def _to_quote_set(rec: RenewalDue, answer: V2QuotesAnswer, cover: str, wanted: l
         row = catalog.insurer(item.insurer_code) or {}
         p = item.premium
         breakdown = PremiumBreakdown(
-            own_damage=p.own_damage, ncb_discount=-p.ncb_discount, addons=p.addons, third_party=p.third_party,
+            own_damage=p.own_damage, ncb_discount=p.ncb_discount, addons=p.addons, third_party=p.third_party,
             net=p.net, gst=p.gst, total=p.total,
         )
         quote = Quote(

@@ -204,7 +204,7 @@ def _premium(index: int, **lines: int) -> Callable[[dict[str, Any]], None]:
     def change(body: dict[str, Any]) -> None:
         p = body["quotes"][index]["premium"]
         p.update(lines)
-        p["net"] = p["own_damage"] + p["ncb_discount"] + p["addons"] + p["third_party"]
+        p["net"] = p["own_damage"] - p["ncb_discount"] + p["addons"] + p["third_party"]
         if "gst" not in lines:
             p["gst"] = round(p["net"] * 0.18)
         p["total"] = p["net"] + p["gst"]

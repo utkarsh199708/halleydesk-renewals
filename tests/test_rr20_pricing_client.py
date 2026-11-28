@@ -69,7 +69,7 @@ def test_the_recorded_response_becomes_a_quote_set_with_source_and_as_of(renewal
     assert sbi.price_valid_until == "2026-11-26T10:00:00+05:30"
     assert sbi.insurer_name == "SBI General"
     assert sbi.ncb_percent == 35
-    # v2.0 writes the bonus as a negative line; the product's breakdown keeps it positive and subtracts it.
+    # The bonus is a positive amount taken off, as rr-19 settled for the whole contract.
     assert (sbi.premium.own_damage, sbi.premium.ncb_discount, sbi.premium.addons) == (10500, 3675, 2850)
     assert (sbi.premium.third_party, sbi.premium.net, sbi.premium.gst, sbi.premium.total) == (3416, 13091, 2356, 15447)
     assert sbi.premium.generated is False
@@ -126,7 +126,7 @@ def _set(path: str, value: Any) -> Callable[[dict[str, Any]], None]:
 BROKEN = {
     "total_is_not_net_plus_gst": _set("quotes.1.premium.total", 99991),
     "net_is_not_the_sum_of_the_lines": _set("quotes.1.premium.net", 13090),
-    "bonus_written_as_a_positive_line": _set("quotes.1.premium.ncb_discount", 3675),
+    "bonus_written_as_a_negative_line": _set("quotes.1.premium.ncb_discount", -3675),  # rr-19: never negative
     "money_as_text": _set("quotes.1.premium.total", "15447"),
     "money_as_a_fraction": _set("quotes.1.premium.gst", 2356.5),
     "unknown_insurer": _set("quotes.1.insurer_code", "NOT_ON_PANEL"),

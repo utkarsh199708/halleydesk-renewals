@@ -491,7 +491,7 @@ An answer that fails any check is refused **as a whole**: no part of it is used.
 * `renewal_id` is the one asked for; `priced_at` is a time with an offset, not later than now and not more than 24 hours ago (a placeholder).
 * Each quote: an insurer on the panel, quoted once; a reference used once; the cover type and the add-ons that were asked for; one insured value and one bonus for the whole set (like for like); a bonus from 0 to 100.
 * The insured value is no higher than the car's value on record (its ex-showroom price, or else last year's insured value).
-* `premium` has the seven lines of `new_policy.premium`, each a whole rupee (a number, not text). The bonus is a negative line. `net` is the sum of the four lines above it and `total` is `net` plus `gst`. The total is no higher than the insured value, and every quote carries GST.
+* `premium` has the seven lines of `new_policy.premium`, each a whole rupee (a number, not text). The bonus `ncb_discount` is a positive amount taken off, as everywhere in this contract (a negative line is refused): `net = own_damage - ncb_discount + addons + third_party` and `total` is `net` plus `gst`. The total is no higher than the insured value, and every quote carries GST.
 * The lines fit the cover: comprehensive has own damage and third party; own damage has no third-party line; third party has no own damage, bonus or add-ons.
 * `valid_until` has an offset and is still to come. The set is marked with its earliest `valid_until` (`v2_valid_until`), so the store can hold it no longer than that.
 * `unanswered` names panel insurers that are not also quoted, and every panel insurer is either quoted or named there. We tell the owner they did not answer instead of guessing.
@@ -561,7 +561,7 @@ The selection is made by `RENEWALS_PRICE_SOURCE`, and only `demo` starts today. 
 Each of these is an assumption the clients make today. Each one needs a yes, a no or a correction from v2.0's team.
 
 1. **Do the two calls exist,** or does the pilot start with the deep link? The clients assume calls, over HTTPS with JSON.
-2. **The sign of the bonus line.** We assume `premium.ncb_discount` is negative and `net = own_damage + ncb_discount + addons + third_party`, as in the `RenewedPolicy` sample.
+2. **The sign of the bonus line.** Decided for this build with the rest of the contract (section 9): `premium.ncb_discount` is a positive amount taken off and `net = own_damage - ncb_discount + addons + third_party`; a negative line is refused. Does v2.0 send it this way in its quotes too?
 3. **Fields we added to the quote answer:** `priced_at` (when v2.0 priced it), `cover_type` and `ncb_percent` on each quote. Without `ncb_percent` we would use our own bonus rule, which v2.0 may not agree with.
 4. **One insured value per set.** We refuse a set whose quotes have different insured values, because the comparison is like for like. Does v2.0 ever price insurers at different values for one request?
 5. **Per add-on prices.** The proposal gives one `addons` line. The "remove an add-on" explanation needs the price of each add-on. Can v2.0 send them?

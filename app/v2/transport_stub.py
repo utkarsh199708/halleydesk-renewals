@@ -598,7 +598,7 @@ class ProposedCallsStub:
             quotes.append({
                 "v2_quote_ref": ref, "insurer_code": quote.insurer_code, "cover_type": quote.cover_type,
                 "idv": quote.idv, "addons": list(quote.addons), "ncb_percent": quote.ncb_percent,
-                "premium": {"own_damage": p.own_damage, "ncb_discount": -p.ncb_discount, "addons": p.addons,
+                "premium": {"own_damage": p.own_damage, "ncb_discount": p.ncb_discount, "addons": p.addons,
                             "third_party": p.third_party, "net": p.net, "gst": p.gst, "total": p.total},
                 "valid_until": valid_until,
             })
