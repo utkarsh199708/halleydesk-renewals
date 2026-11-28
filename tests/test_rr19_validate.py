@@ -270,3 +270,54 @@ def test_a_renewed_policy_without_a_complete_qualified_person_never_leaves():
     found = {(p.path, p.code) for p in validate.check_renewed_policy(payload).problems}
     assert ("qualified_person.role", "bad_value") in found
     assert ("qualified_person.name", "missing") in found
+
+
+# ------------------------------------------------------------------ gate findings: extras in every object
+
+
+def test_an_unknown_premium_line_is_kept_and_listed_not_refused():
+    """v2.0 may send a line we do not know (a cess, a personal-accident cover). The breakdown model has a fixed
+    set of lines, so the unknown ones are kept beside it, under policy.premium_breakdown_extra, and listed
+    under their own path."""
+    raw = copy.deepcopy(_items()[0])
+    raw["policy"]["premium_breakdown"]["cess_synthetic"] = 120
+    raw["policy"]["premium_breakdown"]["pa_cover_synthetic"] = 375
+    record, report = validate.parse_renewal_due(raw)
+    assert report.extra_fields == ["policy.premium_breakdown.cess_synthetic", "policy.premium_breakdown.pa_cover_synthetic"]
+    kept = record.to_record()
+    assert kept["policy"]["premium_breakdown_extra"] == {"cess_synthetic": 120, "pa_cover_synthetic": 375}
+    assert "cess_synthetic" not in kept["policy"]["premium_breakdown"]
+    assert RenewalDue.model_validate(kept).policy.premium_breakdown.gst == raw["policy"]["premium_breakdown"]["gst"]
+    assert raw["policy"]["premium_breakdown"]["cess_synthetic"] == 120  # the caller's record is not changed
+
+
+def test_a_model_rule_failure_names_the_field_not_the_record(monkeypatch):
+    from pydantic import BaseModel
+
+    class Strict(BaseModel):
+        renewal_id: int  # a rule the table does not have
+
+    monkeypatch.setattr(validate, "RenewalDue", Strict)
+    raw = copy.deepcopy(_items()[0])
+    with pytest.raises(validate.ContractError) as caught:
+        validate.parse_renewal_due(raw)
+    problems = caught.value.report.problem_list()
+    assert {"path": "renewal_id", "code": "bad_value"} in problems
+    assert all(problem["path"] != "(record)" for problem in problems)
+    assert raw["renewal_id"] not in caught.value.report.summary()
+
+
+def test_extra_fields_inside_the_qualified_person_are_listed():
+    raw = copy.deepcopy(_items()[0])
+    raw["qualified_person"] = {"person_id": "POSP-DEMO-0001", "name": "Sample Person (sample POSP)", "role": "POSP",
+                               "licence_no": "SYN-LIC-0001"}
+    report = validate.check_renewal_due(raw)
+    assert report.ok and report.extra_fields == ["qualified_person.licence_no"]
+    record, _ = validate.parse_renewal_due(raw)
+    assert record.to_record()["qualified_person"]["licence_no"] == "SYN-LIC-0001"
+
+
+def test_a_qualified_person_of_another_shape_lists_nothing():
+    raw = copy.deepcopy(_items()[0])
+    raw["qualified_person"] = {"person_id": {"nested": 1}, "name": "x", "role": "POSP"}
+    assert validate.check_renewal_due(raw).extra_fields == []

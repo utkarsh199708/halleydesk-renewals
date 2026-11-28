@@ -595,7 +595,9 @@ class V2Client:
             "items": items,
             "next_cursor": raw.get("next_cursor"),
             "rejected": rejected,
-            "extra_fields": sorted({path for paths in extras.values() for path in paths}),
+            # Fields on the page itself are listed too, as "page.<name>", apart from those inside a record.
+            "extra_fields": sorted({path for paths in extras.values() for path in paths}
+                                   | {f"page.{path}" for path in page_report.extra_fields}),
             "extra_fields_by_renewal": extras,
         }
 
