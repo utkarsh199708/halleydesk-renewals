@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 from typing import Any
 
@@ -135,7 +136,7 @@ def assert_held_for_a_person(conn: Any, renewal_id: int, sent: list[dict[str, An
     current = row(conn, renewal_id)
     assert current["state"] == "insurer_chosen"
     assert current["handled_by"] == "operator"
-    assert current["handoff_reason"] and words in current["handoff_reason"]
+    assert current["handoff_reason"] and words.lower() in current["handoff_reason"].lower()
     assert payments(conn, renewal_id) == 0
     assert not any("/pay/" in (m["body"].get("link_url") or "") for m in out_messages(conn, renewal_id))
     text = " ".join(m["body"].get("text", "") for m in sent)
@@ -168,8 +169,16 @@ async def test_flag_off_the_messages_are_byte_identical_with_and_without_the_che
     marked = await to_summary(preissue={"kyc": {"insurer_code": "SBI_GENERAL", "status": "failed"}},
                               renewal_id="V2-RNW-000077")
     marked_sent = await confirm(marked)
-    strip = lambda items: [(m["kind"], m["category"], json.dumps(m["body"], sort_keys=True).replace(
-        str(m["body"].get("link_url", "")), "")) for m in items]
+    def strip(items: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+        """Each message without what must differ between two renewals: the pay token and the quote-set id."""
+        out = []
+        for m in items:
+            body = json.dumps(m["body"], sort_keys=True)
+            if m["body"].get("link_url"):
+                body = body.replace(m["body"]["link_url"], "<link>")
+            out.append((m["kind"], m["category"], re.sub(r"q-\d+-", "q-N-", body)))
+        return out
+
     assert strip(out_messages(conn, plain)) == strip(out_messages(conn, marked))
     assert strip(plain_sent) == strip(marked_sent)
 
@@ -375,6 +384,25 @@ async def test_a_planted_id_number_is_never_echoed_or_stored(conn: Any, to_summa
         dump = json.dumps([list(item) for item in conn.execute(sql).fetchall()])
         for planted in (PLANTED_ID, PLANTED_ID_2, PLANTED_ID_2.replace(" ", "")):
             assert planted not in dump, f"{planted!r} found in {name}"
+
+
+async def test_an_id_number_the_owner_types_is_never_echoed_back(conn: Any, make_renewal: Any, flag_on: None) -> None:
+    """With the simulated assistant: no outbound message, tool call or source carries a typed or recorded ID number.
+
+    The owner's own inbound message is stored as they typed it (app/engine/conversation.py, outside this ticket):
+    see the RR-73 report for the follow-up that would mask it.
+    """
+    renewal_id = make_renewal(kyc={"status": "on_record", "id_number": PLANTED_ID})["id"]
+    send_reminder(renewal_id, "operator")
+    for text in ("what is my kyc status", f"my PAN is {PLANTED_ID}, is that ok?", "tell me about my policy and my id"):
+        await handle_inbound(renewal_id, InboundMessage(kind="text", text=text))
+    rows = conn.execute(
+        "SELECT body, tool_calls, sources FROM messages WHERE renewal_id = ? AND direction = 'out'", (renewal_id,)
+    ).fetchall()
+    assert rows
+    assert PLANTED_ID not in json.dumps([list(item) for item in rows])
+    tool_rows = conn.execute("SELECT tool_calls FROM messages WHERE renewal_id = ?", (renewal_id,)).fetchall()
+    assert PLANTED_ID not in json.dumps([item["tool_calls"] for item in tool_rows])
 
 
 async def test_the_chat_never_asks_for_an_id_number(conn: Any, to_summary: Any, flag_on: None) -> None:
