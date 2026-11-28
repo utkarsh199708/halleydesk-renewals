@@ -519,7 +519,9 @@ _RANKINGS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("lowest", _rx(r"\bcheapest\b", r"\blowest(?!\s+(?:share|claims?|number|count|garage|network))(?:[\s-]+(?:premium|price|priced|cost|quote|rate))?\b",
                    r"\bleast\s+expensive\b", r"\bcosts?\s+(?:the\s+)?least\b",
                    r"\bmost\s+affordable\b", r"\bsabse\s+sast[ai]\b", r"\bsabse\s+kam(?:\s+(?:premium|price|daam|keemat))?\b",
-                   r"\b(?:premium|price)\s+(?:is\s+|hai\s+)?sabse\s+kam\b")),
+                   r"\b(?:premium|price)\s+(?:is\s+|hai\s+)?sabse\s+kam\b",
+                   # RR-117: "number one on price", "comes first on price"
+                   r"\b(?:number\s+one|no\.?\s*1|#\s?1|first|top)\s+(?:on|for|in\s+terms\s+of)\s+(?:the\s+)?(?:price|premium|cost)\b")),
     ("most expensive", _rx(r"\bmost\s+expensive\b", r"\bcostliest\b", r"\bpriciest\b", r"\bdearest\b",
                            r"\bhighest\s+(?:premium|price|priced|cost|quote)\b", r"\bsabse\s+meh(?:e)?ng[ai]\b",
                            r"\bsabse\s+zyada\s+(?:premium|price)\b")),
@@ -527,12 +529,20 @@ _RANKINGS: tuple[tuple[str, re.Pattern[str]], ...] = (
                                          r"\bhighest\s+claims?[\s-]settlement\b", r"\bmost\s+claims\s+paid\b",
                                          r"\bsabse\s+zyada\s+(?:share|claims?)\b",
                                          r"\b(?:claims?[\s-]paid(?:\s+share)?|share\s+of\s+claims\s+paid)\s+is\s+the\s+highest\b",
-                                         r"\b(?:pays|paid|settles|settled)\s+the\s+most\s+claims\b")),
+                                         r"\b(?:pays|paid|settles|settled)\s+the\s+most\s+claims\b",
+                                         # RR-117: "fewest claims rejected", "number one for claims paid"
+                                         r"\b(?:fewest|least)\s+(?:claims?\s+)?(?:rejected|rejections|denied|turned\s+down)\b",
+                                         r"\b(?:number\s+one|no\.?\s*1|#\s?1|first|top)\s+(?:on|for|in)\s+(?:the\s+)?"
+                                         r"(?:share\s+of\s+)?claims?(?:[\s-]paid|\s+settle\w*)?\b")),
     ("largest garage network", _rx(r"\b(?:largest|biggest|widest)\s+(?:garage\s+|cashless\s+|workshop\s+)?network\b",
                                    r"\bmost\s+garages\b", r"\bsabse\s+bad[ai]\s+(?:garage\s+)?network\b",
                                    r"\bsabse\s+zyada\s+garages?\b",
                                    r"\bnetwork\s+is\s+the\s+(?:largest|biggest|widest)\b",
                                    r"\bnetwork\s+sabse\s+bad[ai]\b")),
+    # RR-117: "Bajaj Allianz is the highest." names no figure: it must be the highest premium or the highest share
+    ("highest (premium or share of claims paid)", _rx(
+        r"\bthe\s+highest\b(?!\s+(?:share|claims?|premium|price|priced|cost|quote|number|count|garage|network|bonus|ncb|"
+        r"insured|idv|of\s+the\s+(?:claims|share)|rate)\b)")),
 )
 _ORDINAL_RANK = _rx(
     r"\b(?:second|third|fourth|fifth|2nd|3rd|4th|5th|next|doosr[aie]|dusr[aie]|teesr[aie]|tisr[aie])[\s-]+"
@@ -2016,14 +2026,37 @@ def _cover(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
     return None
 
 
+_FLAG_PRONOUN = re.compile(r"\b(?:it|it's|it’s|its|this\s+one|that\s+one|they|both|woh|wo|yeh|ye)\b", re.I)
+_FLAG_TWICE = re.compile(r"\bcashless\b[^.;]*\b(?:which|that|who)\b", re.I)
+_SAID_TWICE = re.compile(
+    r"\b(?P<first>(?:not\s+)?cashless\s+at\s+your\s+dealer['’]s\s+workshop)\s*,?\s*(?:which|that|who)\s+(?:is|are)\s+"
+    r"(?:also\s+|still\s+)?(?:not\s+)?cashless\s+at\s+your\s+dealer['’]s\s+workshop\b", re.I,
+)
+
+
+def _said_twice(sentence: _Sentence) -> list[Problem]:
+    """RR-117: "SBI General is not cashless at your dealer's workshop, which is not cashless at your dealer's
+    workshop": the same fact twice in one clause, the sign of a reference written where a name belongs."""
+    found = _SAID_TWICE.search(sentence.text)
+    if found is None or any(found.start() <= start < found.end() for _, start, _ in sentence.named):
+        return []
+    return [Problem(found.group(), f'"{found.group()}" says the same thing twice, where an insurer\'s name belongs. '
+                                   "Write each insurer's name, then the fact once.")]
+
+
 def _flag(sentence: _Sentence, mark: tuple[int, int, str], reply: _Reply) -> Problem | None:
     """"Cashless at your dealer's workshop" written by reference: it is the fact of one insurer's row, so the
     sentence must say it of that insurer (the name it follows, or the insurer the reply was speaking of)."""
     start, end, code = mark
     before, after = sentence.last_before(start), sentence.first_after(end)
     given = before[0] if before is not None else (after[0] if after is not None else "")
-    if not given and code in reply.context:
-        return None
+    lead = _BULLET.sub("", sentence.text[:start])
+    if not given and code in reply.context and (_BULLET.match(sentence.text) or _FLAG_PRONOUN.search(lead)):
+        return None  # "It is cashless ...", or a bullet of a list about that insurer
+    if given == code and before is not None and _FLAG_TWICE.search(sentence.text[before[2]:start]):
+        words = sentence.text[before[1]:end]
+        return Problem(words, f'"{words}" says the same of {catalog.insurer_name(code)} twice: a reference stands where a '
+                              "name belongs. Write the insurer's name, then the fact once.")
     if given == code:
         return None
     words = sentence.text[start:end]
@@ -2438,6 +2471,40 @@ def _length_of_time(sentence: _Sentence, position: int, figure: Figure, source: 
     )
 
 
+_ORDINALS = {"second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
+_ORDINAL_PRICE = re.compile(
+    r"\b(?P<n>second|third|fourth|fifth|2nd|3rd|4th|5th)[\s-]+(?:(?P<low>lowest|cheapest|least\s+expensive)"
+    r"(?:[\s-]+(?:premium|price|priced|quote|option|one))?|(?P<high>costliest|most\s+expensive|highest\s+(?:premium|price|priced|quote)))\b",
+    re.I,
+)
+
+
+def _true_ordinal(sentence: _Sentence, found: re.Match[str], panel: Panel) -> bool:
+    """RR-117: "Bajaj Allianz is the second lowest", "ICICI Lombard has the second highest premium": true when the
+    insurer the plain shape names holds that place among the premiums of today's cover (equal premiums share a
+    place). Any other ordinal ("second highest share of claims paid", "next cheapest") is not read."""
+    said = _ORDINAL_PRICE.match(sentence.text, found.start())
+    if said is None or said.end() < found.end():
+        return False
+    text = sentence.text
+    before, after = sentence.last_before(said.start()), sentence.first_after(said.end())
+    if before is not None and said.start() - before[2] <= 60 and _RANK_BEFORE.fullmatch(text[before[2]:said.start()]):
+        code = before[0]
+    elif after is not None and after[1] - said.end() <= 50 and _RANK_AFTER.fullmatch(text[said.end():after[1]]):
+        code = after[0]
+    else:
+        return False
+    place = _ORDINALS[said.group("n").lower()]
+    sets = panel.price_sets()
+    if not sets:
+        return False
+    for prices in sets:
+        values = sorted(set(prices.values()), reverse=bool(said.group("high")))
+        if code not in prices or len(values) < place or prices[code] != values[place - 1]:
+            return False
+    return True
+
+
 def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
     """"A is the cheapest", "the highest share of claims paid: A": A must hold that place in the tool results.
 
@@ -2448,6 +2515,10 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
     """
     text = sentence.text
     ordinal = _ORDINAL_RANK.search(text)
+    placed = (-1, -1)  # a true "second lowest": its "lowest" is not a first place
+    if ordinal and _true_ordinal(sentence, ordinal, panel):
+        placed = (ordinal.start(), _ORDINAL_PRICE.match(text, ordinal.start()).end())
+        ordinal = None
     if ordinal:
         return [Problem(
             ordinal.group(),
@@ -2459,6 +2530,8 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
     problems: list[Problem] = []
     for label, pattern in _RANKINGS:
         for found in pattern.finditer(text):
+            if placed[0] <= found.start() < placed[1]:
+                continue
             if _PLURAL_AFTER.match(text[found.end():]) or _PLURAL_BEFORE.search(text[:found.start()]):
                 continue  # "the three lowest premiums", "teen sabse kam premium": no single insurer is ranked
             before, after = sentence.last_before(found.start()), sentence.first_after(found.end())
@@ -2467,6 +2540,7 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
                 "most expensive": panel.most_expensive,
                 "highest share of claims paid": panel.highest_claims,
                 "largest garage network": panel.largest_network,
+                "highest (premium or share of claims paid)": panel.most_expensive | panel.highest_claims,
             }[label]
             if not holders:
                 continue  # nothing to read the ranking from: not checked
@@ -3125,7 +3199,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                       _rankings(sentence, panel),
                       _cashless(sentence, panel), _cashless_many(sentence, panel, reply.context), _current_insurer(sentence, panel, reply.context),
                       _advice(sentence, panel),
-                      _pressure(sentence), _more_advice(sentence), _set_against(sentence, panel)):
+                      _pressure(sentence), _more_advice(sentence), _said_twice(sentence), _set_against(sentence, panel)):
             for problem in found:
                 report(problem)
         if sentence.named:

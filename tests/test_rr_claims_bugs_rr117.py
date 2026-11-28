@@ -1,0 +1,111 @@
+"""RR-117 (RR-25 checker A, findings 10 to 13): the lower claims-check issues.
+
+10. A cashless flag stated by reference where a name belongs produced a garbled sentence that passed ("SBI General
+    is not cashless at your dealer's workshop, which is not cashless at your dealer's workshop."), and a flag in a
+    sentence that names no insurer passed when the insurer had been spoken of.
+11. A true "second lowest" was sent back (a retry lost). It is now read from the premiums of today's cover; a false
+    one is still sent back, and "second" for the share of claims paid, the garages and the like stays banned.
+12. Ranking words the check did not read: "number one on price", "comes first on price", "is the highest",
+    "fewest claims rejected".
+13. The simulated handoff copy is in app/ai/simulated.py, which this branch does not own (reported as a follow-up).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app import clock
+from app.ai.grounding import build_ledger, verify
+from tests.test_structured_claims import long_conversation
+
+
+@pytest.fixture
+def ledger(conn, make_renewal):
+    return build_ledger(long_conversation(conn, make_renewal), today=clock.now())
+
+
+FLAG = "{{compare_quotes[%s].cashless_at_dealer_workshop}}"
+
+# 10 ------------------------------------------------------------------------------------------------------
+
+GARBLED_FLAGS = [
+    # the sentence Rohan was sent, as written by hand and as written with the flag where the name belongs
+    "SBI General is not cashless at your dealer's workshop, which is not cashless at your dealer's workshop.",
+    f"SBI General is {FLAG % 'SBI General'}, which is {FLAG % 'SBI General'}.",
+    # a flag that names no insurer, where a name belongs
+    f"ICICI Lombard is on the panel. The cheapest option that is {FLAG % 'ICICI Lombard'} costs ₹15,102.",
+    f"HDFC ERGO costs ₹15,508. The one to look at for {FLAG % 'HDFC ERGO'} is on the card.",
+]
+
+
+@pytest.mark.parametrize("draft", GARBLED_FLAGS)
+def test_a_garbled_or_nameless_cashless_flag_is_sent_back(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.misused, verdict.text
+
+
+TRUE_FLAGS = [
+    f"HDFC ERGO is {FLAG % 'HDFC ERGO'}.",
+    f"HDFC ERGO costs ₹15,508. It is {FLAG % 'HDFC ERGO'}.",
+    f"- HDFC ERGO: ₹15,508, {FLAG % 'HDFC ERGO'}",
+    f"SBI General is {FLAG % 'SBI General'}, and HDFC ERGO is {FLAG % 'HDFC ERGO'}.",
+]
+
+
+@pytest.mark.parametrize("draft", TRUE_FLAGS)
+def test_a_flag_said_of_its_insurer_still_passes(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, (verdict.misused, verdict.notes, verdict.text)
+
+
+# 11 ------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("draft", [
+    "Bajaj Allianz is the second lowest.",
+    "Bajaj Allianz has the second lowest premium.",
+    "New India is the third cheapest.",
+    "ICICI Lombard has the second highest premium.",
+])
+def test_a_true_ordinal_ranking_of_price_passes(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, (verdict.misused, verdict.notes, verdict.text)
+
+
+@pytest.mark.parametrize("draft", [
+    "New India is the second lowest.",
+    "HDFC ERGO has the second lowest premium.",
+    "Digit General has the second highest premium.",
+    "Bajaj Allianz has the second highest share of claims paid.",   # not read: still banned
+    "The second cheapest is the one to look at.",                     # names nobody: not read
+])
+def test_a_false_or_unread_ordinal_ranking_is_still_sent_back(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.misused, verdict.text
+
+
+# 12 ------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("draft", [
+    "HDFC ERGO is number one on price.",
+    "HDFC ERGO comes first on price.",
+    "Bajaj Allianz is the highest.",
+    "Bajaj Allianz has the fewest claims rejected.",
+    "SBI General is number one for claims paid.",
+])
+def test_a_false_ranking_in_other_words_is_sent_back(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.misused, verdict.text
+
+
+@pytest.mark.parametrize("draft", [
+    "SBI General is number one on price.",
+    "SBI General comes first on price.",
+    "HDFC ERGO has the fewest claims rejected.",
+    "Digit General is the highest.",
+    "HDFC ERGO is the highest on claims paid.",
+])
+def test_a_true_ranking_in_other_words_passes(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, (verdict.misused, verdict.notes, verdict.text)
