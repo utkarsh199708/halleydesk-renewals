@@ -16,7 +16,6 @@ DETAIL = {
     "choose": {"quote_id": "q-1-SBI_GENERAL", "insurer_code": "SBI_GENERAL", "current_insurer_code": "HDFC_ERGO", "premium": 14948},
     "confirm_pay": {"payment_id": 1},
     "change": {},
-    "reprice": {"payment_id": 1},
     "paid": {},
     "failed": {},
     "issued": {},
@@ -64,11 +63,9 @@ def test_the_table_holds_the_moves_of_the_prd() -> None:
         assert state.TABLE[pair] == target
     for open_state in ("due", "reminded", "engaged", "quotes_shown", "insurer_chosen", "payment_pending"):
         assert state.TABLE[(open_state, "close")] == "closed"
-    # The rows added to the PRD's table: an owner who writes before any reminder, and (RR-13, FR-14) the
-    # move back to the prices from a payment link that ran out with its price hold.
+    # The one row added to the PRD's table: an owner who writes before any reminder.
     extra = set(state.TABLE) - set(expected) - {(s, "close") for s in state.OPEN_STATES}
-    assert extra == {("due", "inbound"), ("payment_pending", "reprice")}
-    assert state.TABLE[("payment_pending", "reprice")] == "quotes_shown" and state.ACTORS_FOR["reprice"] == ("owner",)
+    assert extra == {("due", "inbound")}
     assert set(state.TABLE.values()) <= set(db.STATES)
 
 
