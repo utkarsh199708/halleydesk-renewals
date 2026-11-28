@@ -194,9 +194,9 @@ OPT_OUT_AGAIN = [
     "stop messaging me right now please", "stop messaging me at once", "band karo abhi ke abhi", "message mat karo turant",
     "unsubscribe today", "stop sending me messages now please", "please stop contacting me right now", "opt out immediately",
     "stop today", "stop right now", "stop immediately",
+    "Do not contact me?",                       # a clear instruction stays one with its mark (review of PR #2)
 ]
 UNCLEAR_AGAIN = [
-    "Do not contact me?",                       # "Do not" opens an instruction, not a question; with its mark it is unclear
     "leave me alone today", "no more messages today",   # unclear whether for today only
 ]
 A_BREAK = [
@@ -249,7 +249,6 @@ def test_the_phrase_set_of_the_re_check_opts_out_except_the_breaks_and_the_uncle
                 "I want you to "]
     endings = ["", " now", " please", ".", "!", " now please", " immediately", " right now", " today", " asap", " thanks",
                " for good", " forever", " ?", " already", " again"]
-    polite_request = {"Can you ", "Could you please "}          # "Can you stop messaging me ?" is a request, not a question
     counts = {"stop": 0, "confirm": 0, "break": 0}
     bare, wrong = {"stop": 0, "confirm": 0}, []
     for opening, core, ending in itertools.product(openings, cores, endings):
@@ -257,15 +256,13 @@ def test_the_phrase_set_of_the_re_check_opts_out_except_the_breaks_and_the_uncle
         reads = consent.opt_out_intent(words)
         if core == "stop":
             # a bare "stop" inside a longer sentence was never an opt-out ("I said stop"): now the owner is asked
-            if reads not in bare or (reads == "stop" and ending == " ?"):
+            if reads not in bare:
                 wrong.append((words, reads))
             else:
                 bare[reads] += 1
             continue
         if core in asks_not_to and ending == " today":
             expected = "break"
-        elif ending == " ?" and opening not in polite_request:
-            expected = "confirm"
         elif core in ("leave me alone", "no more messages") and ending == " today":
             expected = "confirm"
         else:
@@ -274,7 +271,7 @@ def test_the_phrase_set_of_the_re_check_opts_out_except_the_breaks_and_the_uncle
         if reads != expected:
             wrong.append((words, reads))
     assert wrong == []
-    assert counts == {"stop": 3022, "confirm": 194, "break": 48} and sum(bare.values()) == 192
+    assert counts == {"stop": 3192, "confirm": 24, "break": 48} and sum(bare.values()) == 192
 
 
 @pytest.mark.parametrize("words", ["Stop messaging me now", "Unsubscribe now", "Opt me out today", "Please remove my number now"])
@@ -1023,12 +1020,12 @@ SHORT_QUESTIONS = [
     "opt out kar sakta hu kya?", "unsubscribe karu kya?", "abhi unsubscribe karu kya?", "Unsubscribe me? Why would I?",
     "unsubscribe karu kya",
 ]
-UNCLEAR_INSTRUCTIONS = ["stop ?", "remove my number ?", "Unsubscribe?", "Unsubscribe me?", "Unsubscribe? No more messages please."]
+# Since the review of PR #2 a clear instruction with a question mark or trailing words stays a stop.
+MARKED_INSTRUCTIONS = ["stop ?", "remove my number ?", "Unsubscribe?", "Unsubscribe me?", "Unsubscribe? No more messages please.",
+                       "stop messaging me before I report you", "don't message me unless I ask",
+                       "do not contact me until I say so", "stop reminders till I ask for them"]
 NEVER_ENDS = ["don't message me today or ever", "don't message me today or ever again", "don't message me today at all",
-              "do not contact me tomorrow or ever", "message mat karo aaj ya kabhi",
-              # no time is named, so there is no end to wait for: unclear, and so an opt-out
-              "stop messaging me before I report you", "don't message me unless I ask", "do not contact me until I say so",
-              "stop reminders till I ask for them"]
+              "do not contact me tomorrow or ever", "message mat karo aaj ya kabhi"]
 STRETCHES_SAID_OTHERWISE = [
     "kal tak message mat karo", "Friday tak message mat karo", "monday tak band karo", "unsubscribe me till next month",
     "unsubscribe me until Monday", "agle hafte tak message mat bhejo",
@@ -1045,7 +1042,12 @@ def test_a_wish_to_keep_and_a_short_question_do_not_opt_out(words) -> None:
     assert consent.is_opt_out(words) is False and consent.wants_a_break(words) is False
 
 
-@pytest.mark.parametrize("words", UNCLEAR_INSTRUCTIONS[:4] + NEVER_ENDS)
+@pytest.mark.parametrize("words", MARKED_INSTRUCTIONS)
+def test_a_clear_instruction_with_a_mark_or_trailing_words_is_an_opt_out(words) -> None:
+    assert consent.is_opt_out(words) is True
+
+
+@pytest.mark.parametrize("words", NEVER_ENDS)
 def test_an_unclear_instruction_and_a_stretch_that_never_ends_get_the_confirm_card(words) -> None:
     """Until RR-23 these opted the owner out. They are still not a break; now the owner is asked."""
     assert consent.is_opt_out(words) is False and consent.wants_a_break(words) is False
@@ -1053,7 +1055,6 @@ def test_an_unclear_instruction_and_a_stretch_that_never_ends_get_the_confirm_ca
 
 
 def test_a_clear_instruction_after_an_unclear_one_is_still_an_opt_out() -> None:
-    assert UNCLEAR_INSTRUCTIONS[4:] == ["Unsubscribe? No more messages please."]
     assert consent.is_opt_out("Unsubscribe? No more messages please.") is True
 
 
@@ -1099,7 +1100,7 @@ def test_over_http_a_wish_to_keep_or_a_short_question_is_answered_with_how_to_st
     assert after["opted_out_at"] is None and after["handled_by"] == "assistant"
 
 
-@pytest.mark.parametrize("words", ["don't message me today or ever", "remove my number ?"])
+@pytest.mark.parametrize("words", ["don't message me today or ever", "I don't want these messages anymore"])
 def test_over_http_a_stretch_that_never_ends_and_an_unclear_instruction_are_asked_about(phone, conn, rohan, words) -> None:
     """Until RR-23 the message itself opted the owner out. Now the card asks, and the tap is what is honoured."""
     phone.drive_to(rohan, "quotes_shown")

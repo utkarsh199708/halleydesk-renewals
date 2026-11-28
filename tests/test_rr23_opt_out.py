@@ -31,7 +31,7 @@ from app.engine import cards, consent, conversation
 from app.engine import send as outbound
 from app.engine.conversation import handle_inbound
 from app.engine.reminders import send_reminder
-from app.models import AssistantReply, InboundMessage
+from app.models import AssistantReply, InboundMessage, SendOutcome
 
 ROOT = Path(__file__).resolve().parent.parent
 PARTNER = "Demo Motors Insurance Broking"
@@ -67,6 +67,18 @@ CLEAR_CORES = [
 # "mat bhejo" and "message mat karo" ask us not to: with a day after them they ask for that day only (a break).
 ASKS_NOT_TO_CORES = ["mat bhejo", "message mat karo"]
 
+# Immediate opt-outs on main that must stay so (review of PR #2): a trailing "?" or trailing words do not
+# soften a clear instruction.
+REVIEW_STOPS = [
+    "remove my number ?", "band karo kya?", "stop messaging me tomorrow", "stop messaging me before I report you",
+    "Stop sending messages?", "stop ?", "STOP?", "Unsubscribe?", "Unsubscribe me?", "band karo kya", "Do not contact me?",
+    "mat bhejo kya?", "don't message me unless I ask", "do not contact me until I say so",
+    "stop reminders till I ask for them",
+]
+# Ordinary questions that must stay None (review of PR #2).
+REVIEW_QUESTIONS = ["When does my cover stop?", "How do I stop these messages?", "can I stop the auto debit?",
+                    "policy band ho jayegi?"]
+
 CLEAR = (
     [core + around for core, around in itertools.product(CLEAR_CORES, AROUND)]
     + [core + around for core, around in itertools.product(ASKS_NOT_TO_CORES, AROUND) if around != " today"]
@@ -79,6 +91,7 @@ CLEAR = (
         "Unsubscribe? No more messages please.", "why do you keep sending these, stop sending me messages",
         YES_TITLE,     # the row's own words, typed out, are a clear instruction too
     ]
+    + REVIEW_STOPS
 )
 
 QUESTIONS = [
@@ -111,18 +124,14 @@ KEEP = [
 UNCLEAR = [
     # what the earlier design opted out on, unasked
     "leave me alone today", "no more messages today",
-    "Stop sending messages?", "stop ?", "STOP?", "remove my number ?", "Unsubscribe?", "Unsubscribe me?", "band karo kya?",
-    "band karo kya", "Do not contact me?", "mat bhejo kya?",
     "don't message me today or ever", "don't message me today or ever again", "don't message me today at all",
     "do not contact me tomorrow or ever", "message mat karo aaj ya kabhi",
-    "stop messaging me before I report you", "don't message me unless I ask", "do not contact me until I say so",
-    "stop reminders till I ask for them",
     # everyday wordings that were never matched: asked once, not ignored
     "I don't want these messages anymore", "I don't want reminders", "no messages please",
     "Stop. I sold the car", "not interested, stop", "STOP please, I'm not interested", "I said stop", "I want you to stop",
     "Can you stop?", "stop it you are annoying", "stop spamming me", "make it stop", "these messages must stop",
     "msg mat kro", "band kr do", "band kro", "bas karo", "kya aap message band kar sakte ho?",
-    "message band kar sakte ho kya", "stop messaging me tomorrow",
+    "message band kar sakte ho kya",
 ]
 
 # Stretches of time that end, after each instruction they can follow.
@@ -141,7 +150,8 @@ BREAKS = (
     ]
 )
 
-ONE_THING = ["don't text me the price", "stop messaging me about offers", "do not send me the policy by post"]
+ONE_THING = ["don't text me the price", "stop messaging me about offers", "do not send me the policy by post",
+             "price mat bhejo", "mat bhejo price abhi"]
 
 ORDINARY = [
     "", None, "   ", "hello", "what is zero dep?", "show me the prices", "yes", "no", "ok", "I sold the car", "not interested",
@@ -200,7 +210,7 @@ def test_a_wish_about_one_thing_and_an_ordinary_message_are_nothing_of_the_kind(
 
 def test_the_sizes_of_the_phrase_sets() -> None:
     """So that a set cannot shrink unseen. Every phrase is in exactly one set."""
-    assert (len(CLEAR), len(QUESTIONS), len(KEEP), len(UNCLEAR), len(BREAKS), len(ONE_THING)) == (193, 47, 19, 41, 73, 3)
+    assert (len(CLEAR), len(QUESTIONS), len(KEEP), len(UNCLEAR), len(BREAKS), len(ONE_THING)) == (208, 47, 19, 26, 73, 5)
     everything = [str(words) for words in CLEAR + QUESTIONS + KEEP + UNCLEAR + BREAKS + ONE_THING]
     assert len(set(everything)) == len(everything)
 
@@ -405,8 +415,8 @@ def test_over_http_an_unclear_message_gets_the_card_and_nothing_is_stopped(phone
     assert phone.remind(rohan)["reason"] != "Opted out"
 
 
-@pytest.mark.parametrize("words", ["leave me alone today", "remove my number ?", "don't message me today or ever",
-                                   "stop messaging me before I report you", "I don't want these messages anymore",
+@pytest.mark.parametrize("words", ["leave me alone today", "don't message me today or ever",
+                                   "I don't want these messages anymore",
                                    "not interested, stop", "band kr do"])
 def test_yes_on_the_card_opts_out_through_the_same_path_as_stop(phone, conn, rohan, words) -> None:
     phone.drive_to(rohan, "quotes_shown")
@@ -510,7 +520,7 @@ def test_another_unclear_message_brings_the_card_again(phone, conn, rohan) -> No
     assert is_confirm_card(first) and is_confirm_card(second) and first["body"] == second["body"]
     assert actions(conn, rohan, "opt_out_confirm_offered") == ["opt_out_confirm_offered"] * 2
     phone.tap(rohan, NO, NO_TITLE)
-    (third,) = phone.say(rohan, "remove my number ?")     # after a No the owner can be asked again
+    (third,) = phone.say(rohan, "not interested, stop")     # after a No the owner can be asked again
     assert is_confirm_card(third)
     (done,) = phone.tap(rohan, YES, YES_TITLE)
     assert done["body"]["text"] == CONFIRMATION
@@ -873,3 +883,59 @@ def test_the_follow_ups_that_wait_for_the_assistant_files_are_written_down() -> 
     for words in ("app/ai/simulated.py", "app/ai/binding.py", "don't text me the price"):
         assert words in notes, words
     assert "rr23-followups.md" in issues and YES_TITLE in issues and "START" in issues
+
+
+# --------------------------------------------------------------------------
+# Review of PR #2
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("words", REVIEW_STOPS)
+def test_review_a_clear_instruction_with_a_mark_or_trailing_words_stays_a_stop(words) -> None:
+    assert consent.opt_out_intent(words) == "stop"
+
+
+@pytest.mark.parametrize("words", REVIEW_QUESTIONS)
+def test_review_an_ordinary_question_is_none(words) -> None:
+    assert consent.opt_out_intent(words) is None
+
+
+@pytest.mark.parametrize("words", ["price mat bhejo", "mat bhejo price abhi"])
+def test_review_mat_bhejo_with_one_thing_is_not_a_stop(words) -> None:
+    assert consent.opt_out_intent(words) is None
+    assert consent.opt_out_intent("mat bhejo") == "stop"
+
+
+def test_review_a_card_that_cannot_be_sent_opts_out_fail_safe(phone, conn, rohan, monkeypatch) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    real_send = outbound.send
+
+    def failing_send(conn_, renewal_id, message, **kwargs):
+        if message.kind == "list" and [item.id for item in (message.rows or [])] == [YES, NO]:
+            return SendOutcome(ok=False, reason="channel down")
+        return real_send(conn_, renewal_id, message, **kwargs)
+
+    monkeypatch.setattr(conversation.outbound, "send", failing_send)
+    phone.say(rohan, "leave me alone today")
+    after = row(conn, rohan)
+    assert after["opted_out_at"] is not None and after["opt_out_text"] == "leave me alone today"
+    assert actions(conn, rohan, "opt_out_confirm_failed", "opted_out", "opt_out_confirm_offered") == [
+        "opt_out_confirm_failed", "opted_out",
+    ]
+
+
+def test_review_a_confirm_card_expires(phone, conn, rohan) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    (card,) = phone.say(rohan, "leave me alone today")
+    assert is_confirm_card(card) and conversation.opt_out_confirm_open(conn, rohan)
+    clock.advance(hours=conversation.CONFIRM_CARD_TTL.total_seconds() / 3600 - 1)
+    assert conversation.opt_out_confirm_open(conn, rohan)
+    clock.advance(hours=2)
+    assert conversation.opt_out_confirm_open(conn, rohan) is False
+    assert conversation.opt_out_confirm_expired(conn, rohan) is True
+    (reply,) = phone.tap(rohan, YES, YES_TITLE)
+    assert "reply STOP" in reply["body"]["text"] and "expired" in reply["body"]["text"]
+    assert row(conn, rohan)["opted_out_at"] is None
+    assert "opt_out_confirm_expired_tap" in actions(conn, rohan)
+    (done,) = phone.say(rohan, "STOP")
+    assert done["body"]["text"] == CONFIRMATION

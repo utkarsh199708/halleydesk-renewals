@@ -209,6 +209,10 @@ STRINGS: dict[str, dict[str, str]] = {
         "list.optout_button": "Choose one",
         "row.optout_yes": "Yes, stop all messages",
         "row.optout_no": "No, keep them",
+        "optout.expired": (
+            "That choice has expired, so nothing has been stopped. To stop all renewal messages to this number, "
+            "reply STOP."
+        ),
         "optout.kept": (
             "Okay, nothing has been stopped. You will keep getting renewal messages on this number. "
             "To stop them at any time, reply STOP."
@@ -856,6 +860,11 @@ def opt_out_confirm_card(lang: str = DEFAULT_LANGUAGE, *, again: bool = False) -
 def opt_out_declined(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
     """The reply to "No, keep them": nothing was stopped, and STOP works at any time."""
     return _messages([text_for("optout.kept", DEFAULT_LANGUAGE)])[0]
+
+
+def opt_out_confirm_expired(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """The reply to a tap on a confirm card that is too old to act on: nothing was stopped; send STOP."""
+    return _messages([text_for("optout.expired", DEFAULT_LANGUAGE)])[0]
 
 
 def opt_in_confirmation(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:

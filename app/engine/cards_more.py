@@ -26,7 +26,7 @@ HINGLISH = "hinglish"
 
 KEPT_IN_ENGLISH = (
     "optout.confirm", "optout.confirm_lapsed", "optout.confirm_closed",
-    "optout.ask", "optout.ask_again", "list.optout_button", "row.optout_yes", "row.optout_no", "optout.kept",
+    "optout.ask", "optout.ask_again", "list.optout_button", "row.optout_yes", "row.optout_no", "optout.expired", "optout.kept",
     "optin.confirm", "optin.confirm_lapsed", "optin.confirm_closed", "optin.already_on",
 )
 """The lines the Hinglish table leaves out on purpose: the opt-out confirmation is the one fixed wording

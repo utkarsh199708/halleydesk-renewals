@@ -270,15 +270,35 @@ def opt_in(conn: sqlite3.Connection, renewal_id: int) -> bool:
 _CONFIRM_STEPS = ("opt_out_confirm_offered", "opt_out_confirm_declined", "opted_out", "opted_in")
 
 
-def opt_out_confirm_open(conn: sqlite3.Connection, renewal_id: int) -> bool:
-    """Was this conversation sent the confirm card, and is it still unanswered? Read from the audit trail:
-    the card is open from ``opt_out_confirm_offered`` until a No, an opt-out or a START."""
+CONFIRM_CARD_TTL = timedelta(hours=24)
+"""How long a confirm card stays open. A tap on an older card does nothing but ask for STOP."""
+
+
+def _last_confirm_step(conn: sqlite3.Connection, renewal_id: int) -> Any:
     marks = ", ".join("?" for _ in _CONFIRM_STEPS)
-    last = conn.execute(
-        f"SELECT action FROM audit_log WHERE renewal_id = ? AND action IN ({marks}) ORDER BY id DESC LIMIT 1",
+    return conn.execute(
+        f"SELECT action, at FROM audit_log WHERE renewal_id = ? AND action IN ({marks}) ORDER BY id DESC LIMIT 1",
         (renewal_id, *_CONFIRM_STEPS),
     ).fetchone()
-    return last is not None and last["action"] == "opt_out_confirm_offered"
+
+
+def _is_stale(last: Any) -> bool:
+    offered = clock.parse(last["at"])
+    return offered is None or clock.now() - offered > CONFIRM_CARD_TTL
+
+
+def opt_out_confirm_open(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """Was this conversation sent the confirm card, and is it still unanswered? Read from the audit trail:
+    the card is open from ``opt_out_confirm_offered`` until a No, an opt-out or a START, and for at most
+    ``CONFIRM_CARD_TTL``."""
+    last = _last_confirm_step(conn, renewal_id)
+    return last is not None and last["action"] == "opt_out_confirm_offered" and not _is_stale(last)
+
+
+def opt_out_confirm_expired(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """Is the last confirm card unanswered but older than ``CONFIRM_CARD_TTL``?"""
+    last = _last_confirm_step(conn, renewal_id)
+    return last is not None and last["action"] == "opt_out_confirm_offered" and _is_stale(last)
 
 
 def offer_opt_out_confirm(conn: sqlite3.Connection, renewal_id: int, *, again: bool = False) -> bool:
@@ -286,11 +306,16 @@ def offer_opt_out_confirm(conn: sqlite3.Connection, renewal_id: int, *, again: b
 
     Nothing is stopped. The card is audited as ``opt_out_confirm_offered``, which is what makes a
     later tap on one of its rows count. ``again`` is the wording for a typed "yes" or "no" under
-    the card. Returns False when the card could not be sent.
+    the card. Returns False when the card could not be sent; that is audited as
+    ``opt_out_confirm_failed``, and the caller must then treat the message as a clear opt-out (fail safe).
     """
     renewal = _require(conn, renewal_id)
     sent = outbound.send(conn, renewal_id, cards.opt_out_confirm_card(cards.language_of(renewal), again=again))
     if not sent.ok:
+        audit.record(
+            conn, renewal_id, "system", "opt_out_confirm_failed",
+            {"again": again, "reason": str(sent.reason or "")[:200]},
+        )
         return False
     audit.record(conn, renewal_id, "system", "opt_out_confirm_offered", {"message_id": sent.message_id, "again": again})
     return True
@@ -304,7 +329,15 @@ def answer_opt_out_confirm(conn: sqlite3.Connection, renewal_id: int, tap_id: st
     False, and does nothing, when no card is open for this conversation (a tap that was never
     offered, or one on a card that is already answered) or the id is not one of the two rows.
     """
-    if tap_id not in CONFIRM_TAP_IDS or not opt_out_confirm_open(conn, renewal_id):
+    if tap_id not in CONFIRM_TAP_IDS:
+        return False
+    if opt_out_confirm_expired(conn, renewal_id):
+        # An old card: nothing is stopped and it stays unanswered; the owner is asked to send STOP.
+        renewal = _require(conn, renewal_id)
+        audit.record(conn, renewal_id, "owner", "opt_out_confirm_expired_tap", {"tap_id": tap_id})
+        outbound.send(conn, renewal_id, cards.opt_out_confirm_expired(cards.language_of(renewal)))
+        return True
+    if not opt_out_confirm_open(conn, renewal_id):
         return False
     if tap_id == CONFIRM_YES_TAP_ID:
         opt_out(conn, renewal_id, title or cards.text_for("row.optout_yes"))
@@ -404,7 +437,8 @@ def _before_the_assistant(
     if inbound.is_tap and inbound.id in CONFIRM_TAP_IDS and answer_opt_out_confirm(conn, renewal_id, inbound.id, inbound.text):
         return inbound_id, None
     if intent == consent.CONFIRM:
-        offer_opt_out_confirm(conn, renewal_id)
+        if not offer_opt_out_confirm(conn, renewal_id):
+            opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
         return inbound_id, None
     if (
         inbound.kind == "text" and consent.answers_yes_or_no(text)

@@ -7,11 +7,11 @@ Everything here reads the owner's typed text and changes nothing.
 * ``"stop"``     a clear instruction to stop: STOP, unsubscribe, "opt out", "do not message me", "remove my
                    number", "band karo", "mat bhejo" ..., with or without a word of immediacy or politeness
                    around it ("stop messaging me now", "please opt me out today", "band karo abhi"), and a
-                   polite request ("Can you stop messaging me?"). The engine opts the owner out at once;
-* ``"confirm"``  a message that may be an instruction to stop and is not clear: an instruction with a
-                   question mark ("remove my number ?", "band karo kya?"), "leave me alone today", a stretch
-                   that does not end ("don't message me today or ever") or names no time ("stop messaging me
-                   before I report you"), and everyday wordings that are not on the list above ("I don't
+                   polite request ("Can you stop messaging me?"). A trailing question mark or trailing words
+                   do not soften it ("remove my number ?", "band karo kya?", "stop messaging me tomorrow",
+                   "stop messaging me before I report you"). The engine opts the owner out at once;
+* ``"confirm"``  a message that may be an instruction to stop and is not clear: "leave me alone today",
+                   a stretch that does not end ("don't message me today or ever"), and everyday wordings that are not on the list above ("I don't
                    want these messages anymore", "not interested, stop", "band kr do"), a hedge or a threat
                    ("maybe I should unsubscribe", "I will opt out if ..."), and a report of the past or about
                    someone else ("my friend unsubscribed", "I've opted out"). Nothing is stopped:
@@ -24,7 +24,7 @@ Everything here reads the owner's typed text and changes nothing.
                    stop these messages?", "can I opt out", "unsubscribe karu kya?", "opt out kaise kare"), a
                    wish to keep the messages ("I do not want to opt out", "don't stop the messages", "don't
                    remove my number") and a wish about one thing ("don't text me the price", "opt out of zero
-                   dep", "unsubscribe from email") are never an
+                   dep", "unsubscribe from email", "price mat bhejo") are never an
                    opt-out and never bring the card. They go to the assistant, which says how to stop.
 
 ``is_opt_out`` (a clear instruction), ``needs_opt_out_confirm`` and ``wants_a_break`` are the three
@@ -158,7 +158,7 @@ _SHALL_I = re.compile(
     r"kr lun|likhu|likhun|bheju|bhejun|sakt[ai] (?:hu|hun|hoon))(?: kya)?$"
 )
 # "opt out karna hai kya", "unsubscribe kar sakte hain kya", "opt out ka option hai kya": asked, not asked for.
-# ("band karo kya?" is an instruction with a mark: unclear, so it gets the confirm card.)
+# ("band karo kya?" is an instruction with a mark: still a stop.)
 _IS_IT = re.compile(r"\b(?:hai|hain|hoga|hogi|hota|hoti|chahiye|kare|karein|karen|jaye|jaaye|padega|padegi) kya$")
 # "opt out karne ka option", "band karne ka tarika": the doing named as a noun is asked about, not asked for.
 _NAMED = re.compile(r"\b(?:karne|krne|karane|hone)(?: ka| ki| ke| se| par| pe| mein| me| wala| wali| wale)\b")
@@ -231,10 +231,6 @@ _NO_END_NAMED = re.compile(
     r"unless |(?:before|until|till) (?:i|we|you|u) (?:ask|say|tell|report|block|complain|contact|message|text|call|write|"
     r"reply|get back|let you know|want|need)\b"
 )
-# "stop messaging me tomorrow", "band karo kal se": from when, or for that day only? Unclear.
-_LATER_DAY = re.compile(r"(?:from |starting )?(?:tomorrow|kal) ")
-# "band karo kya": the question word of Roman-script Hindi after an instruction. Unclear.
-_ASKED = re.compile(r"kya $")
 # "unsubscribe me till next month": the word between the instruction and what follows it.
 _TO_WHOM = re.compile(r"^(?:me|us|mujhe|mujhko|hume|humko) ")
 # "no messages", next to a stretch ("no messages this week") or at the start of what the owner says ("no
@@ -273,6 +269,12 @@ _HOW_SOON = re.compile(
 )
 # "don't text me the price", "stop messaging me about offers": one thing, not every message.
 _ONE_THING = re.compile(r"(?:the |a |an |about |regarding |with (?:the|a|any) )")
+# "price mat bhejo", "mat bhejo price abhi": in Roman-script Hindi the one thing stands next to "mat bhejo".
+_THING_HI = re.compile(
+    r"\b(?:price|prices|quote|quotes|quotation|offers?|links?|ads?|advertisements?|promos?|promotions?|discounts?|"
+    r"details|bills?|invoices?|photos?|pdfs?|documents?|brochures?|plans?|rates?)\b"
+)
+_HI_INSTRUCTION = re.compile(r"^(?:mat|mt) ")
 # "not today", typed on its own: a pause, answered like one.
 _NOT_TODAY = re.compile(
     r"^(?:no |nahi |nahin |sorry |please |pls |ok |okay )*(?:not (?:today|tonight|now|right now|this week)|"
@@ -300,7 +302,9 @@ def _after_the_instruction(tail: str, asks_not_to: bool, weak: bool = False) -> 
     while True:
         if _STRETCH.match(rest) or (asks_not_to and _DAY.match(rest)):
             # "today or ever" does not end, and "before I report you" names no time
-            return "ask" if _NEVER_ENDS.search(rest) or _NO_END_NAMED.match(rest) else "while"
+            if _NO_END_NAMED.match(rest):
+                return "all"                               # "before I report you" names no time: still a stop
+            return "ask" if _NEVER_ENDS.search(rest) else "while"
         skipped = _HOW_SOON.match(rest)
         if skipped is None:
             break
@@ -315,7 +319,7 @@ def _after_the_instruction(tail: str, asks_not_to: bool, weak: bool = False) -> 
         return "about"                                     # "unsubscribe ho sakta hai": asked about
     if _CAN_ONE.match(rest):
         return "ask"
-    if (weak and day_said) or _LATER_DAY.match(rest) or _ASKED.match(rest):
+    if weak and day_said:
         return "ask"
     return "all"
 
@@ -327,6 +331,11 @@ def _phrase_reads(part: str, phrase: re.Match[str]) -> str:
     before = part[:phrase.start()].strip() + " "
     if (asks_not_to and _DAY_FIRST.search(before)) or _TILL_FIRST.search(before):
         return "while"
+    if _HI_INSTRUCTION.match(words):
+        word_before = before.split()[-1:] if before.strip() else []
+        word_after = part[phrase.end():].split()[:1]
+        if any(_THING_HI.fullmatch(w) for w in word_before + word_after):
+            return "one"                                   # "price mat bhejo", "mat bhejo price abhi"
     asked_about = _HOW_TO.search(before)
     if asked_about is not None and not _HEDGED.search(before[:asked_about.start()]):
         return "about"                                     # "tell me how to unsubscribe": adds nothing
@@ -381,8 +390,8 @@ def _instructions_to_stop(text: str | None) -> set[str]:
     """How each instruction to stop in the message reads: ``all``, ``ask``, ``while`` or ``one`` (see above).
 
     Read sentence by sentence. A question about stopping and a wish to keep the messages are not
-    instructions to stop, so they add nothing. An instruction with a question mark is unclear, unless
-    the sentence is a polite request ("Can you stop messaging me?").
+    instructions to stop, so they add nothing. A clear instruction with a question mark is still an
+    instruction ("remove my number ?").
     """
     found: set[str] = set()
     sentences = _SENTENCE.findall(text or "")
@@ -403,9 +412,13 @@ def _instructions_to_stop(text: str | None) -> set[str]:
         for part in parts:
             if (_HOW_OR_WHY.search(part) or _NAMED.search(part)) and not asked_for:
                 continue  # "unsubscribe kaise karu", "opt out karne ka option"
-            reads = _part_reads(part)
-            if marked and not asked_for:
-                reads = {"ask" if read == "all" else read for read in reads}  # "remove my number ?"
+            reads = _part_reads(part)  # "remove my number ?" stays a stop
+            if marked and not asked_for and any(
+                other is not part and (_ASKS.match(other) or _ASKS_WITH_MARK.match(other) or _HOW_OR_WHY.search(other))
+                for other in parts
+            ):
+                # "I want to unsubscribe, how do I do that?": the question is about the instruction. Unclear.
+                reads = {"ask" if read == "all" else read for read in reads}
             found |= reads
     return found
 
@@ -421,7 +434,7 @@ def opt_out_intent(text: str | None) -> str | None:
     if not plain:
         return None
     if _BARE_STOP.match(plain):
-        return CONFIRM if "?" in (text or "") else STOP      # "stop ?" is unclear
+        return STOP                                          # "stop ?" is still a stop
     found = _instructions_to_stop(text)
     if "all" in found:
         return STOP
