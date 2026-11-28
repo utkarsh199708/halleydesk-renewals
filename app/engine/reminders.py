@@ -117,7 +117,8 @@ def snooze_end(value: str | None) -> datetime | None:
 def blocked(renewal_row: Mapping[str, Any], now: datetime | None = None) -> str | None:
     """Every check of the gate except quiet hours: the reason a reminder may not be sent, or None.
 
-    Checks, in order: a phone number and a recorded consent; no opt-out; the renewal is not
+    Checks, in order: a phone number and a recorded consent; no opt-out; the premium hold (RR-80: a premium
+    owner who has had no message is left to the relationship manager); the renewal is not
     paid, issued or closed; no person holds the conversation; the owner has not replied (a reply
     stops the schedule, unless the owner asked to be reminded later and has not yet chosen an
     insurer); the reminder cap; a "remind me later" date; no reminder in the last minute.
@@ -133,7 +134,7 @@ def blocked(renewal_row: Mapping[str, Any], now: datetime | None = None) -> str 
 
     held, held_reason = rm_route.can_send_automated(renewal_row)  # RR-80: after consent and opt-out
     if not held:
-        return False, held_reason
+        return held_reason
 
     current = renewal_row["state"]
     if current == "closed":

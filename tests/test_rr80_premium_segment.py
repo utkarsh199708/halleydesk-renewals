@@ -420,3 +420,24 @@ def test_the_mock_feed_page_survives_one_malformed_item(monkeypatch):
     monkeypatch.setattr(mock, "load_feed", lambda: [*raw, bad])
     page = mock.MockAdapter().fetch_renewals_due(*(__import__("datetime").date(2000, 1, 1), __import__("datetime").date(2100, 1, 1)))
     assert len(page["items"]) == len(raw) + 1
+
+
+# ------------------------------------------------------------------ round 5: the shared gate and the scheduler
+
+def test_blocked_returns_a_plain_reason_string_for_a_held_premium_case(conn, make_renewal):
+    row = _premium(make_renewal)
+    assert reminders.blocked(row) == rm_route.HELD
+    ok, reason = reminders.can_send(row)
+    assert ok is False and reason == rm_route.HELD and isinstance(reason, str)
+    assert reminders.blocked(make_renewal()) is None
+
+
+def test_the_scheduler_does_not_send_the_first_reminder_to_a_due_premium_case(conn, make_renewal):
+    from app.scheduler import tick
+
+    premium = _premium(make_renewal)
+    plain = make_renewal()  # due the same day: the default path still goes out
+    result = tick()
+    assert (plain["id"], 1) in result.sent and all(item[0] != premium["id"] for item in result.sent)
+    assert conn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ?", (premium["id"],)).fetchone()[0] == 0
+    assert conn.execute("SELECT reminders_sent FROM renewals WHERE id = ?", (premium["id"],)).fetchone()[0] == 0
