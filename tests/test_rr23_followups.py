@@ -6,7 +6,9 @@ defect failed on the code before the fix. The tests next to them, marked "still"
 on passing: no check was loosened to make room.
 
 The tests go through the assistant and over HTTP, and read nothing of the engine's opt-out code, so they
-hold on the engine of this branch and on the engine of RR-23.
+held on the engine this branch had when they were written and hold on the engine of RR-23, which the branch
+has had since main was merged into it. RR-64 (the simulated assistant's break reply, dead code with that
+engine) was done after that merge: its tests are in the section on RR-64.
 
 Every figure runs against the tool results of a very long conversation for Rohan, where SBI General is
 ₹14,948 (the lowest), HDFC ERGO (the current insurer, cashless at the dealer's workshop) ₹15,508 and Bajaj
@@ -366,16 +368,115 @@ def test_still_two_misses_in_a_row_hand_over_with_and_without_stored_replies(pho
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("words", ["stop for a while", "don't message me today", "not today", "stop reminders till Monday"])
+A_BREAK = ["stop for a while", "don't message me today", "not today", "stop reminders till Monday"]
+A_BREAK_IN_HINGLISH = ["aaj message mat karo", "message mat karo today", "mujhe message mat bhejo today",
+                       "kal tak message mat karo", "Friday tak message mat karo", "monday tak band karo"]
+BREAK_REPLY_EN = (
+    "I can't pause the messages for a set time from a typed message, so nothing has changed. "
+    "For a break, tap Remind me later on the reminder message. "
+    "To stop these messages for good, reply STOP: that only stops the renewal messages; "
+    "your policy stays as it is and still ends on 25 Dec 2026."
+)
+BREAK_REPLY_HI = (
+    "Likhe hue message se main messages kuch din ke liye rok nahi sakti, isliye abhi kuch badla nahi hai. "
+    "Break ke liye reminder message par \"Remind me later\" tap kijiye. "
+    "Messages hamesha ke liye band karne ke liye STOP likh kar bhejiye: isse sirf renewal messages band hote hain; "
+    "aapki policy waise hi rahegi aur 25 Dec 2026 ko khatam hogi."
+)
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every message the simulated assistant is asked, whoever asks it (the app over HTTP, or a test)."""
+    seen: list[str] = []
+    reply = SimulatedAssistant.reply
+
+    async def spy(self: SimulatedAssistant, ctx: TurnContext) -> AssistantReply:
+        seen.append(ctx.text)
+        return await reply(self, ctx)
+
+    monkeypatch.setattr(SimulatedAssistant, "reply", spy)
+    return seen
+
+
+@pytest.mark.parametrize("words", A_BREAK)
 def test_still_a_break_is_answered_and_never_a_miss(phone, conn, rohan, words) -> None:
-    """On the engine of this branch the simulated assistant answers it (``render.a_break``); on the engine of
-    RR-23 the engine does, before the assistant, in the same words. Either way: no miss, nothing stopped."""
+    """The engine answers it (``cards.break_reply``) before the assistant is asked. When this test was written
+    the branch did not hold the engine of RR-23 and the simulated assistant answered, in the same words; that
+    reply is gone (RR-64). No miss, nothing stopped."""
     phone.to_the_prices(rohan)
     for _ in range(2):
         (reply,) = phone.say(rohan, words)
         assert reply["body"]["text"].startswith(
             "I can't pause the messages for a set time from a typed message, so nothing has changed.")
         assert nothing_was_stopped_or_handed_over(conn, rohan)
+
+
+def test_the_simulated_assistant_has_no_break_reply_of_its_own_left() -> None:
+    """RR-64. With the engine of RR-23 nothing reached ``render.a_break`` or its branch in ``simulated.py``:
+    two copies of one reply, and only the engine's was ever sent."""
+    import inspect
+
+    assert not hasattr(render, "a_break")
+    source = inspect.getsource(simulated)
+    assert "a_break" not in source                       # neither ``render.a_break`` nor ``consent.wants_a_break``
+    # ... and what the module says of itself no longer lists a break among the questions it answers.
+    assert "a wish for a break" not in " ".join((simulated.__doc__ or "").split()).split("The engine answers")[0]
+    assert "cards.break_reply" in (simulated.__doc__ or "")
+
+
+@pytest.mark.parametrize("words", A_BREAK + A_BREAK_IN_HINGLISH)
+def test_still_the_engine_answers_a_break_and_the_assistant_is_not_asked(phone, conn, rohan, asked, words) -> None:
+    """What makes the assistant's own break reply dead code: the same fixed reply, from the system, twice over,
+    with nothing paused, stopped or handed over and no miss counted."""
+    phone.to_the_prices(rohan)
+    for _ in range(2):
+        (reply,) = phone.say(rohan, words)
+        assert reply["answered_by"] == "system" and reply["kind"] == "text"
+        assert reply["body"]["text"] in (BREAK_REPLY_EN, BREAK_REPLY_HI), reply["body"]["text"]
+        assert nothing_was_stopped_or_handed_over(conn, rohan)
+    assert row(conn, rohan)["snooze_until"] is None and actions(conn, rohan, "snoozed") == []
+    assert asked == []
+    # The assistant is there and is asked the next thing: the spy sees it.
+    phone.say(rohan, "What does STOP do?")
+    assert asked == ["What does STOP do?"]
+
+
+def test_still_the_break_reply_is_in_the_owners_language_and_names_the_tap_only_where_it_is(phone, conn, rohan, asked) -> None:
+    phone.to_the_prices(rohan)
+    (hinglish,) = phone.say(rohan, "aaj message mat karo")
+    (english,) = phone.say(rohan, "not today")
+    assert (hinglish["body"]["text"], english["body"]["text"]) == (BREAK_REPLY_HI, BREAK_REPLY_EN)
+    # With a payment link out there is no Remind me later to point to.
+    listed = phone.client.get(f"/api/sim/conversations/{rohan}/messages").json()
+    choose = [item["id"] for message in listed if message["kind"] == "list" for item in message["body"].get("rows", [])
+              if item["id"].startswith("choose:")]
+    phone.tap(rohan, choose[-1])
+    clock.advance(minutes=1)
+    phone.tap(rohan, "confirm_pay")
+    clock.advance(minutes=1)
+    assert row(conn, rohan)["state"] == "payment_pending"
+    del asked[:]
+    (english,) = phone.say(rohan, "stop for a while")
+    assert english["body"]["text"] == BREAK_REPLY_EN.replace(" For a break, tap Remind me later on the reminder message.", "")
+    assert english["answered_by"] == "system" and asked == []
+    assert nothing_was_stopped_or_handed_over(conn, rohan)
+
+
+@pytest.mark.parametrize("words", A_BREAK)
+def test_still_a_miss_then_a_break_then_a_miss_does_not_hand_over(phone, conn, rohan, words) -> None:
+    """RR-63 with the reply the engine really sends: the break reply ends the run of misses, though the
+    assistant never saw the message it answers."""
+    phone.to_the_prices(rohan)
+    (first,) = phone.say(rohan, UNCLEAR)
+    assert first["body"]["text"] == render.not_understood("en")
+    (between,) = phone.say(rohan, words)
+    assert between["answered_by"] == "system" and between["body"]["text"] == BREAK_REPLY_EN
+    (second,) = phone.say(rohan, UNCLEAR)
+    assert second["body"]["text"] == render.not_understood("en")
+    assert nothing_was_stopped_or_handed_over(conn, rohan)
+    third = phone.say(rohan, UNCLEAR)
+    assert third[0]["body"]["text"] == render.not_understood_twice(PARTNER, "en")
 
 
 # --------------------------------------------------------------------------
@@ -894,8 +995,14 @@ def test_the_known_issues_say_what_was_covered_and_what_was_not() -> None:
     section = issues.split("## Follow-ups of the opt-out confirm card in the assistant files")[1]
     for key in ("RR-60", "RR-61", "RR-62", "RR-63", "RR-64", "RR-65", "RR-66", "RR-67", "RR-68", "RR-69", "RR-70"):
         assert key in section, key
-    # RR-64 is written down as not done, with the reason; so are the two leftovers of the live check (RR-20b).
-    assert "render.a_break" in section and "not removed" in section
+    # RR-64 is written down as done, after the engine of RR-23 came to this branch; the two leftovers of the
+    # live check (RR-20b) are written down as they are.
+    assert "render.a_break" in section and "**RR-64, done" in section
+    assert "RR-64, not done" not in section and "was not removed" not in section
+    assert "does **not** hold the engine of RR-23" not in section
+    prd = (Path(__file__).resolve().parent.parent / "docs" / "PRD.md").read_text(encoding="utf-8")
+    row_57 = next(line for line in prd.splitlines() if line.startswith("| 57 |"))
+    assert "Removed" in row_57 and "Not removed on this branch" not in row_57
     rows = {line.split("|")[1].strip(): line for line in issues.splitlines() if line.startswith("| ")}
     assert "hypothecation" in rows["27"] and "found: False" in rows["27"]
     assert "request_person" in rows["28"] and "policy change: remove the bank's name (endorsement)" in rows["28"]
