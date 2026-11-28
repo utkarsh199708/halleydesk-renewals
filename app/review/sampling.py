@@ -19,7 +19,8 @@ compliance team checks recorded sales calls.
 * Stratified: one conversation is drawn from every class that has any, then the rest of the sample is
   drawn from what is left. A size too small to cover every class is raised to the number of classes.
 * Deterministic: the draw uses ``random.Random`` seeded with SHA-256 of ``seed|week``, over pools sorted
-  by renewal id, so the same seed, week and data always give the same sample and the same worksheet.
+  by renewal id, so the same seed, week and data always give the same sample and the same worksheet
+  (byte for byte: the files carry no time of drawing; the reviewer writes the date on the sheet).
 
 Nothing here writes to the database. ``write_worksheet`` writes two files (Markdown with checkboxes for
 staff, and the same sample as JSON) under ``review_dir()``, which is outside the repository.
@@ -229,7 +230,6 @@ def draw_sample(
         "seed": seed,
         "size_requested": size,
         "size": len(items),
-        "generated_at": clock.iso(now) if now is not None else clock.iso(),
         "counts": _class_counts(conversations),
         "sampled": _class_counts(chosen),
         "total": len(conversations),
@@ -298,7 +298,6 @@ def render_worksheet(sample: dict[str, Any]) -> str:
         f"- Week: {sample['week']} ({sample['from']} to {sample['to']}, India time)",
         f"- Seed: {sample['seed']}",
         f"- Sample size: {sample['size']} (asked for {sample['size_requested']})",
-        f"- Drawn at: {sample['generated_at']}",
         "- Conversations in the week by class: "
         + ", ".join(f"{name} {sample['counts'][name]}" for name in CLASSES),
         "- Sampled by class: " + ", ".join(f"{name} {sample['sampled'][name]}" for name in CLASSES),

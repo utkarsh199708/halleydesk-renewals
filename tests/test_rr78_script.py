@@ -58,7 +58,7 @@ def test_export_a_date_range_as_json_to_stdout(conn: Any, make_renewal: Any) -> 
 
 def test_the_weekly_sample_writes_a_worksheet_and_is_repeatable(conn: Any, make_renewal: Any, tmp_path: Path) -> None:
     for n in range(4):
-        add_message(conn, make_renewal()["id"], f"2026-11-1{7 + n}T10:00:00+05:30", "in", {"text": f"question {n}"})
+        add_message(conn, make_renewal()["id"], f"2026-11-{17 + n}T10:00:00+05:30", "in", {"text": f"question {n}"})
     args = ("sample", "--seed", "weekly", "--week", "2026-W47", "--size", "2")
     first = run(*args, "--out-dir", str(tmp_path / "a"))
     second = run(*args, "--out-dir", str(tmp_path / "b"))
