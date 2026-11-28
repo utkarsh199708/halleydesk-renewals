@@ -121,6 +121,28 @@ def test_every_figure_is_a_field_of_a_tool_result(topic) -> None:
         assert not re.search(r"\d", data["answer"][language]), (topic, language)
 
 
+KB_TERMS = {"lapse": "lapse", "ncb": "ncb", "idv": "idv", "zero_dep": "zero_dep", "cashless": "cashless_garage"}
+
+
+@pytest.mark.parametrize("topic", TOPICS)
+def test_a_definition_is_the_reviewed_kb_note_not_a_second_copy(topic) -> None:
+    """RR-93 decision: the definitions are the notes in app/data/kb, one text per term to review. An answer about a
+    term starts with that note, word for word, and adds only its own sentences; the note's digest is stored with the
+    answer's version, so a change to the note cannot change an answer without a new version."""
+    from app.ai import kb
+
+    data = raw(topic)
+    if topic not in KB_TERMS:
+        assert data["kb_note"] is None
+        assert LIB[topic].answer == data["answer"]
+        return
+    assert data["kb_note"]["term"] == KB_TERMS[topic]
+    note = kb.load_note(KB_TERMS[topic])
+    for language in ("en", "hinglish"):
+        assert LIB[topic].answer[language] == f"{note[language]} {data['answer'][language]}"
+        assert note[language] not in data["answer"][language]
+
+
 def test_no_price_fee_or_commercial_term_is_written_in_the_library() -> None:
     for path in DATA.glob("*"):
         text = path.read_text(encoding="utf-8")
@@ -271,6 +293,9 @@ def _write_library(tmp_path: Path, change: Any) -> Path:
     (lambda d: d["answer"].update(en=d["answer"]["en"] + " It is 50% at most."), "figure"),
     (lambda d: d.update(extra=True), "field"),
     (lambda d: d["figure_line"][0].update(en="Your bonus is {{get_quotes.quotes[SBI General].premium}}."), "figure"),
+    (lambda d: d["kb_note"].update(sha256="0" * 64), "kb_note"),
+    (lambda d: d["kb_note"].update(term="weather"), "kb_note"),
+    (lambda d: d.update(kb_note="ncb"), "kb_note"),
 ])
 def test_a_file_that_breaks_a_rule_is_refused(tmp_path, change, why) -> None:
     folder = _write_library(tmp_path, change)
