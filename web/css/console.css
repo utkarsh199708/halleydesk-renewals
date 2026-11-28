@@ -1019,3 +1019,16 @@
 .sources-table td {
   overflow-wrap: anywhere;
 }
+
+/* cost panel (RR-100) */
+.cost-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0;
+}
+.cost-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
+}
