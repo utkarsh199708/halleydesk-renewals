@@ -97,16 +97,23 @@ def test_the_whole_journey_over_http(conn, make_renewal, renewal_record, served,
 
     # 3. Before the owner pays, nothing is issued.
     issuer = V2IssuanceClient(transport=transport, config=config)
-    with pytest.raises(PolicyRefused, match="v2.0 has not confirmed"):
+    with pytest.raises(PolicyRefused, match="only for a payment that is paid"):
         issuer.issue_policy(conn, payment["id"])
 
-    # 4. The owner pays on v2.0's page; v2.0 sends its signed result; only then is the policy recorded.
-    result = stub.complete(detail["payment_ref"], "paid")
-    headers, raw = sign_v2_event(callback_secret, result)
+    # 4. The owner pays on v2.0's page; v2.0's signed result says paid, but no policy yet: nothing is recorded.
+    paid_only = stub.complete(detail["payment_ref"], "paid", issue=False)
+    headers, raw = sign_v2_event(callback_secret, paid_only)
     assert apply_event(conn, links.verify_callback(headers, raw))["outcome"] == "applied"
     assert get_payment(conn, payment["id"])["status"] == "paid"
+    with pytest.raises(PolicyRefused, match="v2.0 has not confirmed"):
+        issuer.issue_policy(conn, payment["id"])
+    assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
+
+    # 5. v2.0 issues; polled again, its confirmation names the policy, and only then is it recorded.
+    issued = stub.complete(detail["payment_ref"], "paid")
     policy = issuer.issue_policy(conn, payment["id"])
-    assert policy["policy_number"] == result["policy_number"] and policy["issued_by"] == "v2.0"
+    assert policy["policy_number"] == issued["policy_number"] and policy["issued_by"] == "v2.0"
+    assert policy["policy_pdf_url"].startswith(config.base_url + "/v2-stub/policies/")
     assert audit.list(conn, action="v2_response_refused") == []
 
 

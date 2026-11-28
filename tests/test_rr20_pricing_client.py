@@ -38,7 +38,7 @@ def quotes_response() -> dict[str, Any]:
 
 
 def client_for(body: Any) -> tuple[V2PricingClient, CannedTransport]:
-    transport = CannedTransport({"get_renewal_quotes": body})
+    transport = CannedTransport({"get_renewal_quotes": [body]})  # one answer, given once
     return V2PricingClient(transport=transport), transport
 
 
