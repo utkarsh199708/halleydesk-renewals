@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
-from functools import lru_cache
 from typing import Any, Callable, Mapping
 
 from app import clock
-from app.config import ROOT, get_settings
+from app.config import get_settings
 from app.models import Button, MessageMeta, OutboundMessage
+from app.quotes import catalog
 
 TEMPLATE_NAMES = (
     "renewal_first",
@@ -136,11 +136,9 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-@lru_cache(maxsize=1)
 def _panel() -> dict[str, str]:
-    """Insurer code to display name, from the panel file."""
-    path = ROOT / "app" / "data" / "insurer_panel.json"
-    return {item["code"]: item["name"] for item in json.loads(path.read_text(encoding="utf-8"))["insurers"]}
+    """Insurer code to display name, from the active tenant's panel."""
+    return {item["code"]: item["name"] for item in catalog.insurers()}
 
 
 def _record(renewal_row: Mapping[str, Any]) -> dict[str, Any]:

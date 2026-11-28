@@ -995,7 +995,7 @@ def test_startup_calls_the_seeder_when_it_exists(monkeypatch):
     seed = types.SimpleNamespace(seed_if_empty=lambda: calls.append("seed"))
     importer = types.SimpleNamespace(import_due=lambda conn: calls.append("import"))
     body = _start(monkeypatch, {"app.seed": seed, "app.v2.importer": importer})
-    assert calls == ["seed"] and "problems" not in body
+    assert calls == ["seed", "import", "import"] and "problems" not in body
 
 
 def test_the_seeder_may_run_its_own_event_loop_at_startup(monkeypatch):
@@ -1022,11 +1022,12 @@ def test_startup_imports_the_feed_when_there_is_no_seeder_and_the_book_is_empty(
 
     importer = types.SimpleNamespace(import_due=import_due)
     _start(monkeypatch, {"app.v2.importer": importer})
-    assert calls == ["import"]
+    assert calls == ["import", "import", "import"]
 
+    calls.clear()
     make_renewal()  # the book is no longer empty
     _start(monkeypatch, {"app.v2.importer": importer})
-    assert calls == ["import"]
+    assert calls == ["import", "import"]  # only the two still-empty synthetic books are imported
 
 
 def test_startup_tolerates_missing_and_failing_data_modules(monkeypatch):
@@ -1133,7 +1134,7 @@ def test_env_example_has_names_and_no_values():
         "ANTHROPIC_API_KEY", "RENEWALS_LLM", "RENEWALS_LLM_MODEL", "RENEWALS_LLM_EFFORT", "RENEWALS_PARTNER_NAME",
         "RENEWALS_BIND_HOST", "RENEWALS_PORT", "RENEWALS_PUBLIC_BASE_URL", "RENEWALS_DB_PATH", "RENEWALS_SECRET",
         "RENEWALS_ACCESS_CODE", "RENEWALS_QUIET_HOURS", "RENEWALS_REMINDER_CAP", "RENEWALS_NCB_GRACE_DAYS",
-        "RENEWALS_QUOTE_VALID_HOURS", "RENEWALS_SHOW_SERVICE_FACTS", "RENEWALS_BASELINE_TAT",
+        "RENEWALS_QUOTE_VALID_HOURS", "RENEWALS_SHOW_SERVICE_FACTS", "RENEWALS_BASELINE_TAT", "RENEWALS_TENANT_ID",
     }
 
 

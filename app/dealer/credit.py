@@ -9,20 +9,18 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from app import clock
-from app.config import ROOT
+from app.config import get_settings
 from app.dealer.rules import norm_code
 
-DEALERS_PATH: Path = ROOT / "app" / "data" / "dealers.json"
 WEEK_COLUMNS = ("due", "reminded", "engaged", "renewed", "lapsed", "renewed_elsewhere")
 
 
 def known_dealers() -> dict[str, dict[str, Any]]:
-    """The synthetic dealers of app/data/dealers.json, by code."""
-    data = json.loads(DEALERS_PATH.read_text(encoding="utf-8"))
+    """The active tenant's synthetic dealers, by code."""
+    data = json.loads(get_settings().dealers_path.read_text(encoding="utf-8"))
     return {norm_code(d["dealer_code"]): d for d in data["dealers"]}
 
 

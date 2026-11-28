@@ -35,6 +35,7 @@ from typing import Any, Awaitable
 
 from app import audit, clock, db
 from app.channel import simulator_only  # RR-18: seeding never reaches a real channel
+from app.config import get_settings
 from app.models import InboundMessage
 
 log = logging.getLogger("renewals.seed")
@@ -74,7 +75,8 @@ def _run(coro: Awaitable[Any]) -> Any:
         except BaseException as error:  # handed back to the caller below
             box["error"] = error
 
-    # A new thread starts with an empty context: run it under the caller's, so the premium-hold switch (RR-80) follows.
+    # A new thread starts with an empty context: run it under the caller's, so the premium-hold switch (RR-80)
+    # and the tenant scope (RR-82) follow.
     context = contextvars.copy_context()
     thread = threading.Thread(target=context.run, args=(work,), name="seed-cast")
     thread.start()
@@ -85,11 +87,9 @@ def _run(coro: Awaitable[Any]) -> Any:
 
 
 def _first_reminder_time() -> time:
-    """The clock time of every first reminder, from the feed file (India time)."""
-    from app.v2 import mock
-
+    """The clock time of every first reminder, from this tenant's feed file."""
     try:
-        text = json.loads(mock.FEED_PATH.read_text(encoding="utf-8")).get("first_reminder_time")
+        text = json.loads(get_settings().renewals_feed_path.read_text(encoding="utf-8")).get("first_reminder_time")
     except (OSError, ValueError):
         text = None
     hour, minute = (text or DEFAULT_FIRST_REMINDER).split(":")
@@ -474,6 +474,8 @@ def _build_inner(*, empty_first: bool) -> dict[str, Any]:
 def reset() -> dict[str, Any]:
     """Empty every table and build the demo again. Returns ``{renewals, cast, background, reset_at}``."""
     with _lock, simulator_only():
+        if get_settings().tenant_id != "demo":
+            return _build_synthetic_tenant(empty_first=True)
         return _build(empty_first=True)
 
 
@@ -487,5 +489,25 @@ def seed_if_empty() -> bool:
             conn.close()
         if has_rows:
             return False
+        if get_settings().tenant_id != "demo":
+            _build_synthetic_tenant(empty_first=False)
+            return True
         _build(empty_first=False)
         return True
+
+
+def _build_synthetic_tenant(*, empty_first: bool) -> dict[str, Any]:
+    """Import that tenant's synthetic feed without using the demo's named cast."""
+    from app.v2.importer import import_due
+
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            if empty_first:
+                _empty(conn)
+            imported = import_due(conn)
+            total = int(conn.execute("SELECT COUNT(*) FROM renewals").fetchone()[0])
+            audit.record(conn, None, "system", "demo_reset", {"renewals": total, "cast": 0, "background": total})
+        return {"renewals": total, "cast": 0, "background": total, "imported": imported, "reset_at": clock.iso()}
+    finally:
+        conn.close()
