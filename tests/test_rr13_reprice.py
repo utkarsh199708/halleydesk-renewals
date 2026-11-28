@@ -28,7 +28,7 @@ from app.engine.conversation import handle_inbound
 from app.engine.reminders import send_reminder
 from app.interfaces import ChannelLimitError
 from app.models import AssistantReply, InboundMessage, OutboundMessage
-from app.quotes import catalog, store
+from app.quotes import catalog, compare, store
 
 FIXED_LINE = "That price is no longer held. Tap View policy details for today's prices."
 HOLD = timedelta(hours=168)
@@ -439,3 +439,80 @@ async def test_the_assistant_hook_stays_quiet_on_an_expired_payment_without_the_
     to_hold_end(conn, renewal["id"])
     assert reprice.ended_hold(conn, renewal["id"]) is not None
     assert reprice.offer(conn, renewal["id"]) is False
+
+
+# ------------------------------------------------------------------ orchestrator answers: extra row, status push, late payment
+
+
+def statuses(conn, renewal_id: int) -> list[dict]:
+    rows = conn.execute("SELECT payload FROM v2_outbox WHERE renewal_id = ? AND kind = 'status' ORDER BY id", (renewal_id,))
+    return [json.loads(item["payload"]) for item in rows]
+
+
+async def test_an_earlier_choice_that_left_the_top_four_gets_its_own_row(conn, journey, monkeypatch) -> None:
+    renewal = await journey("insurer_chosen", insurer="SBI_GENERAL")
+    to_hold_end(conn, renewal["id"])
+    raise_price(monkeypatch, "SBI_GENERAL", 1.10)  # no longer one of the three lowest
+    (card,) = await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
+    new = quote_set_rows(conn, renewal["id"])[-1]
+    standard = compare.shortlist(store.get_quote_set(conn, new["id"]), "HDFC_ERGO")
+    assert all(quote.insurer_code != "SBI_GENERAL" for quote in standard)
+
+    rows = choose_ids(card)
+    assert rows == [f"choose:{quote.quote_id}" for quote in standard] + [f"choose:q-{new['id']}-SBI_GENERAL"]
+    text = card["body"]["text"]
+    assert (
+        "I am showing 5 of 10 insurers by a fixed rule: your current insurer, then the three lowest premiums, "
+        "and SBI General, your earlier choice."
+    ) in text
+    assert "because you named it" not in text
+
+    await handle_inbound(renewal["id"], tap(rows[-1]), assistant=StubAssistant())
+    assert row(conn, renewal["id"])["chosen_quote_id"] == f"q-{new['id']}-SBI_GENERAL"
+
+
+async def test_an_earlier_choice_still_in_the_top_four_gets_no_extra_row(conn, journey) -> None:
+    renewal = await journey("insurer_chosen", insurer="SBI_GENERAL")
+    to_hold_end(conn, renewal["id"])
+    (card,) = await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
+    assert len(choose_ids(card)) == 4 and "your earlier choice." not in card["body"]["text"]
+
+
+async def test_a_restart_from_an_expired_payment_tells_the_platform(conn, journey, restart_row) -> None:
+    renewal = await journey("payment_pending")
+    to_hold_end(conn, renewal["id"])
+    before = len(statuses(conn, renewal["id"]))
+    await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
+    new = quote_set_rows(conn, renewal["id"])[-1]
+    pushed = statuses(conn, renewal["id"])[before:]
+    assert [item["event"] for item in pushed] == ["quote_viewed"]
+    assert row(conn, renewal["id"])["state"] == "quotes_shown"
+    old = quote_set_rows(conn, renewal["id"])[0]
+    assert pushed[0]["detail"] == {"quote_set_id": new["id"], "repriced_from": old["id"], "reason": "price_hold_ended"}
+
+
+async def test_a_repricing_before_payment_pushes_no_status(conn, journey) -> None:
+    renewal = await journey("quotes_shown")
+    to_hold_end(conn, renewal["id"])
+    before = len(statuses(conn, renewal["id"]))
+    await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
+    assert len(statuses(conn, renewal["id"])) == before  # the platform already has quote_viewed
+
+
+async def test_a_late_signed_payment_on_the_old_link_is_recorded_and_a_person_takes_it(conn, journey, restart_row) -> None:
+    """Kept as it is: money that moved is recorded, but no policy is issued on a price that is no longer held."""
+    from app.engine.conversation import handle_payment_event
+    from app.payments import get_provider
+
+    renewal = await journey("payment_pending")
+    old_payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (renewal["id"],)).fetchone())
+    to_hold_end(conn, renewal["id"])
+    await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
+    provider = get_provider()
+    headers, raw = provider.build_event(old_payment, "paid")
+    await handle_payment_event(provider.verify_callback(headers, raw))
+    assert conn.execute("SELECT status FROM payments WHERE id = ?", (old_payment["id"],)).fetchone()[0] == "paid"
+    assert count(conn, "policies") == 0
+    after = row(conn, renewal["id"])
+    assert after["state"] == "quotes_shown" and after["handled_by"] == "operator"
+    assert "transition_rejected" in actions(conn, renewal["id"])

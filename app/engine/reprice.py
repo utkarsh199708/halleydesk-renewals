@@ -16,7 +16,12 @@ and the assistant's request for the price card (rule R-1) then come here:
 * ``restart_after_payment`` is the same from an open payment whose link ran out with its hold. It moves
   ``payment_pending`` back to ``quotes_shown`` with the ``reprice`` event, so it runs only when the
   state table has that row (``restart_after_payment_allowed``); until then the way on stays a person.
-  The old payment row is left as it was and its link stays refused (``payments.service.link_refusal``).
+  The old payment row is left as it was and its link stays refused (``payments.service.link_refusal``);
+  the platform is told ``quote_viewed``. A signed payment that still arrives on the old link is recorded
+  (the money has moved) and a person takes the renewal; no policy is issued on that price.
+
+When the owner's earlier choice (or the insurer of the expired payment) is no longer one of the
+shortlist, the new card adds it as one extra row and its footer says so.
 
 A lapsed policy gets a person, never a price. Functions take ``conn``, run inside the engine's
 transaction and never commit.
@@ -118,6 +123,15 @@ def _focus(conn: sqlite3.Connection, renewal: dict[str, Any], old: QuoteSet) -> 
     return None
 
 
+def _earlier_choice_row(new: QuoteSet, shown: list[Any], focus: dict[str, Any] | None) -> Any | None:
+    """The new quote of the insurer the owner chose (or was paying), when it answered and is not on the shortlist."""
+    if not focus or focus.get("role") not in ("choice", "payment"):
+        return None
+    if any(quote.insurer_code == focus["insurer_code"] for quote in shown):
+        return None
+    return next((quote for quote in new.quotes if quote.insurer_code == focus["insurer_code"]), None)
+
+
 def _hand_off_if_lapsed(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
     from app.engine import handlers
 
@@ -142,7 +156,14 @@ def _send_new_prices(
     shown = compare.shortlist(new, current, also=also)
     lang = cards.language_of(renewal)
     note = cards_reprice.price_change_note(old, new, focus, lang)
-    card = cards.prices_card(renewal, new, shown, lang, also=also, optional_rows=handlers._optional_rows(), note=note)
+    optional = handlers._optional_rows()
+    card = None
+    earlier = _earlier_choice_row(new, shown, focus) if also is None else None
+    if earlier is not None:  # the owner's earlier choice left the shortlist: one extra row, and the footer says why
+        built = cards.prices_card(renewal, new, [*shown, earlier], lang, optional_rows=optional, note=note)
+        card = cards_reprice.with_earlier_choice(built, new, len(shown) + 1, earlier.insurer_name, lang)
+    if card is None:
+        card = cards.prices_card(renewal, new, shown, lang, also=also, optional_rows=optional, note=note)
     if not all(outcome.ok for outcome in outbound.send_all(conn, renewal["id"], card)):
         return False, new
     audit.record(
@@ -209,6 +230,8 @@ def restart_after_payment(conn: sqlite3.Connection, renewal_id: int, *, actor: s
         conn, renewal_id, actor, "payment_link_cancelled",
         {"payment_id": payment["id"], "amount": payment["amount"], "reason": REASON},
     )
+    # The platform last heard payment_pending: tell it the owner is back at the prices.
+    outbound.push_status(conn, renewal_id, "quote_viewed", {"quote_set_id": new.id, "repriced_from": old.id, "reason": REASON})
     return True
 
 
