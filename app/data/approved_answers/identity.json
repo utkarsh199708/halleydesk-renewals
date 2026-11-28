@@ -1,7 +1,7 @@
 {
   "id": "AA-IDENTITY",
   "topic": "identity",
-  "version": 2,
+  "version": 3,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -43,7 +43,9 @@
       "\\b(?:share|send|tell|give|type|forward|enter|read out|reply with) (?:me |us )?(?:the |your |that |this )?(?:\\w+ )?(?:code|otp|pin)\\b",
       "\\b(?:code|number|otp|message|sms) (?:that )?(?:we|i) (?:just |have )?(?:sent|texted)\\b",
       "\\bverif(?:y|ication) (?:you|your identity|it is you|code)\\b",
-      "\\bcode (?:bhej|bata|share|de)\\w*"
+      "\\bcode (?:bhej|bata|share|de)\\w*",
+      "(?:^|[.?!;:] )(?![^.?!;:]*\\b(?:never|not|nahi|nahin|kabhi)\\b)[^.?!;:]*\\b(?:otp|cvv|cvc|pin|one[- ]time password|passcode|expiry)\\b",
+      "\\bforward (?:me |us )?(?:the |your |that |this )?(?:sms|message|text)\\b"
     ],
     "related_topics": []
   }

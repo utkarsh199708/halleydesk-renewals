@@ -58,6 +58,14 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:will|would) (?:definitely |surely |always |certainly )?(?:be |get )?(?:approved|accepted|settled|refunded|"
     r"passed|paid|reimbursed|cleared)\b",
     r"\bsure to (?:be|get|go|pass)\b",
+    r"\b(?:will|would|can|could|shall|cannot|should) (?:not |never )?(?:\w+ )?(?:be|get) (?:rejected|denied|refused|"
+    r"declined|turned down|disallowed|repudiated)\b",
+    r"\bno (?:chance|risk|question|possibility|fear|way) (?:of|that) (?:\w+ ){0,3}(?:rejection|refusal|denial|rejected|"
+    r"refused|denied|declined)\b",
+    r"\b(?:i|we) (?:will|can|shall) (?:\w+ )?(?:take care of|handle) (?:everything|it all|all of it)\b",
+    r"\bso (?:it|your claim|the claim|that) (?:is|gets|will be) (?:accepted|approved|paid|passed|cleared)\b",
+    r"\bevery (?:rupee|paisa|penny)\b",
+    r"\b(?:full|whole|entire) (?:amount|money|cost) back\b",
     r"\b(?:is|are) certain to\b",
     r"\bbound to (?:be |get )?(?:approved|accepted|settled|paid|passed|cleared)\b",
     r"\b(?:get|gets|got|getting) (?:\w+ ){0,2}(?:approved|accepted|passed|cleared)\b",
@@ -206,11 +214,15 @@ class Verdict:
 
 def check(bounds: Bounds, text: str | None, *, language: str = "en",
           allowed_figures: frozenset[str] | set[str] = frozenset(),
-          allowed_contacts: frozenset[str] | set[str] = frozenset()) -> Verdict:
+          allowed_contacts: frozenset[str] | set[str] = frozenset(), own_case: bool = False) -> Verdict:
     """Does ``text``, a free reply on ``bounds.topic``, stay inside the bounds? Pure: no input but its arguments.
 
     ``allowed_contacts`` are contact details the reply may give (known facts, such as the partner's configured
-    grievance contact): they are taken out of the text before it is read, so they count as no contact and no figure."""
+    grievance contact): they are taken out of the text before it is read, so they count as no contact and no figure.
+
+    ``own_case``: the reply answers about the owner's own case from tool results beyond the topic's own figures (their
+    quotes, their policy), which grounding has checked. The ``figure`` and ``missing_disclosure`` checks are then left
+    out, since such a reply carries those figures and need not repeat the definition; every other check still runs."""
     plain = normalise(text)
     for contact in allowed_contacts:
         known = normalise(contact)
@@ -236,10 +248,10 @@ def check(bounds: Bounds, text: str | None, *, language: str = "en",
     for topic, pattern in TOPIC_WORDS.items():
         if topic != bounds.topic and topic not in bounds.related and pattern.search(plain):
             problems.append(f"other_topic: {topic}")
-    unknown = [value for value in numbers(plain) if value not in allowed_figures]
+    unknown = [] if own_case else [value for value in numbers(plain) if value not in allowed_figures]
     if unknown:
         problems.append(f"figure: {len(unknown)} figure(s) this answer does not carry")
-    for pattern in bounds.must_say.get("hinglish" if language == "hinglish" else "en", ()):
+    for pattern in () if own_case else bounds.must_say.get("hinglish" if language == "hinglish" else "en", ()):
         if not pattern.search(plain):
             problems.append(f"missing_disclosure: {pattern.pattern!r}")
     return Verdict(not problems, tuple(problems))

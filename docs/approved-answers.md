@@ -62,7 +62,9 @@ outside the bounds when it:
 
 Outside the bounds, the check **fails closed**: the library's answer for the topic goes out instead of the model's
 words. A check that cannot run fails closed too. The reply is read with contractions written out ("we'll make sure"
-is read as "we will make sure", "won't" as "will not"), so a promise or claim cannot hide in a short form.
+is read as "we will make sure", "won't" as "will not"), so the patterns see the long form of a short one. That only
+helps a pattern that exists: negated promises ("it will not be rejected", "it cannot be turned down", "no chance of
+rejection") have their own patterns since the second gate round.
 
 **A best-effort deny-list, not a proof.** The bounds name the common ways a reply leaves its topic. A reply can word a
 promise or a claim in a way no pattern names, so the check is a filter in front of grounding (`app/ai/grounding.py`),
@@ -70,7 +72,11 @@ which stays the check on figures, wording and language; it never replaces it, an
 gaps (found by the RR-78 gate, 28 Nov 2026; the cheap cases are covered, these are not):
 
 * a promise or claim in words no pattern lists (a paraphrase of "you will be fine", a new way to say the bonus is
-  kept after a claim, a request for a secret that names neither a code, an OTP, a PIN nor a verification);
+  kept after a claim beyond "will not lose / reduce / touch / affect it", "no effect", "carries over", "claim karne
+  par bhi");
+* a request for a secret that names none of: a code, an OTP, a one-time password, a passcode, a PIN, a CVV, a card
+  expiry, a verification, a forwarded SMS. A sentence naming one of these is blocked unless it is negated ("I will
+  never ask for your OTP"), so a request phrased with a negation in the same sentence also gets past;
 * a cross-sell that names no add-on and no topic word (a description of an add-on in other words);
 * an email or web address spelled out in a form other than "name at domain dot com" or "domain dot com", and a phone
   number spelled out partly in digits and partly in words, or in Hindi number words;
@@ -104,12 +110,20 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
 `approved.bound`:
 
 1. The message is matched to a topic (`approved.topic_for`) only when every sentence of it asks about that one topic,
-   no insurer is named, no figure is typed, the question is not about a quote, an option or a price change ("quote",
-   "cheapest", "which", "option", "compare", "best", "premium went up", "higher", "sasta", "kaunsa"; those are answered
-   from the quotes, never by a definition), and nothing touches a person, consent, opt-out, a break, a change to the
-   policy, the bank or a past claim. Two topics in one message, or a topic plus anything else, is not matched.
-   Precision comes first. The demo-script and live-smoke messages are not matched (a test checks this).
+   no insurer is named, no figure is typed, the question is not about a quote, an option or a price change, and
+   nothing touches a person, consent, opt-out, a break, a change to the policy, the bank or a past claim. The quote
+   words are tied to a quote or an option: "quote", "option", "plan", "price card", "which insurer / one / policy",
+   "cheapest", "the top one", "the top-ranked one", "best IDV", "compare the quotes", "premium went up"; plain
+   "which" or "best" are not ("which garages are cashless?" and "what's the best way to complain?" stay topics). Two
+   topics in one message, or a topic plus anything else, is not matched. Precision comes first. The demo-script and
+   live-smoke messages are not matched (a test checks this).
 2. A reply that asks for a person, a rule-written reply and a turn with a note from a person are never touched.
+   **The owner's own case.** For a term the knowledge base defines (lapse, NCB, IDV, zero dep, cashless), when the
+   model called a tool none of the topic's own figures comes from (their quotes, their policy), the question was
+   about the owner's own case ("does my policy have zero dep?"). The reply is then checked without the figure and
+   disclosure checks, since it carries the owner's figures (grounding has checked them) and need not repeat the
+   definition; a promise, a contact, a forbidden claim or another topic still sends the library answer instead
+   (`approved.about_own_case`, `bounds.check(own_case=True)`).
 3. Inside the bounds, the model's reply goes out unchanged.
 4. Outside, the library's answer goes out, labelled `answered_by='simulated'` (rule-written, never the model's). It is
    audited as `reply_blocked` with `reason` "outside the answer library's bounds", the answer's `id`, `version`,

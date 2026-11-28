@@ -36,7 +36,9 @@ text), and added to the model's stored history after a short note, so a later mo
 told. A reply that asks for a person, a rule-written reply, and a turn with a note from a person are never touched.
 Nothing in the library ever ends a turn: an error before the check leaves the model's reply as it was, and once a
 reply is judged out of bounds it is never sent: a failure while building the answer sends the fixed safe line
-(``render.safe_fallback``), and a failed audit write or history note is logged and the answer still goes out.
+(``render.safe_fallback``), and a failed audit write or a failed history note is logged and the library answer
+still goes out. For a defined term answered from the owner's own data (``about_own_case``), the figure and disclosure
+checks are left out; every other bound still applies.
 """
 
 from __future__ import annotations
@@ -85,11 +87,19 @@ AUDIT_REASON = "outside the answer library's bounds"
 HISTORY_NOTE = ("(Automatic check: the reply above was not sent to the owner. It went outside the bounds of the answer "
                 "library for this question, so the owner was sent the library's answer that follows instead.)")
 
-_ABOUT_A_QUOTE = re.compile(
-    r"\b(?:quotes?|quoted|cheapest|cheaper|cheap|lowest|which|options?|compare\w*|comparison|best|plans?|"
-    r"costlier|expensive|higher|increase\w*|sast\w*|mehng\w*|kaun ?(?:sa|si|se))\b|"
-    r"\b(?:premium|price|prices|cost|rate)s? (?:\w+ ){0,3}(?:up|more)\b|\b(?:went|gone|go|goes|going) up\b")
-"""A question about a quote, an option or a price change: answered from the quotes, never by a definition."""
+_ABOUT_A_QUOTE = re.compile("|".join((
+    r"\b(?:quotes?|quoted|options?|plans?|price card|price list)\b",                       # a quote or an option
+    r"\b(?:which|kaun ?(?:sa|si|se)) (?:\w+ )?(?:insurers?|ones?|policy|policies|cover)\b",  # which insurer, which one
+    r"\b(?:cheapest|cheaper|lowest|costlier|expensive|sast\w*|mehng\w*)\b",                 # a price ranking
+    r"\b(?:top|first|second|third|last|bottom)(?:[ -]ranked)? (?:one|ones|insurer|policy|row)\b",  # a place on the card
+    r"\bbest (?:idv|ncb|price|premium|deal|cover|insurer|one|value|rate)\b",                 # best of the quotes
+    r"\bcompar\w* (?:the |my |all )?(?:quotes?|options?|insurers?|prices?|premiums?|policies)\b",
+    r"\b(?:premium|price|prices|cost|rate)s? (?:\w+ ){0,3}(?:up|more|higher|increased?)\b",  # a price change
+    r"\b(?:went|gone|go|goes|going) up\b",
+)))
+"""A question about a quote, an option or a price change: answered from the quotes, never by a definition. Each
+word is tied to a quote or an option ("which insurer", "the top one", "best IDV"), so "which garages are cashless?"
+and "what's the best way to complain?" stay library questions."""
 
 MAX_CHARS = 300
 MAX_SENTENCES = 3
@@ -264,7 +274,9 @@ ASKS: dict[str, re.Pattern[str]] = {topic: re.compile(pattern) for topic, patter
     "identity": r"\b(?:scam|fraud|fake|genuine|legit|legitimate|dhokha|asli)\b|"
                 r"\bwho (?:are you|is this|is writing|am i (?:talking|speaking|chatting) (?:to|with))\b|"
                 r"\bare you (?:a |an )?(?:bot|robot|human|real|person|machine|ai)\b|\bkaun (?:ho|hai|hain|bol)\b|"
-                r"\btrust (?:you|this|it|kar\w*)\b|\bis this (?:real|safe|official)\b",
+                r"\btrust (?:you|this|it|kar\w*)\b|\bis this (?:real|safe|official)\b|"
+                r"\bwhich company (?:are you|is this|do you)\b|\bwhere are you (?:from|calling from|writing from)\b|"
+                r"\bwho do you (?:work|write) for\b",
     "commission": r"\bcommission\w*|\bbrokerage\b",
     "lapse": r"\blaps\w*",
     "ncb": r"\bncb\b|\bno claims? bonus\b",
@@ -418,7 +430,20 @@ def inside(answer: Answer, text: str, language: str, tool_calls: Iterable[dict[s
     calls = list(tool_calls or [])
     return bounds.check(answer.bounds, text, language=_language(language),
                         allowed_figures=allowed_figures(answer, calls, today, language),
-                        allowed_contacts=allowed_contacts(answer))
+                        allowed_contacts=allowed_contacts(answer), own_case=about_own_case(answer, calls))
+
+
+def about_own_case(answer: Answer, tool_calls: Iterable[dict[str, Any]] | None) -> bool:
+    """Did the model answer a definition question from the owner's own data beyond the topic's own figures?
+
+    True for an answer about a term the knowledge base defines (``kb_note``) when the model called a tool none of the
+    topic's figures comes from (their quotes, their policy): "does my policy have zero dep?" answered from
+    ``get_quotes``. Such a reply is then checked without the definition's figure and disclosure checks
+    (``bounds.check(own_case=True)``); a promise, a contact, a forbidden claim or another topic still fails it."""
+    if answer.kb_note is None:
+        return False
+    own = {_tool_of(ref) for ref in answer.figures}
+    return any(call.get("name") not in own for call in tool_calls or [] if isinstance(call, dict))
 
 
 # ------------------------------------------------------------------ the hook behind the router
@@ -486,7 +511,11 @@ def _replace(ctx: TurnContext, reply: AssistantReply, answer: Answer, language: 
         except Exception as error:
             log.warning("answer library replacement not audited: renewal=%s answer=%s error=%s", ctx.renewal_id,
                         answer.id, type(error).__name__)
-        _note_in_history(conn, int(ctx.renewal_id), text)
+        try:
+            _note_in_history(conn, int(ctx.renewal_id), text)
+        except Exception as error:  # the answer is sent all the same
+            log.warning("answer library turn not added to the history: renewal=%s error=%s", ctx.renewal_id,
+                        type(error).__name__)
     finally:
         if own:
             conn.close()
