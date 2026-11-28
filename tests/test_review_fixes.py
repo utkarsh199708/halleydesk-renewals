@@ -387,9 +387,8 @@ def test_a_payment_link_that_is_still_good_is_still_called_open(phone, conn, roh
     clock.advance(days=1)
     (reply,) = phone.tap(rohan, "see_options")
     assert "is already open" in reply["body"]["text"]
-    # RR-102: Confirm and pay was on the summary, an older card; the refusal still names the open link
-    again = phone.tap(rohan, "confirm_pay")
-    assert any("is already open" in text for text in texts(again)) and count(conn, "payments", rohan) == 1
+    (again,) = phone.tap(rohan, "confirm_pay")  # the summary is still the owner's step (RR-102): the same link
+    assert again["kind"] == "link_button" and count(conn, "payments", rohan) == 1
 
 
 # --------------------------------------------------------------------------

@@ -401,30 +401,48 @@ def _tap_ids(kind: str, body: dict[str, Any]) -> set[tuple[str, str]]:
     return offered
 
 
+OVERLAY_TAP_IDS = frozenset({
+    CONFIRM_YES_TAP_ID, CONFIRM_NO_TAP_ID,                       # the opt-out confirm card
+    "see_options", "talk_to_person",                             # the refusal line (``cards.unknown_option``)
+    "renewed_elsewhere", "sold", "stop_reminders",               # the Remind me later list, with its snooze rows
+})
+OVERLAY_PREFIXES = ("snooze:",)
+
+
+def _is_overlay(ids: set[tuple[str, str]]) -> bool:
+    """Is this card one that sits over the card the owner is on (the confirm card, a refusal, the Remind me
+    later list), rather than a step of the journey? Its rows count, and so does the card under it (RR-102 gate)."""
+    return bool(ids) and all(tap_id in OVERLAY_TAP_IDS or tap_id.startswith(OVERLAY_PREFIXES) for _, tap_id in ids)
+
+
 def last_card_taps(conn: sqlite3.Connection, renewal_id: int, before_id: int | None = None) -> set[tuple[str, str]]:
-    """What the last card offered: every (tap kind, id) pair of the most recent outbound messages that carry
-    buttons or rows, sent together in one reply (since the owner's message before them). Read only.
+    """What the last card offered: every (tap kind, id) pair of the most recent journey card, with the
+    messages sent together with it (since the owner's message before them), and of every overlay card sent
+    after it. Read only.
 
     A card is often more than one message (a prices list and its buttons), and a typed question answered
-    in plain text between the card and the tap does not replace the card. ``before_id`` leaves out the
-    tap being handled (it is stored first).
+    in plain text between the card and the tap does not replace the card. Neither does an overlay: the confirm
+    card and its answer, the refusal of a stray tap, the Remind me later list (``_is_overlay``). ``before_id``
+    leaves out the tap being handled (it is stored first).
     """
     limit = int(before_id) if before_id is not None else 2**62
     rows = conn.execute(
-        "SELECT id, direction, kind, body FROM messages WHERE renewal_id = ? AND id < ? ORDER BY id DESC LIMIT 200",
+        "SELECT id, direction, kind, body FROM messages WHERE renewal_id = ? AND id < ? ORDER BY id DESC LIMIT 400",
         (renewal_id, limit),
     ).fetchall()
     offered: set[tuple[str, str]] = set()
-    found_card = False
+    found_journey = False
     for row in rows:
         if row["direction"] == "in":
-            if found_card:
+            if found_journey:
                 break
             continue
         ids = _tap_ids(row["kind"], db.from_json(row["body"], {}))
-        if ids:
-            found_card = True
-            offered |= ids
+        if not ids:
+            continue
+        offered |= ids
+        if not _is_overlay(ids):
+            found_journey = True
     return offered
 
 
@@ -552,7 +570,11 @@ def _before_the_assistant(
         if not offer_opt_out_confirm(conn, renewal_id):
             opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
         elif renewal["handled_by"] != "operator":
-            _show_price_card(conn, renewal_id, via="mixed_stop_and_renew", actor="owner")
+            # The owner's step comes again: the summary once an insurer is chosen (Confirm and pay stays on the
+            # last card), else the standard price card.
+            from app.engine.handlers import show_current_step  # late import: handlers imports this module
+
+            show_current_step(conn, renewal_id, via="mixed_stop_and_renew")
         return inbound_id, None
     elif intent == consent.STOP or (inbound.is_tap and inbound.id == STOP_TAP_ID):
         opt_out(conn, renewal_id, text or inbound.id or "")

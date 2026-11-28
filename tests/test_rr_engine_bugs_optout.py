@@ -155,11 +155,15 @@ def test_rr102_an_older_card_answers_with_the_fixed_line_while_a_link_is_open(ph
     """View policy details and Confirm and pay were on older cards: refused (unknown_tap), with the fixed line that
     names the open link, so the owner is not left without an answer and no second payment is made."""
     phone.drive_to(rohan, "payment_pending")
-    for tap_id in ("see_options", "confirm_pay"):
-        replies = phone.tap(rohan, tap_id)
-        assert any("is already open" in text for text in texts(replies))
-    # View policy details only shows (it may come from any card of the chat); Confirm and pay acts: refused
-    assert [item["detail"]["tap_id"] for item in audit.list(conn, rohan, action="unknown_tap")] == ["confirm_pay"]
+    (open_line,) = phone.tap(rohan, "see_options")             # only shows: it may come from any card of the chat
+    assert "is already open" in open_line["body"]["text"]
+    # The summary is still the owner's step (the link message offers no tap, the open line is an overlay):
+    # Confirm and pay sends the same link again, and no second payment is made.
+    (again,) = phone.tap(rohan, "confirm_pay")
+    assert again["kind"] == "link_button"
+    assert actions(conn, rohan, "unknown_tap") == []
+    phone.tap(rohan, "not_my_car")                             # the reminder's: an older journey card, refused
+    assert [item["detail"]["tap_id"] for item in audit.list(conn, rohan, action="unknown_tap")] == ["not_my_car"]
     assert conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_id = ?", (rohan,)).fetchone()[0] == 1
 
 
@@ -529,3 +533,107 @@ def test_rr124_the_last_week_reminder_states_the_end_date_once(make_renewal) -> 
     assert text.count(expiry) == 1, text
     assert "in 5 days" in text and "No Claim Bonus is kept only if" in text
     assert "cover ends on that date" not in text and "expires on" not in text
+
+
+# --------------------------------------------------------------------------
+# RR-102 gate, round 4: a refusal, the confirm card and the Remind me later list do not replace the card the
+# owner is on. Their own rows count, and so does the card under them.
+# --------------------------------------------------------------------------
+
+UNCLEAR = "I don't want these messages anymore"
+
+
+def confirm_and_pay_works(phone: Phone, conn: Any, rohan: int) -> None:
+    (link,) = phone.tap(rohan, "confirm_pay")
+    assert link["kind"] == "link_button" and row(conn, rohan)["state"] == "payment_pending"
+
+
+def test_rr102_after_a_stray_tap_the_summary_still_confirms(phone, conn, rohan) -> None:
+    phone.drive_to(rohan, "insurer_chosen")
+    phone.tap(rohan, "sold")                                    # refused, as it should be
+    assert actions(conn, rohan, "unknown_tap") == ["unknown_tap"]
+    confirm_and_pay_works(phone, conn, rohan)
+
+
+def test_rr102_after_remind_me_later_the_summary_still_confirms(phone, conn, rohan) -> None:
+    phone.drive_to(rohan, "insurer_chosen")
+    phone.tap(rohan, "remind_later")
+    confirm_and_pay_works(phone, conn, rohan)
+
+
+@pytest.mark.parametrize("words", [UNCLEAR, "dont send me reminders, I will renew now. what is the price?"])
+def test_rr102_after_the_confirm_card_and_no_the_summary_still_confirms(phone, conn, rohan, words) -> None:
+    phone.drive_to(rohan, "insurer_chosen")
+    replies = phone.say(rohan, words)
+    assert is_confirm_card(replies[0])
+    (kept,) = phone.tap(rohan, "stop_confirm:no", title="No, keep them")
+    assert "You will keep getting renewal messages" in kept["body"]["text"]
+    confirm_and_pay_works(phone, conn, rohan)
+
+
+@pytest.mark.parametrize("first", ["sold", "confirm"])
+def test_rr102_after_a_stray_tap_or_the_confirm_card_not_my_car_still_closes(phone, conn, rohan, first) -> None:
+    phone.drive_to(rohan, "reminded")
+    if first == "sold":
+        phone.tap(rohan, "sold")
+    else:
+        phone.say(rohan, UNCLEAR)
+        phone.tap(rohan, "stop_confirm:no", title="No, keep them")
+    phone.tap(rohan, "not_my_car")
+    assert row(conn, rohan)["state"] == "closed" and row(conn, rohan)["closed_reason"] == "not_my_car"
+
+
+@pytest.mark.parametrize("first", ["snooze:3d", "confirm"])
+def test_rr102_after_a_stray_tap_or_the_confirm_card_change_cover_still_answers(phone, conn, rohan, first) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    if first == "confirm":
+        phone.say(rohan, UNCLEAR)
+        phone.tap(rohan, "stop_confirm:no", title="No, keep them")
+    else:
+        phone.tap(rohan, first)
+    before = len(actions(conn, rohan, "unknown_tap"))
+    replies = phone.tap(rohan, "change_cover")
+    assert len(actions(conn, rohan, "unknown_tap")) == before
+    assert any(item["id"].startswith("cover:") for message in replies for item in message["body"].get("rows", []) + message["body"].get("buttons", []))
+
+
+def test_rr102_a_new_journey_card_still_replaces_the_old_one(phone, conn, rohan) -> None:
+    """The overlay rule does not bring back older journey cards: after the prices card, Not my car (reminder) stays refused."""
+    phone.drive_to(rohan, "quotes_shown")
+    phone.tap(rohan, "remind_later")
+    phone.tap(rohan, "not_my_car")
+    assert row(conn, rohan)["state"] == "quotes_shown"
+    assert [item["detail"]["tap_id"] for item in audit.list(conn, rohan, action="unknown_tap")] == ["not_my_car"]
+
+
+# --------------------------------------------------------------------------
+# RR-119 gate, round 4: every other clause must be the stop, the wish, a price question or a filler word
+# --------------------------------------------------------------------------
+
+OTHER_CLAUSE = [
+    "stop messaging me. I will renew. Acko is cheaper",
+    "stop messaging me. I will renew. on acko",
+    "unsubscribe. I will renew now. through policybazaar",
+    "stop messaging me, I will renew now, on policybazaar",
+    "stop messaging me, I will renew now!! from my agent",
+    "stop messaging me, I will renew. my brother will do it",
+    "stop msgs, I will renew now, just not with you",
+]
+
+
+@pytest.mark.parametrize("words", OTHER_CLAUSE)
+def test_rr119_another_clause_that_names_someone_else_keeps_the_stop(phone, conn, rohan, words) -> None:
+    assert consent.wants_to_renew(words) is False
+    phone.drive_to(rohan, "reminded")
+    phone.say(rohan, words)
+    assert row(conn, rohan)["opted_out_at"] is not None
+    assert actions(conn, rohan, "opt_out_confirm_offered", "quotes_shown") == []
+
+
+@pytest.mark.parametrize("words", [
+    "stop sending messages, I want to renew", "unsubscribe, I'll renew with you", "band karo, renew karna hai",
+    "dont send me reminders, I will renew now. what is the price?", "stop reminders, I'll renew today. price?",
+    "stop messaging me, I am renewing",
+])
+def test_rr119_a_plain_wish_with_the_stop_and_a_price_question_still_asks(words) -> None:
+    assert consent.wants_to_renew(words) is True

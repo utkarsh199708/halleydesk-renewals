@@ -546,6 +546,30 @@ _ELSEWHERE = re.compile(
 )
 
 
+# The other clauses of such a message may only be the stop itself, a question about the price, or a filler
+# word ("stop messaging me, I will renew now. what is the price?"). Any other clause ("Acko is cheaper", "on
+# acko", "through policybazaar", "from my agent", "my brother will do it", "just not with you") may name another
+# channel or person, so the stop stays a stop (RR-119 gate, round 4).
+_PRICE_QUESTION = re.compile(
+    r"^(?:(?:so|and|but|ok|okay|please|pls|then|also) )*(?:"
+    r"(?:what|whats)(?: is| s| are| will be| would be)? (?:the |my |your )?(?:price|prices|premium|cost|amount|rate)"
+    r"(?: now| today| for (?:it|this|me|the renewal|renewal|my car|my policy))?"
+    r"|(?:the )?(?:price|prices|premium|cost)"
+    r"|how much(?: is it| will it be| will it cost| does it cost| for (?:it|the renewal|renewal))?"
+    r"|(?:tell|show|send) me (?:the )?(?:price|prices|premium|cost)"
+    r"|(?:price|premium) (?:kya hai|kitna hai|batao|bataiye)|kitna(?: hai| hoga| lagega| padega)?|kitne ka hai"
+    r")(?: please| pls| plz)?$"
+)
+_FILLER_CLAUSE = re.compile(r"^(?:ok|okay|please|pls|plz|thanks|thank you|hi|hello|hey|yes|haan|ji)$")
+
+
+def _other_clause_is_allowed(clause: str) -> bool:
+    return bool(
+        _PRICE_QUESTION.match(clause) or _FILLER_CLAUSE.match(clause)
+        or opt_out_intent(clause) == STOP and not _WANTS_TO_RENEW.match(clause)
+    )
+
+
 def wants_to_renew(text: str | None) -> bool:
     """Does the owner say they mean to renew ("I will renew now", "I want to renew")? Read only.
 
@@ -557,11 +581,10 @@ def wants_to_renew(text: str | None) -> bool:
     plain = normalise(text)
     if not plain or _ELSEWHERE.search(plain):
         return False
-    return any(
-        _WANTS_TO_RENEW.match(part) and not _NOT_RENEW.search(part)
-        for part in (normalise(piece) for piece in re.split(r"[.,!?;\n]", text or ""))
-        if part
-    )
+    clauses = [part for part in (normalise(piece) for piece in re.split(r"[.,!?;\n]", text or "")) if part]
+    wishes = [part for part in clauses if _WANTS_TO_RENEW.match(part) and not _NOT_RENEW.search(part)]
+    others = [part for part in clauses if part not in wishes]
+    return bool(wishes) and all(_other_clause_is_allowed(part) for part in others)
 
 
 # --------------------------------------------------------------------------
