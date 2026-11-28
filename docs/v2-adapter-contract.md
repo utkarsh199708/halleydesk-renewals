@@ -59,9 +59,16 @@ Unknown extra fields are accepted and ignored. Every field below is written in d
 | `dealer.brand_tier` | string | no | `passenger` or `luxury`. |
 | `dealer.workshop_cashless_insurers` | string[] | no | Panel codes of insurers with a cashless tie-up at this dealer's workshop. Absent means "not known" and the fact is not shown. |
 | `kyc.status` | string | no | `on_record` or `needed`. |
+| `qualified_person.person_id`, `qualified_person.name`, `qualified_person.role` | string | no, but no policy is issued without it | The responsible qualified person for this sale: `role` is `POSP` or `BQP`. See the note below. |
 | `_demo` | object | no | **Mock-only.** See below. |
 
 **The `_demo` block is mock-only.** The sample file may carry a `_demo` block per item (`expires_in_days`, `scenario`, `state_at_reset`, `history`). It exists so that dates in the demo are always relative to today. It is not part of the contract: v2.0 does not send it and we do not need it.
+
+**The qualified person (RR-68).** Every renewed policy names the responsible qualified person, a POSP (Point of Sales Person) or BQP (Broker Qualified Person), with their registration id and name. We take the person from `qualified_person` on the item; when an item has none we ask v2.0 for the dealer's person. If neither names someone with all three fields filled, the policy is **not issued**: the engine brings in a person from the operations team instead, and nobody is made up. The person is printed on the policy document and written back in `RenewedPolicy.qualified_person`.
+
+The rule is reported to apply from 1 January 2027 under the Insurance Intermediaries Amendment Regulations 2026. **To confirm with compliance:** the Gazette text, the exact start date, which role (POSP, BQP or both) must be named, and the id format. The demo applies the rule to every policy now.
+
+In the demo the persons are synthetic (ids such as `POSP-DEMO-0001`, names ending `(sample POSP)` or `(sample BQP)`), one per sample dealer. **Mock-only:** the sample file keeps the shape of the table above without this block, and the mock adapter adds each dealer's person to the items it serves.
 
 Sample item (shortened to the required fields):
 
@@ -105,6 +112,11 @@ Sample item (shortened to the required fields):
     "dealer_code": "DLR-001",
     "dealer_name": "Demo Motors North (sample dealer)",
     "city": "Sample City"
+  },
+  "qualified_person": {
+    "person_id": "POSP-DEMO-0001",
+    "name": "Sample Person (sample POSP)",
+    "role": "POSP"
   }
 }
 ```
@@ -144,6 +156,7 @@ The key is built as `<renewal_id>-<event>-<n>`, where `n` counts how often that 
 | `renewal_id`, `idempotency_key` | string | |
 | `previous_policy_number` | string | The expiring policy from the IN record. |
 | `dealer_code` | string | So the dealer keeps the credit. |
+| `qualified_person.person_id`, `qualified_person.name`, `qualified_person.role` | string | The responsible POSP or BQP, as printed on the policy. Always sent; a policy without one is never issued (to confirm with compliance: the rule reported from 1 January 2027). |
 | `new_policy.policy_number` | string | Demo format `DEMO-<INSURER_CODE>-<YEAR>-<6 digits>`. |
 | `new_policy.insurer_code`, `new_policy.cover_type` | string | |
 | `new_policy.start_date`, `new_policy.end_date` | date | |
@@ -165,6 +178,7 @@ Sample:
   "idempotency_key": "V2-RNW-000123-renewed_policy-1",
   "previous_policy_number": "DEMO-INSURER_A-2025-123456",
   "dealer_code": "DLR-001",
+  "qualified_person": {"person_id": "POSP-DEMO-0001", "name": "Sample Person (sample POSP)", "role": "POSP"},
   "new_policy": {
     "policy_number": "DEMO-INSURER_B-2026-654321",
     "insurer_code": "INSURER_B",
