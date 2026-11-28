@@ -10,12 +10,32 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from app import audit, clock
+from app import audit, clock, db
 from app.db import from_json
 from app.models import PaymentEvent, Quote, parse_quote_id
 from app.quotes.store import hold_ended
 
 ACTOR = "payment_provider"
+
+_created_at: dict[int, str] = {}
+"""The ``created_at`` of payments made in this process, by id: the engine signs a pay link inside the
+transaction that inserts the payment, before another connection can read the row (RR-101)."""
+
+
+def payment_stamp(payment_id: int) -> str:
+    """The stamp a pay link is bound to: the payment's ``created_at`` (RR-101).
+
+    Read from the database; a row that is not yet committed is read from the value ``create_payment``
+    kept for it. A committed row always wins, so a value kept from an earlier book is never used.
+    """
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT created_at FROM payments WHERE id = ?", (int(payment_id),)).fetchone()
+    finally:
+        conn.close()
+    if row is not None:
+        return row["created_at"] or ""
+    return _created_at.get(int(payment_id), "")
 
 
 def get_payment(conn: sqlite3.Connection, payment_id: int) -> dict[str, Any] | None:
@@ -50,7 +70,9 @@ def create_payment(
         " link_expires_at, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
         (renewal_id, quote_set_id, quote_id, data["insurer_code"], total, clock.iso(link_expires_at), clock.iso()),
     )
-    return get_payment(conn, int(cursor.lastrowid))  # type: ignore[return-value]
+    payment = get_payment(conn, int(cursor.lastrowid))
+    _created_at[payment["id"]] = payment["created_at"] or ""  # type: ignore[index]
+    return payment  # type: ignore[return-value]
 
 
 def link_refusal(conn: sqlite3.Connection, payment: dict[str, Any]) -> str | None:

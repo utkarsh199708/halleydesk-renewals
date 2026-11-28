@@ -4,7 +4,9 @@
   ``var/secret``; if that file does not exist it is generated once and saved
   there, so pay links and document links survive a restart (FR-64).
 * ``sign_token`` / ``verify_token`` make the signed, expiring links. A link is
-  also bound to the reset generation, so Reset demo ends every older link (RR-101).
+  also bound to the reset generation, so Reset demo ends every older link, and a
+  pay or document link to its row's stamp (``row_key``, ``verify_row_token``), so a
+  row made again under the same id is not opened by an older link (RR-101).
 * ``hmac_sign`` / ``hmac_verify`` sign raw bodies (payment events).
 * Three small middlewares: response headers, a 64 KB body cap, and the access
   code gate used when the app is reachable from other machines (FR-52, FR-56).
@@ -206,6 +208,64 @@ def verify_token(token: str, *, key: bytes | None = None) -> dict[str, Any]:
     if clock.now().timestamp() > expires:
         raise TokenExpired("This link has expired.")
     return payload
+
+
+# --------------------------------------------------------------------------
+# Links bound to their row (RR-101)
+# --------------------------------------------------------------------------
+#
+# A re-seeded book (a restart on Cloud Run loses the var directory, so also the saved generation, while the
+# secret comes from RENEWALS_SECRET) starts the row ids again under the same key. So a pay link is also
+# bound to its payment's ``created_at`` and a document link to its policy's ``issued_at``: the route reads
+# the row the link names and checks the link against that row's stamp. A row made later under the same id
+# has another stamp, and the old link does not open it.
+
+
+def row_key(stamp: str | None) -> bytes:
+    """The key of a link to one row: the link key of the current generation bound to the row's stamp."""
+    return hmac.new(_link_key(), b"row:" + str(stamp or "").encode("utf-8"), hashlib.sha256).digest()
+
+
+def peek_token(token: str) -> dict[str, Any] | None:
+    """The payload of a token WITHOUT checking it, or None when it cannot be read.
+
+    Only for finding the row whose stamp the token must then be checked against (``verify_row_token``).
+    Nothing read here may be shown or acted on before that check.
+    """
+    try:
+        raw_part, _ = token.split(".")
+        payload = json.loads(_unb64(raw_part))
+    except (AttributeError, ValueError, UnicodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def verify_row_token(token: str, stamp: str | None) -> dict[str, Any]:
+    """Verify a link against the row it names. Raises TokenInvalid or TokenExpired like ``verify_token``.
+
+    A token that is not bound to this row never opens it. A token that is not bound to any row but is
+    otherwise genuine (made before this rule) is only told apart when it has expired, so the owner reads
+    "expired" (410), never another owner's row.
+    """
+    try:
+        return verify_token(token, key=row_key(stamp))
+    except TokenInvalid:
+        verify_token(token)  # raises TokenExpired (or TokenInvalid) for an unbound link
+        raise TokenInvalid("This link is not valid.") from None
+
+
+def new_link_generation_if_the_book_is_empty() -> None:
+    """At start-up, before an empty book is seeded: a new link generation, so no link of an earlier book
+    verifies on the rows of the new one. A start-up that finds a book changes nothing (FR-64)."""
+    from app import db
+
+    conn = db.connect()
+    try:
+        empty = conn.execute("SELECT 1 FROM renewals LIMIT 1").fetchone() is None
+    finally:
+        conn.close()
+    if empty:
+        new_link_generation()
 
 
 def hmac_sign(raw_body: bytes, purpose: str = "event") -> str:

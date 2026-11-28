@@ -10,12 +10,28 @@ import sqlite3
 from datetime import date, timedelta
 from typing import Any
 
-from app import audit, clock
+from app import audit, clock, db
 from app.db import from_json, to_json
 from app.payments.service import get_payment, stored_quote
 
 PREMIUM_LINES = ("own_damage", "ncb_discount", "addons", "third_party", "net", "gst", "total")
 FIRST_SERIAL = 100
+
+
+_issued_at: dict[int, str] = {}
+"""The ``issued_at`` of policies issued in this process, by id, for a link signed before the commit (RR-101)."""
+
+
+def policy_stamp(policy_id: int) -> str:
+    """The stamp a document link is bound to: the policy's ``issued_at`` (RR-101). A committed row wins."""
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT issued_at FROM policies WHERE id = ?", (int(policy_id),)).fetchone()
+    finally:
+        conn.close()
+    if row is not None:
+        return row["issued_at"] or ""
+    return _issued_at.get(int(policy_id), "")
 
 
 class PolicyRefused(ValueError):
@@ -128,6 +144,7 @@ def issue_policy(conn: sqlite3.Connection, payment_id: int) -> dict[str, Any]:
             raise
         return _from_row(existing)
     policy_id = int(cursor.lastrowid)
+    _issued_at[policy_id] = conn.execute("SELECT issued_at FROM policies WHERE id = ?", (policy_id,)).fetchone()[0]
     audit.record(
         conn, payment["renewal_id"], "system", "policy_issued",
         {"policy_id": policy_id, "policy_number": number, "insurer_code": insurer_code},

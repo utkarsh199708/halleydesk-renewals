@@ -177,15 +177,23 @@ def _on_hold_page(status: int) -> HTMLResponse:
 def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
     """The payment and the page view for a token, or the page to return instead."""
     try:
-        payload = security.verify_token(token)
-        payment_id = int(payload["payment_id"])
-    except (security.TokenInvalid, security.TokenExpired) as error:
-        return _bad_link(error)
+        payment_id = int((security.peek_token(token) or {})["payment_id"])  # only to find the row
     except (KeyError, TypeError, ValueError):
         return _bad_link(security.TokenInvalid("This link is not valid."))
     conn = db.connect()
     try:
         payment = get_payment(conn, payment_id)
+    finally:
+        conn.close()
+    try:
+        if payment is None:
+            security.verify_token(token)
+        else:
+            security.verify_row_token(token, payment["created_at"])  # a link opens its own row only (RR-101)
+    except (security.TokenInvalid, security.TokenExpired) as error:
+        return _bad_link(error)
+    conn = db.connect()
+    try:
         renewal = None
         issued = late = False
         if payment is not None:
