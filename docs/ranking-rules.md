@@ -30,16 +30,35 @@ names money paid to the broker (commission, payout, brokerage, incentive and sim
 
 | Rule | Allowed values | Version 1 |
 | --- | --- | --- |
-| `current_insurer_first` | `true` / `false` | `true` |
+| `current_insurer_first` | `true` only, for now (see below) | `true` |
 | `order_rest_by` | `premium_low_to_high` only | `premium_low_to_high` |
 | `equal_premium_tie_break` | `insurer_code` only | `insurer_code` |
-| `shortlist_lowest_count` | 1 to 9 | `3` |
+| `shortlist_lowest_count` | `3` only, for now (see below); the file format takes 1 to 9 | `3` |
 | `group_insurer_codes` | panel codes of insurers in the broker's group (RR-72) | not set (none) |
 | `group_share_cap_percent` | above 0, at most 100 (RR-72) | not set (25) |
 | `group_share_warn_percent` | above 0, at most the cap (RR-72) | not set (20) |
 | `next_best_non_group` | `true` / `false` (RR-72) | not set (`true`) |
 
 A new kind of rule needs a code change and a new approval; the file cannot invent one.
+
+### What owners are told limits what the file may change
+
+The prices card, its Hinglish copy, the re-priced card, the all-insurers list and the assistant all
+tell the owner how the insurers were picked: "your current insurer, then the three lowest
+premiums". The rule file may not make that statement false. Until that wording follows the file, a
+version must keep `current_insurer_first: true` and `shortlist_lowest_count: 3`. A version with any
+other value gets the status `not applied: the owner-facing wording states a different rule`, even
+when it is signed. Its `problems` (at `/api/ranking/rules` and in
+`python -m app.quotes.ranking_rules`) name the wording. The previous approved version stays in force.
+
+The wording lives in (follow-ups for their owners, so these rules can change):
+
+* `app/engine/cards.py`: `prices.footer`, `prices.footer_also`, `all.footer`;
+* `app/engine/cards_more.py`: the same three keys in Hinglish;
+* `app/engine/cards_reprice.py`: `prices.footer_choice`;
+* `app/ai/render.py`: the price-card lines the assistant writes;
+* `app/ai/tools.py`: the `show_options` / `compare_insurers` descriptions ("the four shown first");
+* `app/ai/prompt.py`.
 
 ### Approval and which version is in force
 
@@ -137,7 +156,17 @@ insurer outside the group is shown as well:
 
 Nothing is re-ordered. `next_best_non_group: false` in an approved version turns this off. Each
 decision line in the log carries `group_insurer_leads`, `next_best_non_group`, `next_best_added` and,
-per insurer, `group_insurer`. Saying this on the card in words is a follow-up for the card owners.
+per insurer, `group_insurer`.
+
+**Known limitation.** When a group insurer leads and the group fills the card, the added row is
+shown, but the card wording does not explain it yet. The footer still says "showing 5 of 10 insurers
+by a fixed rule: your current insurer, then the three lowest premiums", and the reason is only in
+the decision log. This applies only to a version that names `group_insurer_codes` (the shipped
+version names none). Such a version carries this in its `known_limitations` field at
+`/api/ranking/rules` (and at the top level for the version in force), and the rule file's `_about`
+says it too. Before compliance approves a version that names group insurers, the card owners
+(`app/engine/cards.py`, `cards_more.py`, `cards_reprice.py`) should add a line that names the
+group insurer and explains the extra row.
 
 ### Reason log
 

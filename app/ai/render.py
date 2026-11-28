@@ -5,6 +5,11 @@ and writes figures only from those results, in the forms ``app.ai.figures`` read
 ``35%``, ``25 Dec 2026``. Nothing here works out a figure of its own except the gap between two
 premiums, which the figure check allows.
 
+The rule-based assistant hands these templates tracked results (``app.ai.claims.track``). Every
+figure is then written as a reference to its field (``{{compare_quotes.options[SBI General].premium}}``),
+and code fills the value in and checks the sentence around it, exactly as for the model's replies.
+With plain results the templates write the figures themselves, as before.
+
 Wording rules: information, not advice. No "best", "recommended", "top pick", "should buy",
 "guaranteed", "last chance", "hurry" or "only today" in either language (FR-19). Hinglish text
 never uses the two everyday Hindi words that collide with retired product names (PRD 11.3): it
@@ -33,8 +38,22 @@ _COVER_WORDS = {"comprehensive": "comprehensive", "own_damage": "own damage only
 # ---------------------------------------------------------------------------------------------- formatting
 
 
+def _by_reference(value: Any) -> str | None:
+    """``{{tool.field}}`` for a value that knows its field (``app.ai.claims.track``); None for a plain value.
+
+    The templates below take tool results. When the rule-based assistant hands them tracked results,
+    every figure they write is a reference, and code fills the value in from the ledger like any
+    other reference: the figure is then tied to its field, not to the template's wording.
+    """
+    ref = getattr(value, "ref", None)
+    return "{{" + ref + "}}" if isinstance(ref, str) and ref else None
+
+
 def inr(amount: Any) -> str:
     """Rupees with Indian digit grouping: 750000 -> '₹7,50,000'. The sign is dropped."""
+    stated = _by_reference(amount)
+    if stated:
+        return stated
     value = abs(int(round(float(amount))))
     digits = str(value)
     if len(digits) > 3:
@@ -51,19 +70,25 @@ def inr(amount: Any) -> str:
 
 def pct(value: Any) -> str:
     """A percentage as the tool gave it: 35 -> '35%', 99.5 -> '99.5%'."""
+    stated = _by_reference(value)
+    if stated:
+        return stated
     number = float(value)
     return f"{int(number)}%" if number == int(number) else f"{number:g}%"
 
 
 def count(value: Any) -> str:
     """A count with Indian grouping and no currency sign: 16000 -> '16,000'."""
-    return inr(value)[1:]
+    return _by_reference(value) or inr(value)[1:]
 
 
 def day(iso: str | None) -> str:
     """An ISO date as '25 Dec 2026'."""
     if not iso:
         return ""
+    stated = _by_reference(iso)
+    if stated:
+        return stated
     moment = date.fromisoformat(str(iso)[:10])
     return f"{moment.day} {moment.strftime('%b')} {moment.year}"
 
@@ -72,6 +97,9 @@ def month(iso_month: str | None) -> str:
     """'2026-03' as 'March 2026'."""
     if not iso_month:
         return ""
+    stated = _by_reference(iso_month)
+    if stated:
+        return stated
     moment = date.fromisoformat(f"{iso_month[:7]}-01")
     return f"{moment.strftime('%B')} {moment.year}"
 
@@ -117,13 +145,6 @@ def _figure_note(figure: dict[str, Any] | None, language: str) -> str:
     if label == "sample figure":
         return _pick(language, " (sample figure)", " (sample figure)")
     return f" ({label})"
-
-
-def _shown(figure: Any) -> Any:
-    """RR-12: the figure, or None when RENEWALS_TATA_FIT is on and it names no source (a sample is not shown)."""
-    from app.engine import cards_tata
-
-    return None if figure and cards_tata.enabled() and not cards_tata.is_sourced(figure) else figure
 
 
 def _option(facts: dict[str, Any], code: str | None = None, *, current: bool = False) -> dict[str, Any] | None:
@@ -272,9 +293,9 @@ def cheapest(facts: dict[str, Any], language: str) -> str:
 
 def _service_bits(option: dict[str, Any], language: str) -> list[str]:
     bits = []
-    if _shown(option.get("claims_paid")):
+    if "claims_paid" in option:
         bits.append(f"claims paid {pct(option['claims_paid']['value'])}")
-    if _shown(option.get("garages")):
+    if "garages" in option:
         bits.append(f"{count(option['garages']['value'])} garages")
     return bits
 
@@ -310,7 +331,7 @@ def _service_line(chosen: list[dict[str, Any]], language: str) -> str:
         bits = _service_bits(option, language)
         if bits:
             parts.append(f"{option['insurer_name']}: {', '.join(bits)}")
-            note = note or _figure_note(_shown(option.get("claims_paid")) or _shown(option.get("garages")), language)
+            note = note or _figure_note(option.get("claims_paid") or option.get("garages"), language)
     if not parts:
         return ""
     return " " + "; ".join(parts) + (f"{note.replace('figure', 'figures')}." if note else ".")
@@ -405,24 +426,28 @@ def about_stopping(renewal: dict[str, Any], language: str, *, can_snooze: bool =
     return text
 
 
-def a_break(renewal: dict[str, Any], language: str, *, can_snooze: bool = False) -> str:
-    """The owner asks for a pause that ends ("don't message me today", "stop reminders till Monday", "not today").
-    Nothing is stopped or paused by this reply: it says what gives a break and how to stop for good."""
+def one_thing(renewal: dict[str, Any], language: str, *, can_snooze: bool = False) -> str:
+    """A wish about one thing ("don't text me the price", "stop messaging me about offers"): what can and what
+    cannot be left out of the messages. Nothing is stopped by this reply, and no card comes with it."""
     end = day(renewal["end_date"])
     if _hi(language):
         policy = (f"aapki policy {end} ko khatam ho chuki hai" if renewal.get("lapsed")
                   else f"aapki policy waise hi rahegi aur {end} ko khatam hogi")
-        text = "Likhe hue message se main messages kuch din ke liye rok nahi sakti, isliye abhi kuch badla nahi hai."
+        text = ("Maine kuch band nahi kiya hai. In messages mein se koi ek cheez main hata nahi sakti: reminders fixed "
+                "messages hain, aur unka text main badal nahi sakti. Price card aur payment link tabhi aate hain jab aap "
+                "maangte hain ya tap karte hain. Saare renewal messages kabhi bhi band karne ke liye STOP likh kar bhejiye. "
+                f"Isse sirf renewal messages band hote hain; {policy}.")
         if can_snooze:
-            text += " Break ke liye reminder message par \"Remind me later\" tap kijiye."
-        return text + (f" Messages hamesha ke liye band karne ke liye STOP likh kar bhejiye: isse sirf renewal messages band "
-                       f"hote hain; {policy}.")
+            text += " Agar sirf kuch din ka break chahiye, toh reminder message par \"Remind me later\" tap kijiye."
+        return text
     policy = (f"your policy ended on {end}" if renewal.get("lapsed")
               else f"your policy stays as it is and still ends on {end}")
-    text = "I can't pause the messages for a set time from a typed message, so nothing has changed."
+    text = ("I have not stopped anything. I can't leave one thing out of these messages: the reminders are fixed messages, "
+            "and I can't change what is in them. The price card and the payment link are sent only when you ask or tap for "
+            f"them. To stop all renewal messages at any time, reply STOP. That only stops the renewal messages; {policy}.")
     if can_snooze:
-        text += " For a break, tap Remind me later on the reminder message."
-    return text + f" To stop these messages for good, reply STOP: that only stops the renewal messages; {policy}."
+        text += " If you only want a break, tap Remind me later on the reminder message."
+    return text
 
 
 def how_to_pay(state: str, status: dict[str, Any], language: str, *, list_follows: bool = False) -> str:
@@ -692,7 +717,7 @@ def help_choose(facts: dict[str, Any], partner: str, language: str) -> str:
             parts.append(_pick(language, f"None of the options shown is cashless at the workshop of {dealer}.",
                                f"Dikhaye gaye options mein se koi bhi {dealer} ke workshop par cashless nahi hai."))
     top = (facts.get("highest_claims_paid_overall") or [None])[0]
-    if top and _shown(top.get("claims_paid")):
+    if top and top.get("claims_paid"):
         share = f"{pct(top['claims_paid']['value'])}{_figure_note(top['claims_paid'], language)}"
         parts.append(_pick(language, f"Highest share of claims paid: {top['insurer_name']}, {share}.",
                            f"Claims paid ka sabse zyada share: {top['insurer_name']}, {share}."))

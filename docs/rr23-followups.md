@@ -9,7 +9,7 @@ None of these opts an owner out or brings the confirm card. Each is only answere
 - A wish about one thing typed on its own: "don't text me the price". It should be answered (what can and cannot be left out of a message), not missed.
 - A question about stopping in words its `ABOUT_STOPPING` pattern does not know: "What does STOP do?", "stop karu kya?", "stop kaise karu", "STOP likhne se kya hoga?", "stop likhu kya?". The right answer is the existing how-to reply.
 - A wish to keep the messages in the same kind of words: "I did not ask you to stop", "don't stop", "band mat kro", "stop mat karo". The right answer is the existing how-to reply.
-- The break intent can go. `consent.wants_a_break` is answered by the engine now (`cards.break_reply`), so `render.a_break` and its branch in `simulated.py` are no longer reached. The prompt still tells the model what to say to a break; that line is harmless and no longer used.
+- Done (RR-64): the break intent is gone from the simulated assistant. `consent.wants_a_break` is answered by the engine (`cards.break_reply`), so `render.a_break` and its branch in `simulated.py` were no longer reached, and both were removed. The prompt still tells the model what to say to a break; that line is harmless and no longer used.
 - It never sees an unclear message about stopping, a typed "yes" under the confirm card or START: the engine answers those. If it should mention the card or START in its how-to reply ("To start them again later, reply START"), that is a wording change in `render.about_stopping`.
 - The count of misses is not reset by a reply the engine sends. A miss, then a break reply from the engine, then a second miss hands over; before RR-23 the break reply reset the count.
 

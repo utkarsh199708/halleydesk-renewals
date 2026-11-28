@@ -9,6 +9,10 @@ and the broker's compliance team owns it (see docs/ranking-rules.md). Each versi
   SHA-256 of the canonical ``rules`` text (``digest``). An edit after sign-off breaks the digest
   and the version stops being approved; nobody may approve their own draft.
 
+The owner-facing wording (cards and assistant) states the fixed rule "your current insurer, then
+the three lowest premiums". A version that changes either (``STATED_RULES``) gets the status
+``not applied: ...`` naming that wording, and never comes into force, until the wording follows the file.
+
 The version in force at a moment is the highest-numbered approved version whose effective time
 (and approval time) has come. With no such version, or a file that cannot be read, the built-in
 neutral order applies (version 0: the current insurer first, then premium from low to high, the
@@ -58,6 +62,30 @@ STATUS_DRAFT = "draft"
 STATUS_DIGEST = "approval does not match the rules"
 STATUS_OWN = "approved by its own author"
 STATUS_INCOMPLETE = "approval is incomplete"
+STATUS_UNSTATEABLE = "not applied: the owner-facing wording states a different rule"
+
+OWNER_TEXT_RULE = "your current insurer, then the three lowest premiums"
+"""What the owner is told about how the insurers on the card were picked."""
+
+OWNER_TEXT_PLACES = (
+    "app/engine/cards.py prices.footer, prices.footer_also and all.footer",
+    "app/engine/cards_more.py prices.footer, prices.footer_also and all.footer (Hinglish)",
+    "app/engine/cards_reprice.py prices.footer_choice",
+    "app/ai/render.py (the price-card lines of the assistant)",
+    "app/ai/tools.py (the show_options and compare_insurers descriptions)",
+    "app/ai/prompt.py",
+)
+"""Where that wording lives. Until it follows the rule file, the file may not change what it states."""
+
+STATED_RULES = {"current_insurer_first": True, "shortlist_lowest_count": 3}
+"""The rules the owner-facing wording states. A version with other values is never applied."""
+
+NEXT_BEST_LIMITATION = (
+    "known limitation: when a group insurer leads and the group fills the card, the next-best non-group "
+    "insurer is added as an extra row, but the card wording does not explain it yet (the footer still says "
+    f"'{OWNER_TEXT_RULE}'); the reason is in the decision log only. Follow-up for the card owners: "
+    "app/engine/cards.py, app/engine/cards_more.py, app/engine/cards_reprice.py."
+)
 
 BUILT_IN_VERSION = 0
 
@@ -188,6 +216,8 @@ class Version:
     drafted_by: dict[str, Any]
     approval: dict[str, Any] | None
     status: str
+    problems: tuple[str, ...] = ()
+    known_limitations: tuple[str, ...] = ()
 
     @property
     def approved(self) -> bool:
@@ -211,6 +241,8 @@ class Version:
             "rules_sha256": self.sha256,
             "drafted_by": dict(self.drafted_by),
             "approval": dict(self.approval) if self.approval else None,
+            "problems": list(self.problems),
+            "known_limitations": list(self.known_limitations),
         }
 
 
@@ -254,6 +286,25 @@ def same_person(first: str, second: str) -> bool:
     return _person_key(first) == _person_key(second)
 
 
+def unstateable(rules: RuleSet) -> list[str]:
+    """Why the owner-facing wording could not state these rules truthfully; empty when it can."""
+    problems = []
+    for name, stated in STATED_RULES.items():
+        value = getattr(rules, name)
+        if value != stated:
+            problems.append(
+                f"{name} is {json.dumps(value)}, but the card wording and the assistant tell the owner "
+                f"'{OWNER_TEXT_RULE}' (so {name} must be {json.dumps(stated)}). That wording is in "
+                f"{'; '.join(OWNER_TEXT_PLACES)}. Change it to follow the rule file first."
+            )
+    return problems
+
+
+def limitations(rules: RuleSet) -> list[str]:
+    """Known limitations of applying these rules (none unless the version names group insurers)."""
+    return [NEXT_BEST_LIMITATION] if rules.group_insurer_codes and rules.next_best_non_group else []
+
+
 def _status(raw_rules: dict[str, Any], drafted_by: dict[str, Any], approval: Any, where: str) -> str:
     if approval is None:
         return STATUS_DRAFT
@@ -291,6 +342,10 @@ def _parse(doc: Any, path: Path) -> RuleBook:
         rules = parse_rules(raw_rules, f"{where}.rules")
         drafted_by = _person(entry.get("drafted_by"), f"{where}.drafted_by")
         approval = entry.get("approval")
+        status = _status(raw_rules, drafted_by, approval, where)
+        problems = unstateable(rules)
+        if problems:
+            status = STATUS_UNSTATEABLE
         versions.append(Version(
             version=number,
             effective_from=_moment(entry.get("effective_from"), f"{where}.effective_from"),
@@ -300,7 +355,9 @@ def _parse(doc: Any, path: Path) -> RuleBook:
             sha256=digest(raw_rules),
             drafted_by=drafted_by,
             approval=dict(approval) if isinstance(approval, dict) else None,
-            status=_status(raw_rules, drafted_by, approval, where),
+            status=status,
+            problems=tuple(problems),
+            known_limitations=tuple(limitations(rules)),
         ))
     return RuleBook(path=path, broker=str(doc.get("broker") or ""), versions=tuple(versions))
 
@@ -642,7 +699,10 @@ def approval_record(at: datetime | None = None) -> dict[str, Any]:
     try:
         book = load()
     except RankingRulesError as error:
-        return {"active": current.view(), "versions": [], "broker": None, "problem": str(error), "file": rules_path().name}
+        return {
+            "active": current.view(), "versions": [], "broker": None, "problem": str(error),
+            "file": rules_path().name, "known_limitations": [],
+        }
     chosen = in_force(book, at)
     versions = []
     for entry in book.versions:
@@ -655,6 +715,7 @@ def approval_record(at: datetime | None = None) -> dict[str, Any]:
         "broker": book.broker,
         "problem": current.problem,
         "file": book.path.name,
+        "known_limitations": list(chosen.known_limitations) if chosen is not None else [],
     }
 
 
@@ -670,6 +731,10 @@ def main() -> int:
         marker = " (in force)" if chosen is not None and entry.version == chosen.version else ""
         print(f"version {entry.version}: {entry.status}{marker}")
         print(f"  effective from {clock.iso(entry.effective_from)}; rules_sha256 {entry.sha256}")
+        for problem in entry.problems:
+            print(f"  not applied: {problem}")
+        for limitation in entry.known_limitations:
+            print(f"  {limitation}")
     if chosen is None:
         print("No approved version is in force: the built-in neutral order applies.")
     return 0
