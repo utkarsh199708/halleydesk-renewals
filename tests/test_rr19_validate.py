@@ -1,0 +1,208 @@
+"""RR-19: strict contract validation of what v2.0 sends us and what we send v2.0 (app/v2/validate.py).
+
+Synthetic fixtures only (tests/fixtures/v2_contract). No key, no network.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from app.models import RenewalDue
+from app.v2 import validate
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "v2_contract"
+
+
+def _load(name: str):
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def _items() -> list[dict]:
+    return _load("renewals_due.json")["items"]
+
+
+def _set(doc: dict, path: str, value) -> None:
+    *parents, last = path.split(".")
+    for part in parents:
+        doc = doc[part]
+    doc[last] = value
+
+
+def _delete(doc: dict, path: str) -> None:
+    *parents, last = path.split(".")
+    for part in parents:
+        doc = doc[part]
+    del doc[last]
+
+
+# ------------------------------------------------------------------ IN: RenewalDue
+
+
+def test_every_fixture_item_is_valid():
+    for raw in _items():
+        report = validate.check_renewal_due(raw)
+        assert report.ok, (raw["renewal_id"], report.problems)
+
+
+def test_the_live_mock_feed_passes_the_strict_check_too():
+    """The demo's sample file and the strict check agree; only the mock-only block is listed as extra."""
+    from app.v2.mock import load_feed, rebase_item
+
+    for raw in load_feed():
+        report = validate.check_renewal_due(rebase_item(raw))
+        assert report.ok, (raw["renewal_id"], report.problems)
+        assert all(path == "_demo" or path.startswith("_demo.") for path in report.extra_fields)
+
+
+CASES = _load("invalid_renewals.json")["cases"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+def test_a_bad_record_is_refused_with_the_field_and_the_reason(case):
+    raw = copy.deepcopy(_items()[0])
+    for path, value in case.get("set", {}).items():
+        _set(raw, path, value)
+    for path in case.get("delete", []):
+        _delete(raw, path)
+    report = validate.check_renewal_due(raw)
+    assert not report.ok
+    found = {(problem.path, problem.code) for problem in report.problems}
+    for path, code in case["expect"].items():
+        assert (path, code) in found, (case["name"], report.problems)
+
+
+def test_a_refusal_names_fields_and_never_repeats_their_values():
+    raw = copy.deepcopy(_items()[0])
+    raw["customer"]["mobile_e164"] = "0000000111"
+    raw["policy"]["idv"] = 450000.5
+    report = validate.check_renewal_due(raw)
+    text = report.summary() + " ".join(problem.message for problem in report.problems)
+    assert "customer.mobile_e164" in text and "policy.idv" in text
+    assert "0000000111" not in text and "450000.5" not in text
+
+
+def test_not_opted_in_needs_no_consent_record():
+    raw = _items()[6]
+    assert raw["customer"]["whatsapp_opt_in"] is False
+    assert "opt_in_at" not in raw["customer"]
+    assert validate.check_renewal_due(raw).ok
+
+
+def test_unknown_extra_fields_are_accepted_kept_and_listed():
+    raw = _items()[2]
+    report = validate.check_renewal_due(raw)
+    assert report.ok
+    assert report.extra_fields == [
+        "branch_code",
+        "customer.alternate_contact_ref",
+        "policy.previous_insurer_ref",
+        "vehicle.chassis_last4",
+    ]
+    record, report2 = validate.parse_renewal_due(raw)
+    assert isinstance(record, RenewalDue)
+    assert report2.extra_fields == report.extra_fields
+    kept = record.to_record()
+    assert kept["branch_code"] == "BR-SYN-01"
+    assert kept["policy"]["previous_insurer_ref"] == "SYN-PREV-0003"
+    assert kept["customer"]["alternate_contact_ref"] == "SYN-ALT-0003"
+
+
+def test_parse_raises_a_contract_error_carrying_the_report():
+    raw = copy.deepcopy(_items()[0])
+    raw["policy"]["expiry_date"] = "2026-02-30"
+    with pytest.raises(validate.ContractError) as caught:
+        validate.parse_renewal_due(raw)
+    assert any(problem.path == "policy.expiry_date" for problem in caught.value.report.problems)
+
+
+def test_a_record_that_is_not_an_object_is_refused():
+    for raw in (None, [], "V2-RNW-1", 7):
+        assert not validate.check_renewal_due(raw).ok
+
+
+def test_a_page_must_have_items_and_a_cursor():
+    assert validate.check_page({"items": [], "next_cursor": None}).ok
+    assert validate.check_page({"items": [], "next_cursor": "abc"}).ok
+    assert not validate.check_page({"next_cursor": None}).ok
+    assert not validate.check_page({"items": {}, "next_cursor": None}).ok
+    assert not validate.check_page({"items": [], "next_cursor": 25}).ok
+    assert validate.check_page({"items": [], "next_cursor": None, "total": 3}).extra_fields == ["total"]
+
+
+# ------------------------------------------------------------------ OUT: StatusUpdate, RenewedPolicy, Ack
+
+
+def test_the_two_outbound_samples_are_valid():
+    assert validate.check_status_update(_load("status_update.json")).ok
+    assert validate.check_renewed_policy(_load("renewed_policy.json")).ok
+
+
+def test_payment_amount_must_be_whole_rupees():
+    payload = _load("renewed_policy.json")
+    payload["payment"]["amount"] = 21830.5
+    report = validate.check_renewed_policy(payload)
+    assert ("payment.amount", "not_whole_rupees") in {(p.path, p.code) for p in report.problems}
+
+
+def test_every_premium_line_must_be_whole_rupees():
+    for line in ("own_damage", "ncb_discount", "addons", "third_party", "net", "gst", "total"):
+        payload = _load("renewed_policy.json")
+        payload["new_policy"]["premium"][line] = "100"
+        report = validate.check_renewed_policy(payload)
+        assert (f"new_policy.premium.{line}", "not_whole_rupees") in {(p.path, p.code) for p in report.problems}
+
+
+def test_outbound_dates_and_times_are_strict():
+    payload = _load("renewed_policy.json")
+    payload["new_policy"]["end_date"] = "12/12/2027"
+    payload["payment"]["paid_at"] = "2026-11-25 10:51"
+    found = {(p.path, p.code) for p in validate.check_renewed_policy(payload).problems}
+    assert ("new_policy.end_date", "bad_date") in found
+    assert ("payment.paid_at", "bad_datetime") in found
+
+    status = _load("status_update.json")
+    status["occurred_at"] = "2026-11-25T10:42:10"
+    assert ("occurred_at", "bad_datetime") in {(p.path, p.code) for p in validate.check_status_update(status).problems}
+
+
+def test_a_new_policy_must_end_after_it_starts():
+    payload = _load("renewed_policy.json")
+    payload["new_policy"]["end_date"] = "2026-12-01"
+    assert ("new_policy.end_date", "order") in {(p.path, p.code) for p in validate.check_renewed_policy(payload).problems}
+
+
+def test_status_event_and_key_are_required():
+    status = _load("status_update.json")
+    status["event"] = "teleported"
+    del status["idempotency_key"]
+    found = {(p.path, p.code) for p in validate.check_status_update(status).problems}
+    assert ("event", "bad_value") in found
+    assert ("idempotency_key", "missing") in found
+
+
+def test_ack_shapes():
+    assert validate.check_ack({"accepted": True, "v2_reference": "V2-ACK-1", "received_at": "2026-11-25T10:42:11+05:30"}).ok
+    assert validate.check_ack({"accepted": False, "code": "DUPLICATE", "message": "seen"}).ok
+    assert not validate.check_ack({"accepted": "yes"}).ok
+    assert not validate.check_ack({"accepted": False, "code": "TEAPOT"}).ok
+    assert validate.check_ack({"accepted": True, "trace": "x"}).extra_fields == ["trace"]
+
+
+# ------------------------------------------------------------------ the field list behind the doc
+
+
+def test_the_field_list_covers_every_contract_table():
+    paths = {(kind, path) for kind, path, _spec in validate.assumed_fields()}
+    for path in ("renewal_id", "policy.expiry_date", "policy.idv", "customer.whatsapp_opt_in", "customer.opt_in_at",
+                 "customer.opt_in_source", "dealer.dealer_code", "dealer.workshop_cashless_insurers", "kyc.status"):
+        assert ("RenewalDue", path) in paths, path
+    for path in ("event", "occurred_at", "idempotency_key", "detail"):
+        assert ("StatusUpdate", path) in paths, path
+    for path in ("new_policy.premium.total", "payment.amount", "journey.engaged_tat_seconds", "documents.url_expires_at"):
+        assert ("RenewedPolicy", path) in paths, path
+    for path in ("accepted", "code", "v2_reference"):
+        assert ("Ack", path) in paths, path
