@@ -370,6 +370,12 @@ def choose_ids(messages: list[dict[str, Any]]) -> list[str]:
     return [row["id"] for row in lists[-1]["body"]["rows"] if str(row["id"]).startswith("choose:")]
 
 
+def _step(seconds: float) -> None:
+    """Move a held clock on (an owner takes a few seconds per tap); on real time, do nothing."""
+    if clock.is_fixed():
+        clock.advance(seconds=seconds)
+
+
 def to_payment_pending(renewal_id: int, *, choice: int = 0) -> dict[str, Any]:
     """Drive one renewal through the real engine to ``payment_pending``. Returns the payment row and link."""
     from app.engine import reminders
@@ -377,13 +383,13 @@ def to_payment_pending(renewal_id: int, *, choice: int = 0) -> dict[str, Any]:
     sent = reminders.send_reminder(renewal_id, "operator")
     if not sent.sent:
         raise RuntimeError(f"the reminder was refused: {sent.reason}")
-    clock.advance(seconds=30)
+    _step(30)
     rows = choose_ids(tap(renewal_id, "see_options", "View policy details"))
     if not rows:
         raise RuntimeError("no price list came back")
-    clock.advance(seconds=30)
+    _step(30)
     tap(renewal_id, rows[choice], "Choose", kind="list")
-    clock.advance(seconds=30)
+    _step(30)
     answer = tap(renewal_id, "confirm_pay", "Confirm and pay")
     links = [item for item in answer if item["kind"] == "link_button"]
     if not links:
