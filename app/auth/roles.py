@@ -51,6 +51,7 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/sim/conversations/{renewal_id}/messages", "viewer"),
     ("GET", "/api/auth/tenant-settings", "viewer"),
     ("GET", "/api/console/pilot-weekly", "viewer"),
+    ("GET", "/api/review/counts", "viewer"),
     # Operator: work the book.
     ("POST", "/api/console/baseline", "operator"),
     ("POST", "/api/console/renewals/{renewal_id}/remind", "operator"),
@@ -71,6 +72,11 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/ranking/export", "reviewer"),
     ("GET", "/api/console/pilot-weekly.csv", "reviewer"),
     ("GET", "/api/console/pilot-weekly.html", "reviewer"),
+    # RR-78 transcript review: the masked weekly sample, transcripts and the worksheet files.
+    ("GET", "/api/review/sample", "reviewer"),
+    ("GET", "/api/review/transcripts", "reviewer"),
+    ("GET", "/api/review/transcripts/{renewal_id}", "reviewer"),
+    ("POST", "/api/review/worksheets", "reviewer"),
     # Admin: users, roles, tenant settings, and the demo reset (it empties every table).
     ("POST", "/api/demo/reset", "admin"),
     ("GET", "/api/auth/users", "admin"),

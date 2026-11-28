@@ -545,3 +545,16 @@ def test_no_session_object_shows_its_token(conn, auth_on) -> None:
     signed = service.sign_in(conn, "test-repr", PASSWORD)
     session = service.session_from_cookie(conn, signed.cookie)
     assert signed.csrf_token not in repr(session) and signed.cookie not in repr(signed)
+
+
+def test_the_transcript_review_is_for_reviewers_and_its_counts_for_everyone(web, people) -> None:
+    """RR-78's review routes (merged from main): the masked sample and transcripts need a reviewer."""
+    sign_in(web, "test-reviewer")
+    assert web.get("/api/review/counts").status_code == 200
+    assert web.get("/api/review/sample", params={"seed": "test-seed"}).status_code == 200
+    assert web.get("/api/review/transcripts/1").status_code in (200, 404)
+    web.cookies.clear()
+    sign_in(web, "test-operator")
+    assert web.get("/api/review/counts").status_code == 200
+    refused = web.get("/api/review/sample", params={"seed": "test-seed"})
+    assert refused.status_code == 403 and "needs the reviewer role" in refused.json()["detail"]
