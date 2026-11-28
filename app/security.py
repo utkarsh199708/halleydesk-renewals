@@ -226,16 +226,25 @@ def row_key(stamp: str | None) -> bytes:
     return hmac.new(_link_key(), b"row:" + str(stamp or "").encode("utf-8"), hashlib.sha256).digest()
 
 
+MAX_TOKEN_LENGTH = 512
+"""The longest token ``peek_token`` will read. A real pay or document link is about 140 characters."""
+
+
 def peek_token(token: str) -> dict[str, Any] | None:
     """The payload of a token WITHOUT checking it, or None when it cannot be read.
 
     Only for finding the row whose stamp the token must then be checked against (``verify_row_token``).
-    Nothing read here may be shown or acted on before that check.
+    Nothing read here may be shown or acted on before that check. The input is anyone's, and it is read
+    before its signature is checked, so it is bounded first: a token longer than ``MAX_TOKEN_LENGTH`` is
+    not read at all, and a payload that cannot be decoded (a deeply nested one raises RecursionError) is
+    not valid. It never raises.
     """
+    if not isinstance(token, str) or len(token) > MAX_TOKEN_LENGTH:
+        return None
     try:
         raw_part, _ = token.split(".")
         payload = json.loads(_unb64(raw_part))
-    except (AttributeError, ValueError, UnicodeError):
+    except (AttributeError, ValueError, UnicodeError, RecursionError):
         return None
     return payload if isinstance(payload, dict) else None
 

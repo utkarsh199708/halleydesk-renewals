@@ -36,9 +36,9 @@ def lenient(app):
 
 
 @pytest.mark.parametrize(
-    "token", [DEEP, SHALLOW_DEEP, CLOSED_DEEPER, UNCLOSED_DEEPER, LONG],
-    ids=["depth 5000", "depth 1100", "closed depth 20000", "unclosed depth 100000", "4 KB payload"],
-)
+    "token", [DEEP, SHALLOW_DEEP, CLOSED_DEEPER, LONG],
+    ids=["depth 5000", "depth 1100", "closed depth 20000", "4 KB payload"],
+)  # UNCLOSED_DEEPER (133 KB) is longer than the test client lets a URL be; peek_token is tested with it below
 def test_an_oddly_built_token_is_not_valid_on_every_open_route(lenient, token) -> None:
     assert lenient.get(f"/pay/{token}").status_code == 400
     assert lenient.post(f"/pay/{token}/submit", data={"outcome": "paid"}).status_code == 400
