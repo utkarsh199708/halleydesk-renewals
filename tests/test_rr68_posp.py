@@ -164,6 +164,10 @@ INVISIBLE = {
     "soft hyphen": "­",
     "left-to-right mark": "‎",
     "control character": "\u0007",
+    "hangul choseong filler": "\u115f",
+    "hangul jungseong filler": "\u1160",
+    "hangul filler": "\u3164",
+    "halfwidth hangul filler": "\uffa0",
     "mixed": "​⁠ ﻿ ",
 }
 
