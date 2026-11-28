@@ -312,3 +312,56 @@ def test_the_seeder_works_when_called_with_an_event_loop_running(conn):
     result = asyncio.run(inside_a_loop())
     assert result["renewals"] == 60
     assert conn.execute("SELECT COUNT(*) FROM renewals").fetchone()[0] == 60
+
+
+# ------------------------------------------------------------------ gate findings (round 3)
+
+def test_a_protocol_only_adapter_means_no_manager_not_a_crash(client, conn, make_renewal, monkeypatch):
+    from app.v2.importer import import_due
+
+    class Bare:  # only the PlatformAdapter protocol, no relationship_manager_for
+        def fetch_renewals_due(self, *a, **k):
+            return {"items": [], "next_cursor": None}
+
+    monkeypatch.setattr("app.v2.get_adapter", lambda: Bare())
+    row = make_renewal(record={"vehicle": {"make": "Jaguar"}})  # a premium record with no manager block
+    assert rm_route.manager_for(json.loads(row["record"])) is None
+    assert client.get("/api/console/renewals").status_code == 200
+    assert client.get(f"/api/console/renewals/{row['id']}").json()["relationship_manager"]["manager"] is None
+    assert rm_route.notify_first(conn, row["id"]) is True  # still held and notified; the entry says no manager is named
+    monkeypatch.setattr("app.v2.importer.get_adapter", lambda: Bare())
+    import_due(conn)
+
+
+@pytest.mark.parametrize("make", ["Land-Rover", "Jaguar-Land Rover", "Range Rover", "land_rover", "Land.Rover", "J.L.R."])
+def test_punctuation_in_the_make_does_not_hide_a_premium_owner(renewal_record, make):
+    record = renewal_record()
+    record["vehicle"]["make"] = make
+    assert segment.is_premium(record) is True
+
+
+def test_a_punctuation_only_make_is_not_premium(renewal_record):
+    record = renewal_record()
+    record["vehicle"]["make"] = "-."
+    assert segment.is_premium(record) is False
+    monkey = pytest.MonkeyPatch()
+    monkey.setenv("RENEWALS_PREMIUM_MAKES", "-,,.")
+    try:
+        assert segment.is_premium(record) is False  # an entry with no letter or digit is ignored
+    finally:
+        monkey.undo()
+
+
+@pytest.mark.parametrize("block", [{"name": 5}, {"name": ["x"]}, {"name": True}])
+def test_a_manager_name_that_is_not_text_is_no_name(renewal_record, block):
+    record = premium_record(renewal_record)
+    record["dealer"]["dealer_code"] = "DLR-999"
+    record["relationship_manager"] = block
+    assert rm_route.manager_for(record) is None
+
+
+@pytest.mark.parametrize("phone,kept", [("call me", ""), ("+910000000199", "+910000000199"), ("+91 00000 00199", "+910000000199"), (12345, "")])
+def test_the_manager_phone_is_kept_only_when_it_is_e164(renewal_record, phone, kept):
+    record = premium_record(renewal_record)
+    record["relationship_manager"] = {"name": "Nisha Sample (sample RM)", "phone_e164": phone}
+    assert rm_route.manager_for(record)["phone_e164"] == kept
