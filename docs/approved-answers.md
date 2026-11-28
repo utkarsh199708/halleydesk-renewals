@@ -66,6 +66,32 @@ is read as "we will make sure", "won't" as "will not"), so the patterns see the 
 helps a pattern that exists: negated promises ("it will not be rejected", "it cannot be turned down", "no chance of
 rejection") have their own patterns since the second gate round.
 
+**Structural checks for the high-risk claims** (gate round 4). Phrase lists were reworded around four rounds in a
+row, so the riskiest claims are now checked by structure rather than by phrase:
+
+* *Lapse, inverted:* only allowed wording may speak of cover after the end date ("not insured", "no cover", "without
+  insurance", "uninsured", "third-party cover", Hinglish "insured nahi hai"). Those spans are taken out of the reply,
+  and any word about cover left ("insured", "insurance", "cover...", "protect...", "safe", "valid", "bima") is an
+  unapproved claim. The disclosure itself must be one of those negated forms ("no cover gap" does not count). A
+  sentence about the bonus must state the window ("within", "window", "andar") and must not say "forever", "always",
+  "anyway" or "hamesha".
+* *Identity, inverted:* only a negation that directly governs a list of secrets may name one ("I will never ask for
+  your card number, PIN or OTP", "OTP nahi maangungi"). That span is taken out, and any secret word left (OTP, PIN,
+  CVV, password, passcode, card number, expiry, verification code, digits) is an unapproved claim. A photo, screen
+  grab or screenshot of a message, and the digits or code in a message, are blocked as well.
+* *Rejection, every topic:* a sentence that pairs a word for rejecting (reject, deny, refuse, decline, turn down, say
+  no, bounce, Hinglish mana, radd) with a negation (not, never, no, nobody, zero, impossible, nahi, namumkin) is a
+  promise, once its conditions ("if the terms are not met") are taken out. "A claim can be rejected if the policy
+  terms are not met" passes.
+* *NCB:* a sentence that ties a claim to the bonus must say it resets or drops (reset, zero, lose, reduce, drop) and
+  must hold no negation.
+
+`tests/test_rr78_library_corpus.py` holds at least ten rewordings of each forbidden claim (lapse cover and bonus, in
+English and Hinglish; requests for a secret; a rejection ruled out, in English and Hinglish; IDV full value and best
+in the market; NCB kept after a claim). Each is checked by the bounds, with and without a quotes call, and through
+the engine, where it must never reach the owner. Correct replies to the same questions are checked to stay inside.
+A new rewording a gate finds goes into the corpus first.
+
 **A best-effort deny-list, not a proof.** The bounds name the common ways a reply leaves its topic. A reply can word a
 promise or a claim in a way no pattern names, so the check is a filter in front of grounding (`app/ai/grounding.py`),
 which stays the check on figures, wording and language; it never replaces it, and passing it proves nothing. Known

@@ -1,7 +1,7 @@
 {
   "id": "AA-NCB",
   "topic": "ncb",
-  "version": 3,
+  "version": 4,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -72,7 +72,18 @@
       "\\bclaim karne par bhi\\b"
     ],
     "related_topics": [
+      "claims_handler",
       "lapse"
+    ],
+    "sentence_rules": [
+      {
+        "when": [
+          "(?<!no )(?<!no-)\\bclaim(?:s|ed|ing)?\\b(?! bonus)(?!-free)(?! free)",
+          "\\b(?:bonus|ncb|it|yeh|discount)\\b"
+        ],
+        "needs": "\\b(?:reset\\w*|zero|drop\\w*|lose|lost|loses|losing|reduc\\w*|goes (?:back )?down|falls?|cut|ghat\\w*|khatam)\\b",
+        "forbids": "\\b(?:not|never|nahi|nahin|cannot|without)\\b"
+      }
     ]
   }
 }

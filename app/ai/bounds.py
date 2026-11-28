@@ -71,6 +71,12 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\breject nahi (?:hoga|hogi|karega|karegi|karenge|kiya jayega|kiya jaayega|ho sakta|ho sakti)\b",
     r"\b(?:mana|cancel|radd|kharij|khaarij|reject) (?:\w+ )?nahi (?:hoga|hogi|karega|karegi|karenge)\b",
     r"\balways (?:the )?(?:highest|best|lowest|cheapest|most|top|maximum)\b",
+    r"\bbeats? (?:every|all|any) (?:other )?(?:insurer|quote|company|companies|offer|price)s?\b",
+    r"\b(?:highest|best|cheapest|lowest) (?:\w+ )?(?:you will|you can|you could|you would) (?:ever )?(?:find|get)\b",
+    r"\b(?:highest|best|cheapest|lowest) (?:\w+ )?(?:anywhere|in the market|in town|in india)\b",
+    r"\b(?:better|higher|lower|cheaper|more) than (?:every|all|any) (?:other )?(?:insurer|quote|company|companies)s?\b",
+    r"\bno (?:other )?(?:insurer|company|one) (?:\w+ )?(?:gives|offers|pays|beats) (?:you )?(?:more|higher|better|us)?\b",
+    r"\b(?:not|never) going to (?:\w+ )?(?:reject|deny|refuse|decline|say no|turn)\w*",
     r"\b(?:highest|best|lowest|cheapest|maximum) with us\b",
     r"\b(?:full|whole|entire|complete) (?:market |on[- ]road |showroom )?value of (?:your|the) (?:car|vehicle)\b",
     r"\b(?:no|zero|nil) (?:chance|risk|question|possibility|fear|way) (?:of|that) (?:\w+ ){0,3}(?:rejection|refusal|denial|rejected|"
@@ -136,7 +142,18 @@ TOPICS = tuple(TOPIC_WORDS)
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _DATA_FIELDS = ("must_say", "must_not_say", "related_topics")
-_OPTIONAL_FIELDS = ("own_case_must_say",)
+_OPTIONAL_FIELDS = ("own_case_must_say", "allowed_spans", "must_not_remain", "sentence_rules")
+
+# A rejection ruled out, in any wording (gate round 4): a sentence that pairs a word for rejecting with a negation is
+# a promise, once its conditions ("if the terms are not met") are taken out. "A claim can be rejected if the terms are
+# not met" passes; "they will never say no to it", "no chance they reject it", "reject nahi hoga" do not.
+_REJECT_WORD = re.compile(r"\b(?:reject\w*|deny|denies|denied|denial|refus\w*|declin\w*|turn\w* (?:\w+ ){0,2}down|"
+                          r"say no|says no|bounce\w*|disallow\w*|repudiat\w*|mana|radd|kharij|khaarij)\b")
+_NEGATION = re.compile(r"\b(?:not|never|no|nobody|none|zero|nil|cannot|impossible|namumkin|nahi|nahin)\b|"
+                       r"\bout of the question\b|\bruled out\b")
+_CONDITION = re.compile(r"\b(?:if|unless|in case|agar|jab tak)\b[^,;.?!]*")
+_NOT_A_NEGATION = re.compile(r"\bno claims? bonus\b|\bno-claim\b")
+_SENTENCES = re.compile(r"[^.?!;\n]+")
 
 
 _CONTRACTIONS: tuple[tuple[Pattern[str], str], ...] = tuple((re.compile(p), r) for p, r in (
@@ -196,6 +213,15 @@ class Bounds:
     own_case_must_say: dict[str, tuple[Pattern[str], ...]] | None = None
     """What a reply about the owner's own case must say, when that differs from ``must_say`` (zero dep: the add-on's
     name, without the definition's "add-on"). None: ``must_say`` applies there too."""
+    allowed_spans: tuple[Pattern[str], ...] = ()
+    must_not_remain: tuple[Pattern[str], ...] = ()
+    """An inverted check (lapse, identity): the ``allowed_spans`` are taken out of the reply, then any
+    ``must_not_remain`` match left is an unapproved claim. Lapse: only "not insured", "no cover", "third-party cover"
+    may speak of cover; identity: only "I will never ask for your OTP" may name a secret."""
+    sentence_rules: tuple[tuple[tuple[Pattern[str], ...], Pattern[str] | None, Pattern[str] | None], ...] = ()
+    """Per sentence: when every ``when`` pattern matches, the sentence must match ``needs`` and must not match
+    ``forbids``. Lapse: a sentence about the bonus must state the window; NCB: a sentence tying a claim to the bonus
+    must say it resets, with no negation."""
 
     @classmethod
     def from_data(cls, topic: str, data: dict[str, Any]) -> "Bounds":
@@ -215,8 +241,23 @@ class Bounds:
             raise ValueError(f"{topic}: related_topics must name other library topics")
         if not isinstance(data["must_not_say"], list):
             raise ValueError(f"{topic}: must_not_say is a list of patterns")
+        for name in ("allowed_spans", "must_not_remain", "sentence_rules"):
+            if not isinstance(data.get(name, []), list):
+                raise ValueError(f"{topic}: {name} is a list")
+        rules = []
+        for rule in data.get("sentence_rules", []):
+            if not isinstance(rule, dict) or set(rule) != {"when", "needs", "forbids"} or not isinstance(rule["when"], list) \
+                    or not rule["when"] or (rule["needs"] is None and rule["forbids"] is None):
+                raise ValueError(f"{topic}: a sentence rule is {{when: [patterns], needs: pattern|null, forbids: "
+                                 f"pattern|null}} with at least one of needs and forbids")
+            rules.append((_compile(rule["when"], f"{topic} sentence_rules"),
+                          None if rule["needs"] is None else _compile([rule["needs"]], f"{topic} sentence_rules")[0],
+                          None if rule["forbids"] is None else _compile([rule["forbids"]], f"{topic} sentence_rules")[0]))
         return cls(
             topic=topic,
+            allowed_spans=_compile(data.get("allowed_spans", []), f"{topic} allowed_spans"),
+            must_not_remain=_compile(data.get("must_not_remain", []), f"{topic} must_not_remain"),
+            sentence_rules=tuple(rules),
             must_say={language: _compile(patterns if isinstance(patterns, list) else [None], f"{topic} must_say")
                       for language, patterns in must_say.items()},
             must_not_say=_compile(data["must_not_say"], f"{topic} must_not_say"),
@@ -261,6 +302,11 @@ def check(bounds: Bounds, text: str | None, *, language: str = "en",
         match = pattern.search(plain)
         if match:
             problems.append(f"promise: {match.group(0)!r}")
+    for sentence in _SENTENCES.findall(_NOT_A_NEGATION.sub(" ", plain)):
+        unconditional = _CONDITION.sub(" ", sentence)
+        if _REJECT_WORD.search(unconditional) and _NEGATION.search(unconditional):
+            problems.append(f"promise: a rejection ruled out: {_REJECT_WORD.search(unconditional).group(0)!r}")
+            break
     for pattern in CONTACT:
         if pattern.search(plain):
             problems.append("contact: a web address, email address or phone number")
@@ -269,6 +315,20 @@ def check(bounds: Bounds, text: str | None, *, language: str = "en",
         match = pattern.search(plain)
         if match:
             problems.append(f"unapproved_claim: {match.group(0)!r}")
+    if bounds.must_not_remain:
+        rest = plain
+        for pattern in bounds.allowed_spans:
+            rest = pattern.sub(" ", rest)
+        for pattern in bounds.must_not_remain:
+            match = pattern.search(rest)
+            if match:
+                problems.append(f"unapproved_claim: {match.group(0)!r} outside the allowed wording")
+    for sentence in _SENTENCES.findall(plain):
+        for when, needs, forbids in bounds.sentence_rules:
+            if all(pattern.search(sentence) for pattern in when):
+                if (needs is not None and not needs.search(sentence)) or (forbids is not None and forbids.search(sentence)):
+                    problems.append(f"unapproved_claim: {' '.join(sentence.split()[:8])!r}...")
+                    break
     for topic, pattern in TOPIC_WORDS.items():
         if topic != bounds.topic and topic not in bounds.related and pattern.search(plain):
             problems.append(f"other_topic: {topic}")

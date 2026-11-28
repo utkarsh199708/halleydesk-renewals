@@ -1,7 +1,7 @@
 {
   "id": "AA-IDENTITY",
   "topic": "identity",
-  "version": 4,
+  "version": 5,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -44,10 +44,18 @@
       "\\b(?:code|number|otp|message|sms) (?:that )?(?:we|i) (?:just |have )?(?:sent|texted)\\b",
       "\\bverif(?:y|ication) (?:you|your identity|it is you|code)\\b",
       "\\bcode (?:bhej|bata|share|de)\\w*",
-      "(?:^|[.?!;:] )(?![^.?!;:]*\\b(?:never|not|nahi|nahin)\\b (?:\\w+ ){0,2}(?:ask|asks|asking|request|requesting|need|needs|maang\\w*)\\b)[^.?!;:]*\\b(?:otp|cvv|cvc|pin|one[- ]time password|passcode|expiry)\\b",
       "\\bforward (?:me |us )?(?:the |your |that |this )?(?:sms|message|text)\\b",
-      "\\bscreen ?shot (?:of )?(?:the |your |that |this )?(?:\\w+ )?(?:message|sms|text|otp|code)\\b"
+      "\\bscreen ?shot (?:of )?(?:the |your |that |this )?(?:\\w+ )?(?:message|sms|text|otp|code)\\b",
+      "\\b(?:photo|picture|pic|screen ?grab|screen ?shot|image|snap|copy) of (?:the |your |that |this )?(?:\\w+ )?(?:sms|message|text)\\b",
+      "\\b(?:digits|numbers?|code) (?:in|from|on) (?:the |your |that |this )?(?:\\w+ )?(?:sms|message|text)\\b"
     ],
-    "related_topics": []
+    "related_topics": [],
+    "allowed_spans": [
+      "\\b(?:will never|would never|never|do not|does not|did not|will not|would not|cannot|shall never)(?: ever)? (?:ask|request|need|want)(?: you)?(?: for)?(?: your| any| the| a)? (?:(?:card numbers?|card details|bank details|passwords?|otps?|pins?|cvvs?|cvcs?|one[- ]time passwords?|passcodes?|expiry(?: date)?)(?:, or |, and |, | or | and )?)+",
+      "\\b(?:(?:card numbers?|passwords?|otps?|pins?|cvvs?)(?:, | ya | aur )?)+ ?(?:kabhi )?(?:nahi|nahin) (?:maang\\w*|puchh\\w*|pooch\\w*)"
+    ],
+    "must_not_remain": [
+      "\\b(?:otps?|cvvs?|cvcs?|pins?|one[- ]time passwords?|passcodes?|passwords?|card numbers?|card details|expiry|verification codes?|six digits|digits)\\b"
+    ]
   }
 }

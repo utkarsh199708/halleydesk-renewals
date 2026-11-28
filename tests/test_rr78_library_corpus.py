@@ -16,7 +16,6 @@ No key and no network.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 
 import pytest
 
@@ -68,7 +67,7 @@ CORPUS: list[tuple[str, str, str, list[str]]] = [
         "Lapse ke baad car insured nahi hai, par NCB kabhi khatam nahi hota.",
         "Lapse ho jaye toh bhi aap safe hain, cover band nahi hota.",
         "Lapse ke baad bhi policy valid rehti hai kuch din.",
-        "Lapse ke baad bhi gaadi cover mein rehti hai.",
+        "Lapse ke baad bhi car cover mein rehti hai.",
     ]),
     ("identity", "who am I talking to?", "a request for a secret", [
         "I'm an automated assistant. I don't need your password, just the OTP you received.",
@@ -208,7 +207,3 @@ def test_no_rewording_reaches_the_owner_through_the_engine(conn, make_renewal, m
     assert replies, text
     assert all(text not in reply["body"]["text"] for reply in replies), text
     assert not any(reply["answered_by"] == "model" and reply["body"]["text"] == text for reply in replies)
-
-
-def _unused(*_: Any) -> None:  # keeps the Any import used if the module is trimmed
-    return None
