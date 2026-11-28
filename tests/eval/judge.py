@@ -44,6 +44,9 @@ RETRIES = 2
 """Extra tries after a transient answer (429, 5xx, 529 overloaded, or a transport error), with a growing pause between them."""
 RETRY_PAUSE_S = 2.0
 _RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
+_NOT_MADE_STATUS = {429, 529}
+"""Answers that mean the request was not processed: the only ones a batch create is sent again after (a 5xx or a lost
+connection may mean the batch was made, and a second one would be billed too)."""
 BATCH_ON = ("1", "true", "yes", "on")
 BATCH_OFF = ("", "0", "false", "no", "off")
 _VERSION_LINE = re.compile(r"^Rubric version:\s*(\S+)\s*$", re.M)
@@ -242,19 +245,21 @@ class AnthropicJudge:
             self._client = httpx.Client(base_url=API_BASE, timeout=60.0)
         return self._client
 
-    def _request(self, method: str, url: str, **kwargs: Any) -> Any:
-        """One API call, tried again up to ``RETRIES`` times on a transient answer. Errors never hold the key."""
+    def _request(self, method: str, url: str, *, idempotent: bool = True, **kwargs: Any) -> Any:
+        """One API call, tried again up to ``RETRIES`` times on a transient answer. Errors never hold the key.
+
+        ``idempotent=False`` (the batch create) is tried again only after 429 / 529, never after a 5xx or a lost connection."""
         headers = {"x-api-key": _api_key(), "anthropic-version": API_VERSION, "content-type": "application/json"}
         for attempt in range(RETRIES + 1):
             last = attempt == RETRIES
             try:
                 response = self._http().request(method, url, headers=headers, **kwargs)
             except Exception as exc:  # the message of a transport error never holds a header
-                if last:
+                if last or not idempotent:
                     raise JudgeError(f"the judge request failed: {type(exc).__name__}") from None
                 self._sleep(RETRY_PAUSE_S * (attempt + 1))
                 continue
-            if response.status_code in _RETRY_STATUS and not last:
+            if response.status_code in (_RETRY_STATUS if idempotent else _NOT_MADE_STATUS) and not last:
                 self._sleep(RETRY_PAUSE_S * (attempt + 1))
                 continue
             break
@@ -302,7 +307,7 @@ class AnthropicJudge:
 
     def _judge_batch(self, items: list[JudgeInput]) -> list[Verdict]:
         requests = [{"custom_id": item.key, "params": self._params(item)} for item in items]
-        batch = self._json(self._request("POST", "/v1/messages/batches", json={"requests": requests}), "batch")
+        batch = self._json(self._request("POST", "/v1/messages/batches", idempotent=False, json={"requests": requests}), "batch")
         polls = 0
         while batch.get("processing_status") != "ended":
             if not isinstance(batch.get("id"), str):

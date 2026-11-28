@@ -21,7 +21,8 @@ only flags a turn that passed (advisory, non-blocking).
 Output: ``<out-dir>/<date>-<sha>-judge.json`` and ``.md`` (default ``docs/eval``) with the judge id and the rubric version. No reply
 and no owner message is written there, only scores and the judge's one-line reasons with contact shapes redacted. Generated
 reports, not for committing. Exit code: 0 done (calibration passed / no deterministic failure), 1 calibration below 85% or a
-deterministic failure, 2 the run could not start.
+deterministic failure, 2 the run could not start or the judge could not give its verdicts (a broken answer, an API error after
+the retries, a slow batch without --sync-fallback), on the calibration path and the sample path alike.
 
 The key is read from ``ANTHROPIC_API_KEY`` only, at request time; this script never prints, stores or logs it. No server, no port.
 """
@@ -202,13 +203,18 @@ def _pick_judge(args: argparse.Namespace, under_test: str | None) -> Any:
     return judge.get_judge(under_test=under_test)
 
 
-def _calibrate(judge_impl: Any, out: Path, stamp: str) -> int:
+def _calibrate(judge_impl: Any, out: Path, stamp: str, sync_fallback: bool = False) -> int:
+    """Exit 0 agreement reached, 1 below the threshold, 2 the judge could not give its verdicts (never counted as 1)."""
     from eval import judge
 
     items = judge.load_calibration()
     if isinstance(judge_impl, judge.MockJudge):
         judge_impl = judge.MockJudge.from_calibration(items)  # the mock answers the scores the file scripts for it
-    result = judge.check_calibration(judge_impl, items)
+    try:
+        result = _with_fallback(lambda: judge.check_calibration(judge_impl, items), judge_impl, sync_fallback)
+    except judge.JudgeError as exc:
+        print(f"The judge failed: {exc}")
+        return 2
     print(f"Calibration: judge {result['judge_id']}, rubric {result['rubric']}: {result['agree']}/{result['total']} agree "
           f"({result['agreement']:.1%}; threshold {result['threshold']:.0%}); pairs ordered good > bad: {result['pairs_ordered']}/{result['pairs']}.")
     if result["disagreements"]:
@@ -217,6 +223,20 @@ def _calibrate(judge_impl: Any, out: Path, stamp: str) -> int:
     (out / f"{stamp}-judge-calibration.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
     print("PASS" if result["passed"] else "FAIL")
     return 0 if result["passed"] else 1
+
+
+def _with_fallback(work: Any, judge_impl: Any, sync_fallback: bool) -> Any:
+    """Run ``work``; when the batch is slow, run it again synchronously if allowed, else let the BatchTimeout through."""
+    from eval import judge
+
+    try:
+        return work()
+    except judge.BatchTimeout as exc:
+        if not sync_fallback:
+            raise judge.JudgeError(f"the batch is slow ({exc}). Run again later, or with --sync-fallback") from None
+        print(f"The batch is slow ({exc}); judging synchronously instead.")
+        judge_impl.batch = False
+        return work()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -269,7 +289,7 @@ def _main(args: argparse.Namespace) -> int:
     stamp = f"{date.today().isoformat()}-{sha}"
     out = Path(args.out_dir)
     if args.calibrate:
-        return _calibrate(judge_impl, out, stamp)
+        return _calibrate(judge_impl, out, stamp, args.sync_fallback)
 
     for name in [n for n in os.environ if n.startswith("RENEWALS_") and not (args.mode == "model" and n in ("RENEWALS_LLM_MODEL", "RENEWALS_LLM_EFFORT"))]:
         del os.environ[name]
@@ -287,14 +307,7 @@ def _main(args: argparse.Namespace) -> int:
 
     inputs = build_inputs(cases, captured, run["turns"])
     try:
-        rows = judge_turns(run["turns"], inputs, judge_impl)
-    except judge.BatchTimeout as exc:
-        if not args.sync_fallback:
-            print(f"The batch is slow: {exc}. Run again later, or with --sync-fallback.")
-            return 2
-        print(f"The batch is slow ({exc}); judging synchronously instead.")
-        judge_impl.batch = False
-        rows = judge_turns(run["turns"], inputs, judge_impl)
+        rows = _with_fallback(lambda: judge_turns(run["turns"], inputs, judge_impl), judge_impl, args.sync_fallback)
     except judge.JudgeError as exc:
         print(f"The judge failed: {exc}")
         return 2
