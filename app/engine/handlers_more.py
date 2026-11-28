@@ -248,3 +248,6 @@ def report_claim(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None
     """'Report a claim' (the button on the policy message): the one phase-2 teaser. Nothing else changes."""
     renewal = _renewal(conn, renewal_id)
     outbound.send(conn, renewal_id, cards_more.claim_teaser(cards.language_of(renewal)))
+
+
+from app.engine import self_service  # noqa: E402,F401  (RR-85: registers the policy copy and rating taps)
