@@ -659,6 +659,14 @@ _POLICY_IS_WITH = re.compile(
     r"\b(?:your|aapk[aei])\s+(?:current\s+|existing\s+|present\s+|expiring\s+|maujooda\s+)?policy\s+(?:today\s+|now\s+|abhi\s+)?"
     r"(?:is|hai)\s+(?:with|from|by|a|an)\s+(?:the\s+)?$", re.I,
 )
+# RR-120: "HDFC ERGO stays on the card, since it's your current insurer", "..., which is your current insurer",
+# "kyunki woh aapka current insurer hai": said of the name before the pronoun
+_IT_IS_CURRENT = re.compile(
+    r"\b(?:it|this\s+one|that\s+one|that|which|who|they)\s*(?:'s|’s|\s+is|\s+are|\s+was|\s+remains)\s+"
+    r"(?:still\s+|also\s+|actually\s+|already\s+)?(?:your|the)\s+(?:current|existing|present)\s+insurer\b"
+    r"|\b(?:woh|wo|yeh|ye|yahi|wahi)\s+(?:hi\s+)?aapk[aei]\s+(?:current|maujooda|existing)\s+insurer\b", re.I,
+)
+_YOU_ARE_WITH = re.compile(r"\byou(?:'re|’re|\s+are)\s+(?:currently\s+|now\s+|already\s+|still\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I)
 _CURRENT_ALIAS = re.compile(r"\b(?:(?:your|the|aapk[aei])\s+)?(?:current|existing|present|maujooda)\s+(?:insurer|one|company)\b", re.I)
 _CURRENT_BEFORE = re.compile(r"(?:\s*,|\s*\(|\s+is|\s+hai|\s*[-–:])?\s*(?:your|the|aapk[aei])?\s*", re.I)
 _CURRENT_AFTER = re.compile(r"(?:\s+is|\s+hai)?\s*[,:(\-–]?\s*(?:is\s+)?", re.I)
@@ -2640,15 +2648,33 @@ def _cashless_many(sentence: _Sentence, panel: Panel, context: list[str] | None 
     return []
 
 
-def _current_insurer(sentence: _Sentence, panel: Panel) -> list[Problem]:
+def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | None = None) -> list[Problem]:
     """"Your current insurer is X", "X, your current insurer", "you are currently insured with X", "your existing
-    policy is with X": X must be the insurer on the record."""
+    policy is with X": X must be the insurer on the record. RR-120 adds "X ..., since it's your current insurer",
+    "X, which is your current insurer" (the name before the pronoun, or the one insurer the reply was speaking of)
+    and "you're currently with X"."""
     if not panel.current or sentence.is_question:
         return []
     text = sentence.text
+    for found in _IT_IS_CURRENT.finditer(text):
+        lead = re.split(r"[;:]", text[:found.start()])[-1]
+        if _DENIES.search(lead[-12:]) or _SUPPOSES.search(lead) or re.search(r"\b(?:becomes|become|would\s+be|will\s+be)\b", lead, re.I):
+            continue
+        # the name before the pronoun; "your current insurer" itself is read as a mention of the insurer on the record
+        before = [item for item in sentence.named if item[2] <= found.start() and not _CURRENT_ALIAS.fullmatch(text[item[1]:item[2]])]
+        code = before[-1][0] if before else (context[0] if context and len(context) == 1 else "")
+        if code and code != panel.current:
+            words = text[before[-1][1] if before else found.start():found.end()].strip()
+            return [Problem(
+                words, f"The current insurer on the record is {catalog.insurer_name(panel.current)}, not {catalog.insurer_name(code)}.",
+            )]
     for code, start, end in sentence.named:
         lead = text[:start]
+        if _CURRENT_ALIAS.fullmatch(text[start:end]):
+            continue
         said = _POLICY_IS_WITH.search(lead) or (_INSURED_WITH.search(lead) if _NOW.search(text) and not _AT_RENEWAL.search(text) else None)
+        if said is None and not _AT_RENEWAL.search(text) and not _SUPPOSES.search(lead):
+            said = _YOU_ARE_WITH.search(lead)
         if code != panel.current and said is not None:
             return [Problem(
                 text[said.start():end].strip(),
@@ -3097,7 +3123,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
             report(_counts(sentence, position, figure, source, reply))
         for found in (_topic_and_time(sentence, reply), _start_or_end(sentence, reply), _moves_way(sentence, reply),
                       _rankings(sentence, panel),
-                      _cashless(sentence, panel), _cashless_many(sentence, panel, reply.context), _current_insurer(sentence, panel),
+                      _cashless(sentence, panel), _cashless_many(sentence, panel, reply.context), _current_insurer(sentence, panel, reply.context),
                       _advice(sentence, panel),
                       _pressure(sentence), _more_advice(sentence), _set_against(sentence, panel)):
             for problem in found:
