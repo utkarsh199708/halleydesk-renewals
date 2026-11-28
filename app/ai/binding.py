@@ -553,6 +553,7 @@ _ORDINAL_RANK = _rx(
     # the tools rank the highest share of claims paid and the largest network, never the lowest or the smallest
     r"\b(?:lowest|smallest|worst)\s+(?:share\s+of\s+claims(?:\s+paid)?|claims?[\s-]paid(?:\s+share)?)\b",
     r"\b(?:fewest|least)\s+garages\b", r"\bsmallest\s+(?:garage\s+|cashless\s+)?network\b",
+    r"\b(?:(?:at\s+the\s+)?bottom|last)\s+(?:on|for|in)\s+(?:the\s+)?(?:share\s+of\s+)?claims?(?:[\s-]paid|\s+settle\w*)?\b",
 )
 _PLURAL_AFTER = re.compile(r"s\b|\s+(?:premiums|prices|ones|quotes|options|three|two|four)\b", re.I)
 _PLURAL_BEFORE = re.compile(
@@ -611,8 +612,14 @@ _LIST_GAP = re.compile(
 )  # "SBI General (₹14,948): ...", "**SBI General**: ...", "SBI General [₹14,948]: ..."  # "SBI General (₹14,948): ..."
 _ITEM_BREAK = re.compile(r",|\b(?:and|but|lekin|yet)\b", re.I)
 _ALONGSIDE = re.compile(
-    r"\s*,\s*(?:just\s+|exactly\s+)?(?:(?P<unlike>unlike)|like|as\s+well\s+as|along\s+with|together\s+with|same\s+as|"
+    r"\s*[,(—–-]\s*(?:just\s+|exactly\s+|much\s+|very\s+much\s+)?(?:(?P<unlike>unlike)|like|as\s+well\s+as|along\s+with|together\s+with|same\s+as|"
     r"similar\s+to|as\s+with)\s+(?:the\s+)?", re.I,
+)
+# what follows the aside: "SBI General (like HDFC ERGO) is", "... — like HDFC ERGO — is", ", like HDFC ERGO, offers",
+# ", like HDFC ERGO, are both"
+_ALONGSIDE_TAIL = re.compile(
+    r"\s*[,)—–-]\s*(?:(?:is|are|hai|hain)\s+)?(?:also\s+|still\s+|too\s+|both\s+)*(?:not\s+)?"
+    r"(?:(?:offers?|has|have|gives?|provides?)\s+)?", re.I,
 )
 _RELATIVE_GAP = re.compile(r"\s*,\s*(?:which|that|who)\b[^,;:()]{0,50}", re.I)
 _AND_GAP = re.compile(r"[^,;:()]{0,70}\b(?:and|aur|but|lekin|yet)\s+(?:(?:is|are|also|still|hai)\s+)*(?:not\s+|no\s+|non[\s-]?)?$", re.I)
@@ -692,10 +699,13 @@ _AFTER_THE_CHOICE = re.compile(
 _DONE = re.compile(r"\b(?:payment|premium)\s+(?:is|was|has\s+been)\s+(?:received|done|made|complete)\b"
                    r"|\bpolicy\s+(?:is|was|has\s+been)\s+issued\b", re.I)
 _IS_NOT_CURRENT = re.compile(
-    r"\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+(?:your|the)\s+(?:current|existing|present)\s+insurer\b", re.I,
+    r"\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+(?:(?:your|the)\s+(?:current|existing|present)\s+insurer|"
+    r"(?:currently|now|presently)\s+(?:your|the)\s+insurer)\b", re.I,
 )
 _NOT_WITH = re.compile(
-    r"\byou(?:'re|’re|\s+are)\s+(?:not|no\s+longer)\s+(?:currently\s+|now\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I,
+    r"\b(?:you(?:'re|’re|\s+are)\s+(?:not|no\s+longer)|you\s+aren['’]t)\s+(?:currently\s+|now\s+)?(?:insured\s+)?with\s+(?:the\s+)?$"
+    # "Your current insurer isn't HDFC ERGO"
+    r"|\byour\s+(?:current|existing|present)\s+insurer\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$", re.I,
 )
 _HI_CURRENT_IS = re.compile(
     r"\baapk[aei]\s+(?:abhi\s+k[aei]|abhi\s+wal[aei]|filhaal\s+k[aei]|maujooda|current|existing)\s+insurer\s+(?:hai\s+)?$", re.I,
@@ -947,7 +957,7 @@ _RUN_VERSUS = re.compile(
     r"\s*(?:\([^)]*\)\s*)?,?\s*(?:vs\.?|versus|against|and|aur|ke\s+mukable(?:\s+mein)?|compared\s+(?:with|to))\s+", re.I
 )
 _RUN_MOVES = re.compile(
-    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:to|se|in\s+place\s+of|instead\s+of|ki\s+jagah|se\s+badhkar|se\s+ghatkar|down\s+to|up\s+to)\s+", re.I
+    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:to|se|in\s+place\s+of|instead\s+of|rather\s+than|ki\s+jagah|se\s+badhkar|se\s+ghatkar|down\s+to|up\s+to)\s+", re.I
 )
 # "the lowest premium is ₹x", "lowest premium on this panel for the same cover: ₹x", "sabse kam premium ₹x hai"
 _LOWEST_IS = re.compile(
@@ -1381,6 +1391,10 @@ def _in_spoken_order(sentence: _Sentence, figure: Figure, reply: _Reply) -> bool
         codes.append(code)
     if not set(codes) & set(reply.context + reply.header):
         return None  # "Bajaj Allianz is cashless too. Claims paid: 97.1% against 99.5%": the run is not about the last named
+    if any(code not in reply.spoken for code in codes) and not set(reply.context) <= set(codes):
+        # the unnamed current insurer completes a run only when the reply was speaking of the run's other insurer alone:
+        # "SBI General and Bajaj Allianz are cheaper. Claims paid: 97.1% against 99.5%" reads 99.5% as Bajaj Allianz's
+        return False
     order = [spoken.index(code) for code in codes]
     return order == sorted(order)
 
@@ -2717,7 +2731,7 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
         plain = before is not None and _SUBJECT_GAP.fullmatch(gap) and not _JOINS.search(gap)
         hangs = None
         alongside = None
-        if before is not None and not plain and re.fullmatch(r"\s*,\s*(?:(?:is|are|hai)\s+)?(?:also\s+|still\s+|too\s+)?(?:not\s+)?", gap):
+        if before is not None and _ALONGSIDE_TAIL.fullmatch(gap):  # a dash gap also reads as a plain one
             earlier = sentence.last_before(before[1])
             joined = _ALONGSIDE.fullmatch(text[earlier[2]:before[1]]) if earlier is not None else None
             if joined:
@@ -2909,7 +2923,9 @@ def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | Non
                     said = None
         if said is None and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text):
             said = _HI_CURRENT_IS.search(lead)
-        if said is None and code == panel.current and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text):
+        if said is None and code == panel.current and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text) \
+                and not (_AFTER_THE_CHOICE.search(re.split(r"[;:]", lead)[-1]) or _DONE.search(text)):
+            # "Once you pay SBI General, HDFC ERGO is no longer your current insurer" is true after the switch
             # "HDFC ERGO is not your current insurer", "You're not with HDFC ERGO right now", said of the insurer on the record
             after_name, before_name = _IS_NOT_CURRENT.match(text[end:]), _NOT_WITH.search(lead)
             if after_name or before_name:

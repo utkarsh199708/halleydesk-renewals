@@ -78,6 +78,9 @@ STILL_SENT_BACK = [
     # a run whose insurers the sentence before does not name
     f"SBI General is cheaper than HDFC ERGO. Bajaj Allianz is cashless too. Claims paid: {{{{{SBI}.claims_paid}}}} against "
     f"{{{{{HDFC}.claims_paid}}}}.",
+    # review of 09a5dda: the unnamed current insurer must not complete the order of a run about other named insurers
+    f"SBI General and Bajaj Allianz are cheaper. Claims paid: {{{{{SBI}.claims_paid}}}} against {{{{{HDFC}.claims_paid}}}}.",
+    f"Bajaj Allianz and SBI General are cheaper. Claims paid: {{{{{SBI}.claims_paid}}}} against {{{{{HDFC}.claims_paid}}}}.",
     # item 21 is unchanged
     f"HDFC ERGO is cashless at your dealer's workshop. It costs {{{{{SBI}.premium}}}}.",
 ]

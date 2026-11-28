@@ -70,6 +70,32 @@ TRUE_CURRENT = [
     "You're now with HDFC ERGO: the payment is received.",
 ]
 
+# review of 09a5dda: after the choice or the payment, the record's insurer is no longer the one (Rohan: HDFC ERGO)
+AFTER_THE_SWITCH = [
+    "Once you pay SBI General, HDFC ERGO is no longer your current insurer.",
+    "After the switch, you're no longer with HDFC ERGO.",
+    "Once the payment is received, you are no longer insured with HDFC ERGO.",
+]
+
+
+@pytest.fixture
+def rohan_ledger(conn, make_renewal):
+    renewal = make_renewal(state="quotes_shown")
+    tools = ToolBox(conn, renewal["id"], language="en")
+    tools.call("get_renewal")
+    tools.call("compare_quotes")
+    return build_ledger(tools.calls, today=clock.now())
+
+
+@pytest.mark.parametrize("draft", AFTER_THE_SWITCH)
+def test_no_longer_with_the_current_insurer_after_the_switch_passes(rohan_ledger, draft) -> None:
+    verdict = verify(draft, rohan_ledger, language="en")
+    assert not any("current insurer on the record" in note for note in verdict.notes), verdict.notes
+
+
+def test_a_bare_false_negative_is_still_sent_back(rohan_ledger) -> None:
+    assert verify("HDFC ERGO is not your current insurer.", rohan_ledger, language="en").misused
+
 
 @pytest.mark.parametrize("draft", TRUE_CURRENT)
 def test_a_true_current_insurer_still_passes(ledger, draft) -> None:
