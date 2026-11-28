@@ -257,3 +257,32 @@ def test_a_pure_claims_how_to_still_gets_the_person_can_answer_reply(phone, conn
     replies = _ask(phone, rohan, text)
     _assert_understood(conn, rohan, replies)
     assert _first_text(replies) == render.a_person_can_answer(PARTNER, "en")
+
+
+# --------------------------------------------------------------------------------------------- gate of c9d9eb0
+DAMAGE_IN_OTHER_WORDS = ["A tree fell on my car, how do I claim?", "how do I claim for a broken windshield",
+                         "The windscreen cracked, how do I claim?", "how do I claim, my bumper got smashed",
+                         "My car was vandalised, how do I claim", "my car got hit, how do I claim",
+                         "how do I claim, I had a mishap on the highway"]
+
+
+@pytest.mark.parametrize("text", DAMAGE_IN_OTHER_WORDS)
+def test_a_claims_question_that_reports_damage_in_other_words_still_reaches_a_person(phone, conn, rohan, text) -> None:
+    """Gate of c9d9eb0: these got 'a person can answer', counted as understood, and never reached a person.
+    The how-to reply is only for a claims question that reports nothing; anything more is never 'understood'
+    without a person (FR-24, PRD 4.8)."""
+    phone.drive_to(rohan, "quotes_shown")
+    first = _ask(phone, rohan, text)
+    assert _first_text(first) != render.a_person_can_answer(PARTNER, "en")
+    if row(conn, rohan)["handled_by"] != "operator":
+        _ask(phone, rohan, text)  # as on main: a miss, and the second miss hands over
+    assert row(conn, rohan)["handled_by"] == "operator"
+    assert audit.list(conn, rohan, action="handoff_raised")
+
+
+def test_two_of_those_in_a_row_hand_over_as_on_main(phone, conn, rohan) -> None:
+    phone.drive_to(rohan, "quotes_shown")
+    _ask(phone, rohan, "A tree fell on my car, how do I claim?")
+    _ask(phone, rohan, "My car was vandalised, how do I claim")
+    assert row(conn, rohan)["handled_by"] == "operator"
+    assert len(audit.list(conn, rohan, action="handoff_raised")) == 1
