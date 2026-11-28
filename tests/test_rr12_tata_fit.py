@@ -246,6 +246,23 @@ def test_every_flag_on_card_passes_the_channel_limits(conn, renewals, monkeypatc
                 assert message.text.strip()
 
 
+def test_the_message_with_the_option_list_carries_a_price(conn, renewals, make_renewal, monkeypatch) -> None:
+    monkeypatch.setenv(FLAG, "on")
+    for renewal in renewals:
+        quote_set, shown = priced(conn, renewal)
+        last = cards.prices_card(renewal, quote_set, shown)[-1]
+        assert last.kind == "list" and "₹" in last.text
+    rohan = renewals[0]
+    quote_set, shown = priced(conn, rohan)
+    section = text_of(cards.prices_card(rohan, quote_set, shown)).split("How it compares", 1)[1]
+    assert re.search(r"In plain words: SBI General costs ₹[\d,]+ less than HDFC ERGO, your current insurer\.", section)
+
+    lowest = make_renewal(policy={"insurer_code": "SBI_GENERAL"})
+    quote_set, shown = priced(conn, lowest)
+    section = text_of(cards.prices_card(lowest, quote_set, shown)).split("How it compares", 1)[1]
+    assert re.search(r"In plain words: SBI General, your current insurer, has the lowest premium of these 4: ₹[\d,]+\.", section)
+
+
 def test_a_section_is_never_split_across_two_messages(conn, renewals, monkeypatch) -> None:
     monkeypatch.setenv(FLAG, "on")
     for renewal in renewals:

@@ -108,6 +108,8 @@ STRINGS: dict[str, str] = {
         "I am showing {shown} of {panel} insurers by a fixed rule: your current insurer, then the three lowest "
         "premiums, and {insurer} because you named it."
     ),
+    "compares.current_lowest": "In plain words: {current}, your current insurer, has the lowest premium of these {count}: {premium}.",
+    "compares.lowest_only": "In plain words: {low} has the lowest premium of these {count}: {premium}.",
     "compares.claims": "Claims paid, where a source is named: {figures}.",
     "compares.garages": "Cashless garages, where a source is named: {figures}.",
     "compares.figure": "{insurer} {value} ({label})",
@@ -256,6 +258,24 @@ def _not_covered(quote_set: QuoteSet) -> list[str]:
     return lines
 
 
+def _difference_line(options: Sequence[Mapping[str, Any]], lang: str) -> str | None:
+    """The price difference in plain words, with a rupee figure, so a price sits next to the option list."""
+    if not options:
+        return None
+    low = min(options, key=lambda option: (option["premium"], option["insurer_code"]))
+    current = next((option for option in options if option["is_current_insurer"]), None)
+    if current is None:
+        return _text("compares.lowest_only", low=low["insurer_name"], count=len(options), premium=rupees(low["premium"]))
+    if current["premium"] == low["premium"]:
+        return _text(
+            "compares.current_lowest", current=current["insurer_name"], count=len(options), premium=rupees(low["premium"])
+        )
+    return cards.text_for(
+        "compare.cheaper", lang, low=low["insurer_name"], current=current["insurer_name"],
+        difference=rupees(abs(low["difference_vs_current"])),
+    )
+
+
 def _figure_lines(options: Sequence[Mapping[str, Any]], lang: str) -> list[str]:
     """The sourced claims-paid and garage figures of the insurers shown; nothing for a sample figure."""
     lines: list[str] = []
@@ -356,6 +376,9 @@ def prices_card(
     else:
         compares.append(_text("compares.rule", shown=len(shown), panel=panel))
     view = compare.compare(quote_set, facts.record, [quote.insurer_code for quote in shown])
+    difference = _difference_line(view["options"], lang)
+    if difference:
+        compares.append(difference)
     compares += _figure_lines(view["options"], lang)
     factors = _factor_line(shown)
     if factors:
