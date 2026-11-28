@@ -86,8 +86,10 @@ def _engine(monkeypatch: pytest.MonkeyPatch, renewal_id: int, question: str, tex
 
 
 def test_every_bounded_topic_takes_the_library_wording_only() -> None:
-    assert approved.FIXED == ("identity", "lapse", "claims_handler", "idv", "grievance", "commission", "ncb",
-                              "cashless", "zero_dep")
+    # The parent branch keeps its own order of the same nine topics (pinned in test_rr78_library_data.py).
+    assert len(approved.FIXED) == len(set(approved.FIXED)) == 9
+    assert set(approved.FIXED) == {"identity", "lapse", "claims_handler", "idv", "grievance", "commission", "ncb",
+                                   "cashless", "zero_dep"}
     assert set(approved.BOUNDED) == set(approved.FIXED)
 
 

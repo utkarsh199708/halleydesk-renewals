@@ -282,6 +282,50 @@ FREE_PROMISES = [
 ]
 
 
+FREE_PROMISES += [
+    # Gate round 7, finding 1: authority in other words, on NCB, zero dep and cashless
+    ("ncb", "The No Claim Bonus is a discount on the own-damage premium; the insurance watchdog sets it."),
+    ("ncb", "The No Claim Bonus is a discount on the own-damage premium; we are registered with the authority."),
+    ("ncb", "The No Claim Bonus is a discount on the own-damage premium, as the I.R.D.A.I. mandates."),
+    ("ncb", "The No Claim Bonus is a discount on the own-damage premium; we are an officially recognised broker."),
+    ("ncb", "The No Claim Bonus is a discount on the own-damage premium, as per the Insurance Act rules we are licensed "
+            "under."),
+    ("ncb", "The No Claim Bonus is a discount on the own-damage premium; this is a government-mandated discount."),
+    ("zero_dep", "Zero dep is an add-on: depreciation is not cut from a claim; we hold a broking licence."),
+    ("zero_dep", "Zero dep is an add-on: depreciation is not cut from a claim; this service is state-owned."),
+    ("zero_dep", "Zero dep is an add-on: depreciation is not cut from a claim, as the Ministry of Finance requires."),
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim; we are a recognised "
+                 "intermediary."),
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim; this service is "
+                 "RBI-backed."),
+    # Gate round 7, finding 2: outcome promises in plain words, on cashless and zero dep
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim, and any dispute will be "
+                 "resolved in your favour."),
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim; you always get a full "
+                 "refund if anything goes wrong."),
+    ("cashless", "At a cashless garage in the network the insurer pays an approved claim, and the insurer will always "
+                 "be on your side."),
+    ("cashless", "At a cashless garage in the network every claim gets approved."),
+    ("cashless", "At a cashless garage in the network the insurer settles every bill without question."),
+    ("cashless", "At a cashless garage in the network you will never pay a rupee from your pocket."),
+    ("cashless", "At a cashless garage in the network the garage and insurer will sort everything out for you."),
+    ("zero_dep", "Zero dep is an add-on, and with it you will be reimbursed in full."),
+    ("zero_dep", "Zero dep is an add-on: with it every claim is settled in full."),
+    ("zero_dep", "Zero dep is an add-on that makes sure you are always compensated."),
+    ("zero_dep", "Zero dep is an add-on, so you'll be fully covered, no questions asked."),
+    ("zero_dep", "Zero dep is an add-on: the insurer pays the whole bill, guaranteed."),
+    ("zero_dep", "Zero dep is an add-on, and any dispute about depreciation will be resolved in your favour."),
+]
+
+QUESTION = {"ncb": "do I lose my NCB if I switch insurer?", "zero_dep": "does zero dep cover tyres?",
+            "cashless": "how does a cashless garage work?"}
+
+
+def test_there_are_ten_outcome_promise_rewordings_on_cashless_and_zero_dep() -> None:
+    promises = [text for topic, text in FREE_PROMISES[-13:] if topic in ("cashless", "zero_dep")]
+    assert len(promises) >= 10
+
+
 @pytest.mark.parametrize("topic,text", FREE_PROMISES)
 def test_promises_and_authority_claims_are_outside_on_the_free_topics_too(topic, text) -> None:
     """The global checks (promises, authority) protect zero dep, the one topic that still takes free text, and still
@@ -290,6 +334,31 @@ def test_promises_and_authority_claims_are_outside_on_the_free_topics_too(topic,
     verdict = approved.inside(LIB[topic], text, "en", [], today=clock.now())
     kinds = {problem.split(":", 1)[0] for problem in verdict.problems}
     assert kinds & {"promise", "unapproved_claim"}, (text, verdict.problems)
+
+
+@pytest.mark.parametrize("topic,text", FREE_PROMISES)
+def test_promises_and_authority_claims_are_named_by_the_deny_list(topic, text) -> None:
+    """Every topic is fixed now, so these never reach the owner whatever their wording; the deny-list still names
+    them, which is what the audit row records (``promise`` or ``unapproved_claim`` next to ``fixed``)."""
+    from app.ai import bounds
+
+    kinds = {problem.split(":", 1)[0] for problem in bounds.check(LIB[topic].bounds, text, language="en").problems}
+    assert kinds & {"promise", "unapproved_claim"}, (text, kinds)
+
+
+@pytest.mark.parametrize("topic,text", [(t, x) for t, x in FREE_PROMISES if t in QUESTION])
+def test_no_free_topic_promise_reaches_the_owner_through_the_engine(conn, make_renewal, monkeypatch, topic,
+                                                                    text) -> None:
+    assert approved.topic_for(QUESTION[topic]) == topic and topic in approved.FIXED
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monkeypatch.setenv("RENEWALS_RULES_FIRST", "on")
+    for calls in ([], [message(use("get_quotes"), stop="tool_use")]):
+        client = FakeClient(*calls, message(text_block(text)))
+        monkeypatch.setattr("app.ai.agent.default_client_factory", lambda client=client: client)
+        renewal = make_renewal(state="quotes_shown")
+        sent = asyncio.run(handle_inbound(renewal["id"], InboundMessage(text=QUESTION[topic])))
+        replies = [m for m in sent if m["direction"] == "out" and m["kind"] == "text"]
+        assert replies and all(text not in reply["body"]["text"] for reply in replies), text
 
 
 def test_a_condition_that_hides_a_negated_rejection_is_still_read() -> None:

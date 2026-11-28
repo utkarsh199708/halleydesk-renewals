@@ -158,8 +158,9 @@ def test_a_correct_free_zero_dep_reply_gets_the_library_answer(conn, make_renewa
 
 
 def test_a_harmless_ncb_reply_is_replaced_by_the_library_answer(conn, make_renewal, switched_on, monkeypatch) -> None:
-    """Gate round 7: NCB takes the library wording only, so even a correct free reply is replaced."""
-    fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
+    """Gate round 7: NCB takes the library wording only, so even a correct free reply is replaced, and the audit row
+    says why (``fixed`` and nothing else)."""
+    client = fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
     renewal = make_renewal(state="quotes_shown")
 
     (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
@@ -168,6 +169,10 @@ def test_a_harmless_ncb_reply_is_replaced_by_the_library_answer(conn, make_renew
     assert reply["answered_by"] == "simulated" and reply["body"]["text"] == expected
     (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
     assert detail["problems"] == ["fixed"] and detail["topic"] == "ncb"
+    assert len(client.requests) == 1
+    status = approved.library_status()
+    assert status["checked"] == 1 and status["inside"] == 0 and status["replaced"] == 1
+    assert status["by_topic"] == {"ncb": {"inside": 0, "replaced": 1}}
 
 
 def test_a_model_reply_off_the_library_topics_is_never_checked(conn, make_renewal, switched_on, monkeypatch) -> None:
@@ -416,7 +421,7 @@ def test_an_answer_from_the_owners_quotes_gets_the_library_answer(conn, make_ren
     (reply,) = texts(engine_turn(renewal["id"], words))
     assert reply["answered_by"] == "simulated"
     assert not reply["body"]["text"].startswith("The first option")
-    assert reply["body"]["text"].startswith(approved.library()["zero_dep"].answer["en"][:20])
+    assert reply["body"]["text"].startswith(approved.library()["zero_dep"].answer["en"][:40])
     (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
     assert detail["problems"] == ["fixed"]
     status = approved.library_status()

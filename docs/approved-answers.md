@@ -110,7 +110,9 @@ row, so the riskiest claims are now checked by structure rather than by phrase:
   round 7 also "regulated", "govt", "government-certified / recognised / sponsored", "I.R.D.A." and "I R D A" with
   dots or spaces, a "broking / insurance / agency licence", "hold a licence", "state-backed / state-run", a
   "ministry" and "accredited", and since round 8 the bare "licensed / licenced" and "our / a / the licence", and
-  the Hinglish "sarkar / sarkari"
+  the Hinglish "sarkar / sarkari"; from the parent branch's own round-7 fix also "registered with / under", a
+  "recognised" or "official" broker or intermediary, "I.R.D.A.I." with dots, the Insurance Act, and "RBI / state /
+  government / govt / ministry-backed, -owned, -run, -mandated, -controlled"
   ("working for the insurance regulator", "IRDAI-authorised", "an IRDA-registered broker", "this service is
   government-backed"); no library answer names one. This is a list of words: an authority claimed in words it does
   not name gets past (see the known gaps).
@@ -200,7 +202,9 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
    topics in one message, or a topic plus anything else, is not matched. Precision comes first. The demo-script and
    live-smoke messages are not matched (a test checks this).
 2. A reply that asks for a person, a rule-written reply and a turn with a note from a person are never touched.
-   **The owner's own case.** For a term the knowledge base defines (lapse, NCB, IDV, zero dep, cashless), when the
+   **The owner's own case** (now only a label: every topic is fixed, so such a reply is replaced as well; the
+   library answer carries the owner's own figure). For a term the knowledge base defines (lapse, NCB, IDV, zero dep,
+   cashless), when the
    model called a tool none of the topic's own figures comes from (their quotes, their policy), the question was
    about the owner's own case ("does my policy have zero dep?"). The reply is then checked without the figure check
    only, since it carries the owner's figures (grounding has checked them). The disclosures still apply: a lapse reply
@@ -211,7 +215,8 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
    gate round 8 every bounded topic is fixed, so an own-case reply is replaced by the library answer (with the
    owner's figure where the tool results hold it) all the same; the own-case reading only decides which problems
    are logged next to `fixed`.
-3. Inside the bounds, the model's reply goes out unchanged.
+3. Inside the bounds, the model's reply would go out unchanged; with every topic fixed, only the library's own
+   wording is inside, so on a library question the owner always reads the library answer.
 4. Outside, the library's answer goes out, labelled `answered_by='simulated'` (rule-written, never the model's). It is
    audited as `reply_blocked` with `reason` "outside the answer library's bounds", the answer's `id`, `version`,
    `status` and `approver`, and the kinds of problem found (never the text). The model's stored history gets a short
