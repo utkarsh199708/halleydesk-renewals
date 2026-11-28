@@ -1157,7 +1157,7 @@ async def test_the_pay_link_message_says_no_money_moves(conn, journey) -> None:
     from app import security
 
     token = link["body"]["link_url"].rsplit("/pay/", 1)[1]
-    assert security.verify_token(token)["payment_id"] == payment["id"]  # the link names the payment, not an amount
+    assert security.verify_row_token(token, payment["created_at"])["payment_id"] == payment["id"]  # names the payment (RR-101: row-bound)
 
 
 async def test_a_second_confirm_tap_resends_the_link_and_creates_no_second_payment(conn, journey) -> None:

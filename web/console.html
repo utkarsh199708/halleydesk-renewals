@@ -126,21 +126,14 @@
       <div class="bulk-bar">
         <button type="button" id="bulk-send" class="btn btn-primary" disabled>Send reminders to selected</button>
         <span class="muted" id="bulk-count">0 selected</span>
-        <a class="btn" href="/api/console/renewals.csv" download>Download book (CSV)</a>
-        <a class="btn" href="/api/console/audit.csv" download>Download audit trail (CSV)</a>
+        <a class="btn" id="csv-book" href="/api/console/renewals.csv" download>Download book (CSV)</a>
+        <a class="btn" id="csv-audit" href="/api/console/audit.csv" download>Download audit trail (CSV)</a>
       </div>
       <div id="bulk-result" class="panel-note" role="status" aria-live="polite"></div>
       <div class="table-wrap bulk-scroll">
         <table class="table">
           <thead id="bulk-head"></thead>
           <tbody id="bulk-rows"></tbody>
-        </table>
-      </div>
-      <h3>Dealers, sortable</h3>
-      <div class="table-wrap">
-        <table class="table">
-          <thead id="sortable-dealer-head"></thead>
-          <tbody id="sortable-dealer-rows"></tbody>
         </table>
       </div>
     </section>
@@ -179,12 +172,7 @@
         </div>
         <div class="table-wrap">
           <table class="table">
-            <thead>
-              <tr>
-                <th>Dealer</th><th>Due</th><th>Sent</th><th>Issued</th><th>Completion</th>
-                <th>Median engaged TAT</th><th>Open handoffs</th><th>Opt-outs</th>
-              </tr>
-            </thead>
+            <thead id="dealer-head"></thead>
             <tbody id="dealer-rows"></tbody>
           </table>
         </div>
