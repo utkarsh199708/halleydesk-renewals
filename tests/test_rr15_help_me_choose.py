@@ -205,3 +205,22 @@ async def test_prices_card_gets_the_row_when_switched_on(conn, make_renewal, mon
     assert sum(i.startswith("choose:") for i in ids) == 4 and ids[-1] == "talk_to_person"
     sent = await handle_inbound(renewal_id, _tap("choose_for"), assistant=_Stub())
     assert [b["id"] for b in sent[0]["body"]["buttons"]] == ["sort:price", "sort:claims", "sort:garages"]
+
+
+async def test_the_four_facts_card_offers_the_question_as_a_third_button(conn, make_renewal):
+    from app.engine.reminders import send_reminder
+
+    renewal_id = make_renewal()["id"]
+    send_reminder(renewal_id, "operator")
+    await handle_inbound(renewal_id, _tap("see_options"), assistant=_Stub())
+    (card,) = await handle_inbound(renewal_id, _tap("help_me_choose"), assistant=_Stub())
+    assert [b["id"] for b in card["body"]["buttons"]] == ["see_options", "choose_for", "talk_to_person"]
+    assert "?" not in card["body"]["text"] and card["body"]["text"].rstrip().endswith("The choice is yours.")
+    sent = await handle_inbound(renewal_id, _tap("choose_for"), assistant=_Stub())
+    assert [b["id"] for b in sent[0]["body"]["buttons"]] == ["sort:price", "sort:claims", "sort:garages"]
+
+
+def test_the_prompt_mentions_the_sort_argument():
+    from app.ai import prompt
+
+    assert "sort" in open(prompt.__file__).read() and "garages" in open(prompt.__file__).read()

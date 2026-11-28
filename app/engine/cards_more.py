@@ -19,7 +19,7 @@ from app.channel.limits import MAX_BUTTON_TITLE, MAX_ROW_TITLE
 from app.channel.templates import format_date, rupees
 from app.engine import cards
 from app.engine.cards import DEFAULT_LANGUAGE, text_for
-from app.models import ListRow, OutboundMessage
+from app.models import Button, ListRow, OutboundMessage
 from app.quotes import compare
 
 HINGLISH = "hinglish"
@@ -457,7 +457,11 @@ def help_me_choose_card(
     if sample_only:
         paragraphs.append(text_for("help.demo", lang))
     paragraphs.append(text_for("help.closing", lang))
-    buttons = [cards._options_button(lang), cards._person_button(lang)]
+    buttons = [
+        cards._options_button(lang),
+        Button(id="choose_for", title=cards.CHOOSE_FOR_TITLE),  # RR-15: the one question, then three sorts
+        cards._person_button(lang),
+    ]
     return cards._messages([item for item in paragraphs if item], buttons=buttons)
 
 
