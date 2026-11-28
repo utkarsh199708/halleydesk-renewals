@@ -88,9 +88,12 @@ def main(argv: list[str] | None = None) -> int:
         name, sep, number = item.rpartition("=")
         if not sep and len(a.table) != 1:
             p.error("a bare --expect-rows N needs exactly one --table; use TABLE=N for several")
-        if not number.isdigit():
-            p.error(f"--expect-rows needs a whole number, got {item!r}")
-        expect[name if sep else a.table[0]] = int(number)
+        if not (number.isascii() and number.isdigit()):
+            p.error(f"--expect-rows needs a whole number (digits 0-9), got {item!r}")
+        target = name if sep else a.table[0]
+        if target not in a.table:
+            p.error(f"--expect-rows names {target!r}, which is not one of the --table values {a.table}; the check would not run")
+        expect[target] = int(number)
     out = Path(a.output)
     if out.exists():
         print(f"REFUSED: {out} already exists; choose a new path.")
