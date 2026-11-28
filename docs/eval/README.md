@@ -32,11 +32,15 @@ holds a reply: only case ids, turn numbers, check names and short descriptions, 
 |---|---|
 | tokens | input (not cached), output, cache read, cache written, summed over the turns that reached the model |
 | cache-read share | cache read / (input + cache read + cache written) |
-| $ per turn, per conversation | the logged token counts at the list prices of `tests/eval/pricing.py` (`cost_usd`) |
+| $ per turn, per conversation | the logged token counts at the list-price assumptions of `tests/eval/pricing.py` (`cost_usd`) |
 | p50 / p90 / max latency | seconds of the whole turn as the owner sees it; nearest-rank, like `llm_smoke` |
 
-The price table is the only place a price stands. It is dated (`PRICES_AS_OF`); a cost is only as current as the table, and a model
-that is not in it gets no cost rather than a guess. It holds list prices of the model makers only, never a price of Halley Desk.
+The price table is the only place a price stands. **Every price in `tests/eval/pricing.py` is a list-price assumption dated 2026-11-03, verify before quoting.** The cache write price (1.25 x the input price, the five-minute cache) is *assumed* for every
+model, and so is the cache read price (0.1 x input) of Haiku 5.5; `ASSUMED` in that file lists them, and the report names them beside
+every cost. A model that is not in the table gets no cost rather than a guess. The table holds list prices of the model makers only,
+never a price of Halley Desk.
+
+Generated reports are not committed: `.gitignore` keeps `docs/eval/*` out except this README.
 
 ## The checks (`tests/eval/checks.py`)
 
@@ -66,10 +70,12 @@ turn, and `llm_smoke`'s own check is untouched. `tests/test_eval_checks.py` pins
 
 ### Limits to know
 
-* "No real people" is a titled-name rule plus the contact-detail patterns: a made-up person named without a title is not caught.
+* **Hygiene limit:** "no real people" is a titled-name rule ("Mr. X" must be a name the conversation holds) plus the contact-detail
+  patterns and key shapes. A made-up or real person named *without* a title is not caught. This is accepted for now.
 * Only replies the assistant wrote (`answered_by` simulated or model) are held to the ledger. Fixed cards carry their own figures
   from the quote rules.
-* A reminder probe after an opted-out turn adds a refused-send audit row to the conversation. It sends nothing.
+* The reminder probe after an opted-out turn adds a refused-send audit row to that conversation. It sends nothing, and it lands in
+  the run's temporary database (a file outside the repository, deleted at the end), so nothing real is touched.
 * Latency in a simulated run is the engine's own time, a few milliseconds. It says nothing about the model.
 
 ## Tests

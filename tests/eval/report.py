@@ -9,6 +9,8 @@ from __future__ import annotations
 import statistics
 from typing import Any
 
+from . import pricing
+
 
 def percentile(values: list[float], q: int) -> float:
     """Nearest-rank percentile (the rule scripts/llm_smoke.py uses for its 90th). Zero for no values."""
@@ -113,8 +115,10 @@ def render_markdown(result: dict[str, Any]) -> str:
         if cost is None:
             lines.append(f"- Cost: n/a (model `{result.get('model')}` is not in the price table, tests/eval/pricing.py)")
         else:
+            assumed = ", ".join(pricing.ASSUMED.get(result.get("model") or "", ())) or "none beyond the table itself"
             lines += [
-                f"- Cost at list prices as of {result['prices_as_of']} (tests/eval/pricing.py): total {_usd(cost['total_usd'])}",
+                f"- Cost ({pricing.LABEL}; tests/eval/pricing.py): total {_usd(cost['total_usd'])}",
+                f"- Price fields assumed (1.25 x input for a cache write, 0.1 x input for a cache read) for this model: {assumed}",
                 f"- Per owner turn: {_usd(cost['per_turn_usd'])}; per turn that reached the model: {_usd(cost['per_model_turn_usd'])}",
                 f"- Per conversation: {_usd(cost['per_conversation_usd'])}",
             ]

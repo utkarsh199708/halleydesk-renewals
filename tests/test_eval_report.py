@@ -93,3 +93,44 @@ def test_the_markdown_names_the_mode_and_never_a_reply() -> None:
     text = report.render_markdown(result)
     assert "simulated" in text.lower() and "FAIL" in text and "grounding" in text and "c1" in text
     assert "no model call" in text.lower(), "a simulated run must say that no tokens or money were spent"
+
+
+# ------------------------------------------------------------------------------------------------ the price table is labelled
+
+
+def test_every_price_carries_the_assumption_label() -> None:
+    assert pricing.LABEL == f"list-price assumption dated {pricing.PRICES_AS_OF}, verify before quoting"
+    assert pricing.PRICES_AS_OF == "2026-11-03"
+    source = open(pricing.__file__, encoding="utf-8").read()
+    for model in pricing.PRICES:
+        line = next(row for row in source.splitlines() if f'"{model}": {{"input"' in row)
+        assert "list-price assumption" in line, f"the row of {model} is not labelled"
+    for model, fields in pricing.ASSUMED.items():
+        assert model in pricing.PRICES and set(fields) <= {"cache_read", "cache_write"}
+    assert all("cache_write" in fields for fields in pricing.ASSUMED.values()), "cache write is 1.25 x input everywhere: assumed"
+
+
+def test_the_report_labels_the_cost_and_names_the_assumed_fields() -> None:
+    result = {
+        "mode": "model", "date": "2026-11-28", "sha": "abc1234", "dirty": False, "model": "claude-haiku-5-5", "priced": True,
+        "prices_as_of": pricing.PRICES_AS_OF, "cases": 1, "owner_turns": 1, "model_only_skipped": 0, "passed": True, "checks": {},
+        "failures": [], "usage": {"input_tokens": 1, "output_tokens": 1, "cache_read_tokens": 1, "cache_write_tokens": 1, "requests": 1,
+                                  "cache_read_share": 0.3},
+        "cost": {"total_usd": 0.1, "per_turn_usd": 0.1, "per_model_turn_usd": 0.1, "per_conversation_usd": 0.1},
+        "latency": {"p50_s": 1.0, "p90_s": 1.0, "max_s": 1.0}, "conversations": [], "turns": [],
+    }
+    text = report.render_markdown(result)
+    assert pricing.LABEL in text
+    assert "assumed" in text and "cache_read" in text and "cache_write" in text
+
+
+def test_the_readme_and_gitignore_follow_the_orchestrator_rulings() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    readme = (root / "docs" / "eval" / "README.md").read_text(encoding="utf-8")
+    assert pricing.LABEL in readme and "1.25" in readme and "0.1" in readme and "assumed" in readme
+    assert "temporary database" in readme and "audit row" in readme
+    assert "titled" in readme and "not caught" in readme
+    ignore = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "docs/eval/*" in ignore and "!docs/eval/README.md" in ignore
