@@ -345,7 +345,7 @@ async def test_typing_i_have_paid_gets_a_status_check_and_nothing_else(conn, jou
     assert dict(conn.execute("SELECT * FROM payments").fetchone()) == payment_before
     assert count(conn, "policies") == 0
     (ignored,) = audit.list(conn, renewal["id"], action="typed_claim_ignored")
-    assert ignored["actor"] == "owner" and ignored["detail"] == {"state": "payment_pending"}
+    assert ignored["actor"] == "owner" and ignored["detail"] == {"state": "payment_pending", "answered_by": "rules"}
 
     again = await handle_inbound(renewal["id"], tap("check_again"), assistant=stub)
     assert "I do not see a payment" in again[0]["body"]["text"] and row(conn, renewal["id"])["state"] == "payment_pending"
@@ -446,7 +446,7 @@ async def test_a_handoff_reason_from_the_assistant_raises_a_handoff(conn, journe
     assert [item["answered_by"] for item in replies] == ["simulated", "system"]
     assert "I've asked a member of the Demo Motors Insurance Broking team" in replies[1]["body"]["text"]
     raised = audit.list(conn, renewal["id"], action="handoff_raised")[-1]
-    assert raised["actor"] == "simulated_assistant" and raised["detail"] == {"reason": after["handoff_reason"]}
+    assert raised["actor"] == "simulated_assistant" and raised["detail"] == {"reason": after["handoff_reason"], "answered_by": "rules"}
     assert statuses(conn, renewal["id"])[-1] == "needs_person"
 
     summary = after["handoff_summary"].splitlines()
@@ -742,7 +742,7 @@ def test_send_stores_a_message_and_audits_it(conn, make_renewal) -> None:
     assert outcome.ok is True and outcome.reason is None
     assert outbound.get_message(conn, outcome.message_id)["body"] == {"text": "Hello from the engine."}
     (audited,) = audit.list(conn, renewal["id"], action="message_out")
-    assert audited["detail"] == {"message_id": outcome.message_id, "kind": "text", "category": "session"}
+    assert audited["detail"] == {"message_id": outcome.message_id, "kind": "text", "category": "session", "answered_by": "rules"}
     assert audited["actor"] == "system"
 
 
@@ -762,7 +762,7 @@ def test_a_session_message_outside_the_window_is_refused_not_raised(conn, make_r
     assert outcome.ok is False and outcome.message_id is None and "24-hour window" in outcome.reason
     assert count(conn, "messages") == 0
     (refused,) = audit.list(conn, renewal["id"], action="send_refused")
-    assert refused["detail"] == {"reason": outcome.reason, "kind": "text", "category": "session"}
+    assert refused["detail"] == {"reason": outcome.reason, "kind": "text", "category": "session", "answered_by": "rules"}
 
 
 def test_a_message_over_a_channel_limit_is_refused_not_raised(conn, make_renewal, every_card_passes_the_channel_limits, monkeypatch) -> None:
@@ -1042,7 +1042,7 @@ async def test_an_unknown_tap_is_audited_and_answered_with_the_fixed_line(conn, 
     assert "that option is not available right now" in reply["body"]["text"]
     assert [button["id"] for button in reply["body"]["buttons"]] == ["see_options", "talk_to_person"]
     (unknown,) = audit.list(conn, renewal["id"], action="unknown_tap")
-    assert unknown["detail"] == {"tap_id": "issue_policy_now"} and unknown["actor"] == "owner"
+    assert unknown["detail"] == {"tap_id": "issue_policy_now", "answered_by": "rules"} and unknown["actor"] == "owner"
     assert stub.calls == [] and changed(before, row(conn, renewal["id"])) <= {"window_expires_at"}
 
 

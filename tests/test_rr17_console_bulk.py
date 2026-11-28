@@ -132,7 +132,7 @@ def test_audit_csv_is_neutralised_masked_and_audited(client, conn, book) -> None
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
     assert "+910000000101" not in response.text
     table = rows_of(response)
-    assert table[0] == ["id", "at", "renewal_id", "actor", "action", "detail"]
+    assert table[0] == ["id", "at", "renewal_id", "actor", "action", "detail", "answered_by"]
     assert not any(cell[:1] in ("=", "+", "@") for row in table for cell in row)
     assert audit.list(conn, action="export_downloaded")[-1]["detail"]["what"] == "audit"
     assert client.get("/api/console/audit.csv?limit=0").status_code == 422
