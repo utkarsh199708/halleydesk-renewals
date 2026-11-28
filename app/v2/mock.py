@@ -22,6 +22,23 @@ FEED_PATH = ROOT / "app" / "data" / "v2_renewals_due.json"
 MOCK_LABEL = "Mock v2.0 adapter. No real system called."
 MAX_PAGE = 500
 
+# The responsible qualified person (POSP or BQP) v2.0 holds for each dealer's point of sale (RR-68).
+# SYNTHETIC: made-up ids and names, marked "(sample POSP)" / "(sample BQP)" like the dealers. The
+# sample file keeps the PRD 7.1 shape that tests/test_hygiene.py pins, so the mock adds this block
+# to each item it serves; a real v2.0 sends ``qualified_person`` on the item itself.
+QUALIFIED_PERSONS: dict[str, dict[str, str]] = {
+    "DLR-014": {"person_id": "POSP-DEMO-0001", "name": "Priya Sample (sample POSP)", "role": "POSP"},
+    "DLR-027": {"person_id": "POSP-DEMO-0002", "name": "Sanjay Specimen (sample POSP)", "role": "POSP"},
+    "DLR-L03": {"person_id": "BQP-DEMO-0003", "name": "Kavita Example (sample BQP)", "role": "BQP"},
+    "DLR-G41": {"person_id": "POSP-DEMO-0004", "name": "Rahul Fixture (sample POSP)", "role": "POSP"},
+}
+
+
+def qualified_person_for(dealer_code: str | None) -> dict[str, str] | None:
+    """The qualified person v2.0 holds for this dealer, as a copy, or None when it holds none."""
+    person = QUALIFIED_PERSONS.get(str(dealer_code or ""))
+    return dict(person) if person else None
+
 
 def load_feed() -> list[dict[str, Any]]:
     """The raw feed items, as written in the file (dates not yet moved to today)."""
@@ -33,9 +50,14 @@ def rebase_item(item: dict[str, Any], today: date | None = None) -> dict[str, An
     """A copy of one feed item with its policy dates set from ``_demo.expires_in_days``.
 
     The length of the policy term stays what the file says. An item with no
-    ``_demo`` block keeps its dates.
+    ``_demo`` block keeps its dates. An item with no ``qualified_person`` gets its
+    dealer's from ``QUALIFIED_PERSONS`` (none when the dealer has none).
     """
     result = json.loads(json.dumps(item))
+    if "qualified_person" not in result:
+        person = qualified_person_for((result.get("dealer") or {}).get("dealer_code"))
+        if person:
+            result["qualified_person"] = person
     days = (result.get("_demo") or {}).get("expires_in_days")
     if days is None:
         return result
@@ -49,6 +71,10 @@ def rebase_item(item: dict[str, Any], today: date | None = None) -> dict[str, An
 
 class MockAdapter:
     """Implements ``PlatformAdapter`` against the sample file and the outbox table."""
+
+    def qualified_person_for(self, dealer_code: str | None) -> dict[str, str] | None:
+        """The dealer's qualified person in v2.0 (RR-68), for a record that came without one."""
+        return qualified_person_for(dealer_code)
 
     def fetch_renewals_due(
         self, due_from: date, due_to: date, cursor: str | None = None, limit: int = 200
