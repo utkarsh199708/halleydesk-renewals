@@ -375,7 +375,14 @@ def confirm_pay(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
     if _hand_off_if_lapsed(conn, renewal):
         return
 
-    payment = create_payment(conn, renewal_id, quote, quote_set.valid_until or clock.now())
+    try:
+        payment = create_payment(conn, renewal_id, quote, quote_set.valid_until or clock.now())
+    except ValueError:
+        if not store.hold_ended(quote_set.valid_until):
+            raise
+        # The hold ended between the check above and this moment: the same fixed line, nothing changes (FR-14).
+        outbound.send(conn, renewal_id, cards.expired_price(lang))
+        return
     url = get_provider().create_link(payment["id"])
     detail = {
         "payment_id": payment["id"],
