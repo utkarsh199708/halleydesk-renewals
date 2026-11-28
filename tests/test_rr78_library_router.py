@@ -233,20 +233,26 @@ def test_fail_closed_on_each_kind_of_topic(conn, make_renewal, switched_on, monk
 
 def test_a_grievance_reply_may_give_the_configured_contact_but_not_an_invented_one(conn, make_renewal, switched_on,
                                                                                   monkeypatch) -> None:
+    """Grievance takes the library wording only (gate round 6): a model reply that gives the configured contact is
+    replaced too, by the library answer, which carries that contact; an invented contact never reaches the owner."""
     contact = approved.grievance_contact()
     known = f"A complaint about a claim goes to the insurer's grievance process; you can also write to {contact}."
     invented = "A complaint goes to the insurer's grievance process; you can also write to help@example.com."
     fake_model(monkeypatch, message(text_block(known)), message(text_block(invented)))
     first, second = make_renewal(state="quotes_shown"), make_renewal(state="quotes_shown")
 
-    (kept,) = texts(engine_turn(first["id"], "how do I complain?"))
+    (with_known,) = texts(engine_turn(first["id"], "how do I complain?"))
     (replaced,) = texts(engine_turn(second["id"], "how do I complain?"))
 
-    assert kept["body"]["text"] == known and kept["answered_by"] == "model"
-    assert replaced["answered_by"] == "simulated"
-    assert "help@example.com" not in replaced["body"]["text"] and contact in replaced["body"]["text"]
+    library_answer, _ = approved.answer_text(approved.library()["grievance"], "en", [], today=clock.now())
+    for reply in (with_known, replaced):
+        assert reply["answered_by"] == "simulated" and reply["body"]["text"] == library_answer
+        assert contact in reply["body"]["text"] and "help@example.com" not in reply["body"]["text"]
+    (first_detail,) = audit_rows(conn, first["id"], "reply_blocked")
+    assert first_detail["problems"] == ["fixed"]
     (detail,) = audit_rows(conn, second["id"], "reply_blocked")
-    assert "contact" in detail["problems"] and detail["version"] == approved.library()["grievance"].version
+    assert {"fixed", "contact"} <= set(detail["problems"])
+    assert detail["version"] == approved.library()["grievance"].version
 
 
 # ------------------------------------------------------------------ gate findings (RR-78 gate, 28 Nov 2026)

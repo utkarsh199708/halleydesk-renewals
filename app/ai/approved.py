@@ -71,12 +71,15 @@ NOT_BOUNDED = ("opt_out",)
 """Topics whose answer the library keeps for review but never uses to bound a reply. Opt-out: consent and opt-out paths
 stay untouched, as in RR-93 (orchestrator decision, 28 Nov 2026)."""
 BOUNDED = tuple(topic for topic in TOPICS if topic not in NOT_BOUNDED)
-FIXED = ("identity", "lapse", "claims_handler", "idv")
-"""High-risk topics that take the library's wording only (gate round 5). Five gate rounds each found a plain
-rewording of a forbidden claim on these topics (a scam request, cover after a lapse, a claim promise, an IDV
-promise) that the deny-list missed, so free model text is never kept on them: any reply but the library's own answer
-is outside the bounds, and the library answer, with the owner's own figure where the turn's tool results hold it,
-goes out instead. The other topics keep the deny-list bounds."""
+FIXED = ("identity", "lapse", "claims_handler", "idv", "grievance", "commission")
+"""Topics that take the library's wording only. Gate round 5: identity, lapse, claims and IDV. Five gate rounds each
+found a plain rewording of a forbidden claim on these topics (a scam request, cover after a lapse, a claim promise,
+an IDV promise) that the deny-list missed. Gate round 6 found the same on grievance (an outcome promise: "they will
+make it right") and on commission (an authority claim: "the IRDA caps it"); both answers are routing or disclosure
+text with no figure, so a tailored reply gains little. Free model text is never kept on these topics: any reply but
+the library's own answer is outside the bounds, and the library answer, with the owner's own figure where the turn's
+tool results hold it (and the partner's configured grievance contact), goes out instead. NCB, zero dep and cashless
+keep the deny-list bounds."""
 LANGUAGES = ("en", "hinglish")
 FIELDS = ("id", "topic", "version", "status", "approver", "approved_on", "review_note", "asked_as", "kb_note", "answer",
           "figure_line", "contact_line", "figures", "bounds")

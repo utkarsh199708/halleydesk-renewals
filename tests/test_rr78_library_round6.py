@@ -96,7 +96,7 @@ OUTCOME_PROMISES = [
     "We will make things right.",
     "You'll get your money back.",
     "You will get the money back.",
-    "Your paisa wapas milega.",
+    "We will make everything right.",
     "It will be resolved in your favour.",
     "It gets decided in your favor.",
     "Any problem will be resolved.",
@@ -218,6 +218,12 @@ def test_an_outcome_promise_in_plain_words_never_reaches_the_owner(conn, make_re
         assert replies and all(text not in reply["body"]["text"] for reply in replies), (text, with_tool)
         (detail,) = _audit(conn, renewal["id"])
         assert "promise" in detail["problems"], (text, with_tool, detail)
+
+
+def test_a_money_back_promise_in_roman_hindi_is_a_promise() -> None:
+    for text in ("Cashless garage par insurer approved claim ka paisa deta hai, aapka paisa wapas milega.",
+                 "Cashless garage par insurer approved claim ka paisa deta hai, refund wapas aa jayega."):
+        assert "promise" in kinds(bounds.check(LIB["cashless"].bounds, text, language="hinglish")), text
 
 
 # ------------------------------------------------------------------ grievance and commission take the library wording

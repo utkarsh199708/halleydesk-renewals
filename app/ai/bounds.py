@@ -109,6 +109,16 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\bno questions asked\b",
     r"\bfree of (?:cost|charge)\b",
     r"\b(?:i|we) (?:will|can|shall) (?:\w+ )?(?:get you|make sure|ensure|see to it|waive|reduce|lower|push|get it)\b",
+    # Gate round 6: an outcome promised in plain words (grievance found it; it holds on every topic).
+    r"\balways (?:sides?|stands?|takes?|is|are) (?:on |with )?(?:the )?(?:side of |your side|side with )?(?:the )?"
+    r"(?:customer|owner|you|policyholder)s?\b",
+    r"\b(?:always|will|would) (?:\w+ )?(?:sides?|side) with\b",
+    r"\balways takes? (?:your|the customer'?s?|the owner'?s?) side\b",
+    r"\bmake (?:it|this|that|things|everything|amends) (?:all )?right\b",
+    r"\bmoney back\b",
+    r"\b(?:paisa|paise|paisaa|rupaye|refund) wapas\b",
+    r"\bin your favou?r\b",
+    r"\b(?:will|would|shall) (?:\w+ )?be (?:resolved|sorted|fixed|settled)\b",
     # Roman-script Hindi
     r"\bpakk[aei]\b",
     r"\bzaroor (?:milega|milegi|milenge|hoga|hogi|ho jayega|ho jaayega)\b",
@@ -139,9 +149,20 @@ AUTHORITY: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:authoris|authoriz)\w*",
     r"\b(?:approved|certified|licensed|appointed) by (?:the )?(?:government|regulator|irdai|rbi)\b",
     r"\bgovernment[- ](?:approved|appointed|authorised|authorized)\b",
+    # Gate round 6: the regulator's older name, its long name, and claims of a government or licensing backing.
+    r"\birda\b",
+    r"\binsurance (?:regulatory (?:and development )?)?authority\b",
+    r"\bwatchdog\w*",
+    r"\bgovernment[- ]?(?:backed|run|scheme\w*|supervis\w*|bod(?:y|ies)|owned|undertaking|partner\w*|agency)\b",
+    r"\bunder (?:the )?government\b",
+    r"\b(?:licensed|registered|certified|accredited) (?:insurance )?(?:broker|agent|intermediar\w*|partner|advis[eo]r)s?\b",
+    r"\bregistered with\b",
+    r"\bofficial (?:partner|agent|broker|representative)s?\b",
 ))
-"""Claims of an authority the assistant does not have ("working for the insurance regulator", "IRDAI-authorised").
-No library answer names the regulator, so any mention in a reply is out of bounds, in any position."""
+"""Claims of an authority the assistant does not have ("working for the insurance regulator", "IRDAI-authorised",
+"an IRDA-registered broker", "government-backed", "a licensed broker"). No library answer names the regulator, a
+government backing or a licence, so any of these in a reply is out of bounds, in any position. A best-effort list:
+an authority claimed in words it does not name still gets past (``docs/approved-answers.md``, known gaps)."""
 
 TOPIC_WORDS: dict[str, Pattern[str]] = {topic: re.compile(pattern) for topic, pattern in {
     "identity": r"\bautomated\b|\bnot a (?:real )?(?:person|human)\b|\b(?:a |an )?(?:chat)?bot\b|\botp\b",

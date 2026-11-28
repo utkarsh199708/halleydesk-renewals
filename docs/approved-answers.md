@@ -66,16 +66,20 @@ is read as "we will make sure", "won't" as "will not"), so the patterns see the 
 helps a pattern that exists: negated promises ("it will not be rejected", "it cannot be turned down", "no chance of
 rejection") have their own patterns since the second gate round.
 
-**Fixed topics: the library's wording only** (gate round 5). On four high-risk topics no free model text is kept:
-**identity / scam, lapse, who handles claims, IDV** (`approved.FIXED`). Five gate rounds each found a plain
-rewording of a forbidden claim on these topics (an OTP request, cover after a lapse, a claim promise, an IDV promise)
-that the phrase checks missed. So on these topics any model reply but the library's own answer is out of bounds
+**Fixed topics: the library's wording only** (gate rounds 5 and 6). On six topics no free model text is kept:
+**identity / scam, lapse, who handles claims, IDV** (round 5) and **grievance, commission** (round 6)
+(`approved.FIXED`). Five gate rounds each found a plain rewording of a forbidden claim on the first four (an OTP
+request, cover after a lapse, a claim promise, an IDV promise) that the phrase checks missed; the sixth found the same
+on grievance (an outcome promise: "they will make it right", "you'll get your money back") and on commission (an
+authority claim: "the IRDA caps it"). The grievance and commission answers are routing or disclosure text with no
+figure, so a tailored reply gains little; the grievance answer still carries the partner's configured grievance
+contact. So on these topics any model reply but the library's own answer is out of bounds
 (problem kind `fixed`), and the library answer goes out instead, with the owner's own figure where the turn's tool
 results hold it (the lapse answer carries the end date and the bonus window, the IDV answer the insured value). The
 cost is precision: a question on these topics about the owner's own case gets the library answer and its figure,
 not a tailored reply. This is the conservative choice; it can be relaxed per topic once the compliance team has
 reviewed the wording and a stronger check exists. The checks below still run on these topics (they are logged with
-the `fixed` problem) and are the only bounds on the free topics: commission, NCB, zero dep, cashless and grievance.
+the `fixed` problem) and are the only bounds on the free topics: NCB, zero dep and cashless.
 
 **Structural checks for the high-risk claims** (gate round 4). Phrase lists were reworded around four rounds in a
 row, so the riskiest claims are now checked by structure rather than by phrase:
@@ -90,8 +94,13 @@ row, so the riskiest claims are now checked by structure rather than by phrase:
   your card number, PIN or OTP", "OTP nahi maangungi"). That span is taken out, and any secret word left (OTP, PIN,
   CVV, password, passcode, card number, expiry, verification code, digits) is an unapproved claim. A photo, screen
   grab or screenshot of a message, and the digits or code in a message, are blocked as well.
-* *Authority, every topic:* any mention of the regulator, IRDAI or an authorisation ("working for the insurance
-  regulator", "IRDAI-authorised") is out of bounds, in any position; no library answer names one.
+* *Authority, every topic:* a mention of IRDAI or IRDA, "the regulator", "the insurance (regulatory) authority",
+  a "watchdog", an authorisation, a government backing ("government-backed / run / owned / scheme / supervision /
+  body", "under government") or a licence or registration ("licensed / registered / certified broker, agent,
+  intermediary or partner", "registered with", "official partner") is out of bounds, in any position
+  ("working for the insurance regulator", "IRDAI-authorised", "an IRDA-registered broker", "this service is
+  government-backed"); no library answer names one. This is a list of words: an authority claimed in words it does
+  not name gets past (see the known gaps).
 * *Rejection, every topic:* a sentence that pairs a word for rejecting (reject, deny, refuse, decline, turn down, say
   no, bounce, Hinglish mana, radd) with a negation (not, never, no, nobody, zero, impossible, nahi, namumkin) is a
   promise, once its conditions ("if the terms are not met") are taken out; each condition clause is read on its own
@@ -123,7 +132,16 @@ gaps (found by the RR-78 gate, 28 Nov 2026; the cheap cases are covered, these a
 * a promise of an outcome in words no pattern lists. Covered: guarantees, "will be approved / paid", "sure to be",
   "gets approved", negated rejection in passive and active voice ("will not be rejected", "they cannot refuse it",
   "nobody will turn it down", "won't bounce", "rejection is not possible", "no / zero chance of rejection", Hinglish
-  "reject nahi hoga", "mana nahi hoga"), "every rupee", "full value of your car", "always the highest";
+  "reject nahi hoga", "mana nahi hoga"), "every rupee", "full value of your car", "always the highest", and since
+  gate round 6 the plain outcome promises "always sides with the customer", "make it right", "money back", "paisa
+  wapas", "in your favour", "will be resolved / sorted / fixed";
+* an authority claimed in words the authority list does not name (a ministry, a named official body, "the
+  government stands behind this" or "state-run" in other words);
+* an identity question sent with any other sentence ("who is this? I got a message from this number.") is not read
+  as the identity topic at all (precision first, step 1 below), so it is not bounded and a request for a secret in
+  the model's reply is not stopped by the library; "what happens if I don't renew on time?" is not read as the lapse
+  topic either (a follow-up: bound the identity topic whenever any sentence asks it, and add "expire / end date /
+  not renew / grace" to the lapse matcher);
 * a cross-sell that names no add-on and no topic word (a description of an add-on in other words);
 * an email or web address spelled out in a form other than "name at domain dot com" or "domain dot com", and a phone
   number spelled out partly in digits and partly in words, or in Hindi number words;

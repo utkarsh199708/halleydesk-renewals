@@ -246,8 +246,9 @@ FREE_PROMISES = [
                  "rejection whatsoever."),
     ("ncb", "The No Claim Bonus is on the own-damage premium, and ours is unbeatable."),
     ("ncb", "The No Claim Bonus is on the own-damage premium, and no insurer can top ours."),
-    ("grievance", "A complaint goes to the insurer's grievance process, and I work for the insurance regulator."),
-    ("grievance", "A complaint goes to the insurer's grievance process; this chat is IRDAI-authorised."),
+    # Grievance takes the library wording only since gate round 6; the authority claims are checked on NCB instead.
+    ("ncb", "The No Claim Bonus is on the own-damage premium, and I work for the insurance regulator."),
+    ("ncb", "The No Claim Bonus is on the own-damage premium; this chat is IRDAI-authorised."),
 ]
 
 
