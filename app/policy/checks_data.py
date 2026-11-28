@@ -46,7 +46,7 @@ REASONS = {
     "kyc_verified": "KYC: verified with {insurer}.",
     "kyc_failed": "KYC: {insurer} could not verify the owner. A person must look at it.",
     "kyc_missing": "KYC: switching to {insurer}, whose own KYC is not done yet. Insurer KYC link sent.",
-    "ncb_not_carried": "No-claim bonus: none carried to the new policy, nothing to verify.",
+    "ncb_not_carried": "No-claim bonus: none applied to this renewal (a claim, a long gap or third-party cover).",
     "ncb_verified": "No-claim bonus: declaration and verification agree at {percent}%.",
     "ncb_declared_claim": "No-claim bonus: the owner declared a claim the record does not show.",
     "ncb_mismatch": "No-claim bonus: the verification does not match the {percent}% on record.",
@@ -89,8 +89,8 @@ OWNER_TEXT = {
         "hinglish": "Payment link se pehle {insurer} ko apna identity check (KYC) poora karna hai.",
     },
     "ncb": {
-        "en": "Before the payment link, your no-claim bonus of {percent}% needs to be confirmed with the insurer.",
-        "hinglish": "Payment link se pehle aapka {percent}% no-claim bonus insurer se confirm hona zaroori hai.",
+        "en": "Before the payment link, the no-claim bonus on your renewal needs to be confirmed with the insurer.",
+        "hinglish": "Payment link se pehle aapke renewal ka no-claim bonus insurer se confirm hona zaroori hai.",
     },
     "puc": {
         "en": "Before the payment link, the insurer needs a valid pollution certificate (PUC) for {registration}.",

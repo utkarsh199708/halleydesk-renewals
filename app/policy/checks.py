@@ -24,6 +24,17 @@ The facts come from an optional synthetic ``preissue`` block on the record (a pr
       "inspection": {"status": "approved|pending|rejected"}
     }
 
+Under the mock v2.0 adapter only, a record with no ``preissue`` block may carry one in its mock-only ``_demo`` block,
+with day offsets instead of dates (like ``_demo.expires_in_days``), read as of the day of the check::
+
+    "_demo": {"preissue": {
+      "kyc": {"status": "verified", "method": "ckyc"},             # for the current insurer only
+      "ncb": {"declaration": "no_claim", "verification": "match", "verified_percent": 25, "checked_days_ago": 1},
+      "puc": {"valid_for_days": 180}
+    }}
+
+That is how the seeded demo cast passes with the flag on. A real v2.0 never sends ``_demo``.
+
 No rule reads, returns or stores an ID number: only statuses, codes and dates are read.
 """
 
@@ -91,6 +102,50 @@ def _section(record: Mapping[str, Any], *path: str) -> Mapping[str, Any]:
     return node if isinstance(node, Mapping) else {}
 
 
+def _from_mock_block(record: Mapping[str, Any], today: date) -> dict[str, Any]:
+    """The mock-only ``_demo.preissue`` block as a ``preissue`` block, dated from ``today``. Empty unless the adapter
+    in use is the mock (a real v2.0 never sends ``_demo``)."""
+    block = _section(record, "_demo", "preissue")
+    if not block:
+        return {}
+    try:
+        from app import v2
+        from app.v2.mock import MockAdapter
+
+        if not isinstance(v2.get_adapter(), MockAdapter):
+            return {}
+    except Exception:  # no adapter to ask: never trust the mock block
+        return {}
+    out: dict[str, Any] = {}
+    kyc = block.get("kyc")
+    if isinstance(kyc, Mapping):
+        out["kyc"] = {**kyc, "insurer_code": _section(record, "policy").get("insurer_code")}
+    ncb = block.get("ncb")
+    if isinstance(ncb, Mapping):
+        out["ncb"] = {key: value for key, value in ncb.items() if key != "checked_days_ago"}
+        ago = ncb.get("checked_days_ago")
+        if isinstance(ago, int) and not isinstance(ago, bool):
+            out["ncb"]["checked_on"] = (today - timedelta(days=ago)).isoformat()
+    puc = block.get("puc")
+    if isinstance(puc, Mapping):
+        days = puc.get("valid_for_days")
+        out["puc"] = {"valid_until": (today + timedelta(days=days)).isoformat()} if (
+            isinstance(days, int) and not isinstance(days, bool)) else {}
+    inspection = block.get("inspection")
+    if isinstance(inspection, Mapping):
+        out["inspection"] = dict(inspection)
+    return out
+
+
+def _preissue(record: Mapping[str, Any], name: str, today: date) -> Mapping[str, Any]:
+    """One part (kyc, ncb, puc, inspection) of the record's pre-issue facts: the ``preissue`` block, else the
+    mock-only ``_demo.preissue`` block (mock adapter only)."""
+    if isinstance(record.get("preissue"), Mapping):
+        return _section(record, "preissue", name)
+    value = _from_mock_block(record, today).get(name)
+    return value if isinstance(value, Mapping) else {}
+
+
 def _date(value: Any) -> date | None:
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         return None
@@ -122,7 +177,7 @@ def _result(check: str, outcome: str, key: str, link: str | None = None, **facts
 # --------------------------------------------------------------------------
 
 
-def check_kyc(record: Mapping[str, Any], chosen_insurer_code: str) -> CheckResult:
+def check_kyc(record: Mapping[str, Any], chosen_insurer_code: str, today: date | None = None) -> CheckResult:
     """KYC on switch: moving to a new insurer needs that insurer's own KYC (CKYC or its link) before payment.
 
     The record's ``kyc.status`` "on_record" is the old insurer's and does not carry over. A record marked
@@ -134,7 +189,7 @@ def check_kyc(record: Mapping[str, Any], chosen_insurer_code: str) -> CheckResul
     name = _insurer_name(chosen_insurer_code or current)
     if not switching and not needed:
         return _result("kyc", PASS, "kyc_not_needed")
-    kyc = _section(record, "preissue", "kyc")
+    kyc = _preissue(record, "kyc", _today(today))
     if kyc.get("insurer_code") != (chosen_insurer_code or current):
         return _result("kyc", UNVERIFIABLE, "kyc_missing", "kyc", insurer=name)
     status = kyc.get("status")
@@ -145,23 +200,30 @@ def check_kyc(record: Mapping[str, Any], chosen_insurer_code: str) -> CheckResul
     return _result("kyc", UNVERIFIABLE, "kyc_missing", "kyc", insurer=name)
 
 
-def _carried_ncb(record: Mapping[str, Any], today: date) -> int:
-    """The bonus the expiring policy passes on: 0 after a claim or a gap beyond the bonus window."""
+def _priced_with_bonus(record: Mapping[str, Any], today: date, cover_type: str | None) -> bool:
+    """Is the renewal priced with a bonus? The same rule as the price (``app.quotes.pricing``): the bonus the
+    renewal earns (``rules.renewal_ncb``), and none on third-party cover. A first step earned on a claim-free year
+    with 0% on record counts: that bonus rests on the no-claim declaration too."""
     from app.quotes import rules
 
+    cover = cover_type or _section(record, "policy").get("cover_type")
+    if cover == "third_party":
+        return False
     try:
-        return rules.renewal_ncb(dict(record), today) and int(_section(record, "policy").get("ncb_percent") or 0)
-    except Exception:  # a record the model cannot read: treat any bonus on it as carried, so it gets checked
-        return int(_section(record, "policy").get("ncb_percent") or 0)
+        return rules.renewal_ncb(dict(record), today) > 0
+    except Exception:  # a record the rules cannot read: check it rather than wave it through
+        return True
 
 
-def check_ncb(record: Mapping[str, Any], today: date | None = None) -> CheckResult:
-    """NCB: a no-claim declaration plus a verification result (v2.0 field) that match the bonus on record."""
+def check_ncb(record: Mapping[str, Any], today: date | None = None, cover_type: str | None = None) -> CheckResult:
+    """NCB: whenever the renewal is priced with a bonus, a no-claim declaration plus a verification result (v2.0
+    field) whose percent matches the bonus on the expiring policy. ``cover_type`` is the cover being bought
+    (default: the expiring policy's)."""
     now = _today(today)
-    percent = _carried_ncb(record, now)
-    if percent <= 0:
+    if not _priced_with_bonus(record, now, cover_type):
         return _result("ncb", PASS, "ncb_not_carried")
-    ncb = _section(record, "preissue", "ncb")
+    percent = int(_section(record, "policy").get("ncb_percent") or 0)
+    ncb = _preissue(record, "ncb", now)
     declaration, verification = ncb.get("declaration"), ncb.get("verification")
     verified, checked_on = ncb.get("verified_percent"), _date(ncb.get("checked_on"))
     if declaration == data.NCB_DECLARED_CLAIM:
@@ -185,7 +247,7 @@ def check_puc(record: Mapping[str, Any], today: date | None = None) -> CheckResu
     registration = str(vehicle.get("registration_number") or "the car")
     if str(vehicle.get("fuel") or "").strip().lower() in data.NO_PUC_FUELS:
         return _result("puc", PASS, "puc_not_needed")
-    until = _date(_section(record, "preissue", "puc").get("valid_until"))
+    until = _date(_preissue(record, "puc", _today(today)).get("valid_until"))
     if until is None:
         return _result("puc", UNVERIFIABLE, "puc_missing", registration=registration)
     if until < _today(today) + timedelta(days=data.PUC_MIN_DAYS_VALID):
@@ -201,7 +263,7 @@ def check_break_in(record: Mapping[str, Any], today: date | None = None) -> Chec
     days = max(0, (_today(today) - expiry).days)
     if days <= data.BREAK_IN_THRESHOLD_DAYS:
         return _result("break_in", PASS, "break_in_none", days=days)
-    status = _section(record, "preissue", "inspection").get("status")
+    status = _preissue(record, "inspection", _today(today)).get("status")
     if status == data.INSPECTION_APPROVED:
         return _result("break_in", PASS, "break_in_approved", days=days)
     if status in data.INSPECTION_REJECTED:
@@ -214,14 +276,16 @@ def run_all(
     chosen_insurer_code: str,
     today: date | None = None,
     cleared: Mapping[str, str | None] | None = None,
+    cover_type: str | None = None,
 ) -> list[CheckResult]:
     """Every check, in the order of ``CHECKS``. ``cleared`` maps a check a person cleared to the insurer code
-    it was cleared for (a KYC clearance holds only for that insurer; the others hold for any)."""
+    it was cleared for (a KYC clearance holds only for that insurer; the others hold for any). ``cover_type`` is the
+    cover being bought (default: the expiring policy's)."""
     now = _today(today)
     results = [
         check_break_in(record, now),
-        check_kyc(record, chosen_insurer_code),
-        check_ncb(record, now),
+        check_kyc(record, chosen_insurer_code, now),
+        check_ncb(record, now, cover_type),
         check_puc(record, now),
     ]
     cleared = cleared or {}
@@ -353,12 +417,16 @@ def _raise(conn: Any, renewal: Mapping[str, Any], result: CheckResult, insurer_c
     return conversation.raise_handoff(conn, int(renewal["id"]), handoff_reason(result), message=message)
 
 
-def hold_pay_link(conn: Any, renewal: Mapping[str, Any], insurer_code: str, lang: str) -> bool:
+def hold_pay_link(
+    conn: Any, renewal: Mapping[str, Any], insurer_code: str, lang: str, cover_type: str | None = None
+) -> bool:
     """At "Confirm and pay", before any payment exists: True when a check holds the pay link (a person is brought
     in through the existing handoff). False, and nothing happens, when the flag is off or every check passes."""
     if not enabled():
         return False
-    results = run_all(_record_of(renewal), insurer_code, cleared=cleared_checks(conn, int(renewal["id"])))
+    results = run_all(
+        _record_of(renewal), insurer_code, cleared=cleared_checks(conn, int(renewal["id"])), cover_type=cover_type
+    )
     blocker = first_blocker(results)
     if blocker is None:
         return False

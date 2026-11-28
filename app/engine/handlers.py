@@ -352,7 +352,7 @@ def confirm_pay(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
         return
     if _hand_off_if_lapsed(conn, renewal):
         return
-    if preissue.hold_pay_link(conn, renewal, quote.insurer_code, lang):  # RR-73: a check that does not pass gets a person
+    if preissue.hold_pay_link(conn, renewal, quote.insurer_code, lang, quote.cover_type):  # RR-73: a failed check gets a person
         return
 
     payment = create_payment(conn, renewal_id, quote, quote_set.valid_until or clock.now())
