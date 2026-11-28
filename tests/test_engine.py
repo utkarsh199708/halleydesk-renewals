@@ -1128,6 +1128,7 @@ async def test_the_summary_has_the_seven_fields_and_the_kyc_line(conn, journey) 
         "• Policy period: 26 Dec 2026 to 25 Dec 2027",
         f"• Premium: ₹{quote.premium.total:,} including GST",
         "• KYC on record (simulated)",
+        "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
         "This price is held until 10:00 am on 2 Dec 2026.",
     ]
     assert [(b["id"], b["title"]) for b in summary["body"]["buttons"]] == [
