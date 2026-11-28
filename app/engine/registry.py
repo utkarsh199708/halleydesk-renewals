@@ -27,12 +27,22 @@ _exact: dict[str, TapHandler] = {}
 _prefix: dict[str, TapHandler] = {}
 
 
-def on_tap(tap_id: str) -> Callable[[TapHandler], TapHandler]:
-    """Register the decorated function for ``tap_id`` (an exact id, or a prefix that ends with ':')."""
+_pinned: set[str] = set()  # ids registered with pin=True: a later plain registration leaves them as they are
+
+
+def on_tap(tap_id: str, *, pin: bool = False) -> Callable[[TapHandler], TapHandler]:
+    """Register the decorated function for ``tap_id`` (an exact id, or a prefix that ends with ':').
+
+    ``pin=True`` keeps this handler when a module loaded later registers the same id without ``pin``.
+    """
     if not tap_id or not isinstance(tap_id, str):
         raise ValueError("A tap handler needs an id.")
 
     def register(handler: TapHandler) -> TapHandler:
+        if tap_id in _pinned and not pin:
+            return handler
+        if pin:
+            _pinned.add(tap_id)
         if tap_id.endswith(":"):
             _prefix[tap_id] = handler
         else:
