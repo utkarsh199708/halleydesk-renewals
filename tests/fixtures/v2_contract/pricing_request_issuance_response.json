@@ -1,0 +1,9 @@
+{
+  "_note": "Proposed v2.0 call request_issuance, response. Synthetic sample: the link points at the local stub, the amount is a fake placeholder.",
+  "renewal_id": "V2-RNW-000001",
+  "idempotency_key": "V2-RNW-000001-payment-1",
+  "payment_url": "http://127.0.0.1:4650/v2-stub/pay/DEMO-PAY-0A1B2C?t=stub-token",
+  "payment_ref": "DEMO-PAY-0A1B2C",
+  "amount": 15447,
+  "expires_at": "2026-11-25T10:15:00+05:30"
+}
