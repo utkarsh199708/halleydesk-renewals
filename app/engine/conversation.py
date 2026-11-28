@@ -383,7 +383,12 @@ def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMe
 
 def _snooze_on_offer(renewal: dict[str, Any]) -> bool:
     """Has the Remind me later list a snooze row to give? In the policy's last day it has none (RR-16),
-    and the break reply must not point the owner to a choice that is not there."""
+    and the break reply must not point the owner to a choice that is not there.
+
+    This fails open on purpose. The only thing it decides is whether the break reply names
+    "Remind me later" as a button; it never touches consent or state. If working it out raises,
+    naming the choice is therefore the safe answer (as before RR-16).
+    """
     try:
         from app.engine import handlers_more  # late import: handlers_more imports this module
 

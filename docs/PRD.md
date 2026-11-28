@@ -66,7 +66,7 @@ A reminder is sent only if all of these are true. Each failed check is audited a
 - The owner has not opted out.
 - The renewal is not issued or closed (sold, renewed elsewhere, wrong number).
 - No person holds the conversation.
-- The owner has not replied. A reply stops the schedule (section 4.3). One exception: an owner who tapped "Remind me in 3 days" and has not yet chosen an insurer gets that one reminder once the date has passed.
+- The owner has not replied. A reply stops the schedule (section 4.3). One exception: an owner who tapped a "Remind me later" choice and has not yet chosen an insurer gets that one reminder once the date has passed.
 - The reminder cap for this policy is not used up (default 5, configurable).
 - No reminder went to this owner in the last minute (a second press is a double click, not a follow-up).
 - It is outside quiet hours, when quiet hours are set. They are off by default in the demo so that a rehearsal at night works; the pilot sets them (21:00 to 09:00 India time).
@@ -84,7 +84,7 @@ The schedule is data (`app/data/reminder_schedule.json`), counted from the polic
 | 4 | 1 day before | `renewal_last_week` | "Ends tomorrow at midnight." |
 | 5 | 3 days after | `renewal_lapsed` | The car is not insured; days left to keep the No Claim Bonus. |
 
-The demo has no background scheduler. The console's **Send reminder** button sends exactly the next step for that renewal, through the same gate. A reply from the owner stops the schedule: from the first message or tap on, the gate refuses with "The owner has replied, so reminders have stopped", and the book shows that reason on the row. The same goes for a conversation a person holds. No urgency that is not a fact: "ends on 25 Dec 2026" is fine, "only today" is never used.
+The background scheduler (`RENEWALS_SCHEDULER`) is off by default in the demo, so the console's **Send reminder** button sends exactly the next step for that renewal, through the same gate. When the scheduler is on, it sends the same next step on the day the schedule gives it. A reply from the owner stops the schedule: from the first message or tap on, the gate refuses with "The owner has replied, so reminders have stopped", and the book shows that reason on the row. The same goes for a conversation a person holds. No urgency that is not a fact: "ends on 25 Dec 2026" is fine, "only today" is never used.
 
 For real WhatsApp (to confirm against Meta's current documentation before the pilot): a message sent more than 24 hours after the owner's last message must be an approved template, and Meta assigns its category and price. So every outbound message in the demo is tagged `template` or `session`, and the simulator refuses a `session` message outside the 24-hour window.
 
@@ -519,9 +519,9 @@ Priority: **P0** needed for the demo call, **P1** should have, **Later** not in 
 |---|---|---|---|
 | FR-1 | A reminder is sent only when every gate in section 4.2 passes. Each refusal is audited with its reason and shown on the console. | One test per failed gate: no message is created; the reason is returned. | P0 |
 | FR-2 | The first reminder names the partner, says it is an automated assistant, names the car with a masked registration, the end date and days left, the dealer, and how to stop. | Rendered template contains all six; no real brand name. | P0 |
-| FR-3 | The schedule is data. The console's Send reminder sends exactly the next step. There is no background scheduler. | Editing the JSON changes the next step; one press creates exactly one message. | P0 |
+| FR-3 | The schedule is data. The console's Send reminder sends exactly the next step. A background scheduler, off by default, sends the same next step on its day. | Editing the JSON changes the next step; one press creates exactly one message. | P0 |
 | FR-4 | Quiet hours are a setting, off by default in the demo. When set, they block business-started messages; replies to the owner are never delayed; the refusal names the setting. | Clock-controlled test with the setting on; a send at 22:00 with the default succeeds. | P1 |
-| FR-5 | "Remind me later" offers one snooze (3 days), "I already renewed", "I sold the car" and "Stop reminders". "Not my car" closes the renewal and shows no policy details. | One test per case; closures push a status to the adapter. | P1 |
+| FR-5 | "Remind me later" offers three snoozes (3 days, 7 days, a day before it ends), "I already renewed", "I sold the car" and "Stop reminders". "Not my car" closes the renewal and shows no policy details. | One test per case; closures push a status to the adapter. | P1 |
 | FR-6 | A lapsed renewal gets the lapsed template with the days left to keep the bonus (from code) and is handed to a person when the owner taps View policy details. | Kabir Sample's walkthrough. | P1 |
 
 ### The journey
