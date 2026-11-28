@@ -155,6 +155,8 @@ OTHER_CHANGE = _rx(r"\bendorsement\b", r"\bchange\s+(my\s+|the\s+)?(address|name
                    r"|\bwonder\w*\s+(?:if|whether)\s+(?:you|u|the\s+team|someone|somebody|anyone)\s+(?:could|can|would|will)\s+)"
                    r"(?:get|have)\s+(?:my|the|our)\s+(?:\w+\s+)?(?:address|name|nominee)\s+"
                    r"(?:updated|changed|corrected|modified|amended|fixed|transferred)\b",
+                   # "fix my address", "amend my nominee": the other verbs of changing it
+                   r"\b(fix|amend|alter|rectify|replace|edit)\s+(my|our|the)\s+(\w+\s+)?(address|nominee)\b",
                    # the address named first, then "get it changed": "I don't want my old address so have it changed please"
                    r"\b(?:address|nominee)\b[^.?!]*\b(?:so|and|then|please)\s+(?:get|have)\s+it\s+"
                    r"(?:updated|changed|corrected|modified|amended|fixed|transferred)\b")
@@ -323,7 +325,7 @@ _INFO_ASK = re.compile(
 )
 _QUESTION_START = re.compile(
     # "Do not remove the bank's name" opens with "do" and is an instruction, not a question
-    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|(?:does|do|did)(?!\s+not\b)|will|"
+    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|did|do(?!\s+not\b)|will|"
     r"would(?!\s+(?:like|love|prefer)\b)|can|could|should|shall|may|kya|kaise|kyun|kyon|kyu)\b", re.I,
 )
 _QUESTION_END = re.compile(r"\bkya\W*$", re.I)  # "... apne aap hat jayega kya"
@@ -527,6 +529,12 @@ def _is_a_question(sentence: str) -> bool:
     return bool(_QUESTION_END.search(sentence)) and not _ASKS_FOR.search(sentence)  # "hata do kya" still asks for it
 
 
+# A request that names the renewal's own parts (the insurer, the quote, the add-ons, the plan, the payment link) is about the renewal, not
+# about what the owner refused: "Don't remove the bank's name, just update the quote."
+_RENEWAL_PART = re.compile(r"\b(insurers?|quotes?|prices?|premiums?|add[\s-]?ons?|plans?|covers?|zero[\s-]*dep\w*|idv|ncb|payment|pay|"
+                           r"links?|cards?|renew\w*|options?|summary|discount\w*|third[\s-]?party|list)\b", re.I)
+# ... and one that names only "it" or the spelling is about the thing refused: "just correct it", "but fix the spelling"
+_BARE_OBJECT = re.compile(r"\b(?:it|its|that|this|them|spelling|wording|details?)\b", re.I)
 _INSTRUCTION_ON_IT = re.compile(rf"\b(?:{_CHANGE_STEM}|fix\w*|edit\w*)\s+(?:it|that|this|them|the\s+same)\b", re.I)
 
 
@@ -565,7 +573,8 @@ def policy_change_reason(text: str | None) -> str | None:
     # "Don't remove the bank's name, just correct it.": the instruction names nothing, so it is about what was refused: a change to the
     # bank's name, never its removal.
     refused = " ".join(_refused_part(sentence) for sentence in sentences)
-    if refused:
+    bare = [sentence for sentence in asking if _BARE_OBJECT.search(live[sentence]) and not _RENEWAL_PART.search(live[sentence])]
+    if refused and bare:
         if BANK.search(refused):
             return HANDOFF_LOAN
         if OTHER_CHANGE.search(refused):
@@ -744,7 +753,14 @@ class SimulatedAssistant:
                 handoff(forced)
                 kind = "bank_name" if forced == HANDOFF_BANK else "loan" if forced == HANDOFF_LOAN else "other"
                 return understood(render.policy_change(kind, partner, language))
-        if BANK.search(text):
+        refused = bool(_REFUSAL.search(text))
+
+        def asked_about(pattern: re.Pattern[str]) -> bool:
+            """Is the pattern in what the owner asks for, not only in a clause that refuses a change? ("Don't remove the bank's
+            name, just send the payment link again." is about the link.)"""
+            return bool(pattern.search(text)) and (not refused or bool(pattern.search(live_text)) or not live_text.strip())
+
+        if asked_about(BANK):
             if only_mentions_a_change(ctx.text, BANK):
                 if only_a_question(ctx.text, BANK) and not CLAIM_PAST.search(text):
                     # "Is the loan paid off if the car is stolen?": asked about, not asked for. Nothing is handed over.
@@ -755,10 +771,10 @@ class SimulatedAssistant:
             removal = bool(BANK_REMOVAL.search(live_text or text))
             handoff(HANDOFF_BANK if removal else HANDOFF_LOAN)
             return understood(render.policy_change("bank_name" if removal else "loan", partner, language))
-        if IDV_CHANGE.search(text):
+        if asked_about(IDV_CHANGE):
             handoff(HANDOFF_IDV)
             return understood(render.policy_change("insured_value", partner, language))
-        if OTHER_CHANGE.search(text):
+        if asked_about(OTHER_CHANGE):
             if only_mentions_a_change(ctx.text, OTHER_CHANGE):
                 if only_a_question(ctx.text, OTHER_CHANGE) and not CLAIM_PAST.search(text):
                     return understood(render.a_person_can_answer(partner, language))
@@ -841,7 +857,8 @@ class SimulatedAssistant:
             return understood(render.thanks(renewal, language))
         if GREETING.search(text):
             return understood(render.greeting(renewal, partner, language))
-        if only_asks_about_a_change(ctx.text):
+        if only_asks_about_a_change(ctx.text) or (refused and live_text.strip() and any(
+                pattern.search(text) and not pattern.search(live_text) for pattern in (BANK, OTHER_CHANGE, IDV_CHANGE))):
             # "Can my address be changed after renewal?": no pattern above holds it, but it is such a question, not a miss.
             return understood(render.a_person_can_answer(partner, language))
         # A second miss in a row hands over. "In a row" means that the last thing the owner was sent is this

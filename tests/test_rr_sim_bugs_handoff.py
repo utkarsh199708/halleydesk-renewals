@@ -58,6 +58,8 @@ PURE_QUESTIONS = [
     "I wonder if you could get back to me once the bank's name is removed?",
     "I wonder if you could have someone confirm the bank's name is removed?",
     "Does the insurer take the bank off automatically?",
+    "Does not the insurer remove the bank's name automatically",
+    "Did not the insurer remove the bank's name automatically",
 ]
 
 # Plain requests for a change: handed over by code, with the reason that says what was asked for (RR-116).
@@ -70,6 +72,7 @@ BANK_REQUESTS = [
     "Bank name removal from policy.",
 ]
 ADDRESS_REQUESTS = [
+    "Don't remove the bank's name, but fix my address.",           # gate round 8: the reason names what is asked for
     # review of PR 38, finding 1: the owner refuses one change and asks for another in the same sentence
     "Don't remove the bank's name, but update my address.",
     "Don't remove the bank's name, just update my address.",
@@ -307,6 +310,17 @@ KEEP_THE_BANK = [
     "I'd rather you didn't remove the bank's name.",
     "Please do not have my address changed.",
     "I don't want the bank's name to be removed from my policy.",
+    # gate round 8: the renewal goes on; a refused change names nothing to hand over
+    "Don't remove the bank's name, I want to change the insurer to ICICI Lombard.",
+    "Don't remove the bank's name. Please change my insurer to Tata AIG.",
+    "Don't remove the bank's name, but change the insurer to Bajaj Allianz.",
+    "Don't remove the bank's name. I want to change my plan to zero dep.",
+    "Please don't remove the bank's name, just update the quote.",
+    "Don't remove the bank's name, just change the add-ons.",
+    "Don't remove the bank's name, can you fix the price card, it shows wrong numbers.",
+    "Don't cancel my policy, just fix the payment link, it's not working.",
+    "Don't cancel my policy, just replace the old payment link with a new one.",
+    "Don't remove the bank's name, I'll fix it with the bank myself.",
 ]
 
 
@@ -342,3 +356,14 @@ def test_in_simulated_mode_a_refused_removal_is_not_named_and_no_price_is_quoted
     assert reply.handoff_reason == simulated.HANDOFF_LOAN
     assert "Removing the bank" not in reply.text and "₹" not in reply.text and "Sorry, I didn't follow" not in reply.text
     assert not reply.show_options
+
+
+@pytest.mark.parametrize("state", ["quotes_shown", "insurer_chosen", "payment_pending"])
+@pytest.mark.parametrize("words", [
+    "Don't remove the bank's name, just send the payment link again.",
+    "Don't remove the bank's name, just resend the link please.",
+])
+def test_a_payment_link_request_after_a_refused_change_is_answered_as_one(conn, make_renewal, state, words) -> None:
+    reply = ask(conn, make_renewal(state=state), words)
+    assert reply.handoff_reason is None
+    assert "outside what I can answer" not in reply.text and "nothing has been changed" not in reply.text
