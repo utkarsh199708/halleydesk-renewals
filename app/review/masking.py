@@ -14,29 +14,37 @@ from typing import Any
 
 MASK = "•"
 
-# Phone numbers. A number is a chain of digit groups joined by single separators (a space, a dash, a dot,
-# a slash or an underscore) with an optional + or a bracketed country code, and "(0)" as a group:
-# 00000 00195, 000-000-0194, 00000/00195, +91 (0) 00000 00195, (+91) 00000 00191, wa.me/910000000101.
+# Phone numbers. A number is a chain of digit groups joined by up to four separator characters: any
+# horizontal whitespace (space, tab, no-break, thin, narrow, em space), any dash or minus, a dot, a middle
+# dot, a slash, an underscore, or a bracket. It may start with + or a bracket. So 00000 00195,
+# 000-000-0194, 00-00-00-0195, 00000/00195, 00000 / 00195, 00000<tab>00195, (01582) 123456,
+# (00000) 00195, +91 (0) 00000 00195 and (+91) 00000 00191 are all one number each.
 # A chain of 10 or more digits is masked wherever it stands: after a label (MOB NO-, PH-+91, WA-),
-# glued to letters (ph0000000195, 0000000195pls), anywhere. The only exceptions are a rupee or other
-# amount, a date or time, and the product's own ids, which are set aside first (_KEEP).
-_GROUP = r"(?:\(\s?\+?\s?\d{1,4}\s?\)|\d+)"
-_SEP = r"(?:[ \u00a0]*[\-\u2010-\u2015][ \u00a0]*|[./_]|[ \u00a0]+)"
-_CHAIN = re.compile(rf"\+?{_GROUP}(?:{_SEP}?{_GROUP})*")
-_ONE_GROUP = re.compile(_GROUP)
+# glued to letters (ph0000000195, 0000000195pls), anywhere. The only exceptions are an amount, a real
+# date or time standing on its own, and the product's own ids, which are set aside first.
+_HSPACE = r"[^\S\r\n\x0b\x0c\x1c-\x1f\x85\u2028\u2029]"
+_SEP_CHAR = rf"(?:{_HSPACE}|[\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d./\u2215\uff0f_\u00b7\u2219\u2027\u30fb()\[\]\uff08\uff09])"
+_SEP_ONE = re.compile(_SEP_CHAR)
+_CHAIN = re.compile(rf"(?:[+(\[\uff08]{{1,3}})?\d+(?:{_SEP_CHAR}{{1,4}}\d+)*")
+_ONE_GROUP = re.compile(r"\d+")
 _MIN_PHONE_DIGITS = 10
 _MAX_PHONE_DIGITS = 15
-# Set aside before phone numbers are looked for: the product's own ids (policy numbers, payment refs,
-# v2.0 ids, quote ids, registration numbers), then dates and times.
-_KEEP = re.compile(
+# The product's own ids (policy numbers, payment refs, v2.0 ids, quote ids, registrations): always kept.
+_OWN_IDS = re.compile(
     r"\bDEMO-[A-Z_]+-\d{4}-\d{6}\b|\bDEMO-PAY-[0-9A-F]{6}\b|\bV2-[A-Z]{3}-\d{6}\b|\bq-\d+-[A-Z_]+\b"
     r"|\b[A-Z]{2}\d{1,2}[A-Z]{1,3}\d{4}\b"
-    r"|(?<!\d)(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?)?"
-    r"|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?"
-    r"|\d{1,2}:\d{2}(?::\d{2})?)(?!\d)"
+)
+# Real dates (day 1-31, month 1-12, year 19xx or 20xx) and times. Kept only when they stand on their own:
+# a date shape right after a digit and a separator is the tail of a longer number (98-12-11-2026).
+_TIME = r"(?:[T ](?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?)?"
+_DATES = re.compile(
+    r"(?<!\d)(?:(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])" + _TIME
+    + r"|(?:0?[1-9]|[12]\d|3[01])([/.\-])(?:0?[1-9]|1[0-2])\1(?:19|20)\d{2}" + _TIME
+    + r"|(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?![\d])(?![\-./]\d)"
 )
 # An amount: a currency sign or word right before the digits (₹1200000000, Rs. 1200000000, INR 1200000000).
-_CURRENCY_BEFORE = re.compile(r"(?:[₹$€£]|(?<![A-Za-z])(?:[Rr][Ss]\.?|INR|inr))[ \u00a0]*$")
+# Lower-case "rs" is not taken as a currency word: rs0000000195 is masked.
+_CURRENCY_BEFORE = re.compile(rf"(?:[₹$€£]|(?<![A-Za-z])(?:Rs\.?|RS\.?|INR)){_HSPACE}*$")
 _HOLD = "\ue000"  # a private-use character: not a letter or digit, never in real text we keep
 _PAY_LINK = re.compile(r"(/pay/)[A-Za-z0-9_\-.%]+")
 _TOKEN_QUERY = re.compile(r"([?&])(t|token|sig|signature|key)=[^&\s\"']*")
@@ -116,7 +124,16 @@ def mask_phones_in(text: str) -> str:
         held.append(found.group(0))
         return _HOLD
 
-    protected = _KEEP.sub(hold, text.replace(_HOLD, ""))
+    def hold_date(found: re.Match[str]) -> str:
+        text_ = found.string
+        before = text_[found.start() - 1] if found.start() > 0 else ""
+        before2 = text_[found.start() - 2] if found.start() > 1 else ""
+        if before and before2.isdigit() and _SEP_ONE.fullmatch(before):
+            return found.group(0)  # the tail of a longer number, not a date
+        return hold(found)
+
+    protected = _OWN_IDS.sub(hold, text.replace(_HOLD, ""))
+    protected = _DATES.sub(hold_date, protected)
     pieces = []
     cursor = 0
     for found in _CHAIN.finditer(protected):

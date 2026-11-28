@@ -25,16 +25,22 @@ sales calls. Part 2, the approved answer library, comes after RR-93 and is not b
 | | Signed pay links (cut to `/pay/(signed link hidden)`), `t=`/`token=`/`sig=` values, key-shaped strings |
 
 Phone numbers written inside any text are masked the same way, however they are written. Masking is
-the default: a chain of digit groups joined by single spaces, dashes, dots, slashes or underscores,
-with or without `+91`, `91`, `0`, `00`, `(+91)` or `(0)`, is masked once it holds 10 digits or more,
-whatever letters stand around it (`00000 00195`, `000-000-0194`, `00000/00195`, `+91 (0) 00000 00195`,
-`MOB NO-0000000182`, `PH-+910000000181`, `WA-910000000179`, `0000000180pls`, `wa.me/910000000101`,
-`tel:+91-00000-00102`). Several numbers in a row are masked one by one. Only three things are left as
-they are: amounts after a currency sign or word (`₹1,08,00,000`, `Rs. 1200000000`, `INR 1200000000`),
-dates and times (`2026-12-16`, `16/11/2026 10:30`), and the product's own ids (`DEMO-HDFC_ERGO-2025-100101`,
-`DEMO-PAY-0A1B2C`, `V2-RNW-000101`, `q-1-SBI_GENERAL`, registrations such as `HR26DM0404`). Any other
-long number, for example another firm's reference, is masked too: hiding a number that was not a phone
-is the safe mistake.
+the default: a chain of digit groups is masked once it holds 10 digits or more, whatever letters stand
+around it. Up to four separator characters may stand between two groups: any horizontal whitespace
+(space, tab, no-break, thin, narrow or em space), any dash or minus sign, a dot or middle dot, a slash,
+an underscore, or a bracket; a chain may start with `+` or a bracket. So `00000 00195`, `000-000-0194`,
+`00-00-00-0195`, `+91 00-00-00-0195`, `00.00.00.0195`, `00000/00195`, `00000 / 00195`,
+`00000<tab>00195`, `(01582) 123456`, `(00000) 00195`, `+91 (0) 00000 00195`, `MOB NO-0000000182`,
+`PH-+910000000181`, `WA-910000000179`, `0000000180pls`, `wa.me/910000000101` and `tel:+91-00000-00102`
+are all masked. Several numbers in a row are masked one by one. Only three things are left as they are:
+amounts after a currency sign or word (`₹1,08,00,000`, `Rs. 1200000000`, `INR 1200000000`; a lower-case
+`rs` glued to digits is not taken as one), real dates and times standing on their own (day 1 to 31,
+month 1 to 12, year 19xx or 20xx: `2026-12-16`, `16/11/2026 10:30`; a date shape right after a digit and
+a separator, as in `98-12-11-2026`, is the tail of a longer number and is masked), and the product's own
+ids (`DEMO-HDFC_ERGO-2025-100101`, `DEMO-PAY-0A1B2C`, `V2-RNW-000101`, `q-1-SBI_GENERAL`, registrations
+such as `HR26DM0404`). Any other long number, for example another firm's reference, an epoch timestamp or
+a large amount written with no currency sign, is masked too: hiding a number that was not a phone is the
+safe mistake.
 
 CSV is formula-safe: a cell that starts with `=`, `+`, `-`, `@`, a tab, carriage return or newline
 (also after leading spaces, and the full-width forms) gets a leading apostrophe. The masked mobile

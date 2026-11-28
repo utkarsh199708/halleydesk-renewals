@@ -100,7 +100,7 @@ def test_the_probes_are_masked_through_the_phone_the_export_and_the_worksheet(
         assert len(owner) == 1
         assert_masked(owner[0], digits)
         rows = [row for row in csv.DictReader(io.StringIO(as_csv.text)) if row["direction"] == "in"]
-        assert rows[0]["text"] == owner[0]
+        assert rows[0]["text"] == masking.csv_cell(owner[0])  # formula-safe: a leading + gets an apostrophe
         assert digits[:-2] not in digits_of(as_json.text) and digits[:-2] not in digits_of(as_csv.text)
 
     posted = client.post("/api/review/worksheets", json={"week": "2026-W48", "seed": "probe", "size": 20})
