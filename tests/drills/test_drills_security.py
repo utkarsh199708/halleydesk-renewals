@@ -44,7 +44,7 @@ def test_the_route_table_lists_every_route_with_its_rule(result: Any) -> None:
     assert len(rows) >= 40
     open_rows = {row[0] for row in rows if row[3] == "open without the code"}
     assert open_rows == {"/login", "/healthz", "/api/healthz", "/pay/{token}", "/pay/{token}/submit",
-                         "/api/policies/{policy_id}/pdf"}
+                         "/api/policies/{policy_id}/pdf", "/webhooks/whatsapp"}
 
 
 def test_no_route_answers_without_the_cookie(result: Any) -> None:
