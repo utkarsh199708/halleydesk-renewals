@@ -24,11 +24,15 @@ MASK = "•"
 # glued to letters (ph0000000195, 0000000195pls), anywhere. The only exceptions are an amount, a real
 # date or time standing on its own, and the product's own ids, which are set aside first.
 _HSPACE = r"[^\S\r\n\x0b\x0c\x1c-\x1f\x85\u2028\u2029]"
-_SEP_CHAR = rf"(?:{_HSPACE}|[\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d./\u2215\uff0f_\u00b7\u2219\u2027\u30fb()\[\]\uff08\uff09])"
+_PUNCT = r"[\-\u2010-\u2015\u2212\ufe58\ufe63\uff0d./\u2215\uff0f_\u00b7\u2219\u2027\u30fb()\[\]\uff08\uff09]"
+_SEP_CHAR = rf"(?:{_HSPACE}|{_PUNCT})"
 _SEP_ONE = re.compile(_SEP_CHAR)
-# Between two digit groups: up to four separators, a run of whitespace counting as one.
-_SEP_UNIT = rf"(?:{_HSPACE}+|{_SEP_CHAR})"
-_CHAIN = re.compile(rf"(?:[+(\[\uff08]{{1,3}})?\d+(?:{_SEP_UNIT}{{1,4}}\d+)*")
+# Between two digit groups: a run of whitespace, or up to six punctuation separators with any whitespace
+# around each. The two forms never overlap and every repeat is possessive (Python 3.11+), so the engine
+# never tries the ways of splitting a run of spaces: the time is linear in the length of the text.
+_MAX_PUNCT_SEPARATORS = 6
+_SEP = rf"(?:{_HSPACE}*+(?:{_PUNCT}{_HSPACE}*+){{1,{_MAX_PUNCT_SEPARATORS}}}+|{_HSPACE}++)"
+_CHAIN = re.compile(rf"(?:[+(\[\uff08]{{1,3}}+)?\d++(?:{_SEP}\d++)*+")
 # Invisible characters: every format character (Unicode category Cf: zero-width space and joiners,
 # directional marks and isolates, word joiner, byte-order mark, soft hyphen, tags, ...) and a few code
 # points that draw nothing (combining grapheme joiner, Hangul fillers, braille blank, variation selectors).
@@ -136,19 +140,25 @@ def _numberish(ch: str) -> bool:
     return bool(ch) and (ch.isdigit() or ch in _NUMBERISH_START or bool(_SEP_ONE.fullmatch(ch)))
 
 
+def _droppable(ch: str) -> bool:
+    """Invisible, or a combining mark (Mn, Me) that floats on whatever stands before it."""
+    return _invisible(ch) or (ord(ch) >= 0x300 and unicodedata.category(ch) in ("Mn", "Me"))
+
+
 def drop_invisible_in_numbers(text: str) -> str:
-    """``text`` without the invisible characters that stand between digits, separators or a leading +."""
-    if not any(_invisible(ch) for ch in text):
+    """``text`` without the invisible characters and floating combining marks that stand between digits,
+    separators or a leading +. On a letter (an accent, a Devanagari vowel sign or virama) they stay."""
+    if not any(_droppable(ch) for ch in text):
         return text
     out: list[str] = []
     index, size = 0, len(text)
     while index < size:
-        if not _invisible(text[index]):
+        if not _droppable(text[index]):
             out.append(text[index])
             index += 1
             continue
         end = index
-        while end < size and _invisible(text[end]):
+        while end < size and _droppable(text[end]):
             end += 1
         before = out[-1] if out else ""
         after = text[end] if end < size else ""
