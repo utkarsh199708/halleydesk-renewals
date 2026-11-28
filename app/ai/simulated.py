@@ -295,10 +295,13 @@ THANKS = _rx(r"\b(thanks|thank\s+you|thx|ty|shukriya|dhanyavad|dhanyawad)\b", r"
 CLAIM_HOW = _rx(r"\b(how|where)\b[^.?!]*\bclaims?\b", r"\bclaims?\s+(process|procedure|steps|number|helpline|support)\b",
                 r"\b(customer\s+care|helpline|toll[\s-]*free|contact)\b[^.?!]*\bclaims?\b",
                 r"\bclaims?\b[^.?!]*\b(customer\s+care|helpline|toll[\s-]*free)\b")
-POLICY_END = _rx(r"\bwhen\b[^.?!]*\b(policy|insurance|cover)\b[^.?!]*\b(end|ends|ending|finish\w*|runs?\s+out|due)\b",
-                 r"\b(policy|insurance|cover)\b[^.?!]*\bstill\s+(active|valid|running|on)\b",
-                 r"\b(policy|insurance|cover)\s+(is\s+)?(active|valid|in\s+force)\b", r"\bend\s+date\b")
-POLICY_WHEN = _rx(r"\bwhen\b[^.?!]*\b(get|receive)\b[^.?!]*\bpolicy\b", r"\bhow\s+long\b[^.?!]*\b(renew\w*|policy|issue\w*)\b")
+# Only the owner's own policy ending, asked on its own: "is the cover valid for glass?" is not about the end date.
+POLICY_END = _rx(r"\bwhen\b[^.?!]*\b(my|the)\s+(policy|insurance)\b[^.?!]*\b(end|ends|ending|finish\w*|runs?\s+out|due)\b",
+                 r"^\s*is\s+my\s+(policy|insurance)\s+(still\s+)?(active|valid|running|in\s+force)\s*\??\s*$",
+                 r"\bend\s+date\s+of\s+(my|the)\s+(policy|insurance)\b", r"\b(my|the)\s+policy\s+end\s+date\b")
+POLICY_WHEN = _rx(r"\bwhen\b[^.?!]*\b(get|receive)\b[^.?!]*\bpolicy\b",
+                  r"\bhow\s+long\b[^.?!]*\b(does|will|would)\b[^.?!]*\b(renew\w*|policy|issu\w*)\b[^.?!]*\btakes?\b")
+NCB_WORDS = _rx(r"\bno[\s-]*claims?\s+bonus\b", r"\bncb\b")
 MY_PREMIUM = _rx(r"\bwhat(\s+is|\s+are|'s|s)\s+(my|the)\s+(renewal\s+)?(premium|price|cost)s?\b")
 YES_NO = _rx(r"^\s*(is|are|does|do|will|can|would|has|have)\b")
 OUT_OF_SCOPE = _rx(r"\bweather\b", r"\bcricket\b", r"\bhealth\s+insurance\b", r"\blife\s+insurance\b",
@@ -920,13 +923,22 @@ class SimulatedAssistant:
         """RR-10 (KNOWN_ISSUES item 12): plain questions that were a miss, each with a reply this assistant
         already gives elsewhere; None for anything else, which stays a miss. Reached only after every other
         pattern, so no message that was understood before is answered differently."""
+        key = kb.resolve(text)
+        if key == "ncb" and NCB_WORDS.search(text):
+            # "How does the no claim bonus work?": the bonus, not a claim (gate round 1).
+            return render.term(tools.call("explain_term", {"term": key}), language)
         if CLAIM_HOW.search(text):
             # Claims are phase 2: a person can answer. Nobody is brought in and nothing changes.
             return render.a_person_can_answer(partner, language)
         if POLICY_END.search(text):
             if state in ("paid", "issued"):
                 return render.status(tools.call("get_status"), language)
-            return render.term(tools.call("explain_term", {"term": "lapse"}), language)
+            note = tools.call("explain_term", {"term": "lapse"})
+            reply, general = render.term(note, language), note.get("text") or ""
+            if general and reply.startswith(general) and reply != general:
+                # The owner's own end date first, then the general sentence about a lapse (gate round 1 nit).
+                reply = reply[len(general):].strip() + " " + general
+            return reply
         if POLICY_WHEN.search(text):
             return render.how_to_pay(state, tools.call("get_status"), language)
         if MY_PREMIUM.search(text):
@@ -936,7 +948,6 @@ class SimulatedAssistant:
             quotes = tools.call("get_quotes")
             tools.call("show_options")
             return render.options(quotes, language)
-        key = kb.resolve(text)
         if key and (text.endswith("?") or YES_NO.search(text)):
             return render.term(tools.call("explain_term", {"term": key}), language)
         return None
