@@ -68,6 +68,7 @@ when that list also has a snooze row to give (``handlers_more.snooze_on_offer``)
 
 REASON_ASKED = "asked for a person"
 REASON_TAKEOVER = "an operator took over"
+REASON_ASKED_OPTED_OUT = "owner is opted out and asked for a person"
 REASON_PAID_NOT_ISSUED = "payment confirmed but the policy could not be issued"
 REASON_PAID_NOT_EXPECTED = "payment confirmed on a renewal that was not waiting for one"
 
@@ -141,6 +142,7 @@ def raise_handoff(
     *,
     actor: str = "system",
     message: OutboundMessage | None = None,
+    notify_owner: bool = True,
 ) -> bool:
     """Hand the conversation to a person. Takes ``conn`` and never commits.
 
@@ -150,6 +152,7 @@ def raise_handoff(
     A payment link that is open is paused (audited as ``payment_link_paused``): the pay page takes
     no payment while a person holds the conversation, and the standard message says so.
     Returns False, and does nothing, when a person already holds the conversation.
+    ``notify_owner=False`` raises it on the console only and sends the owner nothing (an opted-out owner, RR-106).
     """
     renewal = _require(conn, renewal_id)
     if renewal["handled_by"] == "operator":
@@ -162,6 +165,8 @@ def raise_handoff(
     audit.record(conn, renewal_id, actor, "handoff_raised", {"reason": reason})
     paused = _pause_pay_link(conn, renewal, actor, reason)
     outbound.push_status(conn, renewal_id, "needs_person", {"reason": reason})
+    if not notify_owner:
+        return True
     standard = cards.handoff_message(renewal, cards.language_of(renewal), pay_link_paused=paused)
     outbound.send(conn, renewal_id, message or standard)
     return True
@@ -513,6 +518,10 @@ def _before_the_assistant(
         if inbound.kind == "text" and consent.is_opt_in(text):
             opt_in(conn, renewal_id)  # START: the one typed word that brings the messages back
         else:
+            if inbound.kind == "text" and consent.wants_person(text):
+                # RR-106: a person sees the request on the console. The owner gets only the one stopped line
+                # (it names the dealer); a person already holding the conversation means no second handoff.
+                raise_handoff(conn, renewal_id, REASON_ASKED_OPTED_OUT, actor="owner", notify_owner=False)
             outbound.send(conn, renewal_id, cards.messages_stopped(renewal, lang), purpose=outbound.MESSAGES_STOPPED)
         return inbound_id, None
     intent = consent.opt_out_intent(text) if inbound.kind == "text" else None

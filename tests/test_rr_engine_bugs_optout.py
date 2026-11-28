@@ -260,3 +260,94 @@ def test_rr128_a_plain_stop_on_a_closed_renewal_is_still_honoured(phone, conn, r
     phone.tap(rohan, "sold")
     phone.say(rohan, "STOP")
     assert row(conn, rohan)["opted_out_at"] is not None
+
+
+# --------------------------------------------------------------------------
+# RR-103: the eight phrases PRD 4.8 listed as unclear are clear instructions (founder decision: the PRD follows
+# the code). Each opts the owner out at once; a wrong opt-out is undone by START.
+# --------------------------------------------------------------------------
+
+EIGHT = [
+    "stop ?", "remove my number ?", "Unsubscribe?", "Stop sending messages?", "band karo kya?",
+    "stop messaging me before I report you", "don't message me unless I ask", "do not contact me until I say so",
+]
+
+
+@pytest.mark.parametrize("words", EIGHT)
+def test_rr103_the_eight_phrases_are_a_clear_stop(words) -> None:
+    assert consent.opt_out_intent(words) == "stop"
+
+
+@pytest.mark.parametrize("words", EIGHT)
+def test_rr103_the_eight_phrases_opt_out_at_once_without_the_card(phone, conn, rohan, words) -> None:
+    phone.drive_to(rohan, "reminded")
+    replies = phone.say(rohan, words)
+    assert row(conn, rohan)["opted_out_at"] is not None
+    assert actions(conn, rohan, "opted_out", "opt_out_confirm_offered") == ["opted_out"]
+    assert not any(is_confirm_card(item) for item in replies)
+
+
+@pytest.mark.parametrize("words", ["Unsubscribe? No, I want to keep them", "Unsubscribe me? Why would I?"])
+def test_rr103_an_instruction_the_message_takes_back_is_still_no_opt_out(words) -> None:
+    assert consent.opt_out_intent(words) is None
+
+
+# --------------------------------------------------------------------------
+# RR-106: an opted-out owner who asks for a person gets a console-only handoff and the one stopped line
+# --------------------------------------------------------------------------
+
+OPTED_OUT_REASON = "owner is opted out and asked for a person"
+
+
+def opted_out(phone: Phone, conn: Any, renewal_id: int) -> None:
+    phone.drive_to(renewal_id, "reminded")
+    phone.say(renewal_id, "STOP")
+    assert row(conn, renewal_id)["opted_out_at"] is not None
+
+
+def channel_sends(conn: Any, renewal_id: int) -> int:
+    return conn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND direction = 'out'", (renewal_id,)).fetchone()[0]
+
+
+def test_rr106_a_request_for_a_person_raises_a_console_only_handoff(phone, conn, client, rohan) -> None:
+    opted_out(phone, conn, rohan)
+    stopped_before = [item for item in phone.messages(rohan) if item["direction"] == "out"]
+    sent_before = channel_sends(conn, rohan)
+    replies = phone.say(rohan, "talk to a person")
+    assert [item["body"]["text"] for item in replies] == [
+        "Messages are stopped for this number. To start them again, reply START or contact Demo Motors Dwarka (sample dealer)."
+    ]
+    assert channel_sends(conn, rohan) == sent_before + 1           # the stopped line and nothing else
+    assert actions(conn, rohan, "send_refused") == []              # the handoff message is not even attempted
+    after = row(conn, rohan)
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == OPTED_OUT_REASON
+    assert after["opted_out_at"] is not None
+    (raised,) = audit.list(conn, rohan, action="handoff_raised")
+    assert raised["detail"]["reason"] == OPTED_OUT_REASON
+    assert stopped_before  # the opt-out confirmation was sent earlier
+    queue = client.get("/api/console/summary").json()["needs_person"]
+    assert [(item["renewal_id"], item["reason"]) for item in queue] == [(rohan, OPTED_OUT_REASON)]
+
+
+def test_rr106_a_repeat_request_raises_no_second_handoff(phone, conn, rohan) -> None:
+    opted_out(phone, conn, rohan)
+    phone.say(rohan, "talk to a person")
+    (again,) = phone.say(rohan, "call me")
+    assert again["body"]["text"].startswith("Messages are stopped for this number.")
+    assert actions(conn, rohan, "handoff_raised") == ["handoff_raised"]
+
+
+@pytest.mark.parametrize("words", ["hello", "what is the price?", "Are you a real person?"])
+def test_rr106_ordinary_text_raises_no_handoff(phone, conn, rohan, words) -> None:
+    opted_out(phone, conn, rohan)
+    phone.say(rohan, words)
+    assert actions(conn, rohan, "handoff_raised") == [] and row(conn, rohan)["handled_by"] == "assistant"
+
+
+def test_rr106_start_still_restores_the_messages(phone, conn, rohan) -> None:
+    opted_out(phone, conn, rohan)
+    phone.say(rohan, "talk to a person")
+    (done,) = phone.say(rohan, "START")
+    assert done["body"]["text"].startswith("Done. Renewal messages are on again for this number.")
+    assert row(conn, rohan)["opted_out_at"] is None
+    assert actions(conn, rohan, "opted_in") == ["opted_in"]

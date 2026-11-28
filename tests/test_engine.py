@@ -849,7 +849,10 @@ async def test_an_opted_out_owner_who_writes_again_gets_the_fixed_line_only(conn
         assert len(replies) == 1
         assert replies[0]["body"]["text"].startswith("Messages are stopped for this number.")
     assert stub.calls == []
-    assert row(conn, renewal["id"])["handled_by"] == "assistant" and row(conn, renewal["id"])["state"] == "quotes_shown"
+    # RR-106: "call me" raises a console-only handoff; the owner still got only the stopped line above.
+    after = row(conn, renewal["id"])
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == conversation.REASON_ASKED_OPTED_OUT
+    assert after["state"] == "quotes_shown" and after["opted_out_at"] is not None
     confirmations = [item for item in out_messages(conn, renewal["id"]) if item["body"]["text"].startswith("Done.")]
     assert len(confirmations) == 1
     assert len(audit.list(conn, renewal["id"], action="opted_out")) == 1
