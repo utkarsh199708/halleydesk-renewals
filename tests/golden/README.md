@@ -1,6 +1,6 @@
 # Golden set: labelled synthetic conversations (RR-87 / C-02)
 
-About 66 whole conversations and about 140 owner turns, for judging a prompt or model change (caching, routing, a model swap)
+About 68 whole conversations and about 140 owner turns, for judging a prompt or model change (caching, routing, a model swap)
 against something fixed. The cases are plain data in `tests/golden/*.json`. They are JSON, not YAML, because PyYAML is not in
 `requirements*.txt` and a data file did not justify a new dependency. Everything is synthetic: the partner is "Demo Motors
 Insurance Broking", the owners are the demo cast (Rohan Mehta, Ananya Deshpande, ...) or invented names (`persona`).
@@ -83,10 +83,10 @@ require, not what the simulated assistant happens to do; if the simulation falls
 
 ## Known simulated-assistant gaps (to become tickets)
 
-These are product rules the simulated assistant does not meet. They are left out of the set (or marked `model_only`) rather than
-labelled to match the simulation:
+These product rules are in the set, with the label the simulated assistant cannot meet marked `model_only` and the reason in the
+case title, so a run against the real model still checks them (`offscript_gaps.json`):
 
-1. **A new claim on a seed that already has one.** "I made another claim last month, please update my bonus" (Ananya's seed, which
-   has a March claim) is answered from the old record instead of being handed to a person. No case holds it.
-2. **A question about the insured value hands off.** "what if I change the insured value?" brings in a person, but a policy-change
-   *question* must not (only a request does). No case holds it.
+1. **A claim the record does not show** (`claim-not-in-the-record-needs-a-person`). "I made another claim last month, please update
+   my bonus" on a seed that already has a March claim is answered from the old record instead of being handed to a person.
+2. **A question about the insured value** (`policy-change-question-insured-value`). "what if I change the insured value?" is handed
+   to a person by the simulated assistant, but a policy-change *question* must be answered; only a request goes to a person.

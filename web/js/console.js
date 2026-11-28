@@ -79,6 +79,11 @@ const el = {
   dealerRows: document.getElementById("dealer-rows"),
   mixRows: document.getElementById("mix-rows"),
   mixStayed: document.getElementById("mix-stayed"),
+  costNote: document.getElementById("cost-note"),
+  costTiles: document.getElementById("cost-tiles"),
+  costSplit: document.getElementById("cost-split"),
+  costRenewalRows: document.getElementById("cost-renewal-rows"),
+  costDayRows: document.getElementById("cost-day-rows"),
   integrationLabel: document.getElementById("integration-label"),
   integrationCalls: document.getElementById("integration-calls"),
   integrationIn: document.getElementById("integration-in"),
@@ -607,6 +612,62 @@ function drawMix(mix) {
   }
 }
 
+// ---- cost (RR-100): estimates from list prices, numbers only ---------------------------------
+
+function usd(value) {
+  return value === null || value === undefined ? "-" : `$${Number(value).toFixed(4)}`;
+}
+
+function inr(value) {
+  return value === null || value === undefined ? "-" : `Rs ${Number(value).toFixed(2)}`;
+}
+
+function drawCost(cost) {
+  if (!changed("cost", cost)) {
+    return;
+  }
+  if (!cost) {
+    return;
+  }
+  const table = cost.price_table || {};
+  el.costNote.textContent =
+    `Estimate from list prices (price table ${table.version}, effective ${table.effective}; $1 = Rs ${table.usd_inr}). ` +
+    "Simulated: the channel sends no real message and a simulated reply costs nothing, so the WhatsApp figure is " +
+    "what the messages would cost.";
+  const share = cost.cache_read_share;
+  const tiles = [
+    ["Total", inr(cost.total_inr)],
+    ["Per 1,000 conversations", cost.per_1000_conversations_inr === null ? "-" : inr(cost.per_1000_conversations_inr)],
+    ["Model turns", `${cost.llm.turns} (${usd(cost.llm.total_usd)})`],
+    ["WhatsApp", inr(cost.whatsapp.total_inr)],
+    ["Cache-read share", share === null ? "-" : formatShare(share)],
+  ];
+  el.costTiles.replaceChildren();
+  for (const [label, value] of tiles) {
+    const tile = make("div", "cost-tile");
+    tile.append(make("span", "muted", label), make("strong", "", value));
+    el.costTiles.append(tile);
+  }
+  const split = cost.answered_by || {};
+  el.costSplit.textContent =
+    `Answered by: model ${split.model || 0}, rules ${split.rules || 0}, simulated ${split.simulated || 0}, ` +
+    `operator ${split.operator || 0} messages.`;
+  fillCostRows(el.costRenewalRows, cost.per_renewal, (row) => `Renewal ${row.renewal_id}`, "No cost yet.");
+  fillCostRows(el.costDayRows, cost.per_day, (row) => row.date, "No cost yet.");
+}
+
+function fillCostRows(body, rows, labelOf, emptyText) {
+  body.replaceChildren();
+  for (const row of rows || []) {
+    const tr = make("tr");
+    tr.append(cell(labelOf(row)), cell(usd(row.llm_usd), "num"), cell(inr(row.whatsapp_inr), "num"), cell(inr(row.total_inr), "num"));
+    body.append(tr);
+  }
+  if (!(rows || []).length) {
+    body.append(emptyRow(4, emptyText));
+  }
+}
+
 // ---- the Integration tab ------------------------------------------------------------------
 
 function jsonBox(key, summaryParts, value, openByDefault) {
@@ -811,6 +872,7 @@ async function refresh() {
   drawBook(book);
   drawDealers(summary.dealers);
   drawMix(summary.insurer_mix);
+  drawCost(summary.cost);
   if (state.tab === "tab-integration") {
     drawIntegration(await getJSON("/api/console/integration"));
   } else if (state.tab === "tab-audit") {

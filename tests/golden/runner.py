@@ -96,6 +96,11 @@ class Driver:
             totals = [{q["insurer_code"]: q["premium"] for q in call["result"].get("quotes", [])}
                       for call in toolbox.calls if call["name"] == "get_quotes"]
             extra = {abs(totals[0][code] - other[code]) for other in totals[1:] for code in other if code in totals[0]}
+            # Differences between two insurers' premiums in one quote set (against the current insurer, the lowest, or any other):
+            # the product states them ("Rs 487 less than ICICI Lombard") and grounds them as the difference of two tool results.
+            for table in totals:
+                values = list(table.values())
+                extra |= {abs(a - b) for i, a in enumerate(values) for b in values[i + 1:]}
         finally:
             conn.close()
         return {_inr(value) for value in set(ledger.amounts) | extra}
