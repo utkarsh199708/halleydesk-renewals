@@ -10,6 +10,8 @@ on:
       - "app/ai/prompts/**"
       - "app/config.py"
       - "tests/golden/**"
+      - "scripts/ci_eval_gate.py"
+      - ".github/workflows/eval-gate.yml"
 
 permissions:
   contents: read
@@ -32,7 +34,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
       - name: Install
-        run: python -m pip install -r requirements-dev.txt pyyaml
+        run: python -m pip install -r requirements-dev.txt pyyaml==6.0.3
       - name: Hygiene (never weakened)
         run: python -m pytest -q -p no:cacheprovider tests/test_hygiene.py
       - name: Tests without a key
@@ -43,4 +45,6 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           EVAL_GATE_BUDGET_USD: "3"
+          # Only a fork PR may skip the live steps (it cannot read the secret). A same-repository PR with no secret fails.
+          EVAL_GATE_REQUIRE_LIVE: ${{ github.event.pull_request.head.repo.full_name == github.repository && '1' || '' }}
         run: python scripts/ci_eval_gate.py --stage live

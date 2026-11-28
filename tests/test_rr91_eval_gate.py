@@ -17,10 +17,15 @@ WORKFLOW = ROOT / ".github" / "workflows" / "eval-gate.yml"
 SCRIPT = ROOT / "scripts" / "ci_eval_gate.py"
 DUMMY = "dummy-not-a-real-key-4f9a2c7e1b"
 
-yaml = pytest.importorskip("yaml", reason="PyYAML is installed by the eval-gate job itself (see test_job_installs_pyyaml)")
+@pytest.fixture
+def yaml_lint():
+    """Only the workflow-lint tests need PyYAML (the eval-gate job installs it); the script tests run everywhere."""
+    return pytest.importorskip("yaml", reason="PyYAML is installed by the eval-gate job itself (see test_job_installs_pyyaml)")
 
 
 def load_workflow() -> dict:
+    import yaml
+
     data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     if True in data:  # YAML 1.1 reads the key `on` as the boolean True
         data["on"] = data.pop(True)
@@ -61,40 +66,42 @@ def triggers(path: str) -> bool:
 
 # ------------------------------------------------------------------------------------------------ workflow lint
 
-def test_workflow_file_exists_and_parses():
+def test_workflow_file_exists_and_parses(yaml_lint):
     assert WORKFLOW.is_file()
     data = load_workflow()
     assert data["name"] == "eval-gate"
     assert set(data["jobs"]) == {"eval-gate"}
 
 
-def test_triggers_only_on_pull_requests_with_path_filters():
+def test_triggers_only_on_pull_requests_with_path_filters(yaml_lint):
     on = load_workflow()["on"]
     assert set(on) == {"pull_request"}  # no push, no pull_request_target, no schedule
     assert "paths-ignore" not in on["pull_request"]
-    assert set(on["pull_request"]["paths"]) == {"app/ai/**", "app/ai/prompts/**", "app/config.py", "tests/golden/**"}
+    assert set(on["pull_request"]["paths"]) == {"app/ai/**", "app/ai/prompts/**", "app/config.py", "tests/golden/**",
+                                                "scripts/ci_eval_gate.py", ".github/workflows/eval-gate.yml"}  # the gate checks itself
 
 
 @pytest.mark.parametrize("path", ["app/ai/prompt.py", "app/ai/prompts/system.md", "app/ai/tools.py", "app/config.py",
-                                  "tests/golden/demo.json", "tests/golden/README.md"])
-def test_prompt_tool_model_and_golden_changes_trigger(path):
+                                  "tests/golden/demo.json", "tests/golden/README.md", "scripts/ci_eval_gate.py",
+                                  ".github/workflows/eval-gate.yml"])
+def test_prompt_tool_model_and_golden_changes_trigger(path, yaml_lint):
     assert triggers(path)
 
 
-@pytest.mark.parametrize("path", ["docs/PRD.md", "docs/eval/README.md", "README.md", "app/main.py", "app/engine/send.py",
+@pytest.mark.parametrize("path", ["docs/PRD.md", "docs/eval/README.md", "README.md", "app/main.py", "app/engine/send.py", "scripts/llm_smoke.py",
                                   "tests/test_hygiene.py", ".github/workflows/ci.yml", "web/js/console.js"])
-def test_docs_and_other_changes_do_not_trigger(path):
+def test_docs_and_other_changes_do_not_trigger(path, yaml_lint):
     assert not triggers(path)
 
 
-def test_permissions_are_minimal():
+def test_permissions_are_minimal(yaml_lint):
     data = load_workflow()
     assert data["permissions"] == {"contents": "read"}
     assert "permissions" not in data["jobs"]["eval-gate"] or data["jobs"]["eval-gate"]["permissions"] == {"contents": "read"}
     assert "pull_request_target" not in WORKFLOW.read_text(encoding="utf-8")
 
 
-def test_secret_is_referenced_only_through_an_env_var_and_no_value_is_written():
+def test_secret_is_referenced_only_through_an_env_var_and_no_value_is_written(yaml_lint):
     text = WORKFLOW.read_text(encoding="utf-8")
     refs = re.findall(r"\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}", text)
     assert refs == ["ANTHROPIC_API_KEY"]  # one reference; no other secret, no GITHUB_TOKEN beyond the default
@@ -105,7 +112,7 @@ def test_secret_is_referenced_only_through_an_env_var_and_no_value_is_written():
     assert not re.search(r"sk-ant-|sk-[A-Za-z0-9]{20,}", text)
 
 
-def test_secret_env_is_on_the_live_step_only():
+def test_secret_env_is_on_the_live_step_only(yaml_lint):
     steps = load_workflow()["jobs"]["eval-gate"]["steps"]
     holders = [s for s in steps if "ANTHROPIC_API_KEY" in (s.get("env") or {})]
     assert len(holders) == 1
@@ -115,7 +122,7 @@ def test_secret_env_is_on_the_live_step_only():
     assert "env" not in load_workflow()
 
 
-def test_job_steps_are_the_gate_steps_in_order():
+def test_job_steps_are_the_gate_steps_in_order(yaml_lint):
     job = load_workflow()["jobs"]["eval-gate"]
     assert job["runs-on"] == "ubuntu-latest"
     assert job["timeout-minutes"] <= 60
@@ -140,7 +147,7 @@ def test_job_steps_are_the_gate_steps_in_order():
     assert "pull-requests" not in WORKFLOW.read_text(encoding="utf-8")  # no comment permission or token
 
 
-def test_job_installs_pyyaml_so_the_lint_test_cannot_be_skipped_there():
+def test_job_installs_pyyaml_so_the_lint_test_cannot_be_skipped_there(yaml_lint):
     runs = "\n".join(s.get("run", "") for s in load_workflow()["jobs"]["eval-gate"]["steps"]).lower()
     assert re.search(r"pip install[^\n]*pyyaml", runs)
 
@@ -381,3 +388,81 @@ def test_no_key_stage_commands_drop_the_key_and_run_simulated(tmp_path):
     cmd, seen = calls[0]
     assert cmd[1:4] == ["-m", "pytest", "-q"] and "-p" in cmd and "no:cacheprovider" in cmd
     assert "ANTHROPIC_API_KEY" not in seen and not any(k.startswith("RENEWALS_") for k in seen)
+
+
+def test_same_repo_pr_without_the_secret_fails_but_a_fork_may_skip(yaml_lint, tmp_path, monkeypatch):
+    live = next(s for s in load_workflow()["jobs"]["eval-gate"]["steps"] if "ANTHROPIC_API_KEY" in (s.get("env") or {}))
+    expr = live["env"]["EVAL_GATE_REQUIRE_LIVE"]
+    assert "head.repo.full_name == github.repository" in expr and "'1'" in expr
+    gate = load_gate()
+    root = make_root(tmp_path / "repo", pairwise=False)
+    monkeypatch.setenv("EVAL_GATE_REQUIRE_LIVE", "1")
+    code, summary = run_live_via_main(gate, root, tmp_path, monkeypatch)
+    assert code == 4 and "LIVE CHECKS NOT RUN" in summary
+    monkeypatch.setenv("EVAL_GATE_REQUIRE_LIVE", "")
+    code, summary = run_live_via_main(gate, root, tmp_path, monkeypatch)
+    assert code == 0 and "LIVE CHECKS NOT RUN" in summary
+
+
+def run_live_via_main(gate, root, tmp_path, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    summary = tmp_path / "sum-main.md"
+    summary.unlink(missing_ok=True)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    return gate.main(["--stage", "live", "--root", str(root)]), summary.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "nan", "inf", "abc"])
+def test_budget_argument_is_rejected_when_not_a_positive_number(bad):
+    gate = load_gate()
+    with pytest.raises(SystemExit):
+        gate.main(["--stage", "live", "--budget-usd", bad])
+
+
+def _free_port() -> int:
+    import socket
+
+    for port in range(4650, 4700):
+        with socket.socket() as sock:
+            if sock.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    pytest.skip("no free port in 4650-4699")
+
+
+def test_demo_stage_leaves_no_server_behind_and_ignores_PORT(tmp_path, monkeypatch):
+    """The real simulated server and the real demo_check, on a free port; afterwards the port must be free again."""
+    gate = load_gate()
+    port = _free_port()
+    monkeypatch.setenv("EVAL_GATE_PORT", str(port))
+    monkeypatch.setenv("PORT", "4300")  # must not steer the server
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    for _ in range(2):  # twice: a leftover server from the first run would break the second
+        assert gate.run_demo_stage(ROOT, dict(__import__("os").environ)) == 0
+        assert not gate._answers(f"http://127.0.0.1:{port}")
+
+
+def test_demo_stage_refuses_a_port_that_already_answers(monkeypatch):
+    import http.server
+    import threading
+
+    gate = load_gate()
+    port = _free_port()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    httpd = http.server.HTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        called = []
+        monkeypatch.setenv("EVAL_GATE_PORT", str(port))
+        code = gate.run_demo_stage(ROOT, {"EVAL_GATE_PORT": str(port)}, lambda *a: called.append(a) or 0)
+        assert code == 1 and not called
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

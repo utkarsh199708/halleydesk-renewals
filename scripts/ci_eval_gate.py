@@ -9,7 +9,7 @@ Rules of the live stage:
 
 * The key comes from the environment variable ``ANTHROPIC_API_KEY`` only (the workflow maps the repository secret into it for this
   one step). No key (a fork PR) means the live checks are NOT RUN, said in one clear line in the log and the job summary; the exit
-  code is 0 unless ``--require-live`` is given (the local fallback gate), which makes it 4. Nothing here is a pass for the live
+  code is 0 unless ``--require-live`` (or EVAL_GATE_REQUIRE_LIVE=1, which the workflow sets for same-repository PRs) is given, which makes it 4. Nothing here is a pass for the live
   checks when they did not run.
 * A budget guard runs before any call: the cost is estimated from the price table (``tests/eval/pricing.py``) and the run is
   aborted (exit 3) when it would exceed the limit (default 3 USD, ``EVAL_GATE_BUDGET_USD`` or ``--budget-usd``). A model that is
@@ -165,39 +165,53 @@ def run_pytest_stage(root: Path, env: Mapping[str, str], runner: Runner = run_co
     return runner([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], child, root, None)
 
 
+def _answers(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url + "/healthz", timeout=2) as response:  # 127.0.0.1 only
+            return response.status == 200
+    except OSError:
+        return False
+
+
 def _wait_healthy(url: str, seconds: float = 60.0) -> bool:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(url + "/healthz", timeout=2) as response:  # 127.0.0.1 only
-                if response.status == 200:
-                    return True
-        except OSError:
-            time.sleep(0.5)
+        if _answers(url):
+            return True
+        time.sleep(0.5)
     return False
 
 
 def run_demo_stage(root: Path, env: Mapping[str, str], runner: Runner = run_command) -> int:
-    """Start a simulated server on a throwaway database and run demo_check against it. The access code is a throwaway too."""
+    """Start a simulated server on a throwaway database and run demo_check against it. The access code is a throwaway too.
+
+    The server is ``python -m app`` started directly (not run.py, which starts it as a grandchild that survives terminate() and
+    builds a .venv inside the checkout). It must not find the port already answering, and it is stopped before this returns.
+    """
     port = demo_port(env)
     url = f"http://127.0.0.1:{port}"
+    if _answers(url):
+        say(f"demo_check: something already answers on {url}/healthz (an old server?). Stop it or set EVAL_GATE_PORT; not reusing it.")
+        return EXIT_FAILED
     code = f"gate-{os.getpid()}-{int(time.time())}"
     with tempfile.TemporaryDirectory(prefix="eval-gate-") as work:
         child = clean_env(env)
+        child.pop("PORT", None)  # app/config.py prefers PORT over RENEWALS_PORT
         child.update(RENEWALS_LLM="simulated", RENEWALS_PORT=str(port), RENEWALS_DB_PATH=str(Path(work) / "renewals.db"),
                      RENEWALS_ACCESS_CODE=code)
-        server = subprocess.Popen([sys.executable, "run.py"], cwd=str(root), env=child, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        server = subprocess.Popen([sys.executable, "-m", "app"], cwd=str(root), env=child, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             if not _wait_healthy(url):
                 say(f"demo_check: the simulated server did not answer on {url}/healthz in 60 seconds.")
                 return EXIT_FAILED
-            return runner([sys.executable, "scripts/demo_check.py", url], {**child, "RENEWALS_ACCESS_CODE": code}, root, None)
+            return runner([sys.executable, "scripts/demo_check.py", url], child, root, None)
         finally:
             server.terminate()
             try:
                 server.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 server.kill()
+                server.wait()
 
 
 # ------------------------------------------------------------------------------------------------ the live stage
@@ -279,11 +293,18 @@ def _judge(name: str, code: int, report: Path | None, since: float) -> tuple[boo
 
 # ------------------------------------------------------------------------------------------------ main
 
+def _positive(text: str) -> float:
+    value = float(text)
+    if not (value > 0 and math.isfinite(value)):
+        raise argparse.ArgumentTypeError("must be a number above 0")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="The eval-gate job: no-key tests, simulated demo_check, then the live checks.")
     parser.add_argument("--stage", choices=("pytest", "demo", "live", "all"), default="all")
     parser.add_argument("--root", default=str(ROOT), help="the checkout to run in (default: this repository)")
-    parser.add_argument("--budget-usd", type=float, help="cost limit for the live stage (default 3, or EVAL_GATE_BUDGET_USD)")
+    parser.add_argument("--budget-usd", type=_positive, help="cost limit for the live stage (default 3, or EVAL_GATE_BUDGET_USD)")
     parser.add_argument("--require-live", action="store_true", help="a skipped live stage (no key) is a failure")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -291,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
     root, env = Path(args.root).resolve(), os.environ
+    if (env.get("EVAL_GATE_REQUIRE_LIVE") or "").strip().lower() in ("1", "true", "yes"):
+        args.require_live = True  # the workflow sets this for same-repository PRs: only a fork may skip the live steps
     summary = Summary(env.get("GITHUB_STEP_SUMMARY"))
     stages = ("pytest", "demo", "live") if args.stage == "all" else (args.stage,)
     for stage in stages:
