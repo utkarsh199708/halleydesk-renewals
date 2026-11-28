@@ -12,20 +12,20 @@ Is the pilot priced as a fixed fee, per renewal issued, or both? Answer: TBD (fo
 | Per-renewal component | per policy issued through the assistant | {{PER_RENEWAL_FEE}} |
 | Setup and integration (adapter to v2.0) | one-time, included or separate | {{SETUP_FEE}} |
 | Discount for the pilot or a reference customer | optional | {{PILOT_DISCOUNT}} |
-| Messaging pass-through (Meta charges) | at cost, billed to the broker's own WhatsApp account per the proposal | TBD (founder) |
+| Messaging pass-through (Meta charges) | basis (at cost or otherwise): TBD (founder) | TBD (founder) |
 | Model usage | included, or pass-through | TBD (founder) |
-| Hosting in India | included for the pilot | TBD (founder) |
+| Hosting in India | included or separate: TBD (founder) | TBD (founder) |
 | Post-pilot rollout pricing | to be agreed from the week 13 decision | {{ROLLOUT_PRICING}} |
 | Payment terms and invoicing | | TBD (founder) |
 
 ## Structural facts that bear on price (no numbers)
-- The broker's WhatsApp Business account, number and bill from Meta are the broker's (PRD pilot section). Message cost therefore does not sit inside our fee unless the founder decides otherwise.
+- The broker's WhatsApp Business account, number and bill from Meta are the broker's (PRD pilot section: "their bill from Meta"). Message cost therefore does not sit inside our fee unless the founder decides otherwise.
 - We never hold money and never take a share of premium (PRD 7.4). Any "per renewal" component is a service fee, not a commission. TBD (founder) whether it is offered at all.
 - The pilot is measured against a hold-out; a success-linked component, if any, would use the exit criteria agreed in week 0. TBD (founder).
-- Usage in the product is metered by the billing module (`app/billing`); what is charged from it is a founder decision.
+- Usage metering for billing is planned (rr-84, not merged); what would be charged from it is a founder decision.
 
 ## Configuration names (no values in the repository)
-Any rate used by a tool or script comes from an environment variable name only, for example `{{PILOT_FEE}}`, `{{PER_RENEWAL_FEE}}`. Values live in the founder's private notes or environment, never in git.
+The `{{...}}` items above are template tokens, not environment variables. If a script ever needs a rate it must read it from an environment variable name chosen then (for example `SALES_PILOT_FEE`, set nowhere in the repository). Values live in the founder's private notes or environment, never in git.
 
 ## Before any figure is quoted
 - Founder fills the tokens privately.

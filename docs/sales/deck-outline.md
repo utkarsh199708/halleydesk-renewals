@@ -80,7 +80,7 @@ Synthetic names only (Rohan Mehta, Ananya Deshpande, "Demo Motors Insurance Brok
 **Bullets:**
 - Pilot fee: {{PILOT_FEE}}
 - Structure (fixed, per renewal, both): TBD (founder)
-- Messaging billed on the broker's own account
+- Messaging: on the broker's own WhatsApp account and Meta bill (PRD section 15)
 **Source in the repo:** `docs/sales/commercial-model.md`
 
 ## Slide 10

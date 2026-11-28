@@ -43,4 +43,4 @@ Median Engaged TAT under 15 minutes for owners who finish with no person involve
 Exit criteria are agreed in week 0 and written down: thresholds meaning **roll out**, **extend** or **stop**. Stop conditions at any time, any one pausing sends until fixed and reviewed: a policy issued without confirmed payment; the assistant stating a figure that differs from the system; a message sent to an opted-out owner; a data incident.
 
 ## Fee and terms
-Pilot fee: {{PILOT_FEE}}. Structure (fixed, per renewal issued, or both): TBD (founder). Messaging costs and who pays them: TBD (founder). See `commercial-model.md`.
+Pilot fee: {{PILOT_FEE}}. Structure (fixed, per renewal issued, or both): TBD (founder). Messaging: the broker's own WhatsApp Business account and Meta bill carry message charges (PRD section 15); any pass-through or other term is TBD (founder). See `commercial-model.md`.

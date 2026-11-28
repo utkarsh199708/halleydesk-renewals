@@ -3,7 +3,9 @@
 Purpose: give a respectful, checkable answer. Every factual claim about the other company is marked **verify before use** and must be checked against its public materials, with the date, before it is said aloud. We make no claim about their product quality, finances, customers or intentions. Nothing here has been checked from this repository (it has no outside access); the list at the end says what could not be verified.
 
 ## The answer, in one paragraph
-"They are an established company and you should talk to them. We are not a replacement for a platform. We do one narrow job on top of the one you already have: renewal reminders and a guided renewal chat on WhatsApp for private cars, measured against a hold-out in 90 days. If you want a full policy-administration platform, that is a different purchase. If you want to know whether a WhatsApp renewal flow shortens your renewal time, a small pilot answers it."
+"We are not a replacement for a platform. We do one narrow job on top of the one you already have: renewal reminders and a guided renewal chat on WhatsApp for private cars, measured against a hold-out in 90 days. If you want to know whether a WhatsApp renewal flow shortens your renewal time, a small pilot answers it."
+
+This paragraph says nothing about any other company. Do not add "they are established" or "that is a different purchase": those describe the other company and belong in the claims table below.
 
 ## Comparison of approach (about our product only)
 | # | What our product does / does not do | Source in this repo |
