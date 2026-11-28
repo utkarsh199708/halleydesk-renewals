@@ -260,7 +260,7 @@ export function initDetail(onChange) {
   });
 
   const body = make("div", "detail-body");
-  root.append(head, badges, note, actions, reply, body);
+  root.append(head, badges, actions, note, reply, body);
   panel.els = { title, sub, badges, note, actions, reply, replyInput, replySend, body };
 
   document.addEventListener("keydown", (event) => {
@@ -462,7 +462,8 @@ function draw() {
 
   els.actions.replaceChildren();
   const withPerson = renewal.handled_by === "operator";
-  if (!withPerson) {
+  // Offer Take over until a person has acted, even after an automatic handoff (RR-122).
+  if (!withPerson || data.taken_over === false) {
     const take = button("Take over");
     take.addEventListener("click", () => act("takeover"));
     els.actions.append(take);

@@ -571,6 +571,7 @@ async function send(payload, shownText) {
     return;
   }
   setBusy(false);
+  clearNotice("busy");
   if (state.pending.includes(item)) {
     if (failed) {
       item.node.classList.remove("msg-pending");
@@ -644,7 +645,12 @@ el.input.addEventListener("input", updateCount);
 el.composer.addEventListener("submit", (event) => {
   event.preventDefault();
   const text = el.input.value.slice(0, MAX_TEXT);
-  if (!text.trim() || !state.current || state.sending) {
+  if (!text.trim() || !state.current) {
+    return;
+  }
+  if (state.sending) {
+    // Keep the text and say why nothing was sent (RR-126).
+    showNotice("A reply is still arriving. Your message is kept; press Send again in a moment.", "busy");
     return;
   }
   el.input.value = "";
