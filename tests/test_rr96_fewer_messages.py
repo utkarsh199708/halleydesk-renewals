@@ -47,8 +47,10 @@ class Stub:
 
 
 def out_messages(conn, renewal_id: int) -> list[dict]:
+    """The outbound messages, without the one-tap rating card that follows the policy message (RR-85)."""
     rows = conn.execute("SELECT * FROM messages WHERE renewal_id = ? AND direction = 'out' ORDER BY id", (renewal_id,))
-    return [outbound.message_dict(item) for item in rows]
+    found = [outbound.message_dict(item) for item in rows]
+    return [m for m in found if not any(str(r.get("id", "")).startswith("rate:") for r in m["body"].get("rows", []))]
 
 
 def names(conn, renewal_id: int) -> list[str | None]:
@@ -419,10 +421,12 @@ def test_the_demo_journey_sends_the_combined_message_one_message_and_one_templat
     assert "template:payment_received" not in counts and "template:policy_issued" not in counts
     # Was 10 messages and 3 billable templates before RR-96: one fewer of each. The answer-and-card merge saves
     # nothing here (the demo's pair is 1,220 characters, over the 1,024 of an interactive message).
-    assert result["demo_total"] == 9 and result["demo_billable"] == 2
+    # (RR-85 adds a rating card after the policy message; it is the same with and without RR-96.)
+    assert result["demo_billable"] == 2
+    assert result["demo_saved_messages"] == 1 and result["demo_saved_templates"] == 1
     assert result["demo_all_outbound_before_rr96"] - result["demo_total"] == 1
     on = result["merge_answer_card_on"]
-    assert on["demo_total"] == 9  # the flag changes nothing in the demo journey
+    assert on["demo_total"] == result["demo_total"]  # the flag changes nothing in the demo journey
 
 
 def test_the_counting_script_finds_the_answer_and_card_pairs_that_would_fit() -> None:
