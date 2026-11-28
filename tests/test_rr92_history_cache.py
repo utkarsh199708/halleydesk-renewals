@@ -2,7 +2,8 @@
 
 Scripted fake client, no key, no network. What is checked: the last content block of the messages sent carries
 ``cache_control`` and the system block still does; never more than four markers; the marker is never stored in the
-history and ``history_key()`` is unchanged; the second request of a turn starts with the first request's prefix;
+history and ``history_key()`` is unchanged; the second request of a turn starts with the first request's prefix (both ways to place the marker: the service's
+top-level ``cache_control``, which is the default, and the marker on the last content block of the messages);
 the numbers-only cache read share lands in ``last_turn`` and in the log line.
 """
 
@@ -24,6 +25,7 @@ from app.ai.agent import ClaudeAssistant
 from app.models import AssistantReply, TurnContext
 
 MARK = {"type": "ephemeral"}
+WORDS = ("alpha", "bravo", "charlie", "delta")  # no digits: a figure in a draft must be grounded
 
 
 # ------------------------------------------------------------------ the scripted fake client
@@ -107,16 +109,26 @@ def markers(request: dict[str, Any]) -> list[str]:
                 walk(item, f"{path}[{index}]")
 
     walk({key: request[key] for key in ("system", "tools", "messages")}, "")
+    if "cache_control" in request:
+        found.append(".cache_control")
     return found
 
 
+def history_markers(request: dict[str, Any]) -> list[str]:
+    """The markers that are not on the system block: the one that covers the history."""
+    return [path for path in markers(request) if not path.startswith(".system")]
+
+
 def without_markers(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The messages of a request as they would be stored: marker off, a one-block text list back to a string."""
+    """The messages of a request without the marker. A string and a list of one text block say the same thing to
+    the service, so a user or system message made of one text block is read as that string."""
     clean = copy.deepcopy(messages)
     for item in clean:
         if isinstance(item["content"], list):
             for block in item["content"]:
                 block.pop("cache_control", None)
+            if item["role"] != "assistant" and [block["type"] for block in item["content"]] == ["text"]:
+                item["content"] = item["content"][0]["text"]
     return clean
 
 
@@ -130,6 +142,24 @@ def as_stored(messages: list[dict[str, Any]], history: list[dict[str, Any]]) -> 
     return clean
 
 
+@pytest.fixture(autouse=True)
+def _marker_allowed(monkeypatch) -> None:
+    """A refusal switches the marker off for the process; every test starts with it on."""
+    monkeypatch.setattr(agent, "_history_cache_refused", False)
+
+
+@pytest.fixture(params=["automatic", "blocks"])
+def mode(request, monkeypatch) -> str:
+    """Each way of placing the rolling marker: the top-level ``cache_control`` (default) and the one on the last block."""
+    monkeypatch.setattr(agent, "HISTORY_CACHE", request.param)
+    return request.param
+
+
+@pytest.fixture
+def blocks(monkeypatch) -> None:
+    monkeypatch.setattr(agent, "HISTORY_CACHE", "blocks")
+
+
 @pytest.fixture
 def rohan(make_renewal) -> dict[str, Any]:
     return make_renewal(state="quotes_shown")
@@ -138,7 +168,7 @@ def rohan(make_renewal) -> dict[str, Any]:
 # ------------------------------------------------------------------ the marker on the messages
 
 
-def test_the_last_block_of_the_messages_carries_the_marker_and_the_system_block_keeps_its_own(conn, rohan) -> None:
+def test_the_last_block_of_the_messages_carries_the_marker_and_the_system_block_keeps_its_own(conn, rohan, blocks) -> None:
     client = FakeClient(message(thinking(), text("Hello Rohan.")))
     ask(conn, rohan, ClaudeAssistant(lambda: client), "hello")
 
@@ -154,7 +184,7 @@ def test_the_last_block_of_the_messages_carries_the_marker_and_the_system_block_
     assert sorted(markers(request)) == [".messages[1].content[0]", ".system[0]"]
 
 
-def test_a_tool_round_moves_the_marker_to_the_last_tool_result_and_keeps_the_first_requests_prefix(conn, rohan) -> None:
+def test_a_tool_round_moves_the_marker_to_the_last_tool_result_and_keeps_the_first_requests_prefix(conn, rohan, blocks) -> None:
     client = FakeClient(
         message(thinking("sig-a"), use("get_renewal", tool_id="t1"), use("get_status", tool_id="t2"), stop="tool_use"),
         message(use("get_quotes", tool_id="t3"), stop="tool_use"),
@@ -182,7 +212,7 @@ def test_a_tool_round_moves_the_marker_to_the_last_tool_result_and_keeps_the_fir
     assert [m for m in markers(third) if m.startswith(".messages")] == [f".messages[{len(third['messages']) - 1}].content[0]"]
 
 
-def test_the_turn_context_stays_after_the_owner_message_and_the_retry_feedback_after_the_draft(conn, rohan) -> None:
+def test_the_turn_context_stays_after_the_owner_message_and_the_retry_feedback_after_the_draft(conn, rohan, blocks) -> None:
     client = FakeClient(
         message(text("SBI General is ₹99,999 this year.")),   # a figure no tool returned: sent back once
         message(text("I do not have a figure for that yet.")),
@@ -197,24 +227,51 @@ def test_the_turn_context_stays_after_the_owner_message_and_the_retry_feedback_a
     assert len([m for m in markers(retry) if m.startswith(".messages")]) == 1
 
 
-def test_never_more_than_four_markers_in_any_request_of_a_long_conversation(conn, rohan) -> None:
+def test_never_more_than_four_markers_in_any_request_of_a_long_conversation(conn, rohan, mode) -> None:
     script = []
     for turn in range(4):
-        script += [message(use("get_status", tool_id=f"a{turn}"), stop="tool_use"), message(text(f"Answer {turn}."))]
+        script += [message(use("get_status", tool_id=f"a{turn}"), stop="tool_use"), message(text(f"Answer {WORDS[turn]}."))]
     client = FakeClient(*script)
     assistant = ClaudeAssistant(lambda: client)
     for turn in range(4):
-        ask(conn, rohan, assistant, f"question {turn}")
+        ask(conn, rohan, assistant, f"question {WORDS[turn]}")
     assert len(client.requests) == 8
     for request in client.requests:
-        assert 2 <= len(markers(request)) <= 4
-        assert len([m for m in markers(request) if m.startswith(".messages")]) == 1  # a single rolling breakpoint
+        assert ".system[0]" in markers(request) and 2 <= len(markers(request)) <= 4
+        assert len(history_markers(request)) == 1  # a single rolling breakpoint
+
+
+def test_by_default_the_service_marks_the_last_block_and_no_message_is_touched(conn, rohan) -> None:
+    assert agent.HISTORY_CACHE == "automatic"
+    client = FakeClient(
+        message(thinking("sig-a"), use("get_status", tool_id="t1"), stop="tool_use"),
+        message(text("Your renewal is quotes shown.")),
+    )
+    ask(conn, rohan, ClaudeAssistant(lambda: client), "where are we?")
+
+    first, second = client.requests
+    for request in (first, second):
+        assert request["cache_control"] == MARK                      # the service puts it on the last block
+        assert request["system"] == [{"type": "text", "text": prompt.SYSTEM_PROMPT, "cache_control": MARK}]
+        assert sorted(markers(request)) == [".cache_control", ".system[0]"]
+        assert "cache_control" not in json.dumps(request["messages"])
+        assert request["messages"][1]["role"] == "system" and isinstance(request["messages"][1]["content"], str)
+    assert [m["role"] for m in first["messages"]] == ["user", "system"]        # the turn context follows the owner
+    assert second["messages"][: len(first["messages"])] == first["messages"]   # the first request's prefix, as sent
+    assert set(first) == {"model", "max_tokens", "output_config", "system", "tools", "messages", "cache_control"}
+
+
+def test_the_warm_up_is_unchanged_and_carries_no_history_marker() -> None:
+    client = FakeClient(message(stop="max_tokens"))
+    assert asyncio.run(agent.warm_up(lambda: client)) is True
+    (warm,) = client.requests
+    assert markers(warm) == [".system[0]"]
 
 
 # ------------------------------------------------------------------ the history stays clean
 
 
-def test_the_marker_is_never_stored_and_the_key_is_unchanged(conn, rohan) -> None:
+def test_the_marker_is_never_stored_and_the_key_is_unchanged(conn, rohan, mode) -> None:
     client = FakeClient(
         message(thinking("sig-a"), use("get_status", tool_id="t1"), stop="tool_use"),
         message(thinking("sig-b"), text("Your renewal is quotes shown.")),
@@ -231,13 +288,13 @@ def test_the_marker_is_never_stored_and_the_key_is_unchanged(conn, rohan) -> Non
     # Every stored message keeps the form it was made in: the turn context and the owner's words stay strings.
     assert history[0] == {"role": "user", "content": "where are we?"}
     assert history[1]["role"] == "system" and isinstance(history[1]["content"], str)
-    assert history[-3:][0]["role"] == "assistant" and history[-2] == {"role": "user", "content": "thanks"}
+    assert history[-3] == {"role": "user", "content": "thanks"} and history[-1]["role"] == "assistant"
     # What was sent last, with the marker off, is exactly the stored history up to the last reply.
     last = client.requests[-1]["messages"]
     assert as_stored(last, history) == history[: len(last)]
 
 
-def test_the_next_turn_resends_the_stored_history_with_one_new_marker(conn, rohan) -> None:
+def test_the_next_turn_resends_the_stored_history_with_one_new_marker(conn, rohan, mode) -> None:
     first = FakeClient(message(thinking("sig-1"), text("Hello Rohan.")))
     ask(conn, rohan, ClaudeAssistant(lambda: first), "hello")
     stored = stored_history(conn, rohan["id"])
@@ -247,7 +304,8 @@ def test_the_next_turn_resends_the_stored_history_with_one_new_marker(conn, roha
     (request,) = second.requests
     messages = request["messages"]
     assert as_stored(messages[: len(stored)], stored) == stored  # the history went back as it was stored
-    assert [m for m in markers(request) if m.startswith(".messages")] == [f".messages[{len(messages) - 1}].content[0]"]
+    assert history_markers(request) == (
+        [f".messages[{len(messages) - 1}].content[0]"] if mode == "blocks" else [".cache_control"])
     assert messages[-1]["role"] == "system" and messages[-2] == {"role": "user", "content": "are you there?"}
 
 
@@ -289,28 +347,38 @@ def test_the_marker_goes_on_a_block_that_can_carry_it(content, expected) -> None
 # ------------------------------------------------------------------ the refusal of a marker never costs the history
 
 
-def test_a_refused_request_is_tried_once_without_the_history_marker_before_the_history_is_reset(conn, rohan) -> None:
+def test_a_refused_marker_is_not_sent_again_and_costs_one_history_reset_at_most(conn, rohan, mode) -> None:
     first = FakeClient(message(thinking("sig-1"), text("Hello Rohan.")))
     ask(conn, rohan, ClaudeAssistant(lambda: first), "hello")
-    stored = stored_history(conn, rohan["id"])
 
-    client = FakeClient(bad_request(), message(text("Yes.")))
+    client = FakeClient(bad_request(), message(text("Yes.")), message(text("Still here.")))
     assistant = ClaudeAssistant(lambda: client)
     reply = ask(conn, rohan, assistant, "are you there?")
 
     refused, retried = client.requests
-    assert [m for m in markers(refused) if m.startswith(".messages")]
-    assert markers(retried) == [".system[0]"]                       # the system marker stays, the history one is off
-    assert retried["messages"][: len(stored)] == stored             # the history was not dropped
-    assert reply.answered_by == "model" and assistant.last_turn["history_reset"] is False
+    assert history_markers(refused)                                  # the first try carried the marker
+    assert markers(retried) == [".system[0]"]                        # the retry did not; the system marker stays
+    assert reply.answered_by == "model" and assistant.last_turn["history_reset"] is True
     assert assistant.last_turn["cache_markers"] == 1
-    assert stored_history(conn, rohan["id"])[: len(stored)] == stored
+    assert agent._history_cache_refused is True
+
+    ask(conn, rohan, assistant, "and now?")
+    assert markers(client.requests[-1]) == [".system[0]"]            # later turns keep the history and send no marker
+    assert len(client.requests[-1]["messages"]) > 2 and client.requests[-1]["messages"][0]["content"] == "are you there?"
+
+
+def test_a_refusal_with_no_history_falls_back_once_and_the_next_turn_works(conn, rohan, mode) -> None:
+    client = FakeClient(bad_request(), message(text("Hello Rohan.")))
+    assistant = ClaudeAssistant(lambda: client)
+    assert ask(conn, rohan, assistant, "hello").answered_by == "simulated"
+    assert ask(conn, rohan, assistant, "hello again").answered_by == "model"
+    assert history_markers(client.requests[0]) and markers(client.requests[1]) == [".system[0]"]
 
 
 # ------------------------------------------------------------------ the numbers
 
 
-def test_the_cache_read_share_is_recorded_per_turn_and_in_the_log_as_numbers_only(conn, rohan, caplog) -> None:
+def test_the_cache_read_share_is_recorded_per_turn_and_in_the_log_as_numbers_only(conn, rohan, caplog, mode) -> None:
     usage1 = {"input_tokens": 600, "output_tokens": 50, "cache_read_input_tokens": 400, "cache_creation_input_tokens": 100}
     usage2 = {"input_tokens": 200, "output_tokens": 30, "cache_read_input_tokens": 1800, "cache_creation_input_tokens": 0}
     client = FakeClient(
