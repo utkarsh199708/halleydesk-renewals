@@ -1,12 +1,13 @@
 """Stored quote sets and the price hold (PRD 4.4, 12; FR-27).
 
-A quote set is priced once and kept for RENEWALS_QUOTE_VALID_HOURS (168 by default). Functions
-here take ``conn`` and never commit: the caller owns the transaction.
+A quote set is priced once and kept for RENEWALS_QUOTE_VALID_HOURS (168 by default). ``hold_ended``
+is the one rule for when a hold is over; ``fresh_quote_set`` prices again into a new set once it is
+(FR-14). Functions here take ``conn`` and never commit: the caller owns the transaction.
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from app import clock, db
@@ -14,6 +15,18 @@ from app.config import get_settings
 from app.models import Quote, QuoteSet, make_quote_id, parse_quote_id
 from app.quotes import pricing
 from app.quotes.rules import as_record
+
+
+def hold_ended(valid_until: datetime | str | None, now: datetime | None = None) -> bool:
+    """Has a price hold ended? It ends at ``valid_until`` exactly: from that second the price is no longer held.
+
+    The one rule for every expiry check (the cards, the taps, the payment link and the pay page), so they
+    can never disagree about the last second. A missing time is not an ended hold.
+    """
+    moment = clock.parse(valid_until) if isinstance(valid_until, str) else valid_until
+    if moment is None:
+        return False
+    return clock.to_ist(moment) <= (now if now is not None else clock.now())
 
 
 def _renewal_record(conn: Any, renewal_id: int) -> Any:
@@ -70,9 +83,31 @@ def current_quote_set(
     rows = conn.execute("SELECT * FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC", (renewal_id,)).fetchall()
     for row in rows:
         inputs = db.from_json(row["inputs"], {})
-        if inputs.get("cover_type") == cover and inputs.get("addons") == wanted and clock.parse(row["valid_until"]) > now:
+        if inputs.get("cover_type") == cover and inputs.get("addons") == wanted and not hold_ended(row["valid_until"], now):
             return _from_row(row)
+    return _price_and_store(conn, renewal_id, record, cover, wanted, now)
 
+
+def fresh_quote_set(conn: Any, renewal_id: int, expired: QuoteSet) -> QuoteSet:
+    """Price the renewal again for the inputs of ``expired``, whose hold has ended, into a NEW stored set.
+
+    The re-pricing of FR-14: the same pricing path as ``current_quote_set``, today's date and a new hold.
+    The expired set is never reused and never changed; the new row records which set it replaces.
+    Raises ValueError when ``expired`` is not a stored set of this renewal or its hold has not ended.
+    Does not commit.
+    """
+    if expired.id is None or expired.renewal_id != renewal_id:
+        raise ValueError("Only a stored quote set of this renewal can be priced again.")
+    if not hold_ended(expired.valid_until):
+        raise ValueError("This quote set is still held; it is not priced again.")
+    record = _renewal_record(conn, renewal_id)
+    return _price_and_store(conn, renewal_id, record, expired.cover_type, list(expired.addons), clock.now(), replaces=expired.id)
+
+
+def _price_and_store(
+    conn: Any, renewal_id: int, record: Any, cover: str, wanted: list[str], now: datetime, *, replaces: int | None = None
+) -> QuoteSet:
+    """Price one quote set with the sample rate card and store it with a hold that starts now."""
     priced = pricing.price_renewal(record, cover_type=cover, addons=wanted, today=clock.today())
     valid_until = now + timedelta(hours=get_settings().quote_valid_hours)
     inputs = {
@@ -80,6 +115,8 @@ def current_quote_set(
         "period_start": priced.period_start.isoformat(), "period_end": priced.period_end.isoformat(),
         "unanswered": priced.unanswered,
     }
+    if replaces is not None:
+        inputs["repriced_from"] = replaces
     cursor = conn.execute(
         "INSERT INTO quote_sets (renewal_id, inputs, quotes, valid_until, created_at) VALUES (?, ?, ?, ?, ?)",
         (renewal_id, db.to_json(inputs), "[]", clock.iso(valid_until), clock.iso(now)),

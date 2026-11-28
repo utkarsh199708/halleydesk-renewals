@@ -20,15 +20,15 @@ from typing import Any
 
 import pytest
 
-from app import audit, clock, db
+from app import audit, clock
 from app.channel.limits import validate
-from app.engine import cards, handlers, reprice, state
+from app.engine import cards, reprice, state
 from app.engine import send as outbound
 from app.engine.conversation import handle_inbound
 from app.engine.reminders import send_reminder
 from app.interfaces import ChannelLimitError
 from app.models import AssistantReply, InboundMessage, OutboundMessage
-from app.quotes import catalog, compare, store
+from app.quotes import catalog, store
 
 FIXED_LINE = "That price is no longer held. Tap View policy details for today's prices."
 HOLD = timedelta(hours=168)
@@ -38,12 +38,13 @@ HOLD = timedelta(hours=168)
 
 
 class StubAssistant:
-    def __init__(self) -> None:
+    def __init__(self, show_options: bool = False) -> None:
         self.calls: list[Any] = []
+        self.show_options = show_options
 
     async def reply(self, ctx: Any) -> AssistantReply:
         self.calls.append(ctx)
-        return AssistantReply(text="Here is what I can tell you.", answered_by="simulated")
+        return AssistantReply(text="Here is what I can tell you.", answered_by="simulated", show_options=self.show_options)
 
 
 def tap(tap_id: str) -> InboundMessage:
@@ -206,7 +207,7 @@ async def test_at_the_end_of_the_hold_view_policy_details_makes_a_new_quote_set(
     assert f"The prices held until {cards.hold_text(old['valid_until'])} have ended" in text
     assert f"held until {cards.hold_text(new['valid_until'])}" in text
     current = premium(conn, new["id"], "HDFC_ERGO")
-    assert f"HDFC ERGO is {rupees(current)} today, the same as before." in text
+    assert f"HDFC ERGO, your current insurer, is {rupees(current)} today, the same as before." in text
 
     shown = [item for item in audit.list(conn, renewal["id"], action="quotes_shown")]
     assert shown[-1]["detail"] == {
@@ -273,7 +274,7 @@ async def test_a_changed_price_is_shown_with_the_old_and_the_new_figure(conn, jo
     (reply,) = await handle_inbound(renewal["id"], tap("confirm_pay"), assistant=StubAssistant())
     assert reply["body"]["text"] == FIXED_LINE and count(conn, "payments") == 0
 
-    raise_price(monkeypatch, "SBI_GENERAL", 1.10)
+    raise_price(monkeypatch, "SBI_GENERAL", 1.03)  # still one of the three lowest
     (card,) = await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
     new = quote_set_rows(conn, renewal["id"])[-1]
     now = premium(conn, new["id"], "SBI_GENERAL")
@@ -315,9 +316,11 @@ async def test_compare_and_see_all_on_an_old_card_give_todays_prices_first(conn,
 async def test_the_assistant_asking_for_the_card_after_the_hold_gets_the_same_rule(conn, journey) -> None:
     renewal = await journey("quotes_shown")
     to_hold_end(conn, renewal["id"])
-    assert handlers.show_options(conn, renewal["id"], via="assistant", actor="simulated_assistant") is True
-    card = out_messages(conn, renewal["id"])[-1]
-    assert "have ended" in card["body"]["text"]
+    stub = StubAssistant(show_options=True)
+    replies = await handle_inbound(renewal["id"], InboundMessage(kind="text", text="show me the prices"), assistant=stub)
+    assert len(stub.calls) == 1
+    assert "have ended" in replies[-1]["body"]["text"]
+    assert count(conn, "quote_sets") == 2
     detail = audit.list(conn, renewal["id"], action="quotes_shown")[-1]["detail"]
     assert detail["via"] == "assistant" and detail["reason"] == "price_hold_ended"
     assert row(conn, renewal["id"])["state"] == "quotes_shown"
@@ -369,7 +372,7 @@ async def test_with_the_state_row_an_expired_link_restarts_at_todays_prices(conn
     assert [button["id"] for button in reply["body"]["buttons"]] == ["see_options", "talk_to_person"]
     assert row(conn, renewal["id"])["state"] == "payment_pending" and count(conn, "quote_sets") == 1
 
-    raise_price(monkeypatch, "SBI_GENERAL", 1.05)
+    raise_price(monkeypatch, "SBI_GENERAL", 1.03)
     (card,) = await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
     after = row(conn, renewal["id"])
     assert after["state"] == "quotes_shown" and after["chosen_quote_id"] is None
