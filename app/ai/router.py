@@ -476,7 +476,9 @@ class RulesFirstAssistant:
             routed = None
         if routed is None:
             _count("model")
-            return await self.model.reply(ctx)
+            from app.ai import approved  # RR-78: on a library question the model's reply must stay inside its bounds
+
+            return approved.bound(ctx, await self.model.reply(ctx))
         own = ctx.conn is None
         conn = db.connect() if own else ctx.conn
         try:
