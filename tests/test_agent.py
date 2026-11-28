@@ -137,7 +137,7 @@ def test_the_request_has_the_shape_the_model_needs(conn, rohan) -> None:
     assert request["tools"] == TOOL_SCHEMAS and len(request["tools"]) == 8
     assert all(tool["strict"] is True for tool in request["tools"])
     assert not set(request) & set(FORBIDDEN_KEYS)
-    assert set(request) == {"model", "max_tokens", "output_config", "system", "tools", "messages"}
+    assert set(request) == {"model", "max_tokens", "output_config", "system", "tools", "messages", "cache_control"}
 
     user, context = request["messages"]
     assert user == {"role": "user", "content": "hello"}
@@ -742,7 +742,8 @@ async def test_after_a_model_turn_only_the_changes_of_rule_r1_exist(conn, make_r
         assert all(item["renewal_id"] == renewal["id"] for item in after[table][len(before[table]):])
     assert len(after["quote_sets"]) == 1
     new_actions = {item["action"] for item in after["audit_log"][len(before["audit_log"]):]}
-    assert new_actions <= {"message_in", "owner_replied", "tool_called", "message_out", "quotes_shown", "v2_status_pushed"}
+    assert new_actions <= {"message_in", "owner_replied", "tool_called", "message_out", "quotes_shown", "v2_status_pushed",
+                           "assistant_turn_cost"}
     assert ai.assistant_status()["last"] == "ok"
 
 

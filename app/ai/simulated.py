@@ -16,11 +16,15 @@ it: the reply says that a person can answer it and how to ask for one. It does n
 ``app.ai.record_outcome``; the caller that decides between assistants does.
 
 Some questions are never a miss, at any step of the journey: a go-ahead ("yes", "pay"), how the
-payment is made ("how do I pay?", "pay kaise karu"), a wish for a break from the messages ("not
-today", "stop for a few days") and a question about stopping them. Each is answered with what the
-owner can tap next, and nothing is chosen, created, paused or stopped by the answer. A pay
-question that names an insurer ("how do I pay for Tata AIG?") gets the same answer and, like any
-message that names an insurer, that insurer's price and the price card with its Choose row.
+payment is made ("how do I pay?", "pay kaise karu") and a question about stopping the messages.
+Each is answered with what the owner can tap next, and nothing is chosen, created, paused or
+stopped by the answer. A pay question that names an insurer ("how do I pay for Tata AIG?") gets
+the same answer and, like any message that names an insurer, that insurer's price and the price
+card with its Choose row.
+
+The engine answers some messages itself, before any assistant is asked, so this one has no reply
+for them: an instruction to stop, clear or unclear, START, and a wish for a break from the
+messages ("not today", "stop for a few days"; ``app.engine.cards.break_reply``).
 
 The count of misses is kept in memory per renewal id. A demo reset reuses the ids, so the seeder
 drops both rule-based assistants (``app.ai.forget_conversations``).
@@ -512,9 +516,6 @@ class SimulatedAssistant:
             handoff(HANDOFF_ASKED)
             return understood(render.person(partner, language))
         can_snooze = ctx.state in ("reminded", "engaged", "quotes_shown", "insurer_chosen")
-        if consent.wants_a_break(ctx.text):
-            # "don't message me today", "stop reminders till Monday", "not today": a pause, not an opt-out.
-            return understood(render.a_break(renewal, language, can_snooze=can_snooze))
         if ONE_THING.search(text) and not (BANK.search(text) or IDV_CHANGE.search(text) or OTHER_CHANGE.search(text)):
             # "don't text me the price": a wish about one thing. Nothing is stopped, and no card is sent.
             return understood(render.one_thing(renewal, language, can_snooze=can_snooze))
