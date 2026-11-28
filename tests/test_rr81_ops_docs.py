@@ -53,7 +53,9 @@ REQUIRED = {
 
 BACKTICK = re.compile(r"`([^`\n]+)`")
 # A fenced block, at column 0 or indented (inside a list item); the closing fence may be indented too.
-FENCE = re.compile(r"^[ \t]*```[ \t]*(\w*)[ \t]*\n(.*?)^[ \t]*```", re.M | re.S)
+# Backtick (three or more) and tilde fences; the closing fence uses the same characters and is at least as long.
+FENCE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[ \t]*(?P<lang>\w*)[^\n]*\n(?P<body>.*?)^[ \t]*(?P=fence)[`~]*[ \t]*$",
+                   re.M | re.S)
 COMMAND_FENCES = {"bash", "sh", "shell", "console", ""}
 ROUTE = re.compile(r"(?:^|\s|(?<=[\w:]))(/(?:healthz|api/[A-Za-z0-9_{}./-]*|pay/[A-Za-z0-9_{}./-]*|login|console|phone)[A-Za-z0-9_{}./-]*)")
 URL = re.compile(r"\b(?:https?|ftp|wss?)://([A-Za-z0-9.-]+)(?::\d+)?([^\s`'\")>]*)", re.I)
@@ -61,10 +63,16 @@ URL = re.compile(r"\b(?:https?|ftp|wss?)://([A-Za-z0-9.-]+)(?::\d+)?([^\s`'\")>]
 REF_DEF = re.compile(r"^[ \t]{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)", re.M)
 # A host written without a scheme, as a command argument: "status.vendor.test/api", "www.x.test".
 BARE_HOST = re.compile(r"(?<![\w./$@-])((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?=[/:]|\s|$)")
+BARE_IP = re.compile(r"(?<![\w./$@-])(\d{1,3}(?:\.\d{1,3}){3})(?=[/:]|\s|$)")
+# "python -m name": third-party tools the pack may run; anything else must be a module in this repository.
+MODULE = re.compile(r"(?:^|\s)-m\s+([A-Za-z_][\w.]*)")
+TOOL_MODULES = {"pytest", "pip", "venv"}
 FILE_EXT = {"py", "md", "json", "sh", "db", "txt", "csv", "yaml", "yml", "toml", "html", "js", "css", "log", "pdf", "ps1"}
 PATH_TOKEN = re.compile(r"(?<![\w/.:-])((?:\./)?(?:\.venv/bin/)?(?:app|scripts|tests|docs|web|migrations)/[A-Za-z0-9_./-]*[A-Za-z0-9_/])")
 # A bare script name in a command ("python fake.py", "sh start.sh"), checked against the directory the line runs in.
 SCRIPT_WORD = re.compile(r"(?<![\w/.-])([\w.-]+\.(?:py|sh|ps1))\b")
+THEMATIC_BREAK = re.compile(r"^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$")
+KNOWN_EXT = ("py", "md", "json", "sh", "ps1", "txt", "csv", "yaml", "yml", "toml", "html", "js", "css", "cfg", "ini", "sql")
 LINE_REF = re.compile(r":\d+(?:-\d+)?$")
 TOP_FILES = {"run.py", "Dockerfile", "requirements.txt", "requirements-dev.txt", "pyproject.toml", "README.md"}
 ENV = re.compile(r"^(RENEWALS_[A-Z0-9_]+)(?:=\S*)?$")
@@ -82,16 +90,16 @@ KEY_PATTERNS = [
     re.compile(r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{16,}", re.I),
 ]
 EMAIL = re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-MOBILE = re.compile(r"(?<![\d+])(?:\+\s?91[\s-]?)?[6-9](?:[\s-]?\d){9}(?![\d])")
+MOBILE = re.compile(r"(?<![\d+.])(?:\+\s?91[\s.-]?)?[6-9](?:[\s.-]?\d){9}(?![\d])")
 # Any number written with a country code (+1, +44, +91 ...), and a landline with a leading 0 and an area code.
 INTL_PHONE = re.compile(r"(?<![\w+])\+\s?\d{1,3}(?:[\s-]?\d){6,13}(?!\d)")
-LANDLINE = re.compile(r"(?<![\d+])0\d{2,4}[\s-]\d{3,4}[\s-]?\d{4}(?!\d)")
+LANDLINE = re.compile(r"(?<![\d+])(?:\(0\d{2,4}\)|0\d{2,4})[\s.-]?\d{3,4}[\s.-]?\d{4}(?!\d)")
 SYNTHETIC_PHONE = re.compile(r"^\+9100000001\d{2}$")
-MONEY = re.compile(r"(?:₹|€|£|¥|\bINR\b|\bRs\.?\s*\d|\$\s*\d|\bUSD\b|\bEUR\b|\bGBP\b|\brupees?\b|\blakhs?\b|"
+MONEY = re.compile(r"(?:₹|€|£|¥|\d\s*/-|\bINR\b|\bRs\.?\s*\d|\$\s*\d|\bUSD\b|\bEUR\b|\bGBP\b|\brupees?\b|\blakhs?\b|"
                    r"\bper (?:month|year|annum|seat|user|policy)\b|/\s?(?:month|mo|year|yr|seat|user)\b|\bsubscription fee\b|"
                    r"\bservice credits?\b|\bpenalt(?:y|ies)\b|\brefund of fees\b)", re.I)
 DEMO_PORT = re.compile(r"(?<!\d)4300(?!\d)")
-PROMISE = re.compile(r"\b(?:we guarantee|guaranteed uptime|contractual(?:ly)? (?:committed|binding)|we commit to|"
+PROMISE = re.compile(r"\b(?:guarantee[sd]?|we promise|contractual(?:ly)? (?:committed|binding)|we commit to|"
                      r"we (?:will|shall) (?:always )?(?:meet|deliver|maintain) \d)\b", re.I)
 
 
@@ -137,6 +145,12 @@ def endpoint_exists(method: str, cited: str) -> bool:
     return bool(routes) and route_exists(cited, routes)
 
 
+@functools.lru_cache(maxsize=1)
+def declared_mounts() -> tuple[str, ...]:
+    """The paths given to ``.mount(...)`` in app/main.py."""
+    return tuple(re.findall(r"\.mount\(\s*\"([^\"]+)\"", (ROOT / "app" / "main.py").read_text(encoding="utf-8")))
+
+
 def _route_pattern(route: str) -> re.Pattern[str]:
     parts = re.split(r"(\{[^}]+\})", route)
     return re.compile("^" + "".join("[^/]+" if p.startswith("{") else re.escape(p) for p in parts) + "/?$")
@@ -151,8 +165,9 @@ def route_exists(cited: str, routes: set[str]) -> bool:
     for route in routes:
         if _route_pattern(route).match(cited) or _route_pattern(route).match(cited_shape):
             return True
-        if route.endswith("/") is False and route != "/" and not route.startswith("/api") and cited.startswith(route + "/"):
-            return True  # a static mount such as /static
+    for mount in declared_mounts():
+        if mount != "/" and cited.startswith(mount.rstrip("/") + "/"):
+            return True  # a static mount such as /static serves everything under it; "/" is not a catch-all
     return False
 
 
@@ -185,7 +200,8 @@ def text_problems(text: str) -> list[str]:
 
 def heading_problems(text: str) -> list[str]:
     """The six runbook headings, each exactly once, in order, each followed by some text."""
-    lines = re.sub(r"<!--.*?-->", "", text, flags=re.S).splitlines()
+    # A heading inside a code block is not a heading, and an HTML comment is not text.
+    lines = FENCE.sub("", re.sub(r"<!--.*?-->", "", text, flags=re.S)).splitlines()
     problems, positions = [], []
     for heading in RUNBOOK_HEADINGS:
         found = [i for i, line in enumerate(lines) if line.strip() == heading]
@@ -197,7 +213,7 @@ def heading_problems(text: str) -> list[str]:
         for line in lines[found[0] + 1:]:
             if line.startswith("## "):
                 break
-            if line.strip() and not line.lstrip().startswith("#"):
+            if line.strip() and not line.lstrip().startswith("#") and not THEMATIC_BREAK.match(line):
                 body.append(line)  # a sub-heading or an HTML comment alone is not text
         if not body:
             problems.append(f"{heading!r} has no text under it")
@@ -222,7 +238,10 @@ def _path_problem(cited: str, doc: Path, cwd: Path | None = None) -> str | None:
 
 def looks_like_path(cited: str) -> bool:
     cited = LINE_REF.sub("", cited)
-    return bool(PATH_TOKEN.fullmatch(cited)) or cited in TOP_FILES or bool(re.fullmatch(r"(?:\.\./)*[\w./-]+\.md", cited))
+    if re.search(r"\s", cited) or "://" in cited:
+        return False
+    return (bool(PATH_TOKEN.fullmatch(cited)) or cited in TOP_FILES or "/" in cited
+            or bool(re.fullmatch(r"[\w./-]+\.(?:%s)" % "|".join(KNOWN_EXT), cited)))
 
 
 def citation_problems(text: str, doc: Path, routes: set[str], actions: set[str], env: set[str]) -> list[str]:
@@ -251,9 +270,9 @@ def citation_problems(text: str, doc: Path, routes: set[str], actions: set[str],
                 problems.append(problem)
         elif " " in cited or cited.startswith(("python", "curl", ".venv")):
             problems += command_problems(cited, doc, routes, env)
-    for lang, block in FENCE.findall(text):
-        if lang.lower() in COMMAND_FENCES:
-            for line in block.splitlines():
+    for fence in FENCE.finditer(text):
+        if fence["lang"].lower() in COMMAND_FENCES:
+            for line in fence["body"].splitlines():
                 problems += command_problems(line.strip(), doc, routes, env)
     return problems
 
@@ -288,6 +307,9 @@ def command_problems(line: str, doc: Path, routes: set[str], env: set[str] | Non
     for host in BARE_HOST.findall(without_urls):
         if host.lower() not in LOCAL_HOSTS and host.rsplit(".", 1)[-1].lower() not in FILE_EXT:
             problems.append(f"command reaches a host that is not local: {host}")
+    for ip in BARE_IP.findall(without_urls):
+        if ip not in LOCAL_HOSTS:
+            problems.append(f"command reaches a host that is not local: {ip}")
     if env is not None:
         problems += [f"environment variable not read by app/config.py or run.py: {name}"
                      for name in ENV_IN_COMMAND.findall(without_urls) if name not in env]
@@ -304,6 +326,12 @@ def command_problems(line: str, doc: Path, routes: set[str], env: set[str] | Non
         for token in PATH_TOKEN.findall(part):
             if problem := _path_problem(token, doc, cwd):
                 problems.append(problem)
+        for module in MODULE.findall(part):
+            if module in TOOL_MODULES:
+                continue
+            base = cwd / Path(*module.split("."))
+            if not (base.with_suffix(".py").is_file() or (base / "__init__.py").is_file()):
+                problems.append(f"module does not exist in this repository: {module}")
         for word in SCRIPT_WORD.findall(part):
             if not (cwd / word).exists():
                 problems.append(f"script does not exist in {cwd.relative_to(ROOT) if cwd != ROOT else '.'}: {word}")

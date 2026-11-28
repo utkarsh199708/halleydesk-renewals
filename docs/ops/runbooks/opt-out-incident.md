@@ -20,7 +20,9 @@ and payment confirmations for a payment already made); the reading of "stop" is 
    `audit:message_out`, `audit:send_refused`.
 2. If `audit:opted_in` (the owner typed START) comes between the stop and the later message, messages were allowed again;
    that is not an incident.
-3. If the later message is the one opt-out confirmation or the fixed stopped line, it is allowed.
+3. If the later message is one of the three allowed exceptions, it is allowed and is not an incident: the one opt-out confirmation, the fixed "messages are stopped" line, or the payment receipt and policy messages for a confirmed payment (templates `payment_received` and `policy_issued`, sent only when the renewal has a paid payment; see `app/engine/send.py`).
+   Check the template name in the `audit:message_out` detail and, for the payment messages, that an
+   `audit:payment_confirmed` row comes before it.
 4. Otherwise it is a breach. Note who sent it (`actor`: assistant, operator, system) and how (reminder, reply, bulk).
 5. Check whether it is one owner or many: look for the same pattern on other renewals since the last release.
 
