@@ -270,7 +270,6 @@ def _renewal_first(facts: _Facts, **params: Any) -> OutboundMessage:
         [
             _intro(facts, "this is Ria"),
             f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            f"Your policy expires on {format_date(facts.expiry)}; cover ends on that date.",
             f"You bought this policy through {facts.dealer_name}.",
             STOP_LINE,
         ]
