@@ -1,19 +1,20 @@
 // Console tools (RR-17): money-and-timing tiles, a sortable selection of the renewal book with bulk
-// reminders, a sortable dealer table and CSV downloads. Self-contained: it reads the same API as the
-// rest of the console and writes text with textContent only, never HTML from strings.
-import { getJSON, postJSON } from "/js/api.js";
+// reminders and CSV downloads. Self-contained: it reads the same API as the rest of the console and
+// writes text with textContent only, never HTML from strings.
+//
+// It does not poll. The console poller (console.js) owns the summary and book endpoints and
+// re-publishes each refresh as a "console:data" event; this module renders the money tiles and
+// the bulk table from that data, so every endpoint is fetched once.
+import { postJSON } from "/js/api.js";
 
-const POLL_MS = 5000;
 const BOOK_SORTS = [
   ["owner_name", "Owner"], ["dealer_code", "Dealer"], ["expiry_date", "Expiry"],
   ["days_left", "Days left"], ["state", "State"], ["reminders_sent", "Reminders"],
 ];
-const DEALER_SORTS = [
-  ["dealer_name", "Dealer"], ["due", "Due"], ["sent", "Sent"], ["issued", "Issued"],
-  ["completion_rate", "Completion"], ["open_handoffs", "Handoffs"], ["opt_outs", "Opt-outs"],
-];
-const sortState = { book: { sort: "expiry_date", order: "asc" }, dealers: { sort: "dealer_name", order: "asc" } };
+const sortState = { book: { sort: "expiry_date", order: "asc" } };
 const picked = new Set();
+let lastSummary = null;
+let lastBook = null;
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -72,33 +73,29 @@ function sortHeader(group, columns, onChange) {
   return row;
 }
 
-async function loadBook() {
-  const { sort, order } = sortState.book;
-  const data = await getJSON(`/api/console/renewals?sort=${encodeURIComponent(sort)}&order=${order}`);
-  const head = document.getElementById("bulk-head");
-  const body = document.getElementById("bulk-rows");
-  const pickAll = el("th");
-  const all = el("input");
-  all.type = "checkbox";
-  all.setAttribute("aria-label", "Select the first rows, up to the batch limit");
-  const visible = data.rows.slice(0, 25);
-  all.checked = visible.length > 0 && visible.every((row) => picked.has(row.id));
-  all.addEventListener("change", () => {
-    for (const row of visible) all.checked ? picked.add(row.id) : picked.delete(row.id);
-    renderBook(data);
-  });
-  pickAll.append(all);
-  const header = sortHeader("book", BOOK_SORTS, loadBookSafe);
-  header.prepend(pickAll);
-  header.append(el("th", "Contact"));
-  head.replaceChildren(header);
-  renderBook(data, body);
+/** Compare two cell values; empty values go last in either direction, mixed types sort by type tag. */
+function compareCells(a, b, order) {
+  const missingA = a === null || a === undefined;
+  const missingB = b === null || b === undefined;
+  if (missingA || missingB) return missingA && missingB ? 0 : missingA ? 1 : -1;
+  const sign = order === "desc" ? -1 : 1;
+  if (typeof a === "string" && typeof b === "string") {
+    const left = a.toLowerCase();
+    const right = b.toLowerCase();
+    return sign * (left < right ? -1 : left > right ? 1 : 0);
+  }
+  if (typeof a !== typeof b) return sign * (typeof a < typeof b ? -1 : 1);
+  return sign * (a < b ? -1 : a > b ? 1 : 0);
 }
 
-function renderBook(data, bodyNode) {
+function sortedBookRows(rows, sort, order) {
+  return [...rows].sort((x, y) => compareCells(x[sort], y[sort], order));
+}
+
+function renderBookRows(rows, bodyNode) {
   const body = bodyNode || document.getElementById("bulk-rows");
   body.replaceChildren(
-    ...data.rows.map((row) => {
+    ...rows.map((row) => {
       const tr = el("tr");
       const box = el("input");
       box.type = "checkbox";
@@ -119,6 +116,65 @@ function renderBook(data, bodyNode) {
   updateCount();
 }
 
+/** Forget picks for renewals no longer in the shown book (a dealer change), so a send never reaches hidden rows. */
+function prunePicked(rows) {
+  const shown = new Set(rows.map((row) => row.id));
+  let removed = 0;
+  for (const id of [...picked]) {
+    if (!shown.has(id)) {
+      picked.delete(id);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+let drawnKey = "";
+
+/** Redraw only when the rows or sort changed (the checkboxes already show the picks), and never
+ * while a bulk checkbox has keyboard focus, unless picks were just pruned and the table must catch up. */
+function bulkRedrawNeeded(rows, pruned) {
+  const key = JSON.stringify([rows, sortState.book.sort, sortState.book.order]);
+  if (key === drawnKey && !pruned) return false;
+  const active = document.activeElement;
+  const focused = !!(active && active.matches && active.matches("input[type=checkbox]") && active.closest && active.closest("#bulk-tools"));
+  if (focused && !pruned) return false;
+  drawnKey = key;
+  return true;
+}
+
+function renderBulk(book) {
+  const rows = book && book.rows ? book.rows : [];
+  const pruned = prunePicked(rows);
+  if (!bulkRedrawNeeded(rows, pruned)) {
+    updateCount();
+    return;
+  }
+  const { sort, order } = sortState.book;
+  const sorted = sortedBookRows(rows, sort, order);
+  const head = document.getElementById("bulk-head");
+  const body = document.getElementById("bulk-rows");
+  const pickAll = el("th");
+  const all = el("input");
+  all.type = "checkbox";
+  all.setAttribute("aria-label", "Select the first rows, up to the batch limit");
+  const visible = sorted.slice(0, 25);
+  all.checked = visible.length > 0 && visible.every((row) => picked.has(row.id));
+  all.addEventListener("change", () => {
+    for (const row of visible) all.checked ? picked.add(row.id) : picked.delete(row.id);
+    renderBookRows(sorted, body);
+  });
+  pickAll.append(all);
+  const header = sortHeader("book", BOOK_SORTS, () => {
+    renderBulk(lastBook);
+    updateCsvLinks();
+  });
+  header.prepend(pickAll);
+  header.append(el("th", "Contact"));
+  head.replaceChildren(header);
+  renderBookRows(sorted, body);
+}
+
 function updateCount() {
   const count = document.getElementById("bulk-count");
   const send = document.getElementById("bulk-send");
@@ -126,63 +182,68 @@ function updateCount() {
   if (send) send.disabled = picked.size === 0 || picked.size > 25;
 }
 
-async function sendBulk() {
+function updateCsvLinks() {
+  const dealer = (document.getElementById("dealer-filter") || {}).value || "";
+  const { sort, order } = sortState.book;
+  const params = [];
+  if (dealer) params.push(["dealer", dealer]);
+  params.push(["sort", sort], ["order", order]);
+  const bookQuery = params.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&");
+  const book = document.getElementById("csv-book");
+  if (book) book.href = "/api/console/renewals.csv" + (bookQuery ? "?" + bookQuery : "");
+  // The audit trail is newest first, so the book's sort does not apply; it follows the dealer filter.
+  const audit = document.getElementById("csv-audit");
+  if (audit) audit.href = "/api/console/audit.csv" + (dealer ? "?dealer=" + encodeURIComponent(dealer) : "");
+}
+
+export async function sendBulk() {
   const send = document.getElementById("bulk-send");
   const out = document.getElementById("bulk-result");
   const ids = [...picked];
   if (!ids.length || !window.confirm(`Send the next reminder to ${ids.length} selected renewals? Each one still goes through the reminder rules.`)) return;
   send.disabled = true;
+  let result;
   try {
-    const result = await postJSON("/api/console/reminders/bulk", { renewal_ids: ids });
-    out.replaceChildren(el("p", `Sent ${result.sent}, refused ${result.refused}.`));
-    const list = el("ul", null, "bulk-list");
-    for (const row of result.results) {
-      list.append(el("li", `${row.owner_name || "Renewal " + row.renewal_id}: ${row.sent ? "sent" : "refused: " + (row.reason || "")}`));
-    }
-    out.append(list);
-    picked.clear();
-    await loadBook();
+    result = await postJSON("/api/console/reminders/bulk", { renewal_ids: ids });
   } catch (error) {
     out.replaceChildren(el("p", "Could not send: " + (error && error.message ? error.message : "error")));
-  } finally {
     updateCount();
+    return;
   }
+  out.replaceChildren(el("p", `Sent ${result.sent}, refused ${result.refused}.`));
+  const list = el("ul", null, "bulk-list");
+  for (const row of result.results) {
+    list.append(el("li", `${row.owner_name || "Renewal " + row.renewal_id}: ${row.sent ? "sent" : "refused: " + (row.reason || "")}`));
+  }
+  out.append(list);
+  picked.clear();
+  drawnKey = "";
+  updateCount();
+  // Reload the book outside the send's try: a failed refresh after a successful send must not
+  // replace the "Sent" line with "Could not send".
+  await refreshBook().catch(() => {});
 }
 
-async function loadDealers() {
-  const { sort, order } = sortState.dealers;
-  const data = await getJSON(`/api/console/dealers?sort=${encodeURIComponent(sort)}&order=${order}`);
-  document.getElementById("sortable-dealer-head").replaceChildren(sortHeader("dealers", DEALER_SORTS, loadDealersSafe));
-  document.getElementById("sortable-dealer-rows").replaceChildren(
-    ...data.rows.map((row) => {
-      const tr = el("tr");
-      tr.append(el("td", row.dealer_name), el("td", row.due), el("td", row.sent), el("td", row.issued),
-        el("td", percent(row.completion_rate)), el("td", row.open_handoffs), el("td", row.opt_outs));
-      return tr;
-    }),
-  );
+/** Ask the console poller to refresh the book; it owns the fetches and reports its own errors. */
+function refreshBook() {
+  window.dispatchEvent(new CustomEvent("console:refresh"));
+  return Promise.resolve();
 }
 
-const loadBookSafe = () => loadBook().catch(() => {});
-const loadDealersSafe = () => loadDealers().catch(() => {});
-
-async function loadTiles() {
-  const summary = await getJSON("/api/console/summary");
-  renderTiles(summary.money);
+function onData(event) {
+  const detail = event.detail || {};
+  lastSummary = detail.summary || null;
+  lastBook = detail.book || null;
+  renderTiles(lastSummary && lastSummary.money);
+  renderBulk(lastBook);
+  updateCsvLinks();
 }
 
 export function init() {
   if (!document.getElementById("bulk-tools")) return;
   document.getElementById("bulk-send").addEventListener("click", sendBulk);
-  const refresh = () => {
-    loadTiles().catch(() => {});
-    loadBookSafe();
-    loadDealersSafe();
-  };
-  refresh();
-  setInterval(() => {
-    if (!document.hidden && !document.activeElement?.matches?.("input[type=checkbox]")) refresh();
-  }, POLL_MS);
+  window.addEventListener("console:data", onData);
+  updateCsvLinks();
 }
 
 init();

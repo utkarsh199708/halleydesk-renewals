@@ -1,0 +1,15 @@
+{
+  "_about": "RR-23 (T-45) metric names the alert rules and the dashboard may use. 'source' says where each comes from; 'planned' means nothing emits it yet and nothing is provisioned.",
+  "metrics": {
+    "renewals_probe_up": {"type": "gauge", "source": "deploy/monitoring/probe.py", "help": "1 when /healthz answered 200 with status ok"},
+    "renewals_probe_latency_seconds": {"type": "gauge", "source": "deploy/monitoring/probe.py", "help": "Time for /healthz to answer"},
+    "renewals_health_problems": {"type": "gauge", "source": "deploy/monitoring/probe.py", "help": "Number of entries in /healthz problems"},
+    "renewals_assistant_replies": {"type": "gauge", "source": "deploy/monitoring/probe.py", "help": "assistant.replies from /healthz since start"},
+    "renewals_assistant_fallbacks": {"type": "gauge", "source": "deploy/monitoring/probe.py", "help": "assistant.fallbacks from /healthz since start"},
+    "renewals_log_lines_total": {"type": "counter", "source": "planned: log-based metric on the JSON log store", "help": "Log lines received"},
+    "renewals_log_errors_total": {"type": "counter", "source": "planned: log-based metric, level ERROR or CRITICAL", "help": "Error log lines received"},
+    "renewals_log_last_received_timestamp": {"type": "gauge", "source": "planned: log store ingest time", "help": "Epoch seconds of the newest log line in the India store"},
+    "renewals_backup_last_success_timestamp": {"type": "gauge", "source": "planned: backup job", "help": "Epoch seconds of the last good backup"},
+    "renewals_disk_used_ratio": {"type": "gauge", "source": "planned: host agent", "help": "Used share of the data volume, 0 to 1"}
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "title": "Ria Renewals: hosted overview",
+  "_about": "RR-23 (T-45) dashboard as data (Grafana-like panel list). Import by hand once a monitoring stack is chosen; nothing is provisioned.",
+  "refresh": "1m",
+  "panels": [
+    {"title": "Up (/healthz)", "type": "stat", "expr": "renewals_probe_up"},
+    {"title": "/healthz latency (s)", "type": "timeseries", "expr": "renewals_probe_latency_seconds"},
+    {"title": "Start-up problems", "type": "stat", "expr": "renewals_health_problems"},
+    {"title": "Assistant fallbacks / replies", "type": "timeseries", "expr": "renewals_assistant_fallbacks / clamp_min(renewals_assistant_replies, 1)"},
+    {"title": "Error log lines per minute", "type": "timeseries", "expr": "rate(renewals_log_errors_total[5m]) * 60"},
+    {"title": "Minutes since last log line in India store", "type": "stat", "expr": "(time() - renewals_log_last_received_timestamp) / 60"},
+    {"title": "Hours since last good backup", "type": "stat", "expr": "(time() - renewals_backup_last_success_timestamp) / 3600"},
+    {"title": "Data volume used", "type": "gauge", "expr": "renewals_disk_used_ratio"}
+  ]
+}
