@@ -46,6 +46,7 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/console/dealers", "viewer"),
     ("GET", "/api/console/integration", "viewer"),
     ("GET", "/api/console/pause", "viewer"),
+    ("GET", "/api/console/grievances", "viewer"),
     ("GET", "/api/console/rm-notifications", "viewer"),
     ("GET", "/api/dealer/credit", "viewer"),
     ("GET", "/api/dealer/weekly", "viewer"),
@@ -58,6 +59,7 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/review/counts", "viewer"),
     # Operator: work the book.
     ("POST", "/api/console/baseline", "operator"),
+    ("POST", "/api/console/grievances/{grievance_id}", "operator"),
     ("POST", "/api/console/renewals/{renewal_id}/remind", "operator"),
     ("POST", "/api/console/conversations/{renewal_id}/takeover", "operator"),
     ("POST", "/api/console/conversations/{renewal_id}/release", "operator"),
