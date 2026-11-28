@@ -59,6 +59,14 @@ def test_an_insurer_only_the_owner_named_does_not_set_the_order(demo_ledger, dra
     "I'll pick up from here if you have more questions.",
     "I would switch the language to Hindi if you prefer.",
     "I'd wait for your reply before sending the link.",
+    # gate round 2: the assistant's own action with "I'll"
+    "I'll keep HDFC ERGO on the card, since it's your current insurer.",
+    "I'll select SBI General for you now.",
+    "I'll renew with SBI General as you chose.",
+    "I'll take SBI General forward and send you the summary.",
+    "I'll move to SBI General's summary.",
+    "I'll keep SBI General selected.",
+    "I'd keep your current insurer's policy number handy.",
     "Many owners switch insurers at renewal; your No Claim Bonus moves with you.",
     "Other owners renew with the same insurer or switch: both keep the bonus.",
 ])
@@ -78,6 +86,21 @@ def test_a_sentence_that_takes_no_insurer_is_not_advice(ledger, draft) -> None:
     "Many owners choose the cheapest.",
     "Most customers go with SBI General.",
     "Everyone picks SBI General.",
+    # gate round 2: a bare pick or timing advice that ends the clause
+    "I'd switch.",
+    "Honestly, I'd switch.",
+    "I would stay.",
+    "I would not switch.",
+    "I'd definitely renew.",
+    "I'd renew now.",
+    "I'd hold off.",
+    "I'd not wait.",
+    "I'd wait until the last day.",
+    "I'll switch to SBI General.",
+    "I'd stay with your current insurer.",
+    "Most owners switch.",
+    "Most owners stay with their current insurer.",
+    "SBI General is what most owners pick.",
 ])
 def test_a_pick_of_an_insurer_or_option_is_still_blocked(ledger, draft) -> None:
     verdict = verify(draft, ledger, language="en")
@@ -110,3 +133,26 @@ def test_a_bracketed_price_before_the_colon_is_read_as_a_list_item(ledger) -> No
     assert verify("SBI General (₹14,948): cashless at your dealer's workshop.", ledger).misused
     assert verify("HDFC ERGO (₹15,508): cashless at your dealer's workshop.", ledger).ok
     assert verify("SBI General (₹14,948): not cashless at your dealer's workshop.", ledger).ok
+
+
+# gate round 2 ---------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("draft", [
+    "**SBI General**: cashless at your dealer's workshop.",
+    "- **SBI General**: cashless at your dealer's workshop.",
+    "*SBI General*: cashless at your dealer's workshop.",
+    "1. **SBI General** – ₹14,948, cashless at your dealer's workshop",
+    "SBI General [₹14,948]: cashless at your dealer's workshop.",
+    "- SBI General (₹14,948 a year, 97.1% of claims paid): cashless at your dealer's workshop.",
+])
+def test_a_formatted_name_or_long_bracket_is_still_a_list_item(ledger, draft) -> None:
+    assert verify(draft, ledger).misused, draft
+    assert verify(draft.replace("SBI General", "HDFC ERGO").replace("₹14,948", "₹15,508").replace("97.1%", "99.5%"), ledger).ok
+
+
+def test_a_nameless_run_in_the_wrong_order_is_sent_back_even_when_both_were_named(demo_ledger) -> None:
+    hdfc = "compare_quotes[HDFC ERGO]"
+    wrong = f"HDFC ERGO and SBI General differ on claims. Share of claims paid: {{{{{SBI}.claims_paid}}}} against {{{{{hdfc}.claims_paid}}}}."
+    right = f"SBI General and HDFC ERGO differ on claims. Share of claims paid: {{{{{SBI}.claims_paid}}}} against {{{{{hdfc}.claims_paid}}}}."
+    assert verify(wrong, demo_ledger).misused
+    assert verify(right, demo_ledger).ok, verify(right, demo_ledger).notes

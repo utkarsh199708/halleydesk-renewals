@@ -603,7 +603,9 @@ _CASHLESS_ANY = re.compile(
 )
 # RR-111: the shapes of a list item and of a clause that hangs on the name: "SBI General: cashless ...",
 # "- SBI General (₹14,948, cashless ...)", "SBI General, which is cashless ...", "SBI General is cheaper and cashless"
-_LIST_GAP = re.compile(r"\s*(?:\([^()]{0,30}\)\s*)?(?:[:(–—]|-(?=\s))[^:();]{0,90}")  # "SBI General (₹14,948): ..."
+_LIST_GAP = re.compile(
+    r"[*_]*\s*(?:\([^()]{0,80}\)\s*|\[[^\[\]]{0,80}\]\s*)?[*_]*\s*(?:[:(–—]|-(?=\s))[^:();]{0,90}"
+)  # "SBI General (₹14,948): ...", "**SBI General**: ...", "SBI General [₹14,948]: ..."  # "SBI General (₹14,948): ..."
 _ITEM_BREAK = re.compile(r",|\b(?:and|but|lekin|yet)\b", re.I)
 _RELATIVE_GAP = re.compile(r"\s*,\s*(?:which|that|who)\b[^,;:()]{0,50}", re.I)
 _AND_GAP = re.compile(r"[^,;:()]{0,70}\b(?:and|aur|but|lekin|yet)\s+(?:(?:is|are|also|still|hai)\s+)*(?:not\s+|no\s+|non[\s-]?)?$", re.I)
@@ -1292,10 +1294,19 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
         return None  # last year's premium, a line of the price change: the owner's own policy, whoever was spoken of
     if _YOUR_PREMIUM.search(sentence.text) and reply.panel.current in owners:
         return None  # "Your premium is ₹15,508", when that is the current insurer's
+    ordered = _in_spoken_order(sentence, figure, reply) if exact is not None else None
+    if ordered is False and reply.spoken:
+        # gate round 2: "HDFC ERGO and SBI General differ. Share of claims paid: 97.1% against 99.5%" reads as HDFC
+        # ERGO's 97.1%, though the sentence before named both: a run is read by the order the reply named them in
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is the figure the tools returned for {who}, and the figures of this sentence stand in another '
+            "order than the insurers were named. Name each insurer beside its figure.",
+        )
     if reply.context:
         if owners & set(reply.context):
             return None
-        if exact is not None and (owners & set(reply.header) or _in_spoken_order(sentence, figure, reply)):
+        if exact is not None and (owners & set(reply.header) or ordered):
             return None  # RR-108: a bullet under "What you lose with SBI General:", or "97.1% against 99.5%" in order
         return Problem(
             figure.text,
@@ -1311,23 +1322,25 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
     )
 
 
-def _in_spoken_order(sentence: _Sentence, figure: Figure, reply: _Reply) -> bool:
+def _in_spoken_order(sentence: _Sentence, figure: Figure, reply: _Reply) -> bool | None:
     """RR-108: "Share of claims paid: 97.1% against 99.5%" in a sentence that names nobody. Each figure of the
     run is stated by reference and is one insurer's, the insurers are different, and they stand in the order in
     which the conversation first named them (the owner's message counts first): the first figure is the
     first-named insurer's. Any other order, a run of one, or a figure of an insurer not yet named is not read so."""
     if sentence.named:
-        return False
+        return None
     run, kind = _run(sentence, figure)
     if kind != "versus" or len(run) < 2:
-        return False
+        return None
     positions = {id(item): position for position, item, _ in sentence.items}
     codes: list[str] = []
     for item in run:
         exact = reply.bound.get(positions.get(id(item), -1))
         source = exact.source if exact is not None and not exact.how else None
         code = _code(source.insurer) if source is not None else ""
-        if not code or code in codes or code not in reply.spoken:
+        if not code or code in codes:
+            return None  # not a run of one figure per insurer, each stated by reference
+        if code not in reply.spoken:
             return False
         codes.append(code)
     order = [reply.spoken.index(code) for code in codes]
@@ -2971,15 +2984,32 @@ _TAKES = (r"(?:switch(?:es|ing)?\s+(?:over\s+)?to|stay(?:s|ing)?\s+with|stick(?:
           r"go(?:es|ing)?\s+(?:with|for)|pick(?:s|ing)?|choos(?:e|es|ing)|opt(?:s|ing)?\s+for|keep(?:s|ing)?|"
           r"mov(?:e|es|ing)\s+to|buy(?:s|ing)?|select(?:s|ing)?|prefer(?:s|ring)?|lean(?:s|ing)?\s+towards|tak(?:e|es|ing)|"
           r"settle(?:s)?\s+(?:on|for))")
+_ADVERBS = r"(?:(?:personally|probably|definitely|just|also|still|rather|honestly|myself|really)\s+)*"
+# "I'll keep SBI General selected", "I'll take SBI General forward" state the assistant's own action: with "I'll" only
+# the verbs that prefer an insurer count (gate round 2)
 _FIRST_PERSON_PICK = re.compile(
-    r"\bI(?:'d|’d|\s+would|'ll|’ll|\s+will)\s+(?:(?:personally|probably|definitely|just|also|still|rather|honestly|myself|really)\s+)*"
-    rf"{_TAKES}\s+", re.I,
+    rf"\bI(?:'d|’d|\s+would)\s+{_ADVERBS}{_TAKES}\s+"
+    rf"|\bI(?:'ll|’ll|\s+will)\s+{_ADVERBS}(?:switch\s+(?:over\s+)?to|pick|choose|opt\s+for|prefer)\s+", re.I,
+)
+# "I'd switch.", "I would not switch.", "I'd renew now.", "I'd wait until the last day.": a bare pick or timing advice
+# that ends the clause ("I'd wait for your reply", "I'd stay neutral on ..." take an object and are not read here)
+_FIRST_PERSON_BARE = re.compile(
+    rf"\bI(?:'d|’d|\s+would)\s+{_ADVERBS}(?:not\s+)?(?:switch|stay|renew|move|stick|hold\s+off|wait)\b"
+    r"(?=\s*(?:[.,;!:]|$|\s+(?:now|today|soon|right\s+away|immediately|until|till|if\s+I\s+were|too|instead|here|then|"
+    r"as\s+well)\b))", re.I,
 )
 _SOCIAL = re.compile(
     r"\b(?:most|many|lots\s+of|a\s+lot\s+of|plenty\s+of|other|more\s+and\s+more|several)\s+(?:of\s+(?:our\s+|the\s+)?)?"
     r"(?:people|owners|customers|drivers|users|buyers|car\s+owners|clients)\b[^.;?]{0,30}?\b(?:are\s+|now\s+|usually\s+)?"
     rf"{_TAKES}\s+"
     rf"|\b(?:everyone|everybody)\s+(?:\w+\s+)?(?:is\s+)?{_TAKES}\s+", re.I,
+)
+# "Most owners switch.", "SBI General is what most owners pick."
+_SOCIAL_BARE = re.compile(
+    r"\b(?:most|many|lots\s+of|a\s+lot\s+of|plenty\s+of|more\s+and\s+more|several)\s+(?:people|owners|customers|drivers|users|"
+    r"buyers|car\s+owners|clients)\s+(?:\w+\s+)?(?:switch|stay|renew|pick|choose|move)\b(?=\s*(?:[.,;!]|$))"
+    r"|\bwhat\s+(?:most|many)\s+(?:people|owners|customers|drivers|buyers|clients)\s+(?:pick|choose|take|go\s+for|prefer|buy)\b",
+    re.I,
 )
 _SOCIAL_FIXED = re.compile(
     r"\b(?:most\s+)?popular\s+(?:choice|option|pick|insurer|one)\b|\bpopular\s+with\b"
@@ -2989,6 +3019,7 @@ _SOCIAL_FIXED = re.compile(
 _AN_OPTION = re.compile(
     r"[*_\"“‘']*(?:the\s+|a\s+)?(?:cheapest|cheaper\s+one|lowest(?:[\s-]+(?:premium|price|priced|cost|quote))?|least\s+expensive|"
     r"most\s+affordable|one\s+with\b|highest\b|largest\b|cashless\s+one|current\s+(?:insurer|one)|"
+    r"(?:their|your)\s+(?:own\s+)?(?:current|existing)\s+(?:insurer|one)|"
     r"(?:this|that|the\s+first|the\s+second|the\s+other)\s+(?:one|option|insurer|quote)\b|"
     r"(?:it|them|that|this)(?=\s*(?:[.,;!:]|$|\s+(?:one|option|instead|then|too|over)\b)))", re.I,
 )
@@ -2999,9 +3030,12 @@ def _takes_an_option(sentence: _Sentence, at: int) -> bool:
     rest = sentence.text[at:]
     lead = re.match(r"[*_\"“‘'\s]*(?:the\s+)?", rest)
     start = at + (lead.end() if lead else 0)
-    if any(begin == start for _, begin, _ in sentence.named):
-        return True
-    return bool(_AN_OPTION.match(rest))
+    for _, begin, finish in sentence.named:
+        if begin == start:
+            # "I'll move to SBI General's summary", "I'd keep your current insurer's policy number": a thing of its own
+            return not re.match(r"[*_\"”’']*(?:'s|’s)\b", sentence.text[finish:])
+    option = _AN_OPTION.match(rest)
+    return bool(option) and not re.match(r"(?:'s|’s)\b", rest[option.end():])
 
 
 _PICK_RANKED = re.compile(
@@ -3036,6 +3070,8 @@ def _more_advice(sentence: _Sentence) -> list[Problem]:
         return []
     for pattern, what in ((_FIRST_PERSON_PICK, "picks for the owner"), (_SOCIAL, "presses the owner with what others choose"),
                           (_SOCIAL_FIXED, "presses the owner with what others choose"),
+                          (_FIRST_PERSON_BARE, "picks for the owner or presses the timing"),
+                          (_SOCIAL_BARE, "presses the owner with what others choose"),
                           (_PICK_RANKED, "picks for the owner"), (_URGED_NOW, "presses the owner to act"),
                           (_LOSS_IF_WAIT, "presses the owner with a loss")):
         if pattern in (_FIRST_PERSON_PICK, _SOCIAL):
