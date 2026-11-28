@@ -25,47 +25,93 @@ REASON = "The owner made a complaint. A grievance ticket is open."
 # What counts as a complaint is written as accusations and threats, never as bare words, so a word that
 # only appears in an ordinary request ("covers fraud", "cheat sheet", "go to court tomorrow") does nothing.
 # When in doubt about a threat it is detected; a plain question about the process is not.
+# Every rule reads one prepared text: lower case, contractions spelled out ("I'll" is "i will",
+# "you're" is "you are", "don't" is "do not"), punctuation kept for the clause checks.
 
-# Threats and open anger: always a complaint (unless negated, below).
-_STRONG = re.compile(
-    r"\b(?:cheat(?:ed|ing|ers?)?(?! sheet)|shikay[ae]t\w*|dhokh?(?:a|e|adhadi|ebaa?z)|thagi|thag(?:ne)?|thie(?:f|ves)|"
-    r"looted|lootera|chor (?:company|hai|ho|log)|(?:aap|tum) (?:log )?chor (?:ho|hai|hain|log)|ombudsman|"
+_CONTRACTIONS = (
+    (re.compile(r"\bcan't\b"), "can not"), (re.compile(r"\bwon't\b"), "will not"),
+    (re.compile(r"n't\b"), " not"), (re.compile(r"'ll\b"), " will"), (re.compile(r"'m\b"), " am"),
+    (re.compile(r"'re\b"), " are"), (re.compile(r"'ve\b"), " have"), (re.compile(r"'d\b"), " would"),
+    (re.compile(r"\bi ll\b"), "i will"), (re.compile(r"\bim\b"), "i am"), (re.compile(r"\byoure\b"), "you are"),
+    (re.compile(r"\b(dont|doesnt|didnt|cant|wont)\b"), " not"),
+)
+
+
+def _prepare(text: str | None) -> str:
+    raw = (text or "").lower().replace("’", "'").replace("‘", "'")
+    for pattern, replacement in _CONTRACTIONS:
+        raw = pattern.sub(replacement, raw)
+    return " ".join(raw.split())
+
+
+# Someone else's trouble is not this company's: "my friend was cheated by another agent".
+_THIRD = re.compile(r"\b(?:neighbou?rs?|friends?|brother|sister|father|mother|uncle|aunty?|cousin|colleague|relative|someone|somebody|another|other)\b")
+_YOU = re.compile(r"\b(?:you|u|your|yours|aap|aapki|aapka|tum|tumhari|company|dealer|ria|halley\w*)\b")
+
+# Threats of a step: always a complaint (unless negated).
+_THREAT = re.compile(
+    r"\b(?:shikay[ae]t(?! (?:nahi|nahin))\w*|ombudsman|"
     r"consumer (?:court|forum|commission|case|complaint|protection)|legal (?:notice|action)|sue you|"
     r"(?:file|filing|lodge|lodging|register) (?:an |a |the )?fir|fir darj|"
-    r"(?:take|taking|drag|dragging) (?:you|u|them|this company)\w* to (?:the )?court|"
-    r"(?:will|ll|gonna|going to) (?:go to|file in|approach) (?:the )?court|court jaa?u?n?g[ai]|jaa?unga court)\b"
+    r"(?:take|taking|drag|dragging) (?:you|u|them|this company)\w* to (?:the )?court)\b"
 )
 _STRONG_CASED = re.compile(r"\bFIR (?:karunga|karungi|karuga|darj|lodge)\b")
-# A regulator or the police named next to a threat. Reading the website or a police report for a theft is not one.
-_THREAT_VERB = r"(?:report\w*|complain\w*|escalat\w*|lodg\w*|approach\w*)"
-_FUTURE_TAIL = r"(?:report|complain\w*|shikayat)\w*(?: \w+)? \w*(?:unga|ungi|uga)|(?:likh|bhej|jaa?)\w*(?:unga|ungi)"
+# Open anger or an accusation of cheating. Said about someone else, it is not a complaint.
+_ANGER = re.compile(
+    r"\b(?:cheat(?:ed|ing|ers?|s)?(?! sheet)|dhokh?(?:a|e|adhadi|ebaa?z)|thagi|thag(?:ne)?|thie(?:f|ves)|"
+    r"looted|lootera|scammed|scammers?|swindl\w+|defrauded|conned|duped|"
+    r"chor (?:company|hai|ho|log)|(?:aap|tum) (?:log )?chor (?:ho|hai|hain|log))\b"
+)
+# Going to court is a threat unless it is a date in the owner's own life.
+_COURT_GO = re.compile(r"\b(?:(?:will|gonna|going to) (?:go to|approach) (?:the )?(?:consumer )?court|court jaa?(?:u)?n?g[ai]|jaa?unga court)\b")
+_OWN_LIFE = re.compile(
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today|kal|parso|hearing|date|"
+    r"land|property|divorce|family|personal|my own)\b"
+)
+# A regulator or the police named next to a threat. Reading the website, an IRDAI rule or a police report
+# for a theft is not one.
+_REG = r"(?:the )?irdai?\b(?! (?:site|website|portal|page|rules?|guidelines?|regulations?))"
+_FUTURE_TAIL = (
+    r"(?:report|complain\w*|shikay\w*|likh|bhej)\w*(?: \w+){0,2} \w*(?:unga|ungi)\b|(?:likh|bhej|jaa?)(?:unga|ungi)\b"
+)
 _THREATENS = re.compile(
-    rf"\b{_THREAT_VERB}\b(?: \w+){{0,5}} irdai?\b"
-    r"|\b(?:go|going|gonna) to (?:the )?irdai?\b(?! (?:site|website|portal|page))"
+    rf"\b(?:report\w*(?: \w+){{0,3}} to|complain\w*(?: \w+){{0,3}} to|escalat\w*(?: \w+){{0,3}} to|approach\w*) {_REG}"
+    rf"|\b(?:will|am|gonna|going to|would) (?:go and )?(?:write|writing|go|going|reach|escalate)\w*(?: \w+){{0,2}}? (?:to )?{_REG}"
     rf"|\b(?:irdai?|police) (?:ko|me|mein|pe|par) (?:{_FUTURE_TAIL})"
+    r"|\b(?:will|going to|gonna|am going to) report\w* (?:this|you|u|them|the company|this company|the dealer)\b(?: \w+)? to (?:the )?police\b"
     r"|\breport\w* (?:you|u|them|the company|this company|your company|the dealer)\b(?: \w+)? (?:to )?(?:the )?police\b"
 )
-# The owner speaks of a complaint: "I have a grievance", "I want to file a complaint", "mujhe complaint karni hai".
-_ME = r"(?:i|i m|i ll|we|my|mujhe|main|hum|mera|meri)"
+# The owner speaks of a complaint of their own: "I have a grievance", "I will file a complaint", "complaint karunga".
+_ME = r"(?:i|we|my|mujhe|main|hum|mera|meri)"
 _OWN_COMPLAINT = re.compile(
     rf"\b{_ME}\b(?: \w+){{0,4}} (?:complain\w*|grievance)\b|\b(?:this is|ek) (?:a |my )?(?:formal )?complaint\b"
+    r"|\b(?:complain\w*|shikayat|grievance) (?:\w+ )?(?:kar\w*(?:unga|ungi|dunga|dungi)|karna|karni)\b"
 )
 _FILE_COMPLAINT = re.compile(r"\b(?:file|lodge|raise|make|register|submit|put in)(?: \w+){0,2} (?:complaint|grievance)\b")
 _FIRST_PERSON = re.compile(rf"\b(?:{_ME}|me)\b")
-# Fraud words count as an accusation: aimed at someone, said as a clause of its own, or "fraud company".
+# Asking for the machinery of a complaint is not making one: "grievance officer number", "complaint form".
+_MACHINERY = re.compile(
+    r"\b(?:complaints?|grievances?) (?:officer|process|procedure|contact|email|number|details|policy|redressal|cell|team|form|address|portal|link|helpline)\b"
+)
+# A past complaint that is closed: "I complained earlier but it is resolved now".
+_CLOSED_PAST = re.compile(r"\bcomplained\b")
+_CLOSED_WORD = re.compile(r"\b(?:resolved|fixed|solved|sorted|closed)\b")
+# Fraud words count as an accusation: aimed at someone, an intensified noun, or said as a clause of its own.
 _AIMED = re.compile(
     r"\b(?:this|it|you|u|ye|yeh|aap|tum|company|dealer|agent|insurer|service)\b(?: \w+){0,3} (?:fraud\w*|scam\w*|fake)\b"
     r"|\b(?:fraud|scam)\w* (?:company|hai|ho|hain|log|agent|dealer)\b"
+    r"|\b(?:total|pure|complete|utter|absolute|big|real|such a|what a)\s+(?:fraud|scam|fraudsters?|cheat\w*)\b"
 )
-_CLAUSE = re.compile(r"(?:^|[,.!;:\-]\s*)(?:fraud|frauds|scam|fraudsters?)\s*(?:[!.,?]|$)")
-_YOU_FRAUD = re.compile(r"\b(?:you|u|aap|tum)\b(?: \w+){0,3} (?:fraud\w*|scam\w*|cheat\w*|thie\w+)")
-# A negator right before the word, in the same clause: "no complaints", "not fake", "no cheating", "don't have any
-# complaint". A comma or full stop in between ("Refund nahi, fraud") breaks it.
+_NOUNS = r"(?:fraud|frauds|fraudsters?|scam|scams|scammers?|cheats|cheaters?|thieves|thief|crooks?)"
+_CLAUSE = re.compile(rf"(?:^|[,.!;:\-]\s*){_NOUNS}\s*(?:[!.,?]|$)")
+_YOU_FRAUD = re.compile(r"\b(?:you|u|aap|tum)\b(?: \w+){0,3} (?:fraud\w*|scam\w*|cheat\w*|thie\w+|crooks?)")
+# A negator right before the word, in the same clause: "no complaints", "not fake", "no cheating", "koi shikayat
+# nahi". A comma or full stop in between ("Refund nahi, fraud") breaks it.
 _NEGATED = re.compile(
     r"\b(?:no|not|without|zero|nahi|nahin|never)\b(?: (?:any|a|an|the|real|kind of))? "
     r"(?:complain\w*|grievances?|fraud\w*|scam\w*|fake|cheat\w*)"
-    r"|\b(?:complain\w*|grievances?) (?:nahi|nahin)\b|\bnothing to complain\b"
-    r"|\b(?:dont|do not|have no) (?:have )?(?:any )?(?:complain\w*|grievances?)"
+    r"|\b(?:complain\w*|grievances?|shikay[ae]t\w*|dhokh?a) (?:nahi|nahin)\b|\bnothing to complain\b"
+    r"|\b(?:do not|have no) (?:have )?(?:any )?(?:complain\w*|grievances?)"
 )
 # Questions that only ask. "Why is this a scam", "What a fraud company" and "How dare you" are not among them.
 _ASKS = re.compile(
@@ -76,11 +122,15 @@ _ASKS = re.compile(
 # Hinglish doubt, not accusation: "ye scam toh nahi hai?", "fraud hai kya?".
 _DOUBT = re.compile(r"\b(?:scam|fraud\w*|fake)\w* (?:toh|to) nahi\b|\b(?:scam|fraud\w*|fake) (?:hai|ho) (?:kya|na)\b")
 _GREETING = re.compile(r"^(?:(?:hi|hello|hey|please|pls|ok|okay) )+")
-_GRIEF = re.compile(r"\b(?:took|taken|charged|stole|refund\w*|twice|wapas|paisa|lost)\b")
+_GRIEF = re.compile(
+    r"\b(?:took|taken|charged|stole|refund\w*|twice|wapas|paisa|lost|paid|payment|nothing|no policy|not received|"
+    r"not get|never|nahi mila|nahi aaya)\b"
+)
 
 
 def _only_asks(raw: str, plain: str) -> bool:
-    """A single question about the thing ("Is this a scam?"). A later sentence that airs a grief ("you took my money") ends it."""
+    """A single question about the thing ("Is this a scam?"). A later sentence that airs a grief ("I paid and got
+    nothing") ends it."""
     if _DOUBT.search(plain):
         return True
     if _YOU_FRAUD.search(plain):
@@ -95,26 +145,34 @@ def is_complaint(text: str | None) -> bool:
     """Does the message use complaint wording (English or Hinglish)? Rules only.
 
     Threats and anger count; so does an owner who speaks of their own complaint or grievance, and a fraud
-    or scam word that is aimed at someone ("this is a scam", "you are frauds", "Refund nahi, fraud"). Nothing
-    counts when negated ("no complaints", "not fake"), and a plain question about the process or a product
-    ("What is the grievance process?", "Fraud protection add-on available?", "covers fraud and theft") is not
-    a complaint. A question mark later in the message never switches the words off.
+    or scam word that is aimed at someone ("this is a scam", "you are frauds", "Total fraud!", "Refund nahi,
+    fraud"). Nothing counts when negated ("no complaints", "koi shikayat nahi"), when it is about someone
+    else ("my friend was cheated by another agent") or a closed past complaint, and a plain question about
+    the process or a product ("What is the grievance process?", "grievance officer number", "Fraud
+    protection add-on available?") is not a complaint. A question mark later in the message never switches
+    the words off.
     """
-    raw = " ".join((text or "").lower().replace("'", "").split())
-    plain = consent.normalise(text)
-    if not plain:
-        return False
     if _STRONG_CASED.search(text or ""):
         return True
-    raw_clean = _NEGATED.sub(" ", raw)  # the negator is looked for with punctuation kept
-    plain = consent.normalise(raw_clean)
-    if _STRONG.search(plain) or _THREATENS.search(plain):
+    raw = _NEGATED.sub(" ", _prepare(text))  # the negator is looked for with punctuation kept
+    plain = consent.normalise(raw)
+    if not plain:
+        return False
+    if _CLOSED_PAST.search(plain) and _CLOSED_WORD.search(plain):
+        plain = _CLOSED_PAST.sub(" ", plain)
+    plain = _MACHINERY.sub(" ", plain)
+    raw = _MACHINERY.sub(" ", raw)
+    if _THREAT.search(plain) or _THREATENS.search(plain):
         return True
-    own = _OWN_COMPLAINT.search(plain) or (_FILE_COMPLAINT.search(plain) and _FIRST_PERSON.search(plain))
-    if own:
+    if _COURT_GO.search(plain) and not _OWN_LIFE.search(plain):
         return True
-    if _AIMED.search(plain) or _CLAUSE.search(raw_clean) or _YOU_FRAUD.search(plain):
-        return not _only_asks(raw_clean, plain)
+    aimed_at_us = bool(_YOU.search(plain)) or not _THIRD.search(plain)
+    if _ANGER.search(plain) and aimed_at_us:
+        return True
+    if _OWN_COMPLAINT.search(plain) or (_FILE_COMPLAINT.search(plain) and _FIRST_PERSON.search(plain)):
+        return True
+    if aimed_at_us and (_AIMED.search(plain) or _CLAUSE.search(raw) or _YOU_FRAUD.search(plain)):
+        return not _only_asks(raw, plain)
     return False
 
 

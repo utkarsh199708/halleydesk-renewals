@@ -56,6 +56,13 @@ COMPLAINTS = [
     "Is this fraud? you took my money twice",
     "you are cheaters",
     "I am going to IRDAI",
+    "I'll complain", "I'll file a complaint", "I'm filing a complaint", "You're a fraud", "Total fraud!",
+    "I will write to IRDAI", "complaint karunga", "you're frauds", "youre a scam", "you're scammers",
+    "Scammers!", "Cheats!", "I was scammed by you", "I got scammed", "I'll write to IRDAI about this",
+    "I am writing to IRDAI", "main IRDAI ko likh dunga", "Is this a scam? I paid and got nothing",
+    "Is this fraud? I paid 12000 and no policy", "I'm going to report this to the police",
+    "I complained earlier and nothing happened", "Pure fraud", "such a scam", "you cheated me, I will file a complaint",
+    "I will go to court against you", "main court jaaunga", "you guys are crooks",
 ]
 NOT_COMPLAINTS = [
     "What is the renewal price?",
@@ -98,6 +105,16 @@ NOT_COMPLAINTS = [
     "send me the cheat sheet of addons",
     "I need to file a case for my claim, how?",
     "the price is not a loot, good deal",
+    "koi shikayat nahi", "koi shikayat nahi hai, thanks", "mujhe koi shikayat nahi",
+    "I want the grievance officer number for reference", "I need the grievance officer email",
+    "Please share my grievance officer details",
+    "I will go to court on Monday for my land case, remind me later",
+    "my neighbour was cheated by some other agent, so I am careful",
+    "my friend was cheated by a fake agent last year",
+    "I complained earlier but it is resolved now, thanks",
+    "I complained last year, but you fixed it",
+    "I'll report back after checking the IRDAI rules",
+    "I'll check the IRDAI website", "I'm not complaining, just asking",
 ]
 
 
