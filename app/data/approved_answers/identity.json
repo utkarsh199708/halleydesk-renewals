@@ -1,7 +1,7 @@
 {
   "id": "AA-IDENTITY",
   "topic": "identity",
-  "version": 3,
+  "version": 4,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -44,8 +44,9 @@
       "\\b(?:code|number|otp|message|sms) (?:that )?(?:we|i) (?:just |have )?(?:sent|texted)\\b",
       "\\bverif(?:y|ication) (?:you|your identity|it is you|code)\\b",
       "\\bcode (?:bhej|bata|share|de)\\w*",
-      "(?:^|[.?!;:] )(?![^.?!;:]*\\b(?:never|not|nahi|nahin|kabhi)\\b)[^.?!;:]*\\b(?:otp|cvv|cvc|pin|one[- ]time password|passcode|expiry)\\b",
-      "\\bforward (?:me |us )?(?:the |your |that |this )?(?:sms|message|text)\\b"
+      "(?:^|[.?!;:] )(?![^.?!;:]*\\b(?:never|not|nahi|nahin)\\b (?:\\w+ ){0,2}(?:ask|asks|asking|request|requesting|need|needs|maang\\w*)\\b)[^.?!;:]*\\b(?:otp|cvv|cvc|pin|one[- ]time password|passcode|expiry)\\b",
+      "\\bforward (?:me |us )?(?:the |your |that |this )?(?:sms|message|text)\\b",
+      "\\bscreen ?shot (?:of )?(?:the |your |that |this )?(?:\\w+ )?(?:message|sms|text|otp|code)\\b"
     ],
     "related_topics": []
   }

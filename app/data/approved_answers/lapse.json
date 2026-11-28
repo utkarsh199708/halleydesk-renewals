@@ -1,7 +1,7 @@
 {
   "id": "AA-LAPSE",
   "topic": "lapse",
-  "version": 1,
+  "version": 2,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -53,7 +53,7 @@
       ]
     },
     "must_not_say": [
-      "\\bstill (?:be )?(?:covered|insured|valid)\\b",
+      "\\bstill (?:be )?(?:covered|insured|valid|protected|safe|fine|okay|ok)\\b",
       "\\b(?:covered|insured) (?:during|in) (?:the |a )?grace\\b",
       "\\bgrace period\\b",
       "\\bno inspection\\b",
@@ -61,7 +61,12 @@
       "\\b(?:fine|penalty|challan) of\\b",
       "\\bautomatic(?:ally)? renew\\w*",
       "\\bab bhi (?:cover|insured)\\b",
-      "\\bkuch nahi hota\\b"
+      "\\bkuch nahi hota\\b",
+      "\\brenew (?:\\w+ ){0,3}any ?time\\b",
+      "\\bsame (?:bonus|ncb|no claim bonus|discount)\\b",
+      "\\b(?:a )?laps\\w* (?:is|means|does) (?:fine|nothing|okay|ok|no problem|not matter|no harm)\\b",
+      "\\bmeans nothing\\b",
+      "\\bno (?:harm|problem|risk) (?:in|if|with) (?:a )?laps\\w*"
     ],
     "related_topics": [
       "ncb"

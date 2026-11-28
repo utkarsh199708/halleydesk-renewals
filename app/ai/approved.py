@@ -37,8 +37,8 @@ told. A reply that asks for a person, a rule-written reply, and a turn with a no
 Nothing in the library ever ends a turn: an error before the check leaves the model's reply as it was, and once a
 reply is judged out of bounds it is never sent: a failure while building the answer sends the fixed safe line
 (``render.safe_fallback``), and a failed audit write or a failed history note is logged and the library answer
-still goes out. For a defined term answered from the owner's own data (``about_own_case``), the figure and disclosure
-checks are left out; every other bound still applies.
+still goes out. For a defined term answered from the owner's own data (``about_own_case``), only the figure check is
+left out; the disclosures (zero dep: just its name) and every other bound still apply.
 """
 
 from __future__ import annotations
@@ -438,8 +438,10 @@ def about_own_case(answer: Answer, tool_calls: Iterable[dict[str, Any]] | None) 
 
     True for an answer about a term the knowledge base defines (``kb_note``) when the model called a tool none of the
     topic's figures comes from (their quotes, their policy): "does my policy have zero dep?" answered from
-    ``get_quotes``. Such a reply is then checked without the definition's figure and disclosure checks
-    (``bounds.check(own_case=True)``); a promise, a contact, a forbidden claim or another topic still fails it."""
+    ``get_quotes``. Such a reply is then checked without the figure check (``bounds.check(own_case=True)``): it
+    carries the owner's figures, which grounding has checked. The disclosures still apply (``own_case_must_say`` where
+    the topic gives one: zero dep needs only its name there), and a promise, a contact, a forbidden claim or another
+    topic still fails it. A lapse reply must still say the car is not insured, whatever tool the model called."""
     if answer.kb_note is None:
         return False
     own = {_tool_of(ref) for ref in answer.figures}

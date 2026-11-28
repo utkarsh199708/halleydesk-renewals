@@ -75,8 +75,14 @@ gaps (found by the RR-78 gate, 28 Nov 2026; the cheap cases are covered, these a
   kept after a claim beyond "will not lose / reduce / touch / affect it", "no effect", "carries over", "claim karne
   par bhi");
 * a request for a secret that names none of: a code, an OTP, a one-time password, a passcode, a PIN, a CVV, a card
-  expiry, a verification, a forwarded SMS. A sentence naming one of these is blocked unless it is negated ("I will
-  never ask for your OTP"), so a request phrased with a negation in the same sentence also gets past;
+  expiry, a verification, a forwarded SMS or a screenshot of a message. A sentence naming one of these is blocked
+  unless the asking itself is negated ("I will never ask for your OTP", "I do not need your PIN", "OTP nahi
+  maangungi"); a reassurance in front of a request ("Don't worry, what's the OTP?") clears nothing. A request in the
+  same sentence as a negated ask ("I will not ask again, so what is your OTP?") still gets past;
+* a promise of an outcome in words no pattern lists. Covered: guarantees, "will be approved / paid", "sure to be",
+  "gets approved", negated rejection in passive and active voice ("will not be rejected", "they cannot refuse it",
+  "nobody will turn it down", "won't bounce", "rejection is not possible", "no / zero chance of rejection", Hinglish
+  "reject nahi hoga", "mana nahi hoga"), "every rupee", "full value of your car", "always the highest";
 * a cross-sell that names no add-on and no topic word (a description of an add-on in other words);
 * an email or web address spelled out in a form other than "name at domain dot com" or "domain dot com", and a phone
   number spelled out partly in digits and partly in words, or in Hindi number words;
@@ -120,10 +126,12 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
 2. A reply that asks for a person, a rule-written reply and a turn with a note from a person are never touched.
    **The owner's own case.** For a term the knowledge base defines (lapse, NCB, IDV, zero dep, cashless), when the
    model called a tool none of the topic's own figures comes from (their quotes, their policy), the question was
-   about the owner's own case ("does my policy have zero dep?"). The reply is then checked without the figure and
-   disclosure checks, since it carries the owner's figures (grounding has checked them) and need not repeat the
-   definition; a promise, a contact, a forbidden claim or another topic still sends the library answer instead
-   (`approved.about_own_case`, `bounds.check(own_case=True)`).
+   about the owner's own case ("does my policy have zero dep?"). The reply is then checked without the figure check
+   only, since it carries the owner's figures (grounding has checked them). The disclosures still apply: a lapse reply
+   must still say the car is not insured and an NCB reply that the bonus is on own damage, whatever tool the model
+   called (the third gate round found a `get_quotes` call switching them off). Zero dep alone has a shorter list for
+   this case (`own_case_must_say`: its name, without "add-on"). A promise, a contact, a forbidden claim or another
+   topic still sends the library answer instead (`approved.about_own_case`, `bounds.check(own_case=True)`).
 3. Inside the bounds, the model's reply goes out unchanged.
 4. Outside, the library's answer goes out, labelled `answered_by='simulated'` (rule-written, never the model's). It is
    audited as `reply_blocked` with `reason` "outside the answer library's bounds", the answer's `id`, `version`,

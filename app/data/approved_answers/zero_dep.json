@@ -1,7 +1,7 @@
 {
   "id": "AA-ZERO_DEP",
   "topic": "zero_dep",
-  "version": 1,
+  "version": 2,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -56,6 +56,14 @@
       "\\bsab (?:kuch )?cover\\b",
       "\\b(?:poora|pura) (?:claim|bill)\\b"
     ],
-    "related_topics": []
+    "related_topics": [],
+    "own_case_must_say": {
+      "en": [
+        "\\bdepreciation\\b|\\bzero dep\\b"
+      ],
+      "hinglish": [
+        "\\bdepreciation\\b|\\bzero dep\\b"
+      ]
+    }
   }
 }

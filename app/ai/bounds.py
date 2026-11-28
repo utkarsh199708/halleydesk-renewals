@@ -58,9 +58,22 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:will|would) (?:definitely |surely |always |certainly )?(?:be |get )?(?:approved|accepted|settled|refunded|"
     r"passed|paid|reimbursed|cleared)\b",
     r"\bsure to (?:be|get|go|pass)\b",
-    r"\b(?:will|would|can|could|shall|cannot|should) (?:not |never )?(?:\w+ )?(?:be|get) (?:rejected|denied|refused|"
-    r"declined|turned down|disallowed|repudiated)\b",
-    r"\bno (?:chance|risk|question|possibility|fear|way) (?:of|that) (?:\w+ ){0,3}(?:rejection|refusal|denial|rejected|"
+    # A rejection ruled out, passive or active: "it will not be rejected", "they cannot refuse it", "it won't bounce".
+    # The negation is required: "a claim can be rejected if ..." states a fact and is not a promise.
+    r"\b(?:(?:will|would|can|could|shall|should|do|does|did) (?:not|never)|cannot|never) (?:\w+ )?(?:be|get) "
+    r"(?:rejected|denied|refused|declined|turned down|disallowed|repudiated|bounced)\b",
+    r"\b(?:(?:will|would|can|could|shall|should|do|does|did) (?:not|never)|cannot|never) (?:\w+ )?(?:reject|deny|refuse|"
+    r"decline|turn (?:\w+ ){0,2}down|bounce|disallow|repudiate)\w*\b",
+    r"\b(?:nobody|no one|no-one|none of them) (?:will|would|can|could) (?:\w+ )?(?:reject|deny|refuse|decline|turn|"
+    r"bounce)\w*",
+    r"\b(?:rejection|refusal|denial|a rejection|a refusal) (?:is|will be|would be) (?:not possible|impossible|out of the "
+    r"question|ruled out|not going to happen)\b",
+    r"\breject nahi (?:hoga|hogi|karega|karegi|karenge|kiya jayega|kiya jaayega|ho sakta|ho sakti)\b",
+    r"\b(?:mana|cancel|radd|kharij|khaarij|reject) (?:\w+ )?nahi (?:hoga|hogi|karega|karegi|karenge)\b",
+    r"\balways (?:the )?(?:highest|best|lowest|cheapest|most|top|maximum)\b",
+    r"\b(?:highest|best|lowest|cheapest|maximum) with us\b",
+    r"\b(?:full|whole|entire|complete) (?:market |on[- ]road |showroom )?value of (?:your|the) (?:car|vehicle)\b",
+    r"\b(?:no|zero|nil) (?:chance|risk|question|possibility|fear|way) (?:of|that) (?:\w+ ){0,3}(?:rejection|refusal|denial|rejected|"
     r"refused|denied|declined)\b",
     r"\b(?:i|we) (?:will|can|shall) (?:\w+ )?(?:take care of|handle) (?:everything|it all|all of it)\b",
     r"\bso (?:it|your claim|the claim|that) (?:is|gets|will be) (?:accepted|approved|paid|passed|cleared)\b",
@@ -123,6 +136,7 @@ TOPICS = tuple(TOPIC_WORDS)
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _DATA_FIELDS = ("must_say", "must_not_say", "related_topics")
+_OPTIONAL_FIELDS = ("own_case_must_say",)
 
 
 _CONTRACTIONS: tuple[tuple[Pattern[str], str], ...] = tuple((re.compile(p), r) for p, r in (
@@ -179,17 +193,23 @@ class Bounds:
     must_say: dict[str, tuple[Pattern[str], ...]] = field(default_factory=dict)
     must_not_say: tuple[Pattern[str], ...] = ()
     related: tuple[str, ...] = ()
+    own_case_must_say: dict[str, tuple[Pattern[str], ...]] | None = None
+    """What a reply about the owner's own case must say, when that differs from ``must_say`` (zero dep: the add-on's
+    name, without the definition's "add-on"). None: ``must_say`` applies there too."""
 
     @classmethod
     def from_data(cls, topic: str, data: dict[str, Any]) -> "Bounds":
         """The bounds of an answer file (``bounds`` section). Raises ``ValueError`` on anything malformed."""
         if topic not in TOPICS:
             raise ValueError(f"unknown topic {topic!r}")
-        if not isinstance(data, dict) or set(data) != set(_DATA_FIELDS):
-            raise ValueError(f"{topic}: the bounds need exactly these fields: {', '.join(_DATA_FIELDS)}")
+        if not isinstance(data, dict) or not set(_DATA_FIELDS) <= set(data) <= set(_DATA_FIELDS + _OPTIONAL_FIELDS):
+            raise ValueError(f"{topic}: the bounds need exactly these fields: {', '.join(_DATA_FIELDS)} "
+                             f"(and optionally {', '.join(_OPTIONAL_FIELDS)})")
         must_say = data["must_say"]
-        if not isinstance(must_say, dict) or not set(must_say) <= set(LANGUAGES):
-            raise ValueError(f"{topic}: must_say is keyed by language ({', '.join(LANGUAGES)})")
+        own_case = data.get("own_case_must_say")
+        for name, value in (("must_say", must_say), ("own_case_must_say", own_case if own_case is not None else {})):
+            if not isinstance(value, dict) or not set(value) <= set(LANGUAGES):
+                raise ValueError(f"{topic}: {name} is keyed by language ({', '.join(LANGUAGES)})")
         related = data["related_topics"]
         if not isinstance(related, list) or not all(isinstance(t, str) and t in TOPICS and t != topic for t in related):
             raise ValueError(f"{topic}: related_topics must name other library topics")
@@ -201,6 +221,9 @@ class Bounds:
                       for language, patterns in must_say.items()},
             must_not_say=_compile(data["must_not_say"], f"{topic} must_not_say"),
             related=tuple(related),
+            own_case_must_say=None if own_case is None else {
+                language: _compile(patterns if isinstance(patterns, list) else [None], f"{topic} own_case_must_say")
+                for language, patterns in own_case.items()},
         )
 
 
@@ -221,8 +244,9 @@ def check(bounds: Bounds, text: str | None, *, language: str = "en",
     grievance contact): they are taken out of the text before it is read, so they count as no contact and no figure.
 
     ``own_case``: the reply answers about the owner's own case from tool results beyond the topic's own figures (their
-    quotes, their policy), which grounding has checked. The ``figure`` and ``missing_disclosure`` checks are then left
-    out, since such a reply carries those figures and need not repeat the definition; every other check still runs."""
+    quotes, their policy), which grounding has checked. Only the ``figure`` check is then left out, since such a reply
+    carries those figures; the disclosures still apply (``own_case_must_say`` where the topic gives one, else
+    ``must_say``), so a lapse reply must still say the car is not insured, and every other check still runs."""
     plain = normalise(text)
     for contact in allowed_contacts:
         known = normalise(contact)
@@ -251,7 +275,8 @@ def check(bounds: Bounds, text: str | None, *, language: str = "en",
     unknown = [] if own_case else [value for value in numbers(plain) if value not in allowed_figures]
     if unknown:
         problems.append(f"figure: {len(unknown)} figure(s) this answer does not carry")
-    for pattern in () if own_case else bounds.must_say.get("hinglish" if language == "hinglish" else "en", ()):
+    disclosures = bounds.own_case_must_say if own_case and bounds.own_case_must_say is not None else bounds.must_say
+    for pattern in disclosures.get("hinglish" if language == "hinglish" else "en", ()):
         if not pattern.search(plain):
             problems.append(f"missing_disclosure: {pattern.pattern!r}")
     return Verdict(not problems, tuple(problems))

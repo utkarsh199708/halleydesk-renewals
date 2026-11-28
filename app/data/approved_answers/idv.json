@@ -1,7 +1,7 @@
 {
   "id": "AA-IDV",
   "topic": "idv",
-  "version": 1,
+  "version": 2,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -56,7 +56,10 @@
       "\\bon[- ]road price\\b",
       "\\b(?:raise|increase|higher|boost) (?:your |the )?(?:idv|insured value)\\b",
       "\\b(?:idv|insured value) (?:can|will) (?:be )?(?:raised|increased|changed)\\b",
-      "\\bidv (?:badh|badha|badhwa)\\w*"
+      "\\bidv (?:badh|badha|badhwa)\\w*",
+      "\\b(?:full|whole|entire|complete) (?:market |on[- ]road |showroom )?(?:value|price)\\b",
+      "\\balways (?:the )?(?:highest|best|most|top|maximum)\\b",
+      "\\b(?:highest|best|maximum) (?:idv )?with us\\b"
     ],
     "related_topics": []
   }
