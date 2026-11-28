@@ -211,18 +211,37 @@ class InProcessTransport:
 # --------------------------------------------------------------------------
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    """A loopback server that owns its port alone.
+
+    ``HTTPServer`` sets SO_REUSEADDR. On POSIX that only lets a port in TIME_WAIT be bound again (two
+    listeners are still refused), so it stays on: without it, a test run uses up 4650-4699. On Windows it
+    lets a second server bind a port that is already listening, so two stubs in one test could share a
+    port and one would get the other's requests. There reuse is off and the port is claimed with
+    SO_EXCLUSIVEADDRUSE.
+    """
+
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+    allow_reuse_port = False
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
 def _bind(handler: type[BaseHTTPRequestHandler], port: int | None) -> ThreadingHTTPServer:
-    """A server on 127.0.0.1, on ``port`` or the first free port in 4650-4699."""
+    """A server on 127.0.0.1, on ``port`` or the first free port in 4650-4699, never shared with another."""
     ports = [port] if port is not None else list(range(PORT_RANGE[0], PORT_RANGE[1] + 1))
     for candidate in ports:
         if not PORT_RANGE[0] <= candidate <= PORT_RANGE[1]:
             raise ValueError("The contract stub only binds ports 4650-4699.")
         try:
-            server = ThreadingHTTPServer((HOST, candidate), handler)
+            return _ExclusiveServer((HOST, candidate), handler)
         except OSError:
             continue
-        server.daemon_threads = True
-        return server
     raise OSError("No free port in 4650-4699 for the contract stub.")
 
 
@@ -471,6 +490,9 @@ def free_port() -> int:
     """A free port in 4650-4699 (for a caller that binds its own server)."""
     for candidate in range(PORT_RANGE[0], PORT_RANGE[1] + 1):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive is not None:
+                probe.setsockopt(socket.SOL_SOCKET, exclusive, 1)
             try:
                 probe.bind((HOST, candidate))
             except OSError:
