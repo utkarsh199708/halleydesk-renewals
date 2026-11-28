@@ -50,6 +50,7 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/sim/conversations", "viewer"),
     ("GET", "/api/sim/conversations/{renewal_id}/messages", "viewer"),
     ("GET", "/api/auth/tenant-settings", "viewer"),
+    ("GET", "/api/console/pilot-weekly", "viewer"),
     # Operator: work the book.
     ("POST", "/api/console/baseline", "operator"),
     ("POST", "/api/console/renewals/{renewal_id}/remind", "operator"),
@@ -61,12 +62,15 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/console/pause/check", "operator"),
     ("POST", "/api/sim/conversations/{renewal_id}/inbound", "operator"),
     ("POST", "/api/payments/callback", "operator"),
-    # Reviewer: exports with personal data, the decision log, and resuming sends after a stop condition.
+    # Reviewer: every download (exports, the pilot report files), the decision log,
+    # and resuming sends after a stop condition.
     ("GET", "/api/console/renewals.csv", "reviewer"),
     ("GET", "/api/console/audit.csv", "reviewer"),
     ("POST", "/api/console/pause/resume", "reviewer"),
     ("GET", "/api/ranking/log", "reviewer"),
     ("GET", "/api/ranking/export", "reviewer"),
+    ("GET", "/api/console/pilot-weekly.csv", "reviewer"),
+    ("GET", "/api/console/pilot-weekly.html", "reviewer"),
     # Admin: users, roles, tenant settings, and the demo reset (it empties every table).
     ("POST", "/api/demo/reset", "admin"),
     ("GET", "/api/auth/users", "admin"),
