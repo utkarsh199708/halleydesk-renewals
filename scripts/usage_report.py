@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from app.billing import build_invoice, collect_usage, render_csv, render_text  # noqa: E402
 from app.billing.config import flat_fee_paise  # noqa: E402
 from app.billing.usage import check_month, check_tenant  # noqa: E402
-from app.config import get_settings  # noqa: E402
+from app import storage  # noqa: E402
 
 
 def _dump(data: dict) -> str:
@@ -42,11 +42,18 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, TypeError) as error:
         print(f"usage_report: {error}", file=sys.stderr)
         return 2
-    db_path = get_settings().db_path
-    if not db_path.exists():
-        print(f"No database at {db_path}", file=sys.stderr)
+    try:  # RR-21: read the backend RENEWALS_DATABASE_URL selects, never a leftover SQLite file
+        backend = storage.get_backend()
+        conn = None if backend.name == "sqlite" else backend.connect_readonly()
+    except storage.StorageError as error:
+        print(f"usage_report: {error}", file=sys.stderr)
         return 1
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    if conn is None:
+        db_path = backend.path
+        if not db_path.exists():
+            print(f"No database at {db_path}", file=sys.stderr)
+            return 1
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         usage = collect_usage(conn, args.tenant, args.month)
     finally:
