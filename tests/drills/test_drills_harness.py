@@ -61,12 +61,12 @@ def test_synthetic_records_use_only_synthetic_contact_details() -> None:
 
 def test_run_all_writes_one_report_and_explains_every_failure(tmp_path: Path) -> None:
     run_all = load_drill("run_all")
-    code = run_all.main(["--fast", "--only", "idempotency", "--out", str(tmp_path)])
-    assert code == 0, "every FAIL in the fast idempotency drill is explained by a finding"
+    code = run_all.main(["--fast", "--only", "failures", "--out", str(tmp_path)])
+    assert code == 0, "every FAIL in the fast failures drill is explained by a finding"
     (report,) = tmp_path.glob("*-fast.md")
     text = report.read_text(encoding="utf-8")
     assert text.startswith("# RR-27 drill report: fast run")
-    for part in ("## Summary", "## Findings", "F-IDEM-1", "Suggested ticket title", "* Setup:", "* Expected:",
+    for part in ("## Summary", "## Findings", "F-FAIL-1", "Suggested ticket title", "* Setup:", "* Expected:",
                  "* Observed:", "PASS", "FAIL", "SKIPPED"):
         assert part in text, part
     assert "₹1" not in text and "₹2" not in text, "amounts are redacted"
