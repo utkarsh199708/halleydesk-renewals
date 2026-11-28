@@ -3,8 +3,10 @@
 Used when there is no key, when ``RENEWALS_LLM=simulated``, when a Claude call fails before
 anything was sent, and always by the seeder. It reads the owner's message with keyword and
 pattern intents, calls the same ToolBox the model uses, and writes the reply from the templates
-in ``app.ai.render`` using only tool-result values. Every reply is checked with
-``app.ai.figures.match`` and carries its sources.
+in ``app.ai.render`` using only tool-result values. The templates state every figure by reference
+to its tool field, the same format the model is taught (``app.ai.claims``): code fills the values
+in, and the whole reply goes through ``app.ai.grounding.verify``, which checks what each figure is
+said to be against the field it came from. Every reply carries its sources.
 
 It never chooses, confirms or pays: naming an insurer brings the standard price card back
 (``show_options``), and a claim the record does not show, a change to the policy or a second
@@ -14,11 +16,15 @@ it: the reply says that a person can answer it and how to ask for one. It does n
 ``app.ai.record_outcome``; the caller that decides between assistants does.
 
 Some questions are never a miss, at any step of the journey: a go-ahead ("yes", "pay"), how the
-payment is made ("how do I pay?", "pay kaise karu"), a wish for a break from the messages ("not
-today", "stop for a few days") and a question about stopping them. Each is answered with what the
-owner can tap next, and nothing is chosen, created, paused or stopped by the answer. A pay
-question that names an insurer ("how do I pay for Tata AIG?") gets the same answer and, like any
-message that names an insurer, that insurer's price and the price card with its Choose row.
+payment is made ("how do I pay?", "pay kaise karu") and a question about stopping the messages.
+Each is answered with what the owner can tap next, and nothing is chosen, created, paused or
+stopped by the answer. A pay question that names an insurer ("how do I pay for Tata AIG?") gets
+the same answer and, like any message that names an insurer, that insurer's price and the price
+card with its Choose row.
+
+The engine answers some messages itself, before any assistant is asked, so this one has no reply
+for them: an instruction to stop, clear or unclear, START, and a wish for a break from the
+messages ("not today", "stop for a few days"; ``app.engine.cards.break_reply``).
 
 The count of misses is kept in memory per renewal id. A demo reset reuses the ids, so the seeder
 drops both rule-based assistants (``app.ai.forget_conversations``).
@@ -33,12 +39,16 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
+import logging
+
 from app import db
-from app.ai import figures, kb, render
+from app.ai import claims, grounding, kb, render
 from app.ai.tools import ToolBox, find_insurers
 from app.config import get_settings
 from app.engine import consent
 from app.models import AssistantReply, TurnContext
+
+log = logging.getLogger("renewals.assistant")
 
 HANDOFF_ASKED = "owner asked for a person"
 HANDOFF_CLAIM = "owner mentions a claim the record does not show"
@@ -157,6 +167,43 @@ ABOUT_STOPPING = _rx(r"\bopt(ing|ed)?\s+(me\s+)?out\b", r"\bunsubscrib\w*",
                      # "Don't remove my number", "please don't take me off your list": a wish to keep the messages
                      r"\b(remove|delete)\s+(my|this)\s+(number|contact|mobile|phone)\b",
                      r"\b(remove|take)\s+me\s+(off|from|out\s+of)\s+(your\s+|the\s+|this\s+)?(list|messages|whatsapp|database|group)\b")
+# The same in words that pattern does not hold (RR-61, RR-62). Kept apart from it on purpose: ``policy_change_reason``
+# reads ABOUT_STOPPING to tell a question about the messages from a request for a change, and these must take
+# nothing away from what code hands over.
+#   a question about the word STOP: "What does STOP do?", "stop karu kya?", "stop kaise karu", "STOP likhne se kya hoga?"
+#   a wish to keep the messages: "I did not ask you to stop", "don't stop", "band mat kro", "stop mat karo"
+# The word must be the thing asked about: it opens the message or follows a word such as "main", "kya" or "please".
+# After a noun it is that noun which stops ("policy stop karu kya?", "EMI stop kaise karu", "my wipers don't stop").
+_STOP_ENDS = r"(?=\s*(?:it|them|this|these|those|please|pls|plz|now|yaar)?[\s.!?,]*$)"
+_BEFORE_STOP = (r"(?:^\W*|\b(?:kya|main|mai|mein|hum|ab|abhi|agar|to|toh|yeh|ye|ise|isko|inhe|inko|please|pls|plz|reply|type|"
+                r"word|messages?|msgs?|reminders?|ok|okay|no|nahi|hey|ria|and|but)\W+)")
+_BEFORE_WISH = r"(?:^\W*|\b(?:i|we|please|pls|plz|no|nahi|hey|ok|okay|but|and|ria)\W+)"
+ABOUT_THE_WORD_STOP = _rx(
+    r"\bwhat\s+(does|will|would|did)\s+(the\s+word\s+|typing\s+|replying\s+|sending\s+|writing\s+)?stop\s+(do|mean)\b",
+    r"\bwhat\s+happens\s+(if|when|after)\s+(i|we)\s+(reply|type|send|say|write|text)\s+stop\b",
+    _BEFORE_STOP + r"stop\s+(karu|karun|karoon|kru|krun|likhu|likhun|likhoon|bheju|bhejun|bhejoon)\b",
+    _BEFORE_STOP + r"stop\s+kaise\s+(karu|karun|karoon|kru|krun|kare|karein|karna|karte|likhu|likhun|bheju|bhejun)\b",
+    _BEFORE_STOP + r"stop\s+(likhne|bhejne|likh\s+kar\s+bhejne)\s+(se|par|pe)\b",
+    _BEFORE_WISH + r"(do\s+not|don'?t|dont|never|did\s+not|didn'?t|didnt)\s+((ask|tell|want)\s+(you\s+)?to\s+|say\s+|"
+    r"mean\s+(to\s+)?)?stop\b" + _STOP_ENDS,
+    _BEFORE_STOP + r"stop\s+(mat|na|nahi|nahin)\s+k(a)?r\w*",
+    _BEFORE_STOP + r"band\s+(mat|na)\s+k(a)?r\w*",
+)
+# A wish about one thing, typed on its own (RR-60): "don't text me the price", "stop messaging me about offers", "do
+# not send me the policy by post". Not an opt-out and not a break: the engine reads those first. The owner does not
+# want one kind of message, so the reply says what can and cannot be left out, and brings no card. It is the whole
+# message, in one clause, and it is about what is sent: "don't tell me the price went up", "don't show the bank's
+# name on my policy, please remove it" and "do not share my number" are other things.
+_ONE_THING_OBJECT = (r"(?:me|us)\s+(?:about\s+\w|(?:the|a|an|my|your|any|these|those|that|this)\s+"
+                     r"(?!(?:messages?|msgs?|reminders?|texts?|notifications?|updates?)\b)\w)")
+ONE_THING = re.compile(
+    r"^\W*(?:(?:please|pls|plz|kindly|hi|hello|hey|ok|okay|ria|and|but|so)\W+)*(?:"
+    r"(?:do\s+not|don'?t|dont|never|no\s+need\s+to)\s+(?:message|text|msg|send|whatsapp|ping|email|mail|post|forward)\s+"
+    r"|stop\s+(?:messaging|texting|sending|whatsapping|pinging|emailing|mailing|forwarding)\s+"
+    r")" + _ONE_THING_OBJECT +
+    r"(?![^,;:?.!]*\band\s+(?:tell|show|send|give|explain|just|please|what|how|why|is|are|can|could)\b)[^,;:?.!]*[.!\s]*$",
+    re.I,
+)
 # "can I pay Tata AIG?": with an insurer named, this too asks how the payment is made.
 CAN_PAY = _rx(r"\bcan\s+(i|we)\s+pay\b")
 # "How do I pay?", "where do I pay?", "pay kaise karu?", "pay karna hai": the owner asks how the payment is made.
@@ -229,15 +276,25 @@ _POLITE_ASK = re.compile(
     _OPENING_WORDS + r"(?:(?:can|could)\s+(?:you|u)\b|(?:will|would)\s+(?:you|u)\s+(?:please|pls|plz|kindly)\b|kya\s+aap\b)", re.I
 )
 _QUESTION_START = re.compile(
-    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|do|did|will|would|can|could|should|shall|may|"
-    r"kya|kaise|kyun|kyon|kyu)\b", re.I,
+    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|do|did|will|"
+    r"would(?!\s+(?:like|love|prefer)\b)|can|could|should|shall|may|kya|kaise|kyun|kyon|kyu)\b", re.I,
 )
 _QUESTION_END = re.compile(r"\bkya\W*$", re.I)  # "... apne aap hat jayega kya"
+# A wish with no "I" before it: "Need an address change", "Would like ...", "Have to change ...", "Asking for ...".
+# A wish for information is not one ("Need details on how ...", "Looking for information on ...").
+_BARE_WISH = (r"(?:need|want|wanna|require|requesting|request\s+for|looking\s+for|asking\s+for|seeking|would\s+like|"
+              r"have\s+to|got\s+to)\b"
+              r"(?!\s+(?:(?:some|more|a\s+bit\s+of|a\s+little|any)\s+)?(?:info|information|clarity|clarification|details?|"
+              r"guidance|advice|an\s+answer|answers|to\s+know|to\s+understand|to\s+check|to\s+ask|to\s+find\s+out|"
+              r"to\s+see\s+(?:if|whether|how))\b)")
 # What makes a sentence ask for something: a polite word, a wish, or an instruction that opens the sentence or a clause.
 _ASKS_FOR = _rx(
     r"\b(please|pls|plz|kindly|kripya)\b",
     r"\b(i|we)\s+(want|need|wish|would\s+like|have\s+to|wanna|must)\b", r"\b(i|we)['’]d\s+like\b",
     r"\b(want|need|wish|like)\s+(you\s+)?to\b",
+    # the same wish with no "I" before it, where a sentence or a clause opens: "Need an address change on my policy",
+    # "Hi, want the bank's name removed", "Requesting an address change", "Looking for a refund" (RR-70)
+    _OPENING_WORDS + _BARE_WISH, r"[,;:]\s*" + _BARE_WISH,
     r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|modify|"
     r"edit|drop|endorse|take\s+off)\b",
     r"\b(required|needed|zaroori)\b",
@@ -363,13 +420,40 @@ def _last_assistant_text(conn: Any, renewal_id: int) -> str | None:
     return str(body.get("text", ""))
 
 
+def _last_reply(conn: Any, renewal_id: int) -> tuple[int, str, str] | None:
+    """The last message sent to the owner in this conversation, whoever sent it: its id, who answered
+    (``system`` for the engine, ``model``, ``simulated``, ``operator``) and its text. None when there is none."""
+    row = conn.execute(
+        "SELECT id, answered_by, body FROM messages WHERE renewal_id = ? AND direction = 'out' ORDER BY id DESC LIMIT 1",
+        (renewal_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    body = db.from_json(row["body"], {}) or {}
+    return int(row["id"]), str(row["answered_by"]), str(body.get("text", ""))
+
+
+class _Stated:
+    """The ToolBox as the templates see it: every result comes back tracked (``app.ai.claims.track``), so a
+    template that writes a figure writes the reference to its field, and code fills the value in."""
+
+    def __init__(self, tools: ToolBox) -> None:
+        self._tools = tools
+
+    def call(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        result = self._tools.call(name, args)
+        return claims.track(result, name, self._tools.calls[-1]["input"])
+
+
 class SimulatedAssistant:
     """Implements ``app.interfaces.Assistant`` with rules, the ToolBox and templates."""
 
     answered_by = "simulated"
 
     def __init__(self) -> None:
-        self._misses: dict[int, int] = {}  # consecutive 'did not understand' replies, per renewal
+        # Per renewal with a miss as its last answer: the id of the last message the owner had been sent when
+        # that miss was given (0 when there was none). Forgotten on the next reply that is understood.
+        self._misses: dict[int, int] = {}
 
     async def reply(self, ctx: TurnContext) -> AssistantReply:
         """One reply to one owner message."""
@@ -386,20 +470,25 @@ class SimulatedAssistant:
     def _reply(self, conn: Any, ctx: TurnContext) -> AssistantReply:
         language = "hinglish" if ctx.language == "hinglish" else "en"
         tools = ToolBox(conn, ctx.renewal_id, language=language, actor="simulated_assistant")
+        stated = _Stated(tools)
         partner = get_settings().partner_name
-        renewal = tools.call("get_renewal")
+        renewal = stated.call("get_renewal")
         if "error" in renewal:
             text = render.safe_fallback(language)
             return AssistantReply(text=text, language=language, answered_by="simulated", tool_calls=tools.calls)
 
-        text = self._answer(ctx, conn, tools, renewal, partner, language)
-        ledger = figures.Ledger(tools.calls)
-        checked = figures.match(text, ledger)
-        if checked.unsupported:  # a template bug must never put an unsupported figure in front of the owner
-            text = render.safe_fallback(language)
-            checked = figures.match(text, ledger)
+        # The templates write every figure as a reference to its field. Code fills the values in from this
+        # turn's tool results and checks what each is said to be, as it does for the model's drafts.
+        draft = self._answer(ctx, conn, stated, renewal, partner, language)
+        ledger = grounding.build_ledger(tools.calls)
+        checked = grounding.verify(draft, ledger, asked=ctx.text)
+        if checked.unsupported or checked.misused:
+            # A template bug must never put a figure nothing supports, or a figure said of the wrong thing,
+            # in front of the owner.
+            log.warning("simulated reply replaced: renewal=%s reason=%s", ctx.renewal_id, checked.reason)
+            checked = grounding.verify(render.safe_fallback(language), ledger)
         return AssistantReply(
-            text=text,
+            text=checked.text,
             language=language,
             answered_by="simulated",
             tool_calls=tools.calls,
@@ -408,9 +497,9 @@ class SimulatedAssistant:
             handoff_reason=tools.person_reason,
         )
 
-    def _answer(self, ctx: TurnContext, conn: Any, tools: ToolBox, renewal: dict[str, Any], partner: str,
+    def _answer(self, ctx: TurnContext, conn: Any, tools: Any, renewal: dict[str, Any], partner: str,
                 language: str) -> str:
-        """Pick the intent, call the tools it needs and write the reply."""
+        """Pick the intent, call the tools it needs and write the reply. ``tools`` gives tracked results (``_Stated``)."""
         text = " ".join((ctx.text or "").split())
         named = find_insurers(text)
         term_key = kb.resolve(text) if TERM_CUE.search(text) else None
@@ -427,10 +516,10 @@ class SimulatedAssistant:
             handoff(HANDOFF_ASKED)
             return understood(render.person(partner, language))
         can_snooze = ctx.state in ("reminded", "engaged", "quotes_shown", "insurer_chosen")
-        if consent.wants_a_break(ctx.text):
-            # "don't message me today", "stop reminders till Monday", "not today": a pause, not an opt-out.
-            return understood(render.a_break(renewal, language, can_snooze=can_snooze))
-        if ABOUT_STOPPING.search(text):
+        if ONE_THING.search(text) and not (BANK.search(text) or IDV_CHANGE.search(text) or OTHER_CHANGE.search(text)):
+            # "don't text me the price": a wish about one thing. Nothing is stopped, and no card is sent.
+            return understood(render.one_thing(renewal, language, can_snooze=can_snooze))
+        if ABOUT_STOPPING.search(text) or ABOUT_THE_WORD_STOP.search(text):
             # "Will opting out cancel my policy?" is about the messages, not a change to the policy.
             return understood(render.about_stopping(renewal, language, can_snooze=can_snooze))
         if BANK.search(text):
@@ -532,17 +621,24 @@ class SimulatedAssistant:
         if only_asks_about_a_change(ctx.text):
             # "Can my address be changed after renewal?": no pattern above holds it, but it is such a question, not a miss.
             return understood(render.a_person_can_answer(partner, language))
-        last = _last_assistant_text(conn, ctx.renewal_id)
-        misses = self._misses.get(ctx.renewal_id, 0)
-        second = (last in render.NOT_UNDERSTOOD.values()) if last is not None else misses >= 1
+        # A second miss in a row hands over. "In a row" means that the last thing the owner was sent is this
+        # assistant's "I didn't follow": a reply from the engine in between (a card after a tap, the break reply,
+        # the confirm card, the reply to START) or from a person ends the run. Where the replies are not stored
+        # (the assistant used on its own), nothing new has been sent since the miss this object remembers.
+        last = _last_reply(conn, ctx.renewal_id)
+        last_id = last[0] if last else 0
+        if last is not None and last[1] in ("model", "simulated") and last[2] in render.NOT_UNDERSTOOD.values():
+            second = True
+        else:
+            second = self._misses.get(ctx.renewal_id) == last_id
         if second:
             self._misses.pop(ctx.renewal_id, None)
             handoff(HANDOFF_NOT_UNDERSTOOD)
             return render.not_understood_twice(partner, language)
-        self._misses[ctx.renewal_id] = misses + 1
+        self._misses[ctx.renewal_id] = last_id
         return render.not_understood(language)
 
-    def _price_answer(self, text: str, named: list[str], renewal: dict[str, Any], tools: ToolBox, partner: str,
+    def _price_answer(self, text: str, named: list[str], renewal: dict[str, Any], tools: Any, partner: str,
                       language: str, state: str = "") -> str | None:
         """Answers about prices, insurers and the price change; None when the message is about none of these.
 
@@ -611,7 +707,7 @@ class SimulatedAssistant:
         return None
 
     @staticmethod
-    def _closed_list(state: str, tools: ToolBox, language: str) -> str | None:
+    def _closed_list(state: str, tools: Any, language: str) -> str | None:
         """The reply to a choice or a request for the price card when the card is closed; None when it is open.
 
         With a payment link out, the reply says the card is closed and the engine's own card follows
@@ -626,7 +722,7 @@ class SimulatedAssistant:
         return None
 
     @staticmethod
-    def _go_ahead(state: str, tools: ToolBox, language: str) -> str | None:
+    def _go_ahead(state: str, tools: Any, language: str) -> str | None:
         """The answer to a bare "yes" or "confirm": which tap does it at this step. Nothing is chosen or confirmed."""
         if state == "insurer_chosen":
             return render.confirm_by_tap(tools.call("get_status"), language)
