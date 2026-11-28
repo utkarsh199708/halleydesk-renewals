@@ -43,6 +43,7 @@ The rehearsal ran on one Windows 11 machine with Python 3.11, Chrome 158 and the
 | 14 | Times move with the clock. Every reset gives the same book, numbers and chats, but the dates are counted from the day of the reset, so a screenshot from yesterday shows other dates than today's screen. | None. | Reset on the day of the call. |
 | 15 | A payment made on the live pay page gets a random reference (`DEMO-PAY-` and six letters or digits), so Rohan's receipt differs from one run to the next. The seeded receipts are fixed. | None. | None needed. |
 | 16 | The console cost panel is an estimate from list prices (versioned price table in `app/config.py`). Model cost counts only turns stored after RR-100 (earlier turns have no stored token counts); WhatsApp cost is what the simulated messages would cost; the rupee total uses an assumed dollar rate (`RENEWALS_USD_INR`, default 88). | Not a bill. | Read it as a trend, not an invoice. |
+| 30 | The Money and timing tile's **Pending payment** (`pending_amount`) is the sum of every payment still marked `pending`, which includes pay links whose price hold has ended (item 20) and owners who were closed or opted out after the link was sent; the demo seed has a few such rows. | The tile can overstate what is still collectible. | Read it as a demo figure, not money owed. |
 
 ## Functional requirements (PRD section 9, priority P0)
 

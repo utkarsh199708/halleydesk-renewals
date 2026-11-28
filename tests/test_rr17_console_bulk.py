@@ -23,7 +23,10 @@ def book(conn, client) -> dict[str, int]:
 
 
 def rows_of(response) -> list[list[str]]:
-    return list(csv.reader(io.StringIO(response.text)))
+    text = response.text
+    if text.startswith("\ufeff"):  # the CSV exports carry a UTF-8 BOM for Excel
+        text = text[1:]
+    return list(csv.reader(io.StringIO(text)))
 
 
 # ------------------------------------------------------------ bulk reminders
@@ -94,6 +97,18 @@ def test_dealer_table_sort_is_allow_listed(client, book) -> None:
     assert client.get("/api/console/dealers?order=up").status_code == 422
 
 
+def test_sorted_handles_mixed_types_without_a_500() -> None:
+    rows = [
+        {"x": "banana"}, {"x": 2}, {"x": "apple"}, {"x": None},
+        {"x": 10}, {"x": 1.5}, {"x": "Apple"}, {"x": True},
+    ]
+    asc = console._sorted(rows, "x", "asc")
+    desc = console._sorted(rows, "x", "desc")
+    assert asc[-1]["x"] is None and desc[-1]["x"] is None  # empty values last either way
+    assert console._sorted(rows, "x", "asc") == asc  # deterministic
+    assert console._sorted(rows, "x", "desc") == desc
+
+
 # ------------------------------------------------------------ CSV export
 
 
@@ -138,13 +153,20 @@ def test_audit_csv_is_neutralised_masked_and_audited(client, conn, book) -> None
     assert client.get("/api/console/audit.csv?limit=0").status_code == 422
 
 
-def test_exports_and_bulk_need_the_access_code(monkeypatch, app) -> None:
-    monkeypatch.setenv("RENEWALS_BIND_HOST", "0.0.0.0")
-    monkeypatch.setenv("RENEWALS_ACCESS_CODE", "test-access-code")
-    with TestClient(app, follow_redirects=False) as gated:
-        for path in ("/api/console/renewals.csv", "/api/console/audit.csv", "/api/console/dealers"):
-            assert gated.get(path).status_code in (303, 401), path
-        assert gated.post("/api/console/reminders/bulk", json={"renewal_ids": [1]}).status_code in (303, 401)
+def test_csv_exports_start_with_a_utf8_bom(client, book) -> None:
+    for path in ("/api/console/renewals.csv", "/api/console/audit.csv"):
+        assert client.get(path).content.startswith(b"\xef\xbb\xbf"), path
+
+
+def test_book_csv_respects_dealer_and_sort(client, book) -> None:
+    everyone = client.get("/api/console/renewals").json()["rows"]
+    code = next(row["dealer_code"] for row in everyone if row["owner_name"] == "Ananya Deshpande")
+    table = rows_of(client.get("/api/console/renewals.csv", params={"dealer": code, "sort": "owner_name", "order": "asc"}))
+    header = table[0]
+    assert header[0] == "id"
+    names = [row[header.index("owner_name")] for row in table[1:]]
+    assert 0 < len(names) and names == sorted(names)
+    assert {row[header.index("dealer_code")] for row in table[1:]} == {code}
 
 
 # ------------------------------------------------------------ money and timing tiles
@@ -179,6 +201,24 @@ def test_summary_carries_the_money_tiles(client, book) -> None:
     assert {"renewed_amount", "pending_amount", "median_days_to_renew", "renewed_before_expiry", "label"} <= set(money)
 
 
+def test_summary_money_respects_the_dealer_filter(client, conn, make_renewal) -> None:
+    first = make_renewal()  # DLR-014
+    second = make_renewal(dealer={"dealer_code": "DLR-027", "dealer_name": "Demo Motors Pune (sample dealer)"})
+    conn.execute(
+        "INSERT INTO quote_sets (renewal_id, inputs, quotes, valid_until, created_at) VALUES (?, '{}', '[]', 'x', 'x')",
+        (first["id"],),
+    )
+    for rid, amount in ((first["id"], 1000), (second["id"], 5000)):
+        conn.execute(
+            "INSERT INTO payments (renewal_id, quote_set_id, quote_id, insurer_code, amount, status) VALUES (?, 1, 'q', 'X', ?, 'pending')",
+            (rid, amount),
+        )
+    conn.commit()
+    assert client.get("/api/console/summary").json()["money"]["pending_amount"] == 6000
+    assert client.get("/api/console/summary", params={"dealer": "DLR-014"}).json()["money"]["pending_amount"] == 1000
+    assert client.get("/api/console/summary", params={"dealer": "DLR-027"}).json()["money"]["pending_amount"] == 5000
+
+
 # ------------------------------------------------------------ the page (no browser)
 
 
@@ -207,6 +247,69 @@ def test_tools_files_are_served(client) -> None:
     assert client.get("/js/console-tools.js").status_code == 200
     assert client.get("/css/console-tools.css").status_code == 200
     assert 'id="bulk-tools"' in client.get("/console").text
+
+
+def test_tools_share_the_console_poll_and_fold_into_the_dealers_panel() -> None:
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[1] / "web"
+    html = (web / "console.html").read_text(encoding="utf-8")
+    tools = (web / "js" / "console-tools.js").read_text(encoding="utf-8")
+    console_js = (web / "js" / "console.js").read_text(encoding="utf-8")
+    # Nit 2: console-tools no longer runs its own 5 s poll of /summary, /renewals, /dealers.
+    assert "setInterval" not in tools
+    assert "getJSON" not in tools  # no independent GETs: it only POSTs the bulk reminders
+    assert "/api/console/summary" not in tools
+    assert "/api/console/dealers" not in tools
+    assert "console:data" in tools and "console:refresh" in tools
+    # Nit 3: the sortable dealer table is folded into the existing #dealers panel.
+    assert "sortable-dealer" not in html
+    assert 'id="dealer-head"' in html
+    assert "DEALER_SORTS" in console_js and 'getElementById("dealer-head")' in console_js
+
+
+def test_sendbulk_reload_failure_does_not_mask_success() -> None:
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    source = (Path(__file__).resolve().parents[1] / "web" / "js" / "console-tools.js").read_text(encoding="utf-8")
+    start = source.index("export async function sendBulk(")
+    depth = 0
+    for pos in range(source.index("{", start), len(source)):
+        depth += {"{": 1, "}": -1}.get(source[pos], 0)
+        if depth == 0:
+            body = source[start:pos + 1].replace("export ", "", 1)
+            break
+    else:
+        raise AssertionError("unbalanced braces in sendBulk")
+    script = (
+        "function el(tag, text, className) {"
+        "  const node = { children: [], append(...c) { this.children.push(...c); },"
+        " replaceChildren(...c) { this.children = c; } };"
+        "  if (text !== undefined && text !== null) node.textContent = String(text);"
+        "  if (className) node.className = className;"
+        "  return node;"
+        "}\n"
+        "const out = { children: [], replaceChildren(...c) { this.children = c; }, append(...c) { this.children.push(...c); } };\n"
+        "const document = { getElementById: (id) => (id === 'bulk-result' ? out : { disabled: false }) };\n"
+        "const window = { confirm: () => true };\n"
+        "const picked = new Set([1]);\n"
+        "function updateCount() {}\n"
+        "const postJSON = async () => ({ sent: 1, refused: 0, results: [{ renewal_id: 1, owner_name: 'Rohan Mehta', sent: true, reason: null }] });\n"
+        + body
+        + "\n// A failed book reload after a successful send must not replace the Sent line.\n"
+        + "async function refreshBook() { throw new Error('reload failed'); }\n"
+        + "\nsendBulk().then(() => process.stdout.write(JSON.stringify(out.children.map((c) => c.textContent))));"
+    )
+    result = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60, check=True)
+    texts = json.loads(result.stdout)
+    assert any(text and text.startswith("Sent 1, refused 0.") for text in texts)
+    assert not any("Could not send" in (text or "") for text in texts)
 
 
 # ------------------------------------------------------------ gate round 1
@@ -238,11 +341,15 @@ def test_audit_export_says_it_is_capped(client, book) -> None:
     assert "newest" in response.headers["x-export-note"].lower()
 
 
-def test_gated_exports_and_bulk_work_once_logged_in(monkeypatch, app) -> None:
+def test_gated_exports_and_bulk_need_the_code_then_work_once_logged_in(monkeypatch, app) -> None:
     monkeypatch.setenv("RENEWALS_BIND_HOST", "0.0.0.0")
     monkeypatch.setenv("RENEWALS_ACCESS_CODE", "test-access-code")
     with TestClient(app, follow_redirects=False) as gated:
-        assert gated.get("/api/console/renewals.csv").status_code in (303, 401)
+        # Gating first: without the code every export, the dealer table and the bulk send are refused.
+        for path in ("/api/console/renewals.csv", "/api/console/audit.csv", "/api/console/dealers"):
+            assert gated.get(path).status_code in (303, 401), path
+        assert gated.post("/api/console/reminders/bulk", json={"renewal_ids": [1]}).status_code in (303, 401)
+        # And once logged in they answer as usual (an empty bulk body is a 422, not a gate).
         gated.post("/login", data={"code": "test-access-code"})
         for path in ("/api/console/renewals.csv", "/api/console/audit.csv", "/api/console/dealers"):
             assert gated.get(path).status_code == 200, path
