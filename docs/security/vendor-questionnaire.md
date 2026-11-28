@@ -10,9 +10,9 @@ Answer values: **In place**, **Partly in place**, **Planned**, **TBD**.
 
 | # | Question | Answer | Detail and evidence |
 |---|---|---|---|
-| Q01 | Is the broker console protected by authentication? | In place | Every page except health, login, the pay page and signed document links needs the access code (`app/security.py`, `AccessGateMiddleware`, `is_open_path`) |
+| Q01 | Is the broker console protected by authentication? | In place | When an access code is set, every page except health, login, the pay page and signed document links needs the access code; with no code set (a run on this machine only) the gate is off (`app/security.py`, `AccessGateMiddleware`, `is_open_path`) |
 | Q02 | Will the app start reachable from other machines without authentication? | In place | It refuses to start when bound to a non-local address with no access code (`app/config.py`) |
-| Q03 | Are failed logins limited? | In place | 10 wrong codes per minute across all visitors, then a one-minute block (`app/security.py`, `login_allowed`) |
+| Q03 | Are failed logins limited? | In place | Logins are refused once 10 wrong codes stand in a rolling 60-second window, across all visitors; as the old failures age out of the window, logins are allowed again (`app/security.py`, `login_allowed`) |
 | Q04 | Are session cookies protected? | In place | HttpOnly, SameSite=Lax, Secure when served over HTTPS; a changed access code ends old sessions (`app/api/auth.py`, `app/security.py`) |
 | Q05 | Individual user accounts, roles and multi-factor authentication? | Planned | Today there is one shared access code; no per-user accounts or MFA |
 | Q06 | Single sign-on with the broker's identity provider? | Planned | Not built |
@@ -36,7 +36,7 @@ Answer values: **In place**, **Partly in place**, **Planned**, **TBD**.
 |---|---|---|---|
 | Q15 | How are secrets stored? | In place | Read from environment variables; the signing secret falls back to a file created with owner-only permissions; settings never hold the AI key itself (`app/config.py`, `app/security.py`) |
 | Q16 | Are secrets kept out of logs and source control? | In place | The security module never logs or returns the secret, access code or a token (`app/security.py`); a test scans the repository for key-shaped strings (`tests/test_hygiene.py`) |
-| Q17 | Secret rotation? | Partly in place | Changing RENEWALS_SECRET voids all links and changing RENEWALS_ACCESS_CODE ends all sessions (`app/security.py`). A scheduled rotation process is Planned |
+| Q17 | Secret rotation? | Partly in place | Changing RENEWALS_SECRET voids all links and ends every console session, because the access cookie is signed with a key derived from it; when RENEWALS_SECRET is unset the secret is the file var_dir/secret, so rotating means replacing that file. Changing RENEWALS_ACCESS_CODE ends all sessions (`app/security.py`). A scheduled rotation process is Planned |
 
 ## Data protection
 
