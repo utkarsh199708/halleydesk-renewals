@@ -267,7 +267,27 @@ def test_an_ordinary_date_still_ends_the_day_before(make_renewal) -> None:
     ("Source: demo panel, 2025", False),
     ("Source: GI Council, 2025", True),
     ("Source: Tata AIG public disclosure, 2025", True),
-    ("Source: Contest Insurance Review, 2025", True),
+    ("Source: Contest Insurance Review, 2025", False),  # not a publisher on the allowlist
+    ("Source: to be confirmed, 2025", False),
+    ("Source: pending, 2025", False),
+    ("Source: mock data, 2025", False),
+    ("Source: illustrative, 2025", False),
+    ("Source: hypothetical, 2025", False),
+    ("Source: made up, 2025", False),
+    ("Source: our guess, 2025", False),
+    ("Source: lorem ipsum, 2025", False),
+    ("Source: T.B.D., 2025", False),
+    ("Source: source, 2025", False),
+    ("Source: data, 2025", False),
+    ("Source: figure, 2025", False),
+    ("Source: x, 2025", False),
+    ("Source: FY2025, 2025", False),
+    ("Source: Q3, 2025", False),
+    ("Source: mock IRDAI annual report, 2025", False),
+    ("Source: IRDAI annual report (illustrative), 2025", False),
+    ("Source: I.R.D.A.I., 2025", True),
+    ("Source: General Insurance Council, 2025", True),
+    ("Source: HDFC ERGO annual report, 2025", True),
     ("source: IRDAI annual report, 2025", True),
     ("sample figure", False),
     ("Sample figure", False),
@@ -303,6 +323,19 @@ def test_an_ordinary_date_still_ends_the_day_before(make_renewal) -> None:
 ])
 def test_is_sourced_needs_a_named_source(label, expected) -> None:
     assert cards_tata.is_sourced({"value": 99.5, "label": label}) is expected
+
+
+def test_a_non_source_on_the_panel_is_not_printed_through_the_engine(conn, make_renewal, monkeypatch) -> None:
+    renewal = make_renewal()
+    quote_set = store.current_quote_set(conn, renewal["id"])
+    for quote in quote_set.quotes:
+        quote.garages.label = "Source: mock data, 2025"
+        quote.claims_paid.label = "Source: to be confirmed, 2025"
+    shown = compare.shortlist(quote_set, "HDFC_ERGO", also="TATA_AIG")
+    monkeypatch.setenv(FLAG, "on")
+    text = "\n".join(m.text for m in cards.comparison_card(renewal, quote_set, shown))
+    text += "\n".join(m.text for m in cards.prices_card(renewal, quote_set, shown, also="TATA_AIG"))
+    assert "mock data" not in text and "to be confirmed" not in text and "garages" not in text
 
 
 def test_a_figure_without_a_value_is_never_sourced() -> None:
