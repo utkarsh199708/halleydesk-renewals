@@ -42,3 +42,26 @@ For a shared hosted instance, upstream authentication must map each signed-in
 account to a tenant and overwrite `X-Tenant-ID`; do not pass through a
 client-supplied tenant header. Pin one-tenant deployments with
 `RENEWALS_TENANT_ID`.
+
+## Review worksheets, scripts and background work
+
+Review worksheets (`POST /api/review/worksheets`) are written under the review
+folder (`RENEWALS_REVIEW_DIR`, else the user's data directory). The `demo`
+tenant writes into that folder itself; every other tenant writes into its own
+`<folder>/<tenant-id>/` subfolder. Two tenants can then draw the same week, seed
+and size without colliding, and a "worksheet already exists" refusal only ever
+names the tenant's own file.
+
+Work that runs outside a request uses the deployment's own tenant: the pinned
+`RENEWALS_TENANT_ID`, else `demo`. That covers the reminder scheduler (off by
+default) and `scripts/transcript_export.py`, which has no tenant option. On an
+instance that is not pinned, the synthetic tenants therefore get no scheduled
+reminders, and the export script reads only the demo book. Run one pinned
+instance per tenant when either is needed. The export script's `--out-dir`
+writes into exactly the folder given; without it, its worksheets follow the
+per-tenant review folder above.
+
+All tenants share one access-cookie name. On an instance that is not pinned,
+signing in to a second tenant in the same browser replaces the first tenant's
+session. Each pinned instance, or each tenant host behind an ingress, has its
+own cookie.

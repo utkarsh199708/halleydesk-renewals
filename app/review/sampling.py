@@ -44,6 +44,7 @@ from typing import Any
 from app import clock
 from app.config import ROOT
 from app.review.transcripts import conversations_between, day_bounds
+from app.tenancy import DEFAULT_TENANT_ID, current_tenant_id
 
 CLASSES = ("opt_out", "handoff", "expiry_hold", "standard")
 """The conversation classes, in priority order: a conversation's class is its first flag in this order."""
@@ -297,6 +298,8 @@ def draw_sample(
 def review_dir() -> Path:
     """Where worksheets are written: RENEWALS_REVIEW_DIR, or a folder in the user's data directory.
 
+    A tenant other than demo gets its own ``<folder>/<tenant-id>/`` under it, so tenants never collide.
+
     Refuses (ValueError) a folder inside the repository, so transcripts never end up in git.
     """
     configured = os.environ.get(REVIEW_DIR_ENV, "").strip()
@@ -307,6 +310,9 @@ def review_dir() -> Path:
         target = (Path(base) if base else Path.home() / ".local" / "share") / "ria-renewals" / "review-worksheets"
     if not target.is_absolute():
         raise ValueError(f"{REVIEW_DIR_ENV} must be an absolute path.")
+    tenant_id = current_tenant_id()
+    if tenant_id != DEFAULT_TENANT_ID:
+        target = target / tenant_id  # RR-82: each synthetic tenant's worksheets in its own folder; demo's is unchanged
     return _outside_repo(target)
 
 
