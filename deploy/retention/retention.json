@@ -1,0 +1,30 @@
+{
+  "_about": "RR-23 (T-45) retention. Every class keeps at least minimum_days. The 180-day figure follows the ticket's reading of the IRDAI cyber guideline; to confirm with an insurance professional / the customer's compliance team. Nothing here is provisioned.",
+  "minimum_days": 180,
+  "classes": [
+    {
+      "name": "app-logs",
+      "what": "JSON log lines from app/logsetup.py, rotated daily and compressed",
+      "root_env": "RENEWALS_LOG_DIR",
+      "patterns": ["app-*.log", "app-*.log.gz"],
+      "keep_days": 180,
+      "region": "${INDIA_REGION}"
+    },
+    {
+      "name": "audit-export",
+      "what": "Daily export of the audit table (app/audit.py), kept beside the logs",
+      "root_env": "RENEWALS_LOG_DIR",
+      "patterns": ["audit-*.jsonl.gz"],
+      "keep_days": 180,
+      "region": "${INDIA_REGION}"
+    },
+    {
+      "name": "backups",
+      "what": "Database backups (SQLite file copies today; Postgres dumps once RR-21 lands)",
+      "root_env": "RENEWALS_BACKUP_DIR",
+      "patterns": ["renewals-*.db.gz", "renewals-*.sql.gz"],
+      "keep_days": 180,
+      "region": "${INDIA_REGION}"
+    }
+  ]
+}
