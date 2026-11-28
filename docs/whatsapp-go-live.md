@@ -1,6 +1,6 @@
 # Going live on WhatsApp: what the pilot needs
 
-This note is for the technology team on both sides. The demo uses a simulated channel. In the pilot the same engine talks to WhatsApp through the WhatsApp Business Cloud API. Nothing in the first build maps messages to that API (decision D-16); this note says what that work is, so it can be planned.
+This note is for the technology team on both sides. The demo uses a simulated channel. In the pilot the same engine talks to WhatsApp through the WhatsApp Business Cloud API, called directly with no BSP (ADR `docs/adr/whatsapp-route.md`). The first build mapped nothing to that API (decision D-16). Since RR-18 the adapter exists, `app/channel/whatsapp_cloud.py`, behind the same channel interface. It is used only when `RENEWALS_CHANNEL=whatsapp_cloud` is set; with that unset the demo runs on the simulator exactly as before. **It has been run only against a local mock of the service** (`app/channel/mock_cloud_server.py`) and recorded synthetic webhook payloads: no real account, number, send or spend. Sections 10 to 12 say how it is configured, how to dry-run it and what is still open.
 
 **How to read this note.** Everything below about how Meta's service behaves is written from memory of its documentation and is marked **to confirm**. Nobody has checked it against the current documentation yet. Do that before any date is promised.
 
@@ -43,6 +43,17 @@ Meta sends two kinds of request to one address. The pilot adds a route for them 
 - Answer quickly with a success status, then do the work. Meta retries when it gets no answer. To confirm: the retry schedule.
 - Be safe to repeat. A message can be delivered more than once, so the route keeps the message id Meta gives and ignores one it has seen.
 - Status updates (sent, delivered, read, failed) update the `status` column of the stored message; they are not owner messages and never reach the engine as one.
+
+**What RR-18 built, and what is still missing.** The logic is in `app/channel/whatsapp_cloud.py`; the HTTP route that calls it is not built yet (a follow-up for whoever owns `app/api/`):
+
+- `verify_subscription(query)` answers the GET: the challenge when `hub.verify_token` equals `RENEWALS_WA_VERIFY_TOKEN` (constant-time compare), otherwise None, which the route turns into a 403.
+- `process_webhook(conn, headers, raw_body)` handles the POST. It checks `X-Hub-Signature-256` (`sha256=` and the hex HMAC-SHA256 of the raw bytes under `RENEWALS_WA_APP_SECRET`) with `hmac.compare_digest` before it parses anything. A body that does not verify raises `WebhookRejected` and stores nothing; with no app secret set, every delivery is rejected. Then, in one transaction:
+  - an owner message whose id was seen before is counted as a repeat and dropped;
+  - a new one is mapped to `InboundMessage` (text, button tap, list tap, or a quick-reply tap on a template) and returned for the route to hand to `handle_inbound`; any other type (image, voice, location) comes back as `unsupported_type`, for the one fixed reply of section 4;
+  - a status updates the stored message without ever going backwards (read is never overwritten by a late delivered), and records `pricing.category`, `pricing.pricing_model`, `pricing.type` and `billable`;
+  - template status (APPROVED, PAUSED, ...), template quality (GREEN, YELLOW, RED) and the number's quality and messaging limit are recorded; `quality_status(conn)` returns them with plain warnings for the console.
+- The route answers 403 on `WebhookRejected`; the audit row for a rejection belongs to the route too (`app/audit.py` is owned by another branch). A body that is signed but of an unexpected shape (a list where an object belongs, a string where a list belongs, an object where text belongs) is counted as ignored, never a 500, so Meta does not keep redelivering it. Only JSON text is ever written for an id, a status, a price field or an error title, and a `msg:<id>` callback must be plain ASCII digits. A number from outside (the callback id, an error code) is used only when it is a whole number from 0 to 2**63 - 1; anything else is treated as absent, so it can never overflow the database. `tests/test_rr18_gate_fixes.py` replaces every field of every recorded payload in turn with an object, a list, odd text and other types, and checks that nothing raises.
+- **Owner messages are handled at most once.** `process_webhook` commits the message id as seen before the route runs `handle_inbound`. If the route answers 200 first and `handle_inbound` then fails, Meta's redelivery is dropped as a repeat and the owner's message is lost. The route owner must choose: run `handle_inbound` before answering (inside Meta's timeout, to confirm), or keep the returned events in a durable queue and work it after answering. Open item in section 12.
 
 ## 4. How each message kind maps to the Cloud API
 
@@ -104,10 +115,12 @@ To confirm against Meta's current documentation before the pilot:
 
 The rule that a confirmed payment is never undone by a refused message (R-13) holds for the real channel too: the payment and the policy are saved first, each message is sent afterwards, and a refusal is audited and shown.
 
+How the RR-18 adapter keeps the window: it uses the simulator's rule on `renewals.window_expires_at` unchanged, and also closes the window 24 hours after the owner's last message as Meta timed it (the `timestamp` of the inbound webhook), whichever comes first. A webhook that arrives late therefore never makes the window look longer than Meta's. Outside the window only a template goes out; error 131047 from the service (to confirm) is turned into the same `ChannelRefused` and stores nothing.
+
 ## 7. Opt-out and consent
 
 - STOP, and the other words in PRD 4.8, are matched in our code before the assistant. The pilot channel does not rely on any opt-out feature of the service.
-- Meta may also let an owner block the number. A block shows up as failed sends. **To confirm:** how it is reported, and that the channel then marks the owner as opted out.
+- Meta may also let an owner block the number. A block shows up as failed sends. **To confirm:** how it is reported, and that the channel then marks the owner as opted out. In the RR-18 adapter a failed status with error 131050 (to confirm) puts the number on its own stop list (`wa_cloud_suppressed`), and from then on nothing at all is sent to it, not even the fixed opt-out lines. Owners who opt out through us are refused by the adapter too, apart from the exceptions in PRD 4.8 (the fixed opt-out lines and the receipt and policy of a confirmed payment), which the engine already checks for count and timing. Pushing a Meta-reported opt-out into `renewals.opted_out_at` needs an engine hook (see section 12).
 - Opting back in by replying START is matched in our code too (PRD 4.8): it clears the opt-out, writes the consent record anew and is audited. A message that is unclear about stopping gets a confirm card, which is a list message with two rows.
 
 ## 8. Data and privacy
@@ -117,11 +130,71 @@ The rule that a confirmed payment is never undone by a refused message (R-13) ho
 
 ## 9. Work list for the pilot
 
-1. A `WhatsAppChannel` class with `send`, using the mapping in section 4.
-2. The webhook route: verification, signature check, repeat protection, mapping inbound messages to `InboundMessage`.
-3. Template submission and a table of approved names, languages and parameter order.
-4. A switch (a setting) that chooses the simulator or the real channel in `get_channel()`.
-5. A sandbox run with a test number before any owner is contacted.
-6. Walk through every **to confirm** above with the current documentation and update this note.
+1. A channel class with `send`, using the mapping in section 4. **Done in RR-18** (`WhatsAppCloudChannel`), against the mock only.
+2. The webhook logic (verification, signature check, repeat protection, mapping to `InboundMessage`). **Done in RR-18** (`verify_subscription`, `process_webhook`). The HTTP route that calls it is **not built**.
+3. Template submission and a table of approved names, languages and parameter order. **Done in RR-18** (`TEMPLATE_SPECS`, `build_template_submission`, `submit_template`), English only.
+4. A switch that chooses the simulator or the real channel in `get_channel()`. **Done in RR-18** (`RENEWALS_CHANNEL`; unset means the simulator).
+5. A sandbox run with a test number before any owner is contacted. **Not done**: it needs the customer's account.
+6. Walk through every **to confirm** above, and the open items in section 12, with the current documentation, and update this note.
+
+## 10. Settings for the Cloud API channel
+
+Every setting is an environment variable, read when a call needs it (never at import). The adapter never logs, stores or prints a value; an error names the variable only. Nothing here is set in the repository.
+
+| Variable | What it holds |
+|---|---|
+| `RENEWALS_CHANNEL` | `whatsapp_cloud` to use the adapter. Unset or `simulator` means the simulator (the demo default). Anything else is refused. |
+| `RENEWALS_WA_ACCESS_TOKEN` | The Cloud API access token (secret). |
+| `RENEWALS_WA_APP_SECRET` | The app secret that signs webhooks (secret). With it unset every webhook is rejected. |
+| `RENEWALS_WA_VERIFY_TOKEN` | The verify token we choose for the GET subscription check (secret). |
+| `RENEWALS_WA_PHONE_NUMBER_ID` | The id of the business phone number that sends. |
+| `RENEWALS_WA_BUSINESS_ACCOUNT_ID` | The business account id; needed only to submit templates. |
+| `RENEWALS_WA_API_BASE` | The service's base address. No default: it must be set, and must be https (plain http only on 127.0.0.1, for the mock). |
+| `RENEWALS_WA_API_VERSION` | The API version in the path, for example `vNN.0`. No default: version-dependent, to confirm. |
+| `RENEWALS_WA_TIMEOUT_SECONDS` | How long one call may take; default 10. |
+| `RENEWALS_WA_TEMPLATE_LANGUAGE` | The template language code; default `en`. |
+| `RENEWALS_PUBLIC_BASE_URL` | Already in use. The public https address; the pay-link button of `payment_failed` is approved with it, so a pay link on any other address is refused. |
+
+How a send goes:
+
+1. The size limits (section 1), the owner's number (international form), the stop list and the opt-out, and then the window. A synthetic demo number (country code 91 followed by a 0, which no real Indian mobile has; the seed range is +9100000001NN) is refused unless `RENEWALS_WA_API_BASE` is on 127.0.0.1, so demo owners can only ever reach the local mock. A session message is mapped as in section 4; a template must match its approved wording word for word (`TEMPLATE_SPECS`), and its variable parts become the parameters, so the owner gets exactly what the console shows. A template recorded as PENDING, REJECTED, PAUSED or DISABLED is not sent.
+2. The message is stored with status `sending`, and its id goes with the request as `biz_opaque_callback_data` (`msg:<id>`).
+3. **One request, never repeated.** A clear answer with a message id: stored as `sent`. A refusal (4xx: window closed, rate limit, token refused, template refused): the stored row is removed and `ChannelRefused` is raised, so the engine audits `send_refused`. Nothing reached the service (connection refused): the same. **The outcome is unknown** (a timeout after the request went, a 5xx, a dropped connection, an answer with no id): the message is kept with status `unknown` and is not sent again. A later status webhook carrying `msg:<id>` settles it. Sending again by hand is a person's decision.
+
+Templates found to differ: `payment_received` and `policy_issued` still carry the demo lines "(Demo: simulated payment.)" and "(Demo: issued by the simulator ...)". Those do not match the pilot wording, so on the Cloud channel these two are **refused rather than sent**, until `app/channel/templates.py` drops the demo lines outside the demo (section 12). The marketing wording (`RENEWALS_REMINDER_STYLE=marketing`) is not mapped either and is refused the same way.
+
+## 11. A dry run against the local mock
+
+Nothing leaves the machine. The mock binds 127.0.0.1 on a port in 4650-4699 and accepts any token.
+
+1. `python -m app.channel.mock_cloud_server --port 4650` prints each request's path and message type (never a token).
+2. In another shell, start the app on a test port (never 4300) with a temporary database and `RENEWALS_CHANNEL=whatsapp_cloud`, `RENEWALS_WA_API_BASE=http://127.0.0.1:4650`, `RENEWALS_WA_API_VERSION=vTEST`, `RENEWALS_WA_PHONE_NUMBER_ID=000000000000001`, and `RENEWALS_WA_ACCESS_TOKEN` set to any placeholder.
+3. Send a reminder from the console: the mock shows `type=template`. Messages inside the window show `type=interactive` or `type=text`.
+4. Reset the demo whenever you like: rows that point at a message or a renewal are removed with it.
+
+**Seeding never uses the Cloud channel.** On an empty database `run.py` builds the demo, and the seeder drives the real engine for the cast. While it runs, `get_channel()` is pinned to the simulator (`app.channel.simulator_only()`, used by `app/seed.py` in `reset()` and `seed_if_empty()`), so the mock sees no request from seeding or from a demo reset, whatever `RENEWALS_CHANNEL` says. On top of that, the adapter refuses synthetic numbers unless the base address is on 127.0.0.1. **Never start the app with a real token and base address on a database holding the demo data.** The seed owners are synthetic, and the pilot must import real renewals into its own database.
+
+The automated version of this is `tests/test_rr18_cloud_send.py` and `tests/test_rr18_cloud_webhook.py`, with the recorded synthetic payloads in `tests/fixtures/whatsapp_cloud/`.
+
+## 12. Open items
+
+Everything below depends on the API version or on the customer's account, and must be checked against Meta's current documentation before the pilot.
+
+- **Version and address**: the version in the path and the base address (both deliberately without a default).
+- **Send body**: `recipient_type`, `preview_url`, the `cta_url` interactive shape, whether one list section needs a title, the list button limit (taken as 20), and `biz_opaque_callback_data` (its name, its length limit, and that it comes back on every status).
+- **Template send**: the component shapes (`header` document parameter, `body` text parameters, `button` with `sub_type` `quick_reply` or `url`, `index` as text), and the rules on parameters (no new lines, no two side by side, not at the start or end of the body).
+- **Template submission**: the field names, the category values (`UTILITY`, `MARKETING`), the sample handle a DOCUMENT header needs (an upload first), and the URL button's example. One language (`en`) only: Hindi and Hinglish need their own submissions and a rule for choosing per owner.
+- **Error codes**: 131047 (window closed), 131050 (owner stopped messages), 130429, 131048, 131056, 80007 and 4 (rate limits), 190 (token), 132xxx (template); and which 4xx answers really mean nothing was sent.
+- **Status webhook**: `pricing.billable`, `pricing.pricing_model` (`PMP`), `pricing.category`, `pricing.type`; older versions carried `conversation` instead, which the adapter does not read.
+- **Quality webhooks**: the field names `message_template_status_update` (`event`, `reason`), `message_template_quality_update` (`new_quality_score`) and `phone_number_quality_update` (`event`, `current_limit`), and their values.
+- **Inbound**: the `button` type for a quick-reply tap on a template (`payload`, `text`), and the `timestamp` being Unix seconds.
+- **Owner messages are handled at most once** (section 3): the webhook route has to run `handle_inbound` before it answers, or queue the events durably.
+- **Hooks made here outside the adapter's own files** (RR-18 gate): `app/seed.py` wraps `reset()` and `seed_if_empty()` in `simulator_only()` (an import and two lines).
+- **Hooks needed elsewhere** (not built here, the files belong to other branches):
+  - `app/api/`: the webhook route (GET and POST) of section 3, with the audit row for a rejected delivery;
+  - `app/engine/`: send outside the database transaction (today the channel's one request runs while the transaction holds the write lock, for at most the timeout), and turn a Meta-reported opt-out into `renewals.opted_out_at` through `conversation.opt_out`;
+  - `app/channel/templates.py`: leave out the demo lines when the channel is not the simulator;
+  - `app/storage/` (Postgres): the `wa_cloud_*` tables, created today on first use in SQLite, with their `ON DELETE CASCADE` to `messages` and `renewals` (any retention job that deletes those takes the adapter's rows with them);
+  - the console: show `status = unknown` messages and `quality_status()` warnings.
 
 Nothing here uses any chat app's logo, colours or artwork. The demo phone page is a plain, generic chat look.
