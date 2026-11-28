@@ -561,8 +561,11 @@ def _plain(value: Any) -> Any:
         return {str(key): _plain(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, (int, float, str)):
+        # A value that came out of a tracked result (app.ai.claims.track) goes back in as a plain one.
+        return int(value) if isinstance(value, int) else (float(value) if isinstance(value, float) else str(value))
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return str(value)
