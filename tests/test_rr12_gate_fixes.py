@@ -341,3 +341,113 @@ def test_a_non_source_on_the_panel_is_not_printed_through_the_engine(conn, make_
 def test_a_figure_without_a_value_is_never_sourced() -> None:
     assert cards_tata.is_sourced({"value": None, "label": "Source: IRDAI annual report, 2025"}) is False
     assert cards_tata.is_sourced(None) is False
+
+
+# ------------------------------------------------------- review of PR #37: the taps after the card, and the tool sort
+
+
+def _tap(renewal_id: int, tap_id: str, title: str = "") -> list[dict]:
+    from app.engine.conversation import handle_inbound
+
+    kind = "list" if tap_id.startswith(("sort:", "help_me_choose")) else "button"
+    return asyncio.run(handle_inbound(renewal_id, InboundMessage(kind=kind, id=tap_id, text=title or tap_id)))
+
+
+def _shown_text(sent: list[dict]) -> str:
+    return "\n".join(message["body"].get("text", "") for message in sent)
+
+
+def _reminded(make_renewal) -> dict:
+    from app.engine.reminders import send_reminder
+
+    renewal = make_renewal()
+    send_reminder(renewal["id"], "operator")
+    _tap(renewal["id"], "see_options", "View policy details")
+    return renewal
+
+
+def test_with_the_flag_off_help_me_choose_still_shows_the_sample_figure(conn, make_renewal) -> None:
+    text = _shown_text(_tap(_reminded(make_renewal)["id"], "help_me_choose", "Help me choose"))
+    assert "99.5" in text and "(Demo: claims-paid figures are samples, not published data.)" in text
+
+
+def test_with_the_flag_on_help_me_choose_shows_no_sample_figure(conn, make_renewal, monkeypatch) -> None:
+    monkeypatch.setenv(FLAG, "on")
+    renewal = _reminded(make_renewal)
+    text = _shown_text(_tap(renewal["id"], "help_me_choose", "Help me choose"))
+    assert text and "99.5" not in text and "sample" not in text.lower() and "claims paid" not in text.lower()
+    assert "SBI General" in text  # the card is still there: lowest premium, workshop, current insurer
+
+
+@pytest.mark.parametrize("sort, sample", [("claims", "91.8"), ("garages", "16,000")])
+def test_with_the_flag_off_the_sorted_card_still_sorts_on_sample_figures(conn, make_renewal, monkeypatch, sort, sample) -> None:
+    monkeypatch.setenv("RENEWALS_HELP_ME_CHOOSE_ROW", "on")
+    assert sample in _shown_text(_tap(_reminded(make_renewal)["id"], f"sort:{sort}"))
+
+
+@pytest.mark.parametrize("sort, sample", [("claims", "91.8"), ("garages", "16,000")])
+def test_with_the_flag_on_the_sorted_card_is_in_price_order_with_no_sample_figure(conn, make_renewal, monkeypatch, sort, sample) -> None:
+    monkeypatch.setenv("RENEWALS_HELP_ME_CHOOSE_ROW", "on")
+    monkeypatch.setenv(FLAG, "on")
+    renewal = _reminded(make_renewal)
+    sent = _tap(renewal["id"], f"sort:{sort}")
+    text = _shown_text(sent)
+    assert sample not in text and "sample" not in text.lower()
+    assert "Claims and garage figures are not shown here, so this list is in price order." in text
+    quote_set = store.current_quote_set(conn, renewal["id"])
+    by_price = [q.insurer_name for q in sorted(quote_set.quotes, key=lambda q: (q.premium.total, q.insurer_code))]
+    listed = [line.split(". ", 1)[1].split(":", 1)[0] for line in text.splitlines() if line[:1].isdigit() and ". " in line]
+    assert listed == by_price
+
+
+def test_the_tap_hook_swaps_only_the_two_original_handlers(monkeypatch) -> None:
+    from app.engine import cards_choose, handlers_more, registry
+
+    assert registry.dispatch("help_me_choose") is handlers_more.help_me_choose
+    assert registry.dispatch("sort:claims") is cards_choose.answer
+    monkeypatch.setenv(FLAG, "on")
+    assert registry.dispatch("help_me_choose") is not handlers_more.help_me_choose
+    assert registry.dispatch("sort:claims") is not cards_choose.answer
+    assert registry.dispatch("see_options") is registry._exact["see_options"]
+    stub = lambda conn, renewal_id, tap_id: None  # noqa: E731
+    monkeypatch.setitem(registry._exact, "help_me_choose", stub)
+    assert registry.dispatch("help_me_choose") is stub
+
+
+def test_the_sourced_quote_set_keeps_sourced_figures_and_leaves_the_original_alone(conn, make_renewal, monkeypatch) -> None:
+    quote_set = store.current_quote_set(conn, make_renewal()["id"])
+    quote_set.quotes[0].claims_paid.label = "Source: IRDAI annual report, 2025"
+    cleaned = cards_tata.sourced_quote_set(quote_set)
+    assert cleaned.quotes[0].claims_paid.value == quote_set.quotes[0].claims_paid.value
+    assert all(q.garages is None for q in cleaned.quotes)
+    assert all(q.claims_paid is None for q in cleaned.quotes[1:])
+    assert all(q.claims_paid is not None and q.garages is not None for q in quote_set.quotes)
+
+
+@pytest.mark.parametrize("sort", ["claims", "garages"])
+def test_with_the_flag_on_the_tool_sort_on_sample_figures_falls_back_to_price(conn, make_renewal, monkeypatch, sort) -> None:
+    from app.ai.tools import ToolBox
+
+    renewal = make_renewal(state="quotes_shown")
+    before = ToolBox(conn, renewal["id"]).call("compare_quotes", {"insurers": [], "sort": sort})
+    assert before["sorted_by"] == sort
+    monkeypatch.setenv(FLAG, "on")
+    after = ToolBox(conn, renewal["id"]).call("compare_quotes", {"insurers": [], "sort": sort})
+    assert after["sorted_by"] == "price"
+    premiums = [(option["premium"], option["insurer_code"]) for option in after["options"]]
+    assert premiums == sorted(premiums)
+    assert {o["insurer_code"] for o in after["options"]} == {o["insurer_code"] for o in before["options"]}
+
+
+def test_the_tool_filter_keeps_a_sort_whose_figures_are_all_sourced(monkeypatch) -> None:
+    sourced = {"value": 99.5, "label": "Source: IRDAI annual report, 2025"}
+    result = {"sorted_by": "claims", "options": [
+        {"insurer_code": "B", "premium": 200, "claims_paid": sourced}, {"insurer_code": "A", "premium": 100}]}
+    monkeypatch.setenv(FLAG, "on")
+    assert cards_tata.for_the_assistant(result) == result
+    result["options"][1]["garages"] = {"value": 10, "label": "sample figure"}
+    kept = cards_tata.for_the_assistant(result)  # a garage figure went, the claims sort stays
+    assert kept["sorted_by"] == "claims" and [o["insurer_code"] for o in kept["options"]] == ["B", "A"]
+    result["sorted_by"] = "garages"
+    resorted = cards_tata.for_the_assistant(result)
+    assert resorted["sorted_by"] == "price" and [o["insurer_code"] for o in resorted["options"]] == ["A", "B"]
