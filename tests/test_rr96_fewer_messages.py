@@ -547,3 +547,66 @@ def test_the_counting_script_reports_the_flag_off_and_on() -> None:
     assert done.returncode == 0, done.stderr[-2000:]
     assert "RENEWALS_MERGE_ANSWER_CARD off" in done.stdout and "RENEWALS_MERGE_ANSWER_CARD on" in done.stdout
     assert "session messages" in done.stdout and "template messages" in done.stdout
+
+
+# ------------------------------------------------------------------ the script measures its own baseline
+
+
+def _script():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "message_count.py"
+    spec = importlib.util.spec_from_file_location("message_count", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_baseline_is_rebuilt_from_what_was_sent_not_taken_from_a_constant() -> None:
+    module = _script()
+
+    def message(kind: str, by: str, template: str | None = None, size: int = 10) -> dict:
+        return {
+            "direction": "out", "kind": kind, "answered_by": by, "category": "template" if template else "session",
+            "template_name": template, "body": {"text": "x" * size},
+        }
+
+    chat = [
+        message("template", "system", "renewal_first"),
+        message("template", "system", COMBINED),  # was a receipt and a policy message: one more message, one more template
+        message("list", "simulated", size=900),  # an answer folded into its card: one more message
+        message("list", "system"),
+        message("text", "simulated", size=2500),  # one text where 1,024-character pieces made three: two more
+        {"direction": "in", "kind": "text", "answered_by": None, "category": None, "template_name": None, "body": {"text": ""}},
+    ]
+    saved = module.saved_by_rr96(chat)
+    assert saved == {"combined": 1, "merged_answers": 1, "long_text": 2}
+    assert module.messages_before(chat) == (5 + 1 + 1 + 2, 2 + 1)  # all outbound, template messages
+
+
+def test_the_golden_set_saving_is_never_negative_and_matches_the_combined_messages() -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    if not (root / "tests" / "golden" / "runner.py").exists():
+        pytest.skip("the golden set is not in this checkout")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RENEWALS_") and k != "ANTHROPIC_API_KEY"}
+    done = subprocess.run(
+        [sys.executable, str(root / "scripts" / "message_count.py"), "--golden", "--json"],
+        cwd=root, env=env, capture_output=True, text=True, timeout=600,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    result = json.loads(done.stdout)
+    for run in (result, result["merge_answer_card_on"]):
+        golden = run["golden"]
+        assert golden["saved_messages"] >= 0 and golden["saved_templates"] >= 0
+        assert golden["saved_templates"] == golden["saved_by"]["combined"]
+        assert golden["total_before"] == golden["total"] + golden["saved_messages"]
+    off, on = result["golden"], result["merge_answer_card_on"]["golden"]
+    assert on["saved_messages"] >= off["saved_messages"]
+    assert result["demo_saved_messages"] == 1 and result["demo_saved_templates"] == 1

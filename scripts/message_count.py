@@ -76,6 +76,39 @@ def answer_card_pairs(messages: list[dict[str, Any]]) -> tuple[int, int]:
     return pairs, fitting
 
 
+def saved_by_rr96(messages: list[dict[str, Any]]) -> dict[str, int]:
+    """What RR-96 saved in one chat, read from what was sent, so the "before" needs no stored constant.
+
+    ``combined``: each combined payment-and-policy message stood for two messages and two templates.
+    ``merged_answers``: a list, buttons or link message written by the assistant is an answer folded into its
+    card (a card of the system never carries an assistant's label), one message that used to be two.
+    ``long_text``: a plain text over 1,024 characters went out in at least ceil(length / 1,024) pieces before;
+    the pieces beyond the first are counted (a lower bound, since a cut may fall short of the limit).
+    """
+    from app.channel.limits import MAX_BODY
+
+    saved = {"combined": 0, "merged_answers": 0, "long_text": 0}
+    for message in messages:
+        if message["direction"] != "out":
+            continue
+        if message["category"] == "template":
+            saved["combined"] += message["template_name"] == "payment_received_policy_issued"
+        elif message["kind"] in ("list", "buttons", "link_button") and message["answered_by"] in ("model", "simulated"):
+            saved["merged_answers"] += 1
+        elif message["kind"] == "text":
+            length = len(message["body"].get("text", ""))
+            saved["long_text"] += max(0, -(-length // MAX_BODY) - 1)
+    return saved
+
+
+def messages_before(messages: list[dict[str, Any]]) -> tuple[int, int]:
+    """``(all outbound, template messages)`` this chat would have had before RR-96."""
+    counts = tally(messages)
+    saved = saved_by_rr96(messages)
+    extra = sum(saved.values())
+    return sum(counts.values()) + extra, billable(counts) + saved["combined"]
+
+
 def billable(counts: Counter[str]) -> int:
     """Messages that carry a WhatsApp charge once the free tier is used: templates that are not 'service'."""
     from app.channel import templates
@@ -114,7 +147,7 @@ def demo_journey() -> tuple[Counter[str], list[dict[str, Any]]]:
     return tally(chat), chat
 
 
-def golden_set() -> tuple[Counter[str], int, tuple[int, int]] | None:
+def golden_set() -> tuple[Counter[str], int, tuple[int, int], dict[str, int]] | None:
     """Tally every conversation of tests/golden, or None when that folder is not in this checkout."""
     folder = ROOT / "tests" / "golden"
     if not (folder / "runner.py").exists():
@@ -127,6 +160,7 @@ def golden_set() -> tuple[Counter[str], int, tuple[int, int]] | None:
     driver = Driver(client)
     total: Counter[str] = Counter()
     pairs = [0, 0]
+    saved = {"combined": 0, "merged_answers": 0, "long_text": 0}
     cases = loader.load_all()
     for case in cases:
         _fix_clock()
@@ -136,7 +170,9 @@ def golden_set() -> tuple[Counter[str], int, tuple[int, int]] | None:
         found = answer_card_pairs(chat)
         pairs[0] += found[0]
         pairs[1] += found[1]
-    return total, len(cases), (pairs[0], pairs[1])
+        for key, number in saved_by_rr96(chat).items():
+            saved[key] += number
+    return total, len(cases), (pairs[0], pairs[1]), saved
 
 
 def format_table(title: str, counts: Counter[str], conversations: int = 1, pairs: tuple[int, int] | None = None) -> str:
@@ -155,10 +191,6 @@ def format_table(title: str, counts: Counter[str], conversations: int = 1, pairs
     return "\n".join(lines)
 
 
-BEFORE_RR96 = {"demo_total": 10, "demo_billable": 3, "golden_total": 224, "golden_billable": 63}
-"""Measured with this script on rr-16-scheduler (1f30cdb), before RR-96: all outbound / template messages."""
-
-
 def measure(with_golden: bool) -> dict[str, Any]:
     """One full measurement with the current value of RENEWALS_MERGE_ANSWER_CARD."""
     _fix_clock()
@@ -166,18 +198,27 @@ def measure(with_golden: bool) -> dict[str, Any]:
     pairs = answer_card_pairs(chat)
     result: dict[str, Any] = {
         "demo_journey": dict(demo), "demo_total": sum(demo.values()), "demo_billable": billable(demo),
-        "demo_answer_card_pairs": list(pairs), "demo_all_outbound_before_rr96": BEFORE_RR96["demo_total"],
-        "_demo_counts": demo, "_demo_pairs": pairs,
+        "demo_answer_card_pairs": list(pairs), "_demo_counts": demo, "_demo_pairs": pairs,
     }
+    before_total, before_templates = messages_before(chat)
+    result.update(
+        demo_all_outbound_before_rr96=before_total, demo_templates_before_rr96=before_templates,
+        demo_saved_messages=before_total - result["demo_total"], demo_saved_templates=before_templates - result["demo_billable"],
+        demo_saved_by=saved_by_rr96(chat),
+    )
     if with_golden:
         found = golden_set()
         if found is None:
             result["golden"] = None
         else:
-            counts, cases, golden_pairs = found
+            counts, cases, golden_pairs, golden_saved = found
+            total, templates_sent = sum(counts.values()), billable(counts)
             result["golden"] = {
-                "conversations": cases, "counts": dict(counts), "total": sum(counts.values()),
-                "billable": billable(counts), "answer_card_pairs": list(golden_pairs),
+                "conversations": cases, "counts": dict(counts), "total": total,
+                "billable": templates_sent, "answer_card_pairs": list(golden_pairs), "saved_by": golden_saved,
+                "total_before": total + sum(golden_saved.values()),
+                "templates_before": templates_sent + golden_saved["combined"],
+                "saved_messages": sum(golden_saved.values()), "saved_templates": golden_saved["combined"],
             }
             result["_golden_counts"], result["_golden_pairs"] = counts, golden_pairs
     return result
@@ -201,19 +242,19 @@ def _public(result: dict[str, Any]) -> dict[str, Any]:
 
 
 def summary(off: dict[str, Any], on: dict[str, Any]) -> str:
-    lines = ["Saving against before RR-96 (all outbound messages / template messages):"]
-    for name, now_off, now_on, before in (
-        ("demo journey", off, on, (BEFORE_RR96["demo_total"], BEFORE_RR96["demo_billable"])),
-    ):
-        lines.append(
-            f"  {name}: flag off {before[0] - now_off['demo_total']} / {before[1] - now_off['demo_billable']}, "
-            f"flag on {before[0] - now_on['demo_total']} / {before[1] - now_on['demo_billable']}"
-        )
+    """The saving against before RR-96, rebuilt from what each run sent: all outbound messages / template messages."""
+    lines = ["Saving against before RR-96 (all outbound messages / template messages; the baseline is rebuilt from the run):"]
+    lines.append(
+        f"  demo journey ({off['demo_all_outbound_before_rr96']} / {off['demo_templates_before_rr96']} before): "
+        f"flag off {off['demo_saved_messages']} / {off['demo_saved_templates']}, "
+        f"flag on {on['demo_saved_messages']} / {on['demo_saved_templates']}"
+    )
     if off.get("golden") and on.get("golden"):
+        g_off, g_on = off["golden"], on["golden"]
         lines.append(
-            f"  golden set: flag off {BEFORE_RR96['golden_total'] - off['golden']['total']} / "
-            f"{BEFORE_RR96['golden_billable'] - off['golden']['billable']}, flag on "
-            f"{BEFORE_RR96['golden_total'] - on['golden']['total']} / {BEFORE_RR96['golden_billable'] - on['golden']['billable']}"
+            f"  golden set ({g_off['total_before']} / {g_off['templates_before']} before): "
+            f"flag off {g_off['saved_messages']} / {g_off['saved_templates']}, "
+            f"flag on {g_on['saved_messages']} / {g_on['saved_templates']}"
         )
     return "\n".join(lines)
 
