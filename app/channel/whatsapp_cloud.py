@@ -27,7 +27,7 @@ What it keeps to:
 
 Its own records live in ``wa_cloud_*`` tables, created on first use beside the product tables. Every
 field name of the service is written from its documentation as remembered and is an open item in
-docs/whatsapp-go-live.md (section 11). Tests run against ``app.channel.mock_cloud_server`` only.
+docs/whatsapp-go-live.md (section 12). Tests run against ``app.channel.mock_cloud_server`` only.
 """
 
 from __future__ import annotations

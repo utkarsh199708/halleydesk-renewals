@@ -7,4 +7,4 @@ Rohan Mehta's synthetic mobile `+910000000101` without the plus). Message ids st
 the ones the local mock server (`app/channel/mock_cloud_server.py`) hands out, in order from 000001;
 `biz_opaque_callback_data` `msg:1` points at the first stored message of a fresh test database.
 
-The field names are open items: see docs/whatsapp-go-live.md, section 11.
+The field names are open items: see docs/whatsapp-go-live.md, section 12.

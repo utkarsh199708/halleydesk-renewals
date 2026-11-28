@@ -16,7 +16,7 @@ later than the client waits), ``"drop"`` (close the connection with no answer) o
 
 The shapes follow the service's documentation as remembered when this was written; every field is
 listed as an open item in docs/whatsapp-go-live.md. Run ``python -m app.channel.mock_cloud_server``
-for a dry run (see that note, section 10).
+for a dry run (see that note, section 11).
 """
 
 from __future__ import annotations
