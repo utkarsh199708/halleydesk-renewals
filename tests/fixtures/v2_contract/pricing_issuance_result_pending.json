@@ -1,0 +1,9 @@
+{
+  "_note": "Proposed v2.0 issuance result when polled before the owner has paid. Synthetic sample.",
+  "renewal_id": "V2-RNW-000001",
+  "idempotency_key": "V2-RNW-000001-payment-1",
+  "payment_ref": "DEMO-PAY-0A1B2C",
+  "status": "pending",
+  "amount": 15447,
+  "insurer_code": "SBI_GENERAL"
+}
