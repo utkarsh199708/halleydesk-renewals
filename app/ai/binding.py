@@ -678,6 +678,10 @@ _IT_IS_CURRENT = re.compile(
     r"(?:still\s+|also\s+|actually\s+|already\s+)?(?:your|the)\s+(?:current|existing|present)\s+insurer\b"
     r"|\b(?:woh|wo|yeh|ye|yahi|wahi)\s+(?:hi\s+)?aapk[aei]\s+(?:current|maujooda|existing)\s+insurer\b", re.I,
 )
+_AFTER_THE_CHOICE = re.compile(
+    r"\b(?:once|when|after|as\s+soon\s+as|from|by\s+the\s+time|until|thanks|paid|pay|payment|issued|received|chose|chosen|"
+    r"renewed|switched)\b", re.I,
+)
 _YOU_ARE_WITH = re.compile(r"\byou(?:'re|’re|\s+are)\s+(?:currently\s+|now\s+|already\s+|still\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I)
 _CURRENT_ALIAS = re.compile(r"\b(?:(?:your|the|aapk[aei])\s+)?(?:current|existing|present|maujooda)\s+(?:insurer|one|company)\b", re.I)
 _CURRENT_BEFORE = re.compile(r"(?:\s*,|\s*\(|\s+is|\s+hai|\s*[-–:])?\s*(?:your|the|aapk[aei])?\s*", re.I)
@@ -1306,7 +1310,8 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
     if reply.context:
         if owners & set(reply.context):
             return None
-        if exact is not None and (owners & set(reply.header) or ordered):
+        lead_in = len(reply.header) == 1 and owners & set(reply.header) and not _FLAG_PRONOUN.search(sentence.text)
+        if exact is not None and (lead_in or ordered):
             return None  # RR-108: a bullet under "What you lose with SBI General:", or "97.1% against 99.5%" in order
         return Problem(
             figure.text,
@@ -1343,6 +1348,8 @@ def _in_spoken_order(sentence: _Sentence, figure: Figure, reply: _Reply) -> bool
         if code not in reply.spoken:
             return False
         codes.append(code)
+    if not set(codes) & set(reply.context):
+        return None  # "Bajaj Allianz is cashless too. Claims paid: 97.1% against 99.5%": the run is not about the last named
     order = [reply.spoken.index(code) for code in codes]
     return order == sorted(order)
 
@@ -2064,8 +2071,16 @@ def _flag(sentence: _Sentence, mark: tuple[int, int, str], reply: _Reply) -> Pro
     before, after = sentence.last_before(start), sentence.first_after(end)
     given = before[0] if before is not None else (after[0] if after is not None else "")
     lead = _BULLET.sub("", sentence.text[:start])
-    if not given and code in reply.context and (_BULLET.match(sentence.text) or _FLAG_PRONOUN.search(lead)):
-        return None  # "It is cashless ...", or a bullet of a list about that insurer
+    if not given and code in reply.context:
+        # "Yes: cashless at your dealer's workshop", "You keep cashless ...": said of the insurer spoken of. Not where a
+        # name belongs: "The cheapest option that is <flag> costs ...", "The one to look at for <flag> is on the card"
+        as_subject = re.match(r"\s+(?:is|are|has|have|costs?|offers?|charges?|gives?)\b", sentence.text[end:], re.I) \
+            or (not lead.strip(" *_\"“'(") and not _BULLET.match(sentence.text))
+        if not as_subject:
+            return None
+        words = sentence.text[start:end]
+        return Problem(words, f'"{words}" stands where an insurer\'s name belongs. Write the insurer\'s name, then say '
+                              "whether it is cashless at your dealer's workshop.")
     if given == code and before is not None and _FLAG_TWICE.search(sentence.text[before[2]:start]):
         words = sentence.text[before[1]:end]
         return Problem(words, f'"{words}" says the same of {catalog.insurer_name(code)} twice: a reference stands where a '
@@ -2766,6 +2781,11 @@ def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | Non
         said = _POLICY_IS_WITH.search(lead) or (_INSURED_WITH.search(lead) if _NOW.search(text) and not _AT_RENEWAL.search(text) else None)
         if said is None and not _AT_RENEWAL.search(text) and not _SUPPOSES.search(lead):
             said = _YOU_ARE_WITH.search(lead)
+            clause = re.split(r"[;:]", lead)[-1] + text[end:end + 30]
+            if said is not None and (_AFTER_THE_CHOICE.search(clause) or not (
+                    re.search(r"\b(?:currently|already|still)\b", said.group(), re.I)
+                    or re.search(r"\b(?:right\s+now|at\s+the\s+moment|at\s+present|today)\b", clause, re.I))):
+                said = None
         if code != panel.current and said is not None:
             return [Problem(
                 text[said.start():end].strip(),

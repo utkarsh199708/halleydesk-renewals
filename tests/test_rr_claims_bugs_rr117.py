@@ -52,6 +52,17 @@ TRUE_FLAGS = [
 ]
 
 
+TRUE_FLAGS += [
+    # the review of PR #40: the reference form the prompt teaches, said of the insurer the reply is speaking of
+    f"Is HDFC ERGO cashless? Yes: {FLAG % 'HDFC ERGO'}.",
+    f"HDFC ERGO is your current insurer. You keep {FLAG % 'HDFC ERGO'}.",
+    f"HDFC ERGO is your current insurer. Yes, {FLAG % 'HDFC ERGO'}.",
+    f"HDFC ERGO is your current insurer. With them you are {FLAG % 'HDFC ERGO'}.",
+    f"HDFC ERGO costs {{{{compare_quotes[HDFC ERGO].premium}}}}. Staying means you remain {FLAG % 'HDFC ERGO'}.",
+    f"Bajaj Allianz costs {{{{compare_quotes[Bajaj Allianz].premium}}}}. And yes, {FLAG % 'Bajaj Allianz'}.",
+]
+
+
 @pytest.mark.parametrize("draft", TRUE_FLAGS)
 def test_a_flag_said_of_its_insurer_still_passes(ledger, draft) -> None:
     verdict = verify(draft, ledger)

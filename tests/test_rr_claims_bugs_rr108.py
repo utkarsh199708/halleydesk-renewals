@@ -69,6 +69,15 @@ STILL_SENT_BACK = [
     # a lead-in line that is not a lead-in (no colon) does not govern what follows
     f"SBI General is the lowest premium\n- HDFC ERGO is {{{{{HDFC}.cashless_at_dealer_workshop}}}}\n"
     f"- It costs {{{{{SBI}.premium}}}}",
+    # the review of PR #40: a lead-in that names two insurers, or a pronoun, does not let the other insurer's figure in
+    f"SBI General and HDFC ERGO side by side:\n- SBI General costs {{{{{SBI}.premium}}}}.\n"
+    f"- It pays {{{{{HDFC}.claims_paid}}}} of claims.",
+    f"Here is SBI General against HDFC ERGO:\n- SBI General: {{{{{SBI}.premium}}}}, not cashless at your dealer's workshop.\n"
+    f"- Claims paid: {{{{{HDFC}.claims_paid}}}}.",
+    f"SBI General against HDFC ERGO:\n- SBI General costs {{{{{SBI}.premium}}}}.\n- Share of claims paid: {{{{{HDFC}.claims_paid}}}}.",
+    # a run whose insurers the sentence before does not name
+    f"SBI General is cheaper than HDFC ERGO. Bajaj Allianz is cashless too. Claims paid: {{{{{SBI}.claims_paid}}}} against "
+    f"{{{{{HDFC}.claims_paid}}}}.",
     # item 21 is unchanged
     f"HDFC ERGO is cashless at your dealer's workshop. It costs {{{{{SBI}.premium}}}}.",
 ]

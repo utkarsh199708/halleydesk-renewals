@@ -32,6 +32,8 @@ FALSE_CURRENT = [
     "HDFC ERGO is on the card as that's your existing insurer.",
     "The card always shows HDFC ERGO, since you're currently with HDFC ERGO.",
     "HDFC ERGO card par rahega, kyunki woh aapka current insurer hai.",
+    "Right now you're with HDFC ERGO, so it stays on the card.",
+    "You're still with HDFC ERGO, so it stays on the card.",
 ]
 
 
@@ -49,6 +51,11 @@ TRUE_CURRENT = [
     "HDFC ERGO is not your current insurer: Bajaj Allianz is.",
     "Compared with your current insurer, HDFC ERGO costs more.",
     "If you switch to HDFC ERGO, it becomes your insurer from the renewal date.",
+    # the review of PR #40: after the choice or the payment, "you're with" is the new insurer
+    "Once you pay, you're insured with HDFC ERGO.",
+    "When the policy is issued, you're with HDFC ERGO.",
+    "Thanks, your payment is received and you're with HDFC ERGO now.",
+    "You're now with HDFC ERGO: the payment is received.",
 ]
 
 
