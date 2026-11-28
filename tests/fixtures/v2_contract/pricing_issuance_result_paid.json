@@ -1,0 +1,13 @@
+{
+  "_note": "Proposed v2.0 issuance result (callback body or poll answer), paid and issued. Synthetic sample.",
+  "event_id": "V2-EVT-000001",
+  "renewal_id": "V2-RNW-000001",
+  "idempotency_key": "V2-RNW-000001-payment-1",
+  "payment_ref": "DEMO-PAY-0A1B2C",
+  "status": "paid",
+  "amount": 15447,
+  "insurer_code": "SBI_GENERAL",
+  "policy_number": "DEMO-SBI_GENERAL-2026-000101",
+  "policy_pdf_url": "http://127.0.0.1:4650/v2-stub/policies/DEMO-SBI_GENERAL-2026-000101.pdf",
+  "occurred_at": "2026-11-25T10:05:00+05:30"
+}
