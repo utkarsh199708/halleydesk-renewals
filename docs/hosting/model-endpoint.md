@@ -1,6 +1,7 @@
 # AI model on an India endpoint (RR-23, T-45)
 
-A **config option**, not built here. This branch does not touch `app/ai/`.
+A **config option**, not built here. This branch does not touch `app/ai/`. It answers the open point in
+`docs/adr/hosting.md` (RR-98): where the model call goes decides what personal data crosses the border.
 
 ## The settings
 

@@ -1,7 +1,8 @@
 # Secrets handling (RR-23, T-45)
 
-Only secret **names** live in this repository. Values live in the cloud secret manager in the India region and reach the
-app as environment variables at start. `hosting.env.template` lists every name, each with an empty value.
+Only secret **names** live in this repository. Values live in the host's secret store in the India region and reach the
+app as environment variables at start, through `/etc/renewals/env` (mode 0600) on the VM (`docs/adr/hosting.md`,
+`deploy/env.template`, RR-98). `hosting.env.template` lists the names RR-23 adds, each with an empty value.
 
 ## The secrets
 
@@ -10,6 +11,7 @@ app as environment variables at start. `hosting.env.template` lists every name, 
 | `RENEWALS_SECRET` | Signs pay links and document links (`app/security.py`) | The running service only | Rotate: every open pay and document link stops working |
 | `RENEWALS_ACCESS_CODE` | Opens the console and the demo pages | The running service; staff who sign in | Rotate: every console session ends |
 | `ANTHROPIC_API_KEY` | Calls to the AI model | The running service only | Revoke at the provider, issue a new one |
+| `LITESTREAM_ACCESS_KEY_ID`, `LITESTREAM_SECRET_ACCESS_KEY` | Write access to the backup bucket in the India region (`deploy/litestream.yml`) | The Litestream sidecar only | Rotate at the provider; check the bucket for unknown writes or deletes |
 | `[CHANNEL TOKEN NAME]` | The messaging channel, once a real one is chosen (RR-18) | The running service only | Revoke at the provider |
 | `[DATABASE URL NAME]` | The Postgres database, once RR-21 lands | The running service; the backup job | Change the password, check the audit trail |
 

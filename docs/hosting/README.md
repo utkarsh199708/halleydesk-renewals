@@ -29,3 +29,13 @@ These files belong to other branches; this branch does not edit them. Each chang
 3. **`.env.example`**: add the names from `hosting.env.template` that are not there yet (`RENEWALS_MODEL_BASE_URL`,
    `RENEWALS_MODEL_REGION`, `RENEWALS_JSON_LOGS`, `RENEWALS_LOG_DIR`, `RENEWALS_BACKUP_DIR`), empty.
 4. **`app/config.py` and `app/api/health.py`** (optional): show `RENEWALS_MODEL_REGION` and whether JSON logs are on.
+5. **`deploy/env.template`** (RR-98): add `RENEWALS_JSON_LOGS=1`, `RENEWALS_MODEL_BASE_URL=`, `RENEWALS_MODEL_REGION=`,
+   `RENEWALS_LOG_DIR=`, `RENEWALS_BACKUP_DIR=`.
+6. **`deploy/Caddyfile`** (RR-98): drop the signed-token path, headers and client address at source, for example
+   `format filter { wrap json  fields { request>uri delete  request>headers delete  request>remote_ip delete  request>client_ip delete } }`
+   in the `log` block (check the syntax against the Caddy version used).
+7. **`deploy/docker-compose.yml`** (RR-98): set `RENEWALS_JSON_LOGS=1` for the app service, and mount a host folder for
+   `RENEWALS_LOG_DIR` if logs are also kept as local files.
+
+Relation to RR-98: `scripts/healthz_check.py` is the uptime check the ADR names; `deploy/monitoring/probe.py` does the
+same probe but prints metric lines for the alert rules and the dashboard.

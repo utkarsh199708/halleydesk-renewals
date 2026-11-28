@@ -20,7 +20,7 @@
     },
     {
       "name": "backups",
-      "what": "Database backups (SQLite file copies today; Postgres dumps once RR-21 lands)",
+      "what": "Local backup files only (manual snapshots, Postgres dumps once RR-21 lands). Continuous Litestream replicas keep their own 180 days (retention: 4320h in deploy/litestream.yml, RR-98) and are not touched by prune.py",
       "root_env": "RENEWALS_BACKUP_DIR",
       "patterns": ["renewals-*.db.gz", "renewals-*.sql.gz"],
       "keep_days": 180,

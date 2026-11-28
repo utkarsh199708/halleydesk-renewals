@@ -27,6 +27,13 @@ Known limit: a log template written as an f-string with owner words in it would 
 still apply. Pass owner content as an argument, never in the template. `tests/test_rr23_hosting_logsetup.py` plants owner
 text, a phone number and keys and checks none of them appears in the output.
 
+## Caddy access log
+
+The TLS proxy (`deploy/Caddyfile`, RR-98) writes a JSON access log. Its request URI can hold a signed pay or document
+token, and its headers and client address are personal data. `shipper.example.conf` drops `uri`, `headers`,
+`remote_ip` and `client_ip` before the store; dropping them at source in the Caddyfile is a follow-up for RR-98's owner
+(`docs/hosting/README.md`, "Hooks for other owners").
+
 ## Where logs go
 
 Logs are kept for 180 days in India (`deploy/retention/retention.json`, class `app-logs`; the store's own retention set

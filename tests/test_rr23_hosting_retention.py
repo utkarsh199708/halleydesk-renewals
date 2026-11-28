@@ -92,12 +92,12 @@ def test_a_longer_window_is_allowed(tmp_path: Path):
 @pytest.mark.parametrize("root", ["/", "/etc"])
 def test_a_system_folder_or_the_repository_is_refused(root: str):
     result = _run("--root", root, "--class", "app-logs", "--apply")
-    assert result.returncode == 2
+    assert result.returncode == 2 and "refused" in result.stderr
 
 
 def test_the_repository_itself_is_refused():
     result = _run("--root", str(ROOT), "--class", "backups", "--apply")
-    assert result.returncode == 2
+    assert result.returncode == 2 and "inside the repository" in result.stderr
 
 
 def test_symlinks_are_never_followed_or_deleted(tmp_path: Path):
@@ -115,5 +115,7 @@ def test_symlinks_are_never_followed_or_deleted(tmp_path: Path):
 
 
 def test_an_unknown_class_or_missing_root_is_an_error(tmp_path: Path):
-    assert _run("--root", str(tmp_path), "--class", "nope").returncode == 2
-    assert _run("--root", str(tmp_path / "missing"), "--class", "app-logs").returncode == 2
+    unknown = _run("--root", str(tmp_path), "--class", "nope")
+    missing = _run("--root", str(tmp_path / "missing"), "--class", "app-logs")
+    assert unknown.returncode == 2 and "unknown class" in unknown.stderr
+    assert missing.returncode == 2 and "not an existing folder" in missing.stderr

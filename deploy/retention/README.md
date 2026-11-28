@@ -3,6 +3,11 @@
 `retention.json` keeps app logs, the audit export and database backups for **at least 180 days**, in the India region.
 `prune.py` deletes files older than that window and nothing younger. Nothing is scheduled or provisioned here.
 
+The continuous database backup is Litestream (`deploy/litestream.yml`, RR-98), whose own `retention: 4320h` keeps
+180 days of restore points in the object store; `prune.py` never touches it. The `backups` class covers local backup
+files only (manual snapshots, and Postgres dumps once RR-21 lands). Restore drills: `deploy/restore_drill.py` and
+`docs/adr/hosting.md`.
+
 ```
 python deploy/retention/prune.py --class app-logs                 # dry run, root from RENEWALS_LOG_DIR
 python deploy/retention/prune.py --class backups --root DIR --apply
