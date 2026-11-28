@@ -399,15 +399,6 @@ def test_overdue_while_quiet_hours_are_on_again_waits_for_their_end(conn, make_r
     assert tick().sent == []
 
 
-def test_a_stop_condition_pause_shows_paused(conn, make_renewal, client, monkeypatch) -> None:
-    from app.engine import stopguard
-
-    renewal = _queue_one(conn, make_renewal, monkeypatch)
-    monkeypatch.setattr(stopguard, "check", lambda *a, **k: {"paused": True})
-    clock.set_fixed(at(26, 10, 0))
-    assert _queued(client, renewal)["state"] == "paused"
-
-
 def test_a_malformed_release_time_does_not_break_the_detail_page(conn, make_renewal, client, monkeypatch) -> None:
     renewal = _queue_one(conn, make_renewal, monkeypatch)
     conn.execute("UPDATE reminder_queue SET release_at = 'not a time' WHERE renewal_id = ?", (renewal["id"],))
@@ -433,3 +424,42 @@ def test_an_opted_out_owner_is_not_told_the_reminder_goes_out(conn, make_renewal
     assert queued["state"] == "will_be_dropped" and "opt" in queued["drop_reason"].lower()
     clock.set_fixed(at(26, 9, 30))
     assert tick().dropped
+
+
+# ------------------------------------------------------------------ gate round 3: a GET reads, and the gate is asked at the real release
+
+
+def test_viewing_the_detail_page_never_runs_the_stop_checks(conn, make_renewal, client, monkeypatch) -> None:
+    from app.engine import pause
+
+    from tests.test_rr25_stop_conditions import plant_policy
+
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    other = make_renewal()
+    plant_policy(conn, other["id"])  # a stop condition the checks would find and act on
+    assert pause.current(conn) is None
+    assert client.get(f"/api/console/renewals/{renewal['id']}").status_code == 200
+    assert pause.current(conn) is None
+    assert not audit.list(conn, other["id"], action="stop_condition_found")
+    assert not audit.list(conn, renewal["id"], action="sends_paused")
+
+
+def test_a_pause_that_already_holds_shows_paused_without_running_checks(conn, make_renewal, client, monkeypatch) -> None:
+    from app.engine import pause, stopguard
+
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    monkeypatch.setattr(pause, "current", lambda c: {"paused": True})
+    monkeypatch.setattr(stopguard, "check", lambda *a, **k: pytest.fail("a GET must not run the checks"))
+    assert _queued(client, renewal)["state"] == "paused"
+
+
+def test_the_gate_is_asked_at_the_real_release_when_quiet_hours_are_on_again(
+    conn, make_renewal, client, monkeypatch
+) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    conn.execute("UPDATE renewals SET snooze_until = ? WHERE id = ?", (clock.iso(at(27, 8, 0)), renewal["id"]))
+    conn.commit()
+    clock.set_fixed(at(26, 23, 0))  # the daytime ticks were missed; the next release is 27 Nov 09:00
+    queued = _queued(client, renewal)
+    assert queued["next_release_at"] == clock.iso(at(27, 9, 0))
+    assert queued["state"] == "waiting"  # the snooze has ended by then

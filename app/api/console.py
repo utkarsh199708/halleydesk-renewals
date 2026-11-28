@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import ai, audit, clock, db, metrics, runtime
 from app.api import health
 from app.config import get_settings
-from app.engine import conversation, reminders
+from app.engine import conversation, pause, reminders
 from app.engine import send as outbound
 from app.models import parse_quote_id
 
@@ -335,12 +335,17 @@ def _queued_view(conn: Any, row: Any, queued_row: dict[str, Any]) -> dict[str, A
         release_at = clock.parse(release_text)
     except Exception:  # a page that shows a row must not fail on a bad time
         release_at = None
-    state, drop_reason = "waiting", None
+    state = "waiting"
+    if settings.in_quiet_hours(now):  # not released in time: the tick postpones it to the next end
+        end = settings.quiet_hours_end(now)
+        if end is not None:
+            release = clock.iso(end)
+            release_at = end
     next_step = reminders.next_step(row)
     step_is_next = next_step is not None and int(next_step["step"]) == int(queued_row["step"])
     drop_reason = reminder_queue.happened_since(conn, queued_row)
     if drop_reason is None and step_is_next:
-        try:
+        try:  # the gate, asked at the moment the tick would really release it
             drop_reason = reminders.blocked(row, max(now, release_at) if release_at else now)
         except Exception:
             drop_reason = None
@@ -350,21 +355,10 @@ def _queued_view(conn: Any, row: Any, queued_row: dict[str, Any]) -> dict[str, A
         state = "will_be_dropped"
     elif not settings.scheduler:
         state = "scheduler_off"
-    else:
-        try:
-            from app.engine import stopguard
-
-            paused = stopguard.check(conn, now=now) is not None
-        except Exception:
-            paused = False
-        if paused:
-            state = "paused"
-        elif settings.in_quiet_hours(now):
-            end = settings.quiet_hours_end(now)
-            if end is not None:
-                release = clock.iso(end)
-        elif release_at is not None and release_at <= now:
-            state = "overdue"
+    elif pause.current(conn) is not None:  # read-only: a GET never runs the stop checks
+        state = "paused"
+    elif release_at is not None and release_at <= now and not settings.in_quiet_hours(now):
+        state = "overdue"
     return {
         "state": state,
         "scheduler": bool(settings.scheduler),
