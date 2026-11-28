@@ -40,4 +40,8 @@ The definitions are the notes in `app/data/kb`, one text per term to review (the
 adds sentences after a note and never keeps a second copy of it. When a note changes, the loader refuses the answer
 until it is reviewed again, its `version` raised and the new `sha256` stored (`approved.kb_digest(term)`).
 
+**Fixed topics.** `identity`, `lapse`, `claims_handler` and `idv` take the library's wording only
+(`approved.FIXED`): any model reply on them is replaced by the answer here, with the owner's figure where there is
+one. Their wording is therefore what every owner on those questions reads; review it first.
+
 After any change run `pytest tests/test_rr78_library_*.py`.

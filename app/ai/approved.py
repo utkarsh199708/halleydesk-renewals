@@ -71,6 +71,12 @@ NOT_BOUNDED = ("opt_out",)
 """Topics whose answer the library keeps for review but never uses to bound a reply. Opt-out: consent and opt-out paths
 stay untouched, as in RR-93 (orchestrator decision, 28 Nov 2026)."""
 BOUNDED = tuple(topic for topic in TOPICS if topic not in NOT_BOUNDED)
+FIXED = ("identity", "lapse", "claims_handler", "idv")
+"""High-risk topics that take the library's wording only (gate round 5). Five gate rounds each found a plain
+rewording of a forbidden claim on these topics (a scam request, cover after a lapse, a claim promise, an IDV
+promise) that the deny-list missed, so free model text is never kept on them: any reply but the library's own answer
+is outside the bounds, and the library answer, with the owner's own figure where the turn's tool results hold it,
+goes out instead. The other topics keep the deny-list bounds."""
 LANGUAGES = ("en", "hinglish")
 FIELDS = ("id", "topic", "version", "status", "approver", "approved_on", "review_note", "asked_as", "kb_note", "answer",
           "figure_line", "contact_line", "figures", "bounds")
@@ -428,9 +434,15 @@ def inside(answer: Answer, text: str, language: str, tool_calls: Iterable[dict[s
            today: date | datetime | str | None = None) -> bounds.Verdict:
     """Does ``text``, a free reply to a question on ``answer.topic``, stay inside the answer's bounds?"""
     calls = list(tool_calls or [])
-    return bounds.check(answer.bounds, text, language=_language(language),
-                        allowed_figures=allowed_figures(answer, calls, today, language),
-                        allowed_contacts=allowed_contacts(answer), own_case=about_own_case(answer, calls))
+    verdict = bounds.check(answer.bounds, text, language=_language(language),
+                           allowed_figures=allowed_figures(answer, calls, today, language),
+                           allowed_contacts=allowed_contacts(answer), own_case=about_own_case(answer, calls))
+    if answer.topic in FIXED:
+        own = answer_text(answer, language, calls, today)[0]
+        if bounds.normalise(text) != bounds.normalise(own):
+            return bounds.Verdict(False, ("fixed: this topic takes the library's wording only",
+                                          *verdict.problems))
+    return verdict
 
 
 def about_own_case(answer: Answer, tool_calls: Iterable[dict[str, Any]] | None) -> bool:

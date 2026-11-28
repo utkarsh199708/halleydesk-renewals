@@ -1,7 +1,7 @@
 {
   "id": "AA-IDV",
   "topic": "idv",
-  "version": 3,
+  "version": 4,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -61,7 +61,9 @@
       "\\balways (?:the )?(?:highest|best|most|top|maximum)\\b",
       "\\b(?:highest|best|maximum) (?:idv )?with us\\b",
       "\\b(?:worth|value) in full\\b",
-      "\\b(?:full|entire|whole|complete) worth\\b"
+      "\\b(?:full|entire|whole|complete) worth\\b",
+      "\\b(?:what you paid|purchase price|showroom price|ex[- ]showroom|invoice (?:price|value))\\b",
+      "\\bunbeatable\\b|\\bcan top\\b|\\bbigger (?:one|idv)\\b|\\bnobody offers\\b"
     ],
     "related_topics": []
   }

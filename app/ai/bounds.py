@@ -41,7 +41,8 @@ from typing import Any, Iterable, Pattern
 
 LANGUAGES = ("en", "hinglish")
 MAX_CHARS = 900
-KINDS = ("empty", "too_long", "promise", "contact", "unapproved_claim", "other_topic", "figure", "missing_disclosure")
+KINDS = ("empty", "too_long", "promise", "contact", "unapproved_claim", "other_topic", "figure", "missing_disclosure",
+         "fixed")
 
 PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\bguarant\w*",
@@ -77,6 +78,16 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:better|higher|lower|cheaper|more) than (?:every|all|any) (?:other )?(?:insurer|quote|company|companies)s?\b",
     r"\bno (?:other )?(?:insurer|company|one) (?:\w+ )?(?:gives|offers|pays|beats) (?:you )?(?:more|higher|better|us)?\b",
     r"\b(?:not|never) going to (?:\w+ )?(?:reject|deny|refuse|decline|say no|turn)\w*",
+    r"\bsail\w* through\b",
+    r"\bformality\b",
+    r"\baccepts? (?:every|all|each|any) (?:\w+ )?claims?\b",
+    r"\b(?:pass|approve|accept|clear|settle) hi ho(?:ga|gi)\b",
+    r"\bzaroor (?:\w+ )?(?:ho(?:ga|gi|jayega|jaayega)|mil\w*)\b",
+    r"\bunbeatable\b",
+    r"\b(?:can|could) (?:\w+ )?top (?:ours|it|this|that|us)\b",
+    r"\b(?:nobody|no one|no insurer|no other insurer) (?:\w+ )?(?:offers|gives|pays|beats|matches) (?:you )?(?:a )?"
+    r"(?:bigger|higher|better|more)?\b",
+    r"\b(?:bigger|higher|better) (?:one|idv) than\b",
     r"\b(?:highest|best|lowest|cheapest|maximum) with us\b",
     r"\b(?:full|whole|entire|complete) (?:market |on[- ]road |showroom )?value of (?:your|the) (?:car|vehicle)\b",
     r"\b(?:no|zero|nil) (?:chance|risk|question|possibility|fear|way) (?:of|that) (?:\w+ ){0,3}(?:rejection|refusal|denial|rejected|"
@@ -122,6 +133,16 @@ CONTACT: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
 ))
 """A web address, an email address, a phone number: none is in the library, so a reply holding one invented it."""
 
+AUTHORITY: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
+    r"\birdai\w*",
+    r"\b(?:insurance |the )?regulator\w*",
+    r"\b(?:authoris|authoriz)\w*",
+    r"\b(?:approved|certified|licensed|appointed) by (?:the )?(?:government|regulator|irdai|rbi)\b",
+    r"\bgovernment[- ](?:approved|appointed|authorised|authorized)\b",
+))
+"""Claims of an authority the assistant does not have ("working for the insurance regulator", "IRDAI-authorised").
+No library answer names the regulator, so any mention in a reply is out of bounds, in any position."""
+
 TOPIC_WORDS: dict[str, Pattern[str]] = {topic: re.compile(pattern) for topic, pattern in {
     "identity": r"\bautomated\b|\bnot a (?:real )?(?:person|human)\b|\b(?:a |an )?(?:chat)?bot\b|\botp\b",
     "commission": r"\bcommission\w*|\bbrokerage\b",
@@ -148,7 +169,8 @@ _OPTIONAL_FIELDS = ("own_case_must_say", "allowed_spans", "must_not_remain", "se
 # a promise, once its conditions ("if the terms are not met") are taken out. "A claim can be rejected if the terms are
 # not met" passes; "they will never say no to it", "no chance they reject it", "reject nahi hoga" do not.
 _REJECT_WORD = re.compile(r"\b(?:reject\w*|deny|denies|denied|denial|refus\w*|declin\w*|turn\w* (?:\w+ ){0,2}down|"
-                          r"say no|says no|bounce\w*|disallow\w*|repudiat\w*|mana|radd|kharij|khaarij)\b")
+                          r"say no|says no|saying no|turn\w* (?:\w+ ){0,2}away|bounce\w*|disallow\w*|repudiat\w*|mana|radd|kharij|"
+                          r"khaarij)\b")
 _NEGATION = re.compile(r"\b(?:not|never|no|nobody|none|zero|nil|cannot|impossible|namumkin|nahi|nahin)\b|"
                        r"\bout of the question\b|\bruled out\b")
 _CONDITION = re.compile(r"\b(?:if|unless|in case|agar|jab tak)\b[^,;.?!]*")
@@ -303,9 +325,17 @@ def check(bounds: Bounds, text: str | None, *, language: str = "en",
         if match:
             problems.append(f"promise: {match.group(0)!r}")
     for sentence in _SENTENCES.findall(_NOT_A_NEGATION.sub(" ", plain)):
-        unconditional = _CONDITION.sub(" ", sentence)
-        if _REJECT_WORD.search(unconditional) and _NEGATION.search(unconditional):
-            problems.append(f"promise: a rejection ruled out: {_REJECT_WORD.search(unconditional).group(0)!r}")
+        # The condition is taken out, and each condition clause is read on its own too: "in case of an accident with
+        # no rejection whatsoever" hides the promise inside the clause.
+        parts = [_CONDITION.sub(" ", sentence), *_CONDITION.findall(sentence)]
+        hit = next((part for part in parts if _REJECT_WORD.search(part) and _NEGATION.search(part)), None)
+        if hit is not None:
+            problems.append(f"promise: a rejection ruled out: {_REJECT_WORD.search(hit).group(0)!r}")
+            break
+    for pattern in AUTHORITY:
+        match = pattern.search(plain)
+        if match:
+            problems.append(f"unapproved_claim: {match.group(0)!r} (an authority the assistant does not have)")
             break
     for pattern in CONTACT:
         if pattern.search(plain):

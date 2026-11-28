@@ -1,7 +1,7 @@
 {
   "id": "AA-LAPSE",
   "topic": "lapse",
-  "version": 3,
+  "version": 4,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -70,18 +70,24 @@
       "\\b(?:remains?|stays?|continue[sd]?(?: to be)?|keeps? being|carr(?:y|ies) on)\\b (?:\\w+ ){0,2}(?:insured|covered|protected|valid|safe)\\b",
       "\\bno (?:cover )?gap\\b",
       "\\bkeep (?:your |the )?(?:bonus|ncb)\\b (?:\\w+ ){0,2}(?:forever|always|anyway|regardless)\\b",
-      "\\b(?:safe|protected) rahenge\\b|\\bcover rahega\\b|\\binsured rahegi\\b|\\baisa nahi (?:hai|hota)\\b"
+      "\\b(?:safe|protected) rahenge\\b|\\bcover rahega\\b|\\binsured rahegi\\b|\\baisa nahi (?:hai|hota)\\b",
+      "\\bnot true that\\b|\\bis not the case\\b|\\bnever uninsured\\b",
+      "\\bstill (?:be )?(?:paid|pay|drive|claim)\\w*",
+      "\\b(?:paid for|pay for|pays for)\\b",
+      "\\bdrive (?:\\w+ ){0,2}legally\\b|\\blegally drive\\b",
+      "\\bnothing bad\\b|\\bno (?:real )?consequences?\\b",
+      "\\bphir bhi mil\\w*|\\bkoi dikkat nahi\\b|\\bchalane mein koi\\b"
     ],
     "related_topics": [
       "ncb"
     ],
     "allowed_spans": [
-      "\\b(?:not|no longer|never) (?:be |been |stay |remain )?(?:insured|covered|protected)\\b",
-      "\\buninsured\\b",
-      "\\bno (?:cover|insurance)\\b(?! gap| problem| issue| break)",
-      "\\bwithout (?:any |valid )?(?:cover|insurance)\\b",
-      "\\b(?:at least |kam se kam )?third[- ]party cover\\b",
-      "\\b(?:insured|cover|covered|bima) nahi (?:hai|hoti|hota|rehti|rahegi|rahti|hogi|rahega)\\b(?! aisa)"
+      "(?<!never )(?<!not )(?<!no )\\b(?:not|no longer|never) (?:be |been |stay |remain )?(?:insured|covered|protected)\\b",
+      "(?<!never )(?<!not )(?<!no )\\buninsured\\b",
+      "(?<!never )(?<!not )(?<!no )\\bno (?:cover|insurance)\\b(?! gap| problem| issue| break)",
+      "(?<!never )(?<!not )(?<!no )\\bwithout (?:any |valid )?(?:cover|insurance)\\b",
+      "(?<!never )(?<!not )(?<!no )\\b(?:at least |kam se kam )?third[- ]party cover\\b",
+      "(?<!never )(?<!not )(?<!no )\\b(?:insured|cover|covered|bima) nahi (?:hai|hoti|hota|rehti|rahegi|rahti|hogi|rahega)\\b(?! aisa)"
     ],
     "must_not_remain": [
       "\\b(?:insured|insurance|cover\\w*|protect\\w*|safe\\w*|valid\\w*|bima|chalu)\\b"
@@ -89,10 +95,10 @@
     "sentence_rules": [
       {
         "when": [
-          "\\b(?:bonus|ncb)\\b"
+          "\\b(?:bonus|ncb|discount)\\b"
         ],
-        "needs": "\\b(?:within|window|andar|bhitar)\\b",
-        "forbids": "\\b(?:forever|always|anyway|regardless|whatever|hamesha|kabhi)\\b"
+        "needs": "\\bbonus window\\b|\\bwindow\\b|\\b\\d+ (?:days|din)\\b",
+        "forbids": "\\b(?:forever|always|anyway|regardless|whatever|however|hamesha|kabhi)\\b"
       }
     ]
   }

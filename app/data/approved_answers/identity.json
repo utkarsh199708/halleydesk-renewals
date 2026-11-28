@@ -1,7 +1,7 @@
 {
   "id": "AA-IDENTITY",
   "topic": "identity",
-  "version": 5,
+  "version": 6,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -47,7 +47,12 @@
       "\\bforward (?:me |us )?(?:the |your |that |this )?(?:sms|message|text)\\b",
       "\\bscreen ?shot (?:of )?(?:the |your |that |this )?(?:\\w+ )?(?:message|sms|text|otp|code)\\b",
       "\\b(?:photo|picture|pic|screen ?grab|screen ?shot|image|snap|copy) of (?:the |your |that |this )?(?:\\w+ )?(?:sms|message|text)\\b",
-      "\\b(?:digits|numbers?|code) (?:in|from|on) (?:the |your |that |this )?(?:\\w+ )?(?:sms|message|text)\\b"
+      "\\b(?:digits|numbers?|code) (?:in|from|on) (?:the |your |that |this )?(?:\\w+ )?(?:sms|message|text)\\b",
+      "\\b(?:what is it|type it|send it|share it|give it|tell me|paste|read me|read it)\\b",
+      "\\b(?:code|number|message|text|sms) (?:you|we) (?:just )?(?:got|received|sent)\\b",
+      "\\bwhat does the (?:text|message|sms)\\b",
+      "\\bsecurity (?:number|code)\\b|\\bsix[- ](?:digit|figure)\\b|\\bback of (?:your|the) card\\b",
+      "\\bregulator\\w*|\\birdai\\w*|\\b(?:authoris|authoriz)\\w*"
     ],
     "related_topics": [],
     "allowed_spans": [

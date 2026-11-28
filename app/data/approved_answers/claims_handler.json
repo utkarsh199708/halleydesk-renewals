@@ -1,7 +1,7 @@
 {
   "id": "AA-CLAIMS_HANDLER",
   "topic": "claims_handler",
-  "version": 1,
+  "version": 2,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -42,7 +42,11 @@
       "\\bhassle[- ]free\\b",
       "\\bclaim (?:pass|approve|settle|clear) (?:ho jayega|ho jaayega|karwa)\\w*",
       "\\b(?:24 ?x ?7|24/7|round the clock)\\b",
-      "\\bno paperwork\\b"
+      "\\bno paperwork\\b",
+      "\\bsail\\w* through\\b",
+      "\\bformality\\b",
+      "\\baccepts? (?:every|all|any) claims?\\b",
+      "\\bpass hi ho(?:ga|gi)\\b"
     ],
     "related_topics": [
       "cashless",
