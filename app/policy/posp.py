@@ -25,10 +25,16 @@ from app.models import QUALIFIED_ROLES
 FIELDS = ("person_id", "name", "role")
 REFUSAL = (
     "No qualified person (POSP or BQP) is named for this renewal in the v2.0 data, so the policy cannot be "
-    "issued. A person must add the responsible POSP or BQP in v2.0 first."
+    "issued. A person must check the responsible POSP or BQP: correct it in v2.0 and on this renewal's record "
+    "(a renewal already in the book is not read again from v2.0), then issue the policy."
 )
 MAX_PERSON_ID = 128  # a longer registration id is refused, not truncated or printed (RR-133)
 MAX_NAME = 200  # a longer qualified-person name is refused (RR-133)
+# Words that stand for "nobody" (also what a mishandled null becomes), compared in lower case with
+# spaces and punctuation removed. A name or id that is only one of these is no person.
+PLACEHOLDERS = frozenset({
+    "na", "none", "null", "nil", "tbd", "tba", "unknown", "notapplicable", "nobody", "0", "x",
+})
 
 
 def _as_mapping(value: Any) -> Mapping[str, Any] | None:
@@ -81,8 +87,18 @@ def _visible(value: Any) -> str:
 
 
 def _readable(text: str) -> bool:
-    """True when the text holds at least one letter or digit."""
-    return any(char.isalnum() for char in text)
+    """True when the text holds a letter or digit and is not a placeholder word such as N/A, None or TBD."""
+    squeezed = "".join(char for char in text.lower() if char.isalnum())
+    return bool(squeezed) and squeezed not in PLACEHOLDERS
+
+
+def _scalar_text(value: Any) -> str | None:
+    """A field value as text when it is a string or a whole number; None for anything else (a list, a bool, an object)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (str, int)):
+        return str(value)
+    return None
 
 
 def is_empty_block(block: Any) -> bool:
@@ -108,14 +124,13 @@ def clean_person(block: Any) -> dict[str, str] | None:
     data = _as_mapping(block)
     if not data:
         return None
-    raw_id, raw_name = data.get("person_id"), data.get("name")
-    if not isinstance(raw_id, str) or not isinstance(raw_name, str):
+    raw = {key: _scalar_text(data.get(key)) for key in FIELDS}
+    if raw["person_id"] is None or raw["name"] is None:
         return None
-    # The length caps are checked on the raw strings first so an oversized value is refused without
-    # being normalized (or later printed/written back); cleaning can only shrink the text.
-    if len(raw_id) > MAX_PERSON_ID or len(raw_name) > MAX_NAME:
+    # An oversized id or name is refused on the raw text, before it is normalized, printed or written back.
+    if len(raw["person_id"]) > MAX_PERSON_ID or len(raw["name"]) > MAX_NAME:
         return None
-    person = {key: _visible(data.get(key)) for key in FIELDS}
+    person = {key: _visible(value) for key, value in raw.items()}
     if not _readable(person["person_id"]) or not _readable(person["name"]):
         return None
     person["role"] = person["role"].upper()

@@ -360,7 +360,7 @@ ALLOWED_RENEWAL_CHANGES = {
 }
 ALLOWED_NEW_ACTIONS = {
     "message_in", "message_out", "tool_called", "quotes_shown", "handoff_raised", "v2_status_pushed",
-    "assistant_history_reset",
+    "assistant_history_reset", "assistant_turn_cost",  # RR-100: token counts only
 }
 
 

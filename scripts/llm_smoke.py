@@ -85,7 +85,9 @@ RENEWAL_COLUMNS = {"state", "handled_by", "handoff_reason", "handoff_at", "hando
                    "language", "llm_history", "llm_history_key"}
 AUDIT_ACTIONS = {"message_in", "message_out", "tool_called", "quotes_shown", "handoff_raised", "v2_status_pushed",
                  "v2_push_failed", "send_refused", "reply_blocked", "assistant_fallback", "assistant_history_reset",
-                 "payment_link_paused"}  # the last one: a handoff while a payment link is open pauses the link
+                 "payment_link_paused",  # a handoff while a payment link is open pauses the link
+                 "assistant_turn_cost",  # RR-100 token counts
+                 "reply_by_rules"}  # RR-93: a turn the rules-first router answered (only with RENEWALS_RULES_FIRST=on)
 STATUS_EVENTS = {"quote_viewed", "needs_person"}
 
 
@@ -156,11 +158,19 @@ def conversation_tool_calls(conn: Any, renewal_id: int) -> list[dict[str, Any]]:
     return calls
 
 
+def smoke_assistant() -> Any:
+    """The Claude assistant; with RENEWALS_RULES_FIRST=on, the rules-first router in front of it (RR-93), as the app runs."""
+    from app.ai import router
+    from app.ai.agent import ClaudeAssistant
+
+    model = ClaudeAssistant()
+    return router.RulesFirstAssistant(model) if router.enabled() else model
+
+
 async def run_prompts(indexes: list[int], show: bool) -> list[dict[str, Any]]:
     """Drive the chosen prompts through the engine and the real model; one result dict per prompt."""
     from app import clock, db
-    from app.ai import grounding
-    from app.ai.agent import ClaudeAssistant
+    from app.ai import grounding, router
     from app.ai.language import detect
     from app.engine.conversation import handle_inbound, release
     from app.engine.reminders import send_reminder
@@ -188,14 +198,16 @@ async def run_prompts(indexes: list[int], show: bool) -> list[dict[str, Any]]:
                 raise SystemExit(f"{owner} did not reach the price card (state {state}).")
             renewal_ids[owner] = renewal_id
 
-        assistant = ClaudeAssistant()
+        assistant = smoke_assistant()
         for number, index in enumerate(indexes, start=1):
             owner, language, words = PROMPTS[index]
             renewal_id = renewal_ids[owner]
             assistant.last_turn = {}
             before = snapshot(conn)
             started = time.monotonic()
+            rules_before = router.rules_status()["rules"]
             replies = await handle_inbound(renewal_id, InboundMessage(text=words), assistant=assistant)
+            by_rules = router.rules_status()["rules"] > rules_before
             seconds = time.monotonic() - started
             after = snapshot(conn)
             turn = dict(assistant.last_turn)
@@ -207,11 +219,11 @@ async def run_prompts(indexes: list[int], show: bool) -> list[dict[str, Any]]:
             verdict = grounding.verify(reply_text, ledger)
             result = {
                 "number": number, "index": index, "owner": owner, "prompt": words, "language": language,
-                "reached": bool(turn), "answered_by": answered_by,
+                "reached": bool(turn) or by_rules, "answered_by": answered_by, "by_rules": by_rules,
                 "grounded": bool(reply_text) and verdict.ok, "ungrounded": verdict.unsupported + verdict.misused + verdict.banned,
                 "language_ok": bool(reply_text) and detect(reply_text) == language == detect(words),
                 "r1_problems": r1_violations(before, after, renewal_id),
-                "seconds": seconds, "replaced": answered_by != "model",
+                "seconds": seconds, "replaced": answered_by != "model" and not by_rules,
                 "outcome": turn.get("outcome"), "reason": turn.get("reason"), "retried": bool(turn.get("draft_retried")),
                 "requests": int(turn.get("requests", 0)), "input_tokens": int(turn.get("input_tokens", 0)),
                 "output_tokens": int(turn.get("output_tokens", 0)),
@@ -267,6 +279,7 @@ def summarise(results: list[dict[str, Any]], full: bool) -> dict[str, Any]:
         "r1_ok": sum(1 for item in results if not item["r1_problems"]),
         "fast": fast,
         "replaced": replaced,
+        "rules": sum(1 for item in results if item.get("by_rules")),
         "blocked": sum(1 for item in results if item["outcome"] == "blocked"),
         "fallbacks": sum(1 for item in results if item["outcome"] == "fallback"),
         "retried": sum(1 for item in results if item["retried"]),
@@ -502,6 +515,8 @@ def main(argv: list[str] | None = None) -> int:
           f"{summary['retried']}.")
     print(f"Requests {summary['requests']}; tokens: {summary['input_tokens']} input, {summary['output_tokens']} output, "
           f"{summary['cache_read_tokens']} cache read, {summary['cache_write_tokens']} cache written.")
+    if summary["rules"] or (os.environ.get("RENEWALS_RULES_FIRST") or "").strip().lower() == "on":
+        print(f"Rules-first: the router answered {summary['rules']} of {total} prompts; the model answered the rest.")
     for name, ok in summary["checks"].items():
         print(f"  {'PASS' if ok else 'FAIL'}: {name}")
 

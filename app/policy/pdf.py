@@ -14,6 +14,7 @@ Devanagari conjuncts are not shaped; a name is still printed in Devanagari, not 
 from __future__ import annotations
 
 import struct
+import zlib
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -212,9 +213,10 @@ def _embedded_font_objects(code_points: list[int]) -> list[bytes]:
     ).encode("latin-1")
     font_bytes = data["raw"]
     cid_map_stream = b"<< /Length " + str(len(cid_map)).encode() + b" >>\nstream\n" + bytes(cid_map) + b"\nendstream"
+    packed = zlib.compress(font_bytes, 9)  # no font-subsetting library is a dependency, so the file is deflated
     font_stream = (
-        b"<< /Length " + str(len(font_bytes)).encode() + b" /Length1 " + str(len(font_bytes)).encode()
-        + b" >>\nstream\n" + font_bytes + b"\nendstream"
+        b"<< /Length " + str(len(packed)).encode() + b" /Length1 " + str(len(font_bytes)).encode()
+        + b" /Filter /FlateDecode >>\nstream\n" + packed + b"\nendstream"
     )
     return [
         b"<< /Type /Font /Subtype /Type0 /BaseFont /Mukta-Regular /Encoding /Identity-H /DescendantFonts [8 0 R] >>",
@@ -290,7 +292,7 @@ def _schedule_pdf(title: str, subtitle: str, rows: list[tuple[str, str]], footer
     for x, yy, text, size, font in lines:
         plain = _plain(text)
         if _needs_unicode(plain):
-            code_points.update(plain)
+            code_points.update(map(ord, plain))
             planned.append((x, yy, plain, size, font, True))
         else:
             planned.append((x, yy, plain, size, font, False))
@@ -307,12 +309,13 @@ def _schedule_pdf(title: str, subtitle: str, rows: list[tuple[str, str]], footer
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R "
-        b"/Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> >>",
+        b"/Resources << /Font << /F1 5 0 R /F2 6 0 R" + (b" /F3 7 0 R" if code_points else b"") + b" >> >> >>",
         b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
     ]
-    objs += _embedded_font_objects(sorted(code_points))
+    if code_points:  # the font is embedded only when some line needs it
+        objs += _embedded_font_objects(sorted(code_points))
 
     out = bytearray(b"%PDF-1.4\n")
     offsets = []

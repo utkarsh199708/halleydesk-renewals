@@ -6,6 +6,7 @@
 <title>Operations console: Ria Renewals demo</title>
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/console.css">
+<link rel="stylesheet" href="/css/console-tools.css">
 </head>
 <body class="console-page">
 <div class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
@@ -35,6 +36,7 @@
 </header>
 
 <div id="notice" class="con-notice" role="status" aria-live="polite" hidden></div>
+<div id="send-pause" class="con-notice is-danger" role="alert" hidden></div>
 
 <section id="this-renewal" class="strip" aria-label="This renewal">
   <div class="strip-head">
@@ -49,6 +51,7 @@
 <nav class="tabs" role="tablist" aria-label="Console views">
   <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="tab-renewals">Renewals</button>
   <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-integration">Integration</button>
+  <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-pilot">Pilot report</button>
   <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-audit">Audit</button>
 </nav>
 
@@ -104,6 +107,42 @@
       </div>
       <p class="panel-note">Open handoffs, oldest first. While a person has a conversation the assistant stays silent.</p>
       <div id="needs-list"></div>
+    </section>
+
+    <section id="money-tiles" class="card panel" aria-labelledby="money-title">
+      <div class="panel-head">
+        <h2 id="money-title">Money and timing</h2>
+        <span class="sim-label" id="money-label">Demo data: sample renewals and simulated payments. No real money.</span>
+      </div>
+      <div class="money-tiles" id="money-tiles-body"></div>
+    </section>
+
+    <section id="bulk-tools" class="card panel" aria-labelledby="bulk-title">
+      <div class="panel-head">
+        <h2 id="bulk-title">Bulk reminders and downloads</h2>
+        <span class="sim-label">Sample data</span>
+      </div>
+      <p class="panel-note">Tick renewals and send the next reminder to all of them. Each one goes through the same rules as a single reminder (consent, opt-out, stop rules); a refused row shows why. Click a column name to sort.</p>
+      <div class="bulk-bar">
+        <button type="button" id="bulk-send" class="btn btn-primary" disabled>Send reminders to selected</button>
+        <span class="muted" id="bulk-count">0 selected</span>
+        <a class="btn" href="/api/console/renewals.csv" download>Download book (CSV)</a>
+        <a class="btn" href="/api/console/audit.csv" download>Download audit trail (CSV)</a>
+      </div>
+      <div id="bulk-result" class="panel-note" role="status" aria-live="polite"></div>
+      <div class="table-wrap bulk-scroll">
+        <table class="table">
+          <thead id="bulk-head"></thead>
+          <tbody id="bulk-rows"></tbody>
+        </table>
+      </div>
+      <h3>Dealers, sortable</h3>
+      <div class="table-wrap">
+        <table class="table">
+          <thead id="sortable-dealer-head"></thead>
+          <tbody id="sortable-dealer-rows"></tbody>
+        </table>
+      </div>
     </section>
 
     <section id="book" class="card panel" aria-labelledby="book-title">
@@ -164,6 +203,28 @@
           </table>
         </div>
       </section>
+
+      <section id="cost" class="card panel" aria-labelledby="cost-title">
+        <div class="panel-head">
+          <h2 id="cost-title">Cost</h2>
+          <span class="sim-label">Estimate from list prices</span>
+        </div>
+        <p class="panel-note" id="cost-note"></p>
+        <div class="cost-tiles" id="cost-tiles"></div>
+        <p class="panel-note" id="cost-split"></p>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Cost per renewal</th><th>Model (USD)</th><th>WhatsApp (INR)</th><th>Total (INR)</th></tr></thead>
+            <tbody id="cost-renewal-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Cost per day</th><th>Model (USD)</th><th>WhatsApp (INR)</th><th>Total (INR)</th></tr></thead>
+            <tbody id="cost-day-rows"></tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </div>
 
@@ -210,10 +271,36 @@
       </div>
     </section>
   </div>
+
+  <div id="tab-pilot" class="tab-panel" role="tabpanel" hidden>
+    <section class="card panel" aria-labelledby="pilot-report-title">
+      <div class="panel-head">
+        <h2 id="pilot-report-title">Weekly pilot report (synthetic example)</h2>
+        <span class="sim-label">Synthetic data, not a measurement</span>
+      </div>
+      <p class="panel-note" id="pilot-notice"><strong></strong></p>
+      <p class="panel-note" id="pilot-report-week">Loading weekly report...</p>
+      <p class="panel-note" id="pilot-assignment"></p>
+      <div class="bulk-bar">
+        <a class="btn" href="/api/console/pilot-weekly.html" download>Download HTML report</a>
+        <a class="btn" href="/api/console/pilot-weekly.csv" download>Download CSV</a>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Group</th><th>Assigned</th><th>Issued</th><th>Completion rate</th><th>Renewed before expiry</th><th>Engaged TAT median</th><th>Engaged TAT 90th</th><th>Renewal TAT median</th><th>Renewal TAT 90th</th></tr></thead>
+          <tbody id="pilot-group-rows"></tbody>
+        </table>
+      </div>
+      <p class="panel-note" id="pilot-report-source"></p>
+      <ul class="panel-note" id="pilot-definitions"></ul>
+    </section>
+  </div>
 </main>
 
 <aside id="detail" class="detail" aria-label="Renewal detail" hidden></aside>
 
 <script type="module" src="/js/console.js"></script>
+<script type="module" src="/js/pause.js"></script>
+<script type="module" src="/js/console-tools.js"></script>
 </body>
 </html>

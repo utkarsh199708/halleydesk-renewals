@@ -76,6 +76,9 @@ def modes() -> dict[str, str]:
     }
 
 
+# Cloud Run's front end answers /healthz itself (a Google 404), so the same body
+# is also served at /api/healthz, which reaches the app there.
+@router.api_route("/api/healthz", methods=["GET", "HEAD"])
 @router.api_route("/healthz", methods=["GET", "HEAD"])
 def healthz(request: Request) -> dict[str, Any]:
     """Status and the six modes. Open without an access code."""

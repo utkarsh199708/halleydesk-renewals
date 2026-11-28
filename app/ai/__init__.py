@@ -65,15 +65,32 @@ def _simulated_assistant() -> Any:
 
 
 def get_assistant() -> Any:
-    """The assistant to use for the next turn: Claude when it is set up and importable, else the simulated one."""
+    """The assistant to use for the next turn: Claude when it is set up and importable, else the simulated one.
+
+    With ``RENEWALS_RULES_FIRST=on`` the Claude assistant comes with the rules-first router in front of it
+    (``app.ai.router``, RR-93); off (the default) it is returned as it is.
+    """
     settings = get_settings()
     if settings.assistant_mode == "claude" and _agent_available():
         try:
             module = importlib.import_module("app.ai.agent")
-            return module.ClaudeAssistant()
+            return _rules_first(module.ClaudeAssistant())
         except Exception:  # the SDK or the module failed to load: the journey still runs
             pass
     return _simulated_assistant()
+
+
+def _rules_first(model: Any) -> Any:
+    """The hook before the model call (RR-93): the router in front of ``model`` when the switch is on, else
+    ``model`` itself. A router that cannot load leaves the model in place. Never raises."""
+    try:
+        from app.ai import router
+
+        if router.enabled():
+            return router.RulesFirstAssistant(model)
+    except Exception as error:
+        log.warning("rules-first router not used: reason=%s", type(error).__name__)
+    return model
 
 
 def _mode_reason() -> str | None:

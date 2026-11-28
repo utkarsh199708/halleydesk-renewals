@@ -12,7 +12,7 @@ import os
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -22,9 +22,31 @@ WEB_DIR = ROOT / "web"
 
 DEFAULT_PARTNER_NAME = "Demo Motors Insurance Broking"
 DEFAULT_MODEL = "claude-haiku-5-5"
+JUDGE_MODEL = "claude-sonnet-5-5"
+"""The eval judge (RR-89 / C-04), pinned by exact id: never the model under test. Changing it means a new judge baseline."""
+JUDGE_EFFORT = "low"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 4300
 DEFAULT_DB_PATH = "var/renewals.db"
+
+PRICE_TABLE = {
+    "version": "2026-10-01.1",
+    "effective": "2026-10-01",
+    "label": "Estimate from list prices",
+    "default_model": DEFAULT_MODEL,
+    # US dollars per million tokens.
+    "llm_usd_per_million": {
+        "claude-haiku-5-5": {"input": 0.10, "cache_read": 0.01, "cache_write": 0.125, "output": 0.50},
+    },
+    # Template rates (marketing, utility) are NOT here: they live in app/channel/templates.py (RR-94).
+    # Only the service rate lives here, because templates.py prices service at 0.0 (inside the window).
+    "service_inr": 0.115,
+    "free_service_messages_per_month": 1000,
+    # Used only to show one total in rupees; the dollar and rupee parts are always shown apart.
+    "usd_inr_assumed": 88.0,
+}
+"""The versioned price table behind the console cost panel. List prices, not a bill. Change a price by adding a
+new version with a new effective date."""
 
 LLM_CHOICES = ("auto", "claude", "simulated")
 
@@ -37,6 +59,16 @@ _request_base: ContextVar[str | None] = ContextVar("renewals_request_base", defa
 
 class ConfigError(RuntimeError):
     """A setting is wrong, or the app must not start with these settings."""
+
+
+def _non_negative_float(name: str, default: float, *, minimum: float = 0.0) -> float:
+    """A float from the environment; the default when it is missing, not a number or below ``minimum``."""
+    raw = os.environ.get(name, "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value >= minimum and value == value and value != float("inf") else default
 
 
 @dataclass(frozen=True)
@@ -61,6 +93,10 @@ class Settings:
     show_service_facts: bool
     baseline_tat: str | None
     reminder_style: str = "utility"
+    bsp_markup_inr: float = 0.0
+    usd_inr: float = 88.0
+    scheduler: bool = False
+    scheduler_interval_seconds: int = 60
 
     @property
     def var_dir(self) -> Path:
@@ -103,6 +139,21 @@ class Settings:
         if start <= end:
             return start <= clock_time < end
         return clock_time >= start or clock_time < end  # the window crosses midnight
+
+    def quiet_hours_end(self, moment: datetime) -> datetime | None:
+        """When the quiet hours that hold this moment end; None when the moment is outside them.
+
+        Before midnight in a window that crosses it, that is the end time on the next day; after
+        midnight, the end time on the same day.
+        """
+        window = self.quiet_hours_window
+        if window is None or not self.in_quiet_hours(moment):
+            return None
+        _, end = window
+        ends = moment.replace(hour=end.hour, minute=end.minute, second=0, microsecond=0)
+        if ends <= moment:
+            ends += timedelta(days=1)
+        return ends
 
     @property
     def base_url(self) -> str:
@@ -214,6 +265,11 @@ def get_settings() -> Settings:
         show_service_facts=_bool("RENEWALS_SHOW_SERVICE_FACTS", True),
         baseline_tat=_text("RENEWALS_BASELINE_TAT"),
         reminder_style=style,
+        bsp_markup_inr=_non_negative_float("RENEWALS_BSP_MARKUP_INR", 0.0),
+        usd_inr=_non_negative_float("RENEWALS_USD_INR", 88.0, minimum=1.0),
+        # Off unless switched on, so the demo never sends a message nobody pressed a button for (RR-16).
+        scheduler=_bool("RENEWALS_SCHEDULER", False),
+        scheduler_interval_seconds=_int("RENEWALS_SCHEDULER_INTERVAL_SECONDS", 60, minimum=1),
     )
 
 
@@ -227,6 +283,12 @@ def check_startable(settings: Settings | None = None) -> Settings:
         raise ConfigError(
             f"Refusing to start: RENEWALS_BIND_HOST is {settings.bind_host}, which other machines "
             "can reach, and RENEWALS_ACCESS_CODE is not set. Set an access code, or bind to 127.0.0.1."
+        )
+    source = (_text("RENEWALS_PRICE_SOURCE") or "demo").lower()  # RR-20: v2.0 prices are not wired into the engine yet
+    if source != "demo":
+        raise ConfigError(
+            f"Refusing to start: RENEWALS_PRICE_SOURCE is {source!r}. Only 'demo' runs in this build: the v2.0 clients "
+            "exist (app/v2) but the engine is not wired to them yet (docs/v2-adapter-contract.md, section 10). Unset it."
         )
     return settings
 

@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, db
-from app.config import WEB_DIR, check_startable
+from app.config import WEB_DIR, check_startable, get_settings
 from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware
 
 log = logging.getLogger("renewals")
@@ -140,9 +140,21 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
 
             ai.enable_warm_up()
             ai.request_warm_up()
+        # The background scheduler runs only when RENEWALS_SCHEDULER is on (off by default: the demo
+        # sends a reminder when a button is pressed, and never waits for a tick).
+        runner = None
+        if get_settings().scheduler:
+            from app.scheduler import Runner
+
+            runner = Runner()
+            runner.start()
+            log.info("The reminder scheduler is on: one tick every %s seconds.", runner.interval)
+        app.state.scheduler = runner
         try:
             yield
         finally:
+            if runner is not None:
+                await runner.stop()
             if warm_assistant:
                 from app import ai
 
@@ -157,6 +169,7 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
         openapi_url=None,
     )
     app.state.problems = problems
+    app.state.scheduler = None  # the running app.scheduler.Runner, set at start-up when the scheduler is on
 
     # The middleware added last runs first: headers, then the body cap, then the access gate.
     app.add_middleware(AccessGateMiddleware)

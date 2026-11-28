@@ -227,13 +227,15 @@ QUALIFIED_ROLES = ("POSP", "BQP")
 class QualifiedPerson(_Open):
     """The responsible qualified person for a renewal, as v2.0 sends it. Optional in the IN record.
 
-    Every field may be missing or blank here so that a gap never stops the import; a policy is
-    issued only when ``app.policy.posp.resolve_person`` finds all three filled (fail closed).
+    Every field is typed loosely (missing, blank, a number, a list) so that a gap or a wrong type
+    never stops the import; a policy is issued only when ``app.policy.posp.resolve_person`` finds
+    a readable id, a readable name and the role POSP or BQP (fail closed). A block that is not an
+    object at all is kept under ``unreadable`` so it still counts as "sent" and is refused.
     """
 
-    person_id: str | None = None  # the registration id, for example POSP-DEMO-0001 in the demo
-    name: str | None = None
-    role: str | None = None  # POSP or BQP
+    person_id: Any = None  # the registration id, for example POSP-DEMO-0001 in the demo
+    name: Any = None
+    role: Any = None  # POSP or BQP
 
 
 class DemoBlock(_Open):
@@ -257,6 +259,14 @@ class RenewalDue(_Open):
     kyc: Kyc | None = None
     qualified_person: QualifiedPerson | None = None  # RR-68; when absent the v2.0 dealer list is asked
     demo: DemoBlock | None = Field(default=None, alias="_demo")
+
+    @field_validator("qualified_person", mode="before")
+    @classmethod
+    def _person_block_never_stops_the_import(cls, value: Any) -> Any:
+        """A person block that is not an object (a string, a number, a list) is kept, unread, to be refused at issue."""
+        if value is None or isinstance(value, dict) or isinstance(value, QualifiedPerson):
+            return value
+        return {"unreadable": value}
 
     def to_record(self) -> dict[str, Any]:
         """The record as JSON-ready data, with the mock block under its ``_demo`` name."""
