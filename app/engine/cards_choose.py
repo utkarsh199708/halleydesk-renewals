@@ -23,6 +23,7 @@ import sqlite3
 from typing import Any
 
 from app.channel.templates import rupees
+from app.channel.limits import MAX_LIST_ROWS
 from app.config import get_settings
 from app.engine import cards, handlers, handlers_more
 from app.engine import send as outbound
@@ -114,10 +115,14 @@ def question_card(lang: str = cards.DEFAULT_LANGUAGE) -> list[OutboundMessage]:
 
 
 def sorted_card(
-    quote_set: QuoteSet, sort: str, dealer_name: str = "", lang: str = cards.DEFAULT_LANGUAGE,
-    *, service_facts: bool | None = None,
+    quote_set: QuoteSet, sort: str, lang: str = cards.DEFAULT_LANGUAGE, *, service_facts: bool | None = None,
 ) -> list[OutboundMessage]:
-    """The same insurers in the order of ``sort``, a Choose row for each, and the other two sorts."""
+    """The same insurers in the order of ``sort``, as text, with Choose rows, the other two sorts and a person row.
+
+    The list holds ten rows. The other-sort rows and the Talk-to-a-person row are always kept; when there are
+    more Choose rows than room is left, the last Choose rows (lowest in this order) are dropped from the list.
+    Every insurer stays in the text of the card.
+    """
     if service_facts is None:
         service_facts = get_settings().show_service_facts
     ordered = sort_quotes(quote_set, sort, service_facts=service_facts)
@@ -131,11 +136,10 @@ def sorted_card(
     ):
         paragraphs.append(text_for("choose_for.demo", lang))
     paragraphs.append(text_for("choose_for.closing", lang))
-    rows = [cards._choose_row(quote, lang) for quote in ordered]
-    others = [s for s in SORTS if s != sort] if service_facts else []
-    for other in others:
-        if len(rows) < 10:
-            rows.append(ListRow(id=f"{SORT_PREFIX}{other}", title=_title(f"row.sort_{other}", lang, 24)))
+    tail = [ListRow(id=f"{SORT_PREFIX}{other}", title=_title(f"row.sort_{other}", lang, 24))
+            for other in SORTS if other != sort and service_facts]
+    tail.append(ListRow(id="talk_to_person", title=cards.text_for("row.talk_to_person", lang)))
+    rows = [cards._choose_row(quote, lang) for quote in ordered][: MAX_LIST_ROWS - len(tail)] + tail
     return cards._messages(paragraphs, rows=rows, list_button=cards.text_for("list.button", lang))
 
 
@@ -165,5 +169,4 @@ def answer(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
         outbound.send_all(conn, renewal_id, question_card(cards.language_of(renewal)))
         return
     quote_set, _ = handlers._current_view(conn, renewal)
-    record = handlers_more._record(renewal)
-    outbound.send_all(conn, renewal_id, sorted_card(quote_set, sort, record.dealer.dealer_name, cards.language_of(renewal)))
+    outbound.send_all(conn, renewal_id, sorted_card(quote_set, sort, cards.language_of(renewal)))

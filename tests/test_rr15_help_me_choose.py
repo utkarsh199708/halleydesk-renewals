@@ -84,7 +84,7 @@ def test_question_card_is_one_question_three_buttons():
 
 
 def test_card_lists_all_insurers_and_marks_missing_garage_data(mixed):
-    messages = cards_choose.sorted_card(mixed, "garages", dealer_name="Demo Motors Dwarka")
+    messages = cards_choose.sorted_card(mixed, "garages")
     text = "\n".join(m.text for m in messages)
     for code in ("Aaa", "Bbb", "Ccc", "Ddd"):
         assert code in text
@@ -97,7 +97,7 @@ def test_card_lists_all_insurers_and_marks_missing_garage_data(mixed):
 
 
 def test_card_has_a_choose_row_for_each_insurer_and_other_two_sorts(mixed):
-    messages = cards_choose.sorted_card(mixed, "price", dealer_name="X")
+    messages = cards_choose.sorted_card(mixed, "price")
     rows = [r.id for m in messages for r in m.rows]
     assert [r for r in rows if r.startswith("choose:")] == [f"choose:q-1-{c}" for c in ("BBB", "CCC", "AAA", "DDD")]
     assert "sort:claims" in rows and "sort:garages" in rows and "sort:price" not in rows
@@ -106,9 +106,9 @@ def test_card_has_a_choose_row_for_each_insurer_and_other_two_sorts(mixed):
 def test_full_panel_of_ten_fits_the_channel(renewal_record):
     quote_set = pricing.price_renewal(renewal_record(), today=TODAY)
     for sort in cards_choose.SORTS:
-        for m in cards_choose.sorted_card(quote_set, sort, dealer_name="Demo Motors Dwarka"):
+        for m in cards_choose.sorted_card(quote_set, sort):
             validate(m)
-        text = "\n".join(m.text for m in cards_choose.sorted_card(quote_set, sort, dealer_name="d"))
+        text = "\n".join(m.text for m in cards_choose.sorted_card(quote_set, sort))
         assert all(q.insurer_name in text for q in quote_set.quotes)
 
 
@@ -207,7 +207,8 @@ async def test_prices_card_gets_the_row_when_switched_on(conn, make_renewal, mon
     assert [b["id"] for b in sent[0]["body"]["buttons"]] == ["sort:price", "sort:claims", "sort:garages"]
 
 
-async def test_the_four_facts_card_offers_the_question_as_a_third_button(conn, make_renewal):
+async def test_the_four_facts_card_offers_the_question_as_a_third_button(conn, make_renewal, monkeypatch):
+    monkeypatch.setenv("RENEWALS_HELP_ME_CHOOSE_ROW", "true")
     from app.engine.reminders import send_reminder
 
     renewal_id = make_renewal()["id"]
@@ -220,7 +221,64 @@ async def test_the_four_facts_card_offers_the_question_as_a_third_button(conn, m
     assert [b["id"] for b in sent[0]["body"]["buttons"]] == ["sort:price", "sort:claims", "sort:garages"]
 
 
-def test_the_prompt_mentions_the_sort_argument():
-    from app.ai import prompt
+async def test_four_facts_card_gets_the_third_button_only_with_the_flag_and_english(conn, make_renewal, monkeypatch):
+    from app.engine.reminders import send_reminder
 
-    assert "sort" in open(prompt.__file__).read() and "garages" in open(prompt.__file__).read()
+    async def buttons(language, flag):
+        if flag:
+            monkeypatch.setenv("RENEWALS_HELP_ME_CHOOSE_ROW", "true")
+        else:
+            monkeypatch.delenv("RENEWALS_HELP_ME_CHOOSE_ROW", raising=False)
+        renewal_id = make_renewal()["id"]
+        conn.execute("UPDATE renewals SET language = ? WHERE id = ?", (language, renewal_id))
+        send_reminder(renewal_id, "operator")
+        await handle_inbound(renewal_id, _tap("see_options"), assistant=_Stub())
+        (card,) = await handle_inbound(renewal_id, _tap("help_me_choose"), assistant=_Stub())
+        return [b["id"] for b in card["body"]["buttons"]]
+
+    assert await buttons("en", False) == ["see_options", "talk_to_person"]
+    assert await buttons("hinglish", False) == ["see_options", "talk_to_person"]
+    assert await buttons("en", True) == ["see_options", "choose_for", "talk_to_person"]
+    assert await buttons("hinglish", True) == ["see_options", "talk_to_person"]
+
+
+def test_ten_insurers_keep_the_other_sorts_and_the_person_row(renewal_record):
+    quote_set = pricing.price_renewal(renewal_record(), today=TODAY)
+    assert len(quote_set.quotes) == 10
+    for sort in cards_choose.SORTS:
+        messages = cards_choose.sorted_card(quote_set, sort)
+        rows = [r.id for m in messages for r in m.rows]
+        assert len(rows) == 10 and rows[-1] == "talk_to_person"
+        assert all(f"sort:{o}" in rows for o in cards_choose.SORTS if o != sort)
+        assert [r for r in rows if r.startswith("choose:")] == [
+            f"choose:{q.quote_id}" for q in cards_choose.sort_quotes(quote_set, sort)][:7]
+        text = "\n".join(m.text for m in messages)
+        assert all(q.insurer_name in text for q in quote_set.quotes)  # every insurer still listed in the text
+
+
+def test_sorted_by_says_price_when_service_facts_are_off(conn, make_renewal, monkeypatch):
+    from app.ai.tools import ToolBox
+
+    monkeypatch.setenv("RENEWALS_SHOW_SERVICE_FACTS", "false")
+    box = ToolBox(conn, make_renewal()["id"])
+    for sort in ("claims", "garages"):
+        result = box.call("compare_quotes", {"sort": sort})
+        assert result["sorted_by"] == "price"
+        assert [o["premium"] for o in result["options"]] == sorted(o["premium"] for o in result["options"])
+
+
+def test_taps_register_without_importing_cards_choose():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = (
+        "import sys\n"
+        "from app.engine import registry\n"
+        "assert 'app.engine.cards_choose' not in sys.modules\n"
+        "assert registry.is_registered('choose_for') and registry.is_registered('sort:price')\n"
+        "import app.engine.cards_choose\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parent.parent,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

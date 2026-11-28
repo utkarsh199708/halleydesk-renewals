@@ -406,7 +406,7 @@ class ToolBox:
             position = {q.insurer_code: i for i, q in enumerate(cards_choose.sort_quotes(
                 quote_set, sort, service_facts=facts["show_service_facts"]))}
             facts["options"].sort(key=lambda option: position[option["insurer_code"]])
-            facts["sorted_by"] = sort
+            facts["sorted_by"] = sort if facts["show_service_facts"] else "price"
 
         overall = compare.compare(quote_set, rec)["options"]
         def leaders(label: str) -> list[dict[str, Any]]:
