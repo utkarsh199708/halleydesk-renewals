@@ -73,3 +73,24 @@ def test_the_real_judge_without_a_key_stops_before_anything_runs(tmp_path: Path,
 
 def test_model_mode_needs_a_key(tmp_path: Path) -> None:
     assert _script().main(["--mode", "model", "--sample", "1", "--out-dir", str(tmp_path)]) == 2
+
+
+def test_the_judge_is_refused_when_the_app_would_run_the_same_model_padded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    script = _script()
+    monkeypatch.setattr(script, "_run", lambda *a, **k: pytest.fail("the run must not start"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "placeholder-not-a-key")
+    monkeypatch.setenv("RENEWALS_LLM_MODEL", " claude-sonnet-5-5")
+    assert script.main(["--mode", "model", "--judge", "anthropic", "--out-dir", str(tmp_path)]) == 2
+    assert "model under test" in capsys.readouterr().out
+
+
+def test_a_broken_judge_answer_exits_2_not_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = _script()
+
+    class Broken(judge.MockJudge):
+        def judge_many(self, items):  # type: ignore[no-untyped-def]
+            raise judge.JudgeError("the judge's answer is not JSON")
+
+    monkeypatch.setattr(judge, "get_judge", lambda **_k: Broken())
+    assert script.main(["--sample", "1", "--out-dir", str(tmp_path)]) == 2

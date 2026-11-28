@@ -44,7 +44,7 @@ def test_the_synchronous_path_sends_the_pinned_model_low_effort_and_the_key_only
     real = judge.AnthropicJudge(client=httpx.Client(transport=httpx.MockTransport(handler), base_url=judge.API_BASE))
     verdicts = real.judge_many(ITEMS)
     assert [v.scores["tone"] for v in verdicts] == [5, 5]
-    assert all(v.judge_id == config.JUDGE_MODEL and v.rubric == "judge-v1" for v in verdicts)
+    assert all(v.judge_id == config.JUDGE_MODEL and v.rubric == judge.rubric_version() for v in verdicts)
     body = json.loads(seen[0].content)
     assert seen[0].url.path == "/v1/messages"
     assert body["model"] == config.JUDGE_MODEL and body["output_config"] == {"effort": "low"}
@@ -119,3 +119,69 @@ def test_no_key_means_no_real_judge(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     with pytest.raises(judge.JudgeError, match="ANTHROPIC_API_KEY"):
         judge.AnthropicJudge().judge_many(ITEMS[:1])
+
+
+def _fake(handler: Any, **kwargs: Any) -> judge.AnthropicJudge:
+    return judge.AnthropicJudge(client=httpx.Client(transport=httpx.MockTransport(handler), base_url=judge.API_BASE),
+                                poll_seconds=0, sleep=lambda _s: None, **kwargs)
+
+
+def test_a_malformed_200_answer_is_a_judge_error_not_a_crash() -> None:
+    def html(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>gateway</html>")
+
+    with pytest.raises(judge.JudgeError, match="not JSON"):
+        _fake(html).judge_many(ITEMS[:1])
+    with pytest.raises(judge.JudgeError, match="not JSON"):
+        _fake(html, batch=True).judge_many(ITEMS[:1])
+
+    def odd_shape(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"content": "not a list"})
+
+    with pytest.raises(judge.JudgeError):
+        _fake(odd_shape).judge_many(ITEMS[:1])
+
+    def truncated(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "b", "processing_status": "ended", "results_url": f"{judge.API_BASE}/r"})
+        return httpx.Response(200, text="{truncated")
+
+    with pytest.raises(judge.JudgeError, match="results"):
+        _fake(truncated, batch=True).judge_many(ITEMS[:1])
+
+    def no_id(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"processing_status": "in_progress"})
+
+    with pytest.raises(judge.JudgeError):
+        _fake(no_id, batch=True).judge_many(ITEMS[:1])
+
+
+def test_a_transient_overload_is_retried_a_bounded_number_of_times() -> None:
+    answers = iter([httpx.Response(529, json={"error": {"type": "overloaded_error"}}),
+                    httpx.Response(503), httpx.Response(200, json=_message(_answer(4)))])
+    assert _fake(lambda request: next(answers)).judge_many(ITEMS[:1])[0].scores["tone"] == 4
+
+    calls = {"n": 0}
+
+    def always_busy(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(429, json={"error": {"type": "rate_limit_error"}})
+
+    with pytest.raises(judge.JudgeError, match="429"):
+        _fake(always_busy).judge_many(ITEMS[:1])
+    assert calls["n"] == 1 + judge.RETRIES
+
+    def bad_request(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(400, json={"error": {"type": "invalid_request_error"}})
+
+    calls["n"] = 0
+    with pytest.raises(judge.JudgeError, match="400"):
+        _fake(bad_request).judge_many(ITEMS[:1])
+    assert calls["n"] == 1                                    # a client error is not retried
+
+    def broken_transport(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    with pytest.raises(judge.JudgeError, match="ConnectError"):
+        _fake(broken_transport).judge_many(ITEMS[:1])
