@@ -360,7 +360,7 @@ Paths and header names above are the stub's. They are placeholders for v2.0's ow
   * a key used again with a different payload is refused before sending;
   * a push that runs out of attempts stays in the outbox with no answer, and `retry_pending()` sends it again later with the same key. An answered row is never sent again;
   * an answer that does not match the `Ack` table is not taken as proof of storage: the push stays pending.
-* In the file option the outbound files are the ledger: a key already written is not written again, even from a fresh process with an empty outbox.
+* In the file option the outbound files are the ledger: a key already written is not written again, even from a fresh process with an empty outbox. A line cut off by a crash (even inside a multi-byte character) is skipped as unconfirmed and closed off, so later pushes carry on and `retry_pending()` writes that key again, once.
 
 **Pilot note.** Today a push runs inside the engine's database transaction. With a real network, the pilot should send from a background outbox worker (`retry_pending()`) and keep the in-line retry budget short, so a slow v2.0 never holds the database.
 

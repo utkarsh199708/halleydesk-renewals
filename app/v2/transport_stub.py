@@ -473,10 +473,14 @@ class FileDropStub:
         return final
 
     def read_outbound(self) -> list[dict[str, Any]]:
-        """Every line of every outbound file, oldest file first."""
+        """Every complete line of every outbound file, oldest file first. A line torn by a crash is skipped."""
         lines = []
         for path in sorted(self.outbound_dir.glob("v2_out_*.jsonl")) if self.outbound_dir.is_dir() else []:
-            lines += [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            for raw in path.read_bytes().split(b"\n"):
+                try:
+                    lines.append(json.loads(raw.decode("utf-8"))) if raw.strip() else None
+                except ValueError:  # UnicodeDecodeError is one too
+                    continue
         return lines
 
     def count_key(self, idempotency_key: str) -> int:
