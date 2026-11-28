@@ -30,7 +30,7 @@ from typing import Any
 
 from app import clock, db, runtime
 from app.config import get_settings
-from app.engine import reminders, state
+from app.engine import pause, reminders, state, stopguard
 from app.engine import send as outbound
 from app.scheduler import queue
 from app.scheduler.due import Schedule, due_step
@@ -52,6 +52,7 @@ class TickResult:
     queued: list[tuple[int, int]] = field(default_factory=list)
     dropped: list[tuple[int, int]] = field(default_factory=list)
     errors: int = 0
+    paused: bool = False  # RR-25: a stop condition paused sending, so this tick sent nothing
 
     def as_dict(self) -> dict[str, Any]:
         """The counts, as stored under ``LAST_TICK_KEY``."""
@@ -74,8 +75,10 @@ def tick() -> TickResult:
     conn = db.connect()
     try:
         schedule = Schedule.load()
-        _release_queue(conn, now, result)
-        _send_due(conn, now, schedule, result)
+        result.paused = stopguard.tick(conn, now)  # RR-25: the stop conditions are checked first, on every tick
+        if not result.paused:
+            _release_queue(conn, now, result)
+            _send_due(conn, now, schedule, result)
         runtime.set(conn, LAST_TICK_KEY, json.dumps(result.as_dict()))
     finally:
         conn.close()
@@ -114,8 +117,8 @@ def _release_queue(conn: sqlite3.Connection, now: datetime, result: TickResult) 
 def _release_one(conn: sqlite3.Connection, queue_id: int, now: datetime) -> tuple[str, int, int] | None:
     """Send one queued reminder, or drop it with the reason. Runs inside the caller's transaction."""
     held = queue.get(conn, queue_id)
-    if held is None or held["status"] != queue.QUEUED:
-        return None  # another process dealt with it
+    if held is None or held["status"] != queue.QUEUED or pause.is_paused(conn):
+        return None  # another process dealt with it, or sending is paused (RR-25): it stays queued
     renewal_id, number = int(held["renewal_id"]), int(held["step"])
     renewal = outbound.get_renewal(conn, renewal_id)
     if renewal is None:
@@ -140,6 +143,8 @@ def _release_one(conn: sqlite3.Connection, queue_id: int, now: datetime) -> tupl
         if sent.sent:
             queue.mark_sent(conn, queue_id, sent.message_id, now)
             return ("sent", renewal_id, number)
+        if pause.is_paused(conn):
+            return None  # RR-25: refused because sending paused just now; it stays queued
         why = sent.reason or "The message was refused"
     queue.drop(conn, held, why, now)
     return ("dropped", renewal_id, number)
@@ -181,6 +186,8 @@ def _send_one(conn: sqlite3.Connection, renewal_id: int, now: datetime, schedule
     renewal = outbound.get_renewal(conn, renewal_id)
     if renewal is None or renewal["is_sample_history"] or queue.waiting_for(conn, renewal_id) is not None:
         return None
+    if pause.is_paused(conn):
+        return None  # RR-25: paused since this tick began; the reminder is neither sent nor written off
     step = due_step(renewal, now, schedule, queue.last_queued_for(conn, renewal_id))
     if step is None or reminders.blocked(renewal, now) is not None:
         return None  # another tick sent it, or the gate changed its mind since the first look
@@ -192,6 +199,8 @@ def _send_one(conn: sqlite3.Connection, renewal_id: int, now: datetime, schedule
     sent = reminders.deliver(conn, renewal, step, "system", now=now, trail={"by": BY_SCHEDULER})
     if sent.sent:
         return ("sent", renewal_id, number)
+    if pause.is_paused(conn):
+        return None  # RR-25: refused because sending paused just now; that day is not written off
     # The channel refused it (audited by the send path). Written down, so the next tick does not try again.
     queue.record_dropped(conn, renewal_id, number, sent.reason or "The message was refused", now)
     return ("dropped", renewal_id, number)
