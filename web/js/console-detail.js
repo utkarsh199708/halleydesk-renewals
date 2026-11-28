@@ -725,11 +725,15 @@ function drawNextReminder(data) {
   }
   if (queued) {
     const at = formatTime(queued.release_at);
+    const when = formatTime(queued.next_release_at || queued.release_at);
+    const step = `A reminder (step ${queued.step})`;
     const words = {
-      waiting: `A reminder (step ${queued.step}) is queued and goes out at ${at}.`,
-      scheduler_off: `A reminder (step ${queued.step}) is queued for ${at}, but the scheduler is off, so it will not go out. It is checked again when the scheduler is on.`,
-      sent_since: `A reminder (step ${queued.step}) was queued, but that step has been sent since. It will be dropped and nothing more goes out.`,
-      overdue: `A reminder (step ${queued.step}) is queued. Its time (${at}) has passed and it goes out when the scheduler next runs, if it is still owed.`,
+      waiting: `${step} is queued and goes out at ${when}.`,
+      scheduler_off: `${step} is queued for ${at}, but the scheduler is off, so it will not go out. It is checked again when the scheduler is on.`,
+      sent_since: `${step} was queued, but that step has been sent since, so it will be dropped when the scheduler next runs. The schedule goes on with the next step.`,
+      will_be_dropped: `${step} is queued but will be dropped when the scheduler next runs: ${queued.drop_reason || "it is no longer owed"}.`,
+      paused: `${step} is queued, but a stop condition has paused the scheduler, so nothing goes out until it is reviewed.`,
+      overdue: `${step} is queued. Its time (${at}) has passed and it goes out when the scheduler next runs, if it is still owed.`,
     };
     children.push(make("p", "msg-warn", words[queued.state] || `A reminder (step ${queued.step}) is queued.`));
   }

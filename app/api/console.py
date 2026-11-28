@@ -318,6 +318,67 @@ def _owner_quote_set(conn: Any, row: Any) -> Any:
     return conn.execute("SELECT * FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)).fetchone()
 
 
+def _queued_view(conn: Any, row: Any, queued_row: dict[str, Any]) -> dict[str, Any]:
+    """The queued reminder and what the scheduler's tick would really do with it, in the tick's own order.
+
+    ``state``: ``sent_since`` (the step is no longer next), ``will_be_dropped`` (the audit trail or the
+    gate says it is not owed, with ``drop_reason``), ``scheduler_off``, ``paused`` (a stop condition holds),
+    ``overdue`` (its time has passed and the next tick releases it), else ``waiting``.
+    ``next_release_at`` is when it really goes out: later than ``release_at`` if quiet hours are on again.
+    """
+    from app.scheduler import queue as reminder_queue
+
+    settings = get_settings()
+    now = clock.now()
+    release = release_text = queued_row["release_at"]
+    try:
+        release_at = clock.parse(release_text)
+    except Exception:  # a page that shows a row must not fail on a bad time
+        release_at = None
+    state, drop_reason = "waiting", None
+    next_step = reminders.next_step(row)
+    step_is_next = next_step is not None and int(next_step["step"]) == int(queued_row["step"])
+    drop_reason = reminder_queue.happened_since(conn, queued_row)
+    if drop_reason is None and step_is_next:
+        try:
+            drop_reason = reminders.blocked(row, max(now, release_at) if release_at else now)
+        except Exception:
+            drop_reason = None
+    if not step_is_next:
+        state = "sent_since"
+    elif drop_reason is not None:
+        state = "will_be_dropped"
+    elif not settings.scheduler:
+        state = "scheduler_off"
+    else:
+        try:
+            from app.engine import stopguard
+
+            paused = stopguard.check(conn, now=now) is not None
+        except Exception:
+            paused = False
+        if paused:
+            state = "paused"
+        elif settings.in_quiet_hours(now):
+            end = settings.quiet_hours_end(now)
+            if end is not None:
+                release = clock.iso(end)
+        elif release_at is not None and release_at <= now:
+            state = "overdue"
+    return {
+        "state": state,
+        "scheduler": bool(settings.scheduler),
+        "step_is_next": step_is_next,
+        "drop_reason": drop_reason,
+        "step": queued_row["step"],
+        "queued_at": queued_row["queued_at"],
+        "release_at": release_text,
+        "next_release_at": release,
+        "by": queued_row["queued_by"],
+        "reason": queued_row["held_reason"],
+    }
+
+
 @router.get("/renewals/{renewal_id}")
 def detail(renewal_id: RenewalId) -> dict[str, Any]:
     """One renewal: record, timeline, conversation, quotes, payment, policy, audit and the next reminder."""
@@ -358,32 +419,7 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
         from app.scheduler import queue as reminder_queue
 
         queued_row = reminder_queue.waiting_for(conn, renewal_id)
-        queued = None
-        if queued_row is not None:
-            # What the page may truthfully say about this row: it goes out only when the scheduler is on,
-            # the step is still the renewal's next one and the release time is still ahead.
-            next_step = reminders.next_step(row)
-            step_is_next = next_step is not None and int(next_step["step"]) == int(queued_row["step"])
-            scheduler_on = bool(get_settings().scheduler)
-            release = clock.parse(queued_row["release_at"])
-            if not step_is_next:
-                queued_state = "sent_since"  # the tick will drop it: the step has been sent
-            elif not scheduler_on:
-                queued_state = "scheduler_off"
-            elif release is not None and release <= clock.now():
-                queued_state = "overdue"
-            else:
-                queued_state = "waiting"
-            queued = {
-                "state": queued_state,
-                "scheduler": scheduler_on,
-                "step_is_next": step_is_next,
-                "step": queued_row["step"],
-                "queued_at": queued_row["queued_at"],
-                "release_at": queued_row["release_at"],
-                "by": queued_row["queued_by"],
-                "reason": queued_row["held_reason"],
-            }
+        queued = _queued_view(conn, row, queued_row) if queued_row is not None else None
         book_row = _book_row(row)
         renewal = {key: row[key] for key in row.keys() if key not in ("record", "llm_history", "llm_history_key", "mobile")}
         renewal["mobile"] = book_row["mobile"]

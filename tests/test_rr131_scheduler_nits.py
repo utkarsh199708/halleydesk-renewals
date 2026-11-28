@@ -357,3 +357,79 @@ def test_the_console_script_words_each_queued_state() -> None:
     script = (Path(__file__).resolve().parent.parent / "web" / "js" / "console-detail.js").read_text(encoding="utf-8")
     for state in ("scheduler_off", "sent_since", "overdue"):
         assert state in script
+
+
+# ------------------------------------------------------------------ gate findings: what the tick would really do
+
+
+def test_a_reply_after_queueing_shows_will_be_dropped_with_the_reason(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    response = client.post(
+        f"/api/sim/conversations/{renewal['id']}/inbound", json={"kind": "text", "text": "Who is this?"}
+    )
+    assert response.status_code == 200, response.text
+    queued = _queued(client, renewal)
+    assert queued["state"] == "will_be_dropped" and queued["drop_reason"]
+    clock.set_fixed(at(26, 9, 30))
+    assert tick().dropped  # the page said what the tick then did
+
+
+@pytest.mark.parametrize("action", ["opted_out", "payment_confirmed", "insurer_chosen"])
+def test_an_owner_event_after_queueing_shows_will_be_dropped(conn, make_renewal, client, monkeypatch, action) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    audit.record(conn, renewal["id"], "owner", action, {})
+    conn.commit()
+    queued = _queued(client, renewal)
+    assert queued["state"] == "will_be_dropped" and queued["drop_reason"]
+
+
+def test_a_takeover_after_queueing_shows_will_be_dropped(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    assert conversation.takeover(renewal["id"])["ok"] is True
+    queued = _queued(client, renewal)
+    assert queued["state"] == "will_be_dropped" and queued["drop_reason"]
+
+
+def test_overdue_while_quiet_hours_are_on_again_waits_for_their_end(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    clock.set_fixed(at(26, 23, 0))  # past release_at, and in quiet hours again
+    queued = _queued(client, renewal)
+    assert queued["state"] == "waiting"
+    assert queued["next_release_at"] == clock.iso(at(27, 9, 0))
+    assert tick().sent == []
+
+
+def test_a_stop_condition_pause_shows_paused(conn, make_renewal, client, monkeypatch) -> None:
+    from app.engine import stopguard
+
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    monkeypatch.setattr(stopguard, "check", lambda *a, **k: {"paused": True})
+    clock.set_fixed(at(26, 10, 0))
+    assert _queued(client, renewal)["state"] == "paused"
+
+
+def test_a_malformed_release_time_does_not_break_the_detail_page(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    conn.execute("UPDATE reminder_queue SET release_at = 'not a time' WHERE renewal_id = ?", (renewal["id"],))
+    conn.commit()
+    response = client.get(f"/api/console/renewals/{renewal['id']}")
+    assert response.status_code == 200 and response.json()["queued"] is not None
+
+
+def test_the_console_script_words_will_be_dropped_and_paused() -> None:
+    script = (Path(__file__).resolve().parent.parent / "web" / "js" / "console-detail.js").read_text(encoding="utf-8")
+    for state in ("will_be_dropped", "paused"):
+        assert state in script
+    assert "The schedule goes on" in script
+
+
+def test_an_opted_out_owner_is_not_told_the_reminder_goes_out(conn, make_renewal, client, monkeypatch) -> None:
+    """The gate is asked, as the tick asks it: opt-out recorded on the renewal (no audit row needed)."""
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    conn.execute("UPDATE renewals SET opted_out_at = ? WHERE id = ?", (clock.iso(at(25, 22, 30)), renewal["id"]))
+    conn.commit()
+    clock.set_fixed(at(25, 23, 0))
+    queued = _queued(client, renewal)
+    assert queued["state"] == "will_be_dropped" and "opt" in queued["drop_reason"].lower()
+    clock.set_fixed(at(26, 9, 30))
+    assert tick().dropped
