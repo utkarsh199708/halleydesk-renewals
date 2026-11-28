@@ -47,6 +47,15 @@ COMPLAINTS = [
     "you are thieves",
     "I will take you to court",
     "main court jaaunga",
+    "Refund nahi, fraud",
+    "service nahi. scam company",
+    "IRDAI ko report karunga",
+    "IRDAI ko likhunga",
+    "police me report karunga",
+    "Are you people frauds?",
+    "Is this fraud? you took my money twice",
+    "you are cheaters",
+    "I am going to IRDAI",
 ]
 NOT_COMPLAINTS = [
     "What is the renewal price?",
@@ -74,6 +83,21 @@ NOT_COMPLAINTS = [
     "This is not fake right? send the link",
     "I got a scam call yesterday so checking this link is real",
     "No cheating in the price I hope, send the quote",
+    "ye chor do, baad me dekhte hai",
+    "tum chor do yaar, main khud kar lunga",
+    "main dhokla kha raha hu, baad me payment karta hu",
+    "I have to go to court tomorrow for a hearing, will pay after",
+    "court me date hai kal, parso payment karunga",
+    "I will go and check on the IRDAI website if you are registered",
+    "I'll reach out after checking IRDAI site",
+    "Please tell me the grievance process",
+    "Please send the grievance officer contact for my records",
+    "I want a policy that covers fraud and theft",
+    "Fraud protection add-on available?",
+    "my friend got a fake policy from another agent, I want a genuine one",
+    "send me the cheat sheet of addons",
+    "I need to file a case for my claim, how?",
+    "the price is not a loot, good deal",
 ]
 
 
@@ -267,3 +291,12 @@ async def test_opted_out_complaint_leaves_no_refused_send_row(conn, make_renewal
     await handle_inbound(r["id"], InboundMessage(kind="text", text="This is a fraud, legal notice"), assistant=Boom())
     actions = [a["action"] for a in conn.execute("SELECT action FROM audit_log WHERE renewal_id = ?", (r["id"],))]
     assert "send_refused" not in actions and len(grievance.list_grievances(conn)) == 1
+
+
+async def test_complaint_while_a_person_holds_it_for_another_reason_still_gets_the_line(conn, make_renewal):
+    r = make_renewal(state="reminded", reminders_sent=1)
+    await handle_inbound(r["id"], InboundMessage(kind="text", text="I want to talk to a person"), assistant=Boom())
+    assert _row(conn, r["id"])["handled_by"] == "operator" and not grievance.list_grievances(conn)
+    sent = await handle_inbound(r["id"], InboundMessage(kind="text", text="This is fraud, legal notice"), assistant=Boom())
+    assert len(grievance.list_grievances(conn)) == 1
+    assert grievance_line.officer()["name"] in str(sent)
