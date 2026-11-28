@@ -13,7 +13,9 @@ Once the owner has closed the renewal ("Not my car", sold, renewed elsewhere) th
 "no longer valid" and nothing can be paid on it. While a person holds the conversation the page
 shows "on hold" and takes no payment: a handoff may be about the record itself (PRD 4.8), and the
 link must not carry the owner past the person, any more than a tap may. After the hand-back the
-same link works again, until its price hold ends.
+same link works again, until its price hold ends. A signed event that still arrives meanwhile is
+recorded (the money has moved), but the policy waits for the hand-back; the "already paid" page
+then says that a member of the team has the renewal.
 """
 
 from __future__ import annotations
@@ -184,6 +186,7 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
         "reference": payment["provider_ref"] or "",
         "failed_before": payment["status"] == "failed",
         "policy_issued": issued,
+        "policy_held": payment["status"] == "paid" and not issued and renewal["state"] == "paid",
         "partner": get_settings().partner_name,
     }
     return payment, view
