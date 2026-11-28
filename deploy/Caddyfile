@@ -1,6 +1,20 @@
 # TLS in front of the app. The app itself enforces RENEWALS_ACCESS_CODE; /healthz stays open for the uptime check.
-# No access log on purpose: request URIs carry signed capability tokens (/pay/<token>, ...?t=<token>) and Caddy would keep them.
-# The app runs with access logging off for the same reason. Do not add a `log` block without filtering the URI out first.
+# No site access log: request URIs carry signed capability tokens (/pay/<token>, ...?t=<token>). Caddy's default error logger
+# would still write the URI when the upstream fails (502 during a restart), so the default logger is filtered below:
+# the URI and the credential headers are deleted before anything is written or retained.
+{
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+			}
+		}
+	}
+}
+
 {$RENEWALS_DOMAIN} {
 	encode gzip
 	header {

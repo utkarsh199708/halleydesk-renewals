@@ -108,7 +108,10 @@ The lines the table leaves out on purpose (they stay in English in every languag
 | `prices.row` | {n}. {insurer}: {premium}{labels} | {n}. {insurer}: {premium}{labels} |
 | `prices.same_cover` | Same cover as today, insured value {idv}, one year from {start}: | Cover wahi jo abhi hai, insured value {idv}, {start} se ek saal ke liye: |
 | `remind.ask` | No problem. What would you like to do? | Theek hai. Aap kya karna chahenge? |
+| `remind.ask_after_end` | That reminder would come after your policy ends on {expiry}. What would you like to do? | Woh reminder aapki policy khatam hone ({expiry}) ke baad aayega. Aap kya karna chahenge? |
+| `remind.ask_again` | That reminder date has already passed. What would you like to do? | Woh reminder ki tareekh nikal chuki hai. Aap kya karna chahenge? |
 | `remind.snoozed` | Okay, I will remind you again on {date}. Your policy on {registration} still ends on {expiry}. | Theek hai, main aapko {date} ko dobara yaad dilaungi. {registration} par aapki policy {expiry} ko khatam hogi. |
+| `remind.snoozed_lapsed` | Okay, I will remind you again on {date}. Your policy on {registration} ended on {expiry}. | Theek hai, main aapko {date} ko dobara yaad dilaungi. {registration} par aapki policy {expiry} ko khatam ho chuki hai. |
 | `row.change_cover` | Change cover | Cover badlein |
 | `row.choose` | Choose {insurer} | Choose {insurer} |
 | `row.compare` | Compare these {count} | Ye {count} compare karein |
@@ -116,6 +119,8 @@ The lines the table leaves out on purpose (they stay in English in every languag
 | `row.renewed_elsewhere` | I already renewed | Renewal ho chuka hai |
 | `row.see_all` | See all {count} insurers | Sab {count} insurers dekhein |
 | `row.snooze_3d` | Remind me in 3 days | 3 din baad yaad dilayein |
+| `row.snooze_7d` | Remind me in 7 days | 7 din baad yaad dilayein |
+| `row.snooze_day_before` | A day before it ends | Khatam se 1 din pehle |
 | `row.sold` | I sold the car | Maine car bech di |
 | `row.something_wrong` | Something is wrong | Kuch galat hai |
 | `row.stop_reminders` | Stop reminders | Reminders band karein |
