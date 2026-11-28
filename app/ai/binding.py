@@ -603,7 +603,7 @@ _CASHLESS_ANY = re.compile(
 )
 # RR-111: the shapes of a list item and of a clause that hangs on the name: "SBI General: cashless ...",
 # "- SBI General (₹14,948, cashless ...)", "SBI General, which is cashless ...", "SBI General is cheaper and cashless"
-_LIST_GAP = re.compile(r"\s*(?:[:(–—]|-(?=\s))[^:();]{0,90}")
+_LIST_GAP = re.compile(r"\s*(?:\([^()]{0,30}\)\s*)?(?:[:(–—]|-(?=\s))[^:();]{0,90}")  # "SBI General (₹14,948): ..."
 _ITEM_BREAK = re.compile(r",|\b(?:and|but|lekin|yet)\b", re.I)
 _RELATIVE_GAP = re.compile(r"\s*,\s*(?:which|that|who)\b[^,;:()]{0,50}", re.I)
 _AND_GAP = re.compile(r"[^,;:()]{0,70}\b(?:and|aur|but|lekin|yet)\s+(?:(?:is|are|also|still|hai)\s+)*(?:not\s+|no\s+|non[\s-]?)?$", re.I)
@@ -2736,9 +2736,13 @@ def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | Non
             continue
         # the name before the pronoun; "your current insurer" itself is read as a mention of the insurer on the record
         before = [item for item in sentence.named if item[2] <= found.start() and not _CURRENT_ALIAS.fullmatch(text[item[1]:item[2]])]
-        code = before[-1][0] if before else (context[0] if context and len(context) == 1 else "")
+        # "Since it's your current insurer, Bajaj Allianz stays on the card": with no name before the pronoun, the
+        # clause's own subject comes after it; only a sentence with no name at all falls back to the reply's context
+        later = [item for item in sentence.named if item[1] >= found.end() and not _CURRENT_ALIAS.fullmatch(text[item[1]:item[2]])
+                 and re.fullmatch(r"\s*,\s*(?:the\s+)?", text[found.end():item[1]], re.I)]
+        code = before[-1][0] if before else (later[0][0] if later else (context[0] if context and len(context) == 1 else ""))
         if code and code != panel.current:
-            words = text[before[-1][1] if before else found.start():found.end()].strip()
+            words = text[before[-1][1] if before else found.start():found.end() if before or not later else later[0][2]].strip()
             return [Problem(
                 words, f"The current insurer on the record is {catalog.insurer_name(panel.current)}, not {catalog.insurer_name(code)}.",
             )]
@@ -2960,23 +2964,46 @@ def _pressure(sentence: _Sentence) -> list[Problem]:
 
 
 # RR-113: close siblings of the banned phrases of ``app.ai.grounding``, which a fixed list cannot hold.
+# A verb that takes an insurer, with its particle; the object is checked by ``_takes_an_option`` (the gate of
+# RR-113: "I'd prefer to leave the choice to you", "I'll stick to the facts", "Many owners switch insurers at
+# renewal" take no insurer and are not advice).
+_TAKES = (r"(?:switch(?:es|ing)?\s+(?:over\s+)?to|stay(?:s|ing)?\s+with|stick(?:s|ing)?\s+with|renew(?:s|ing)?\s+with|"
+          r"go(?:es|ing)?\s+(?:with|for)|pick(?:s|ing)?|choos(?:e|es|ing)|opt(?:s|ing)?\s+for|keep(?:s|ing)?|"
+          r"mov(?:e|es|ing)\s+to|buy(?:s|ing)?|select(?:s|ing)?|prefer(?:s|ring)?|lean(?:s|ing)?\s+towards|tak(?:e|es|ing)|"
+          r"settle(?:s)?\s+(?:on|for))")
 _FIRST_PERSON_PICK = re.compile(
-    r"\bI(?:'d|’d|\s+would)\s+(?:(?:personally|probably|definitely|just|also|still|rather|honestly|myself|really)\s+)*"
-    r"(?:switch|stay|stick|renew|go\s+(?:with|for)|pick|choose|opt|keep|move|buy|select|prefer|lean|wait|hold\s+off|"
-    r"not\s+(?:switch|wait|renew|bother|move))\b"
-    r"|\bI(?:'ll|’ll|\s+will)\s+(?:(?:personally|probably|definitely|just)\s+)*(?:switch|stick|pick|choose|opt|prefer)\s+"
-    r"(?!you\b|for\s+you\b)", re.I,
+    r"\bI(?:'d|’d|\s+would|'ll|’ll|\s+will)\s+(?:(?:personally|probably|definitely|just|also|still|rather|honestly|myself|really)\s+)*"
+    rf"{_TAKES}\s+", re.I,
 )
 _SOCIAL = re.compile(
     r"\b(?:most|many|lots\s+of|a\s+lot\s+of|plenty\s+of|other|more\s+and\s+more|several)\s+(?:of\s+(?:our\s+|the\s+)?)?"
-    r"(?:people|owners|customers|drivers|users|buyers|car\s+owners|clients)\b[^.;?]{0,30}?\b(?:picks?|choose|chooses|takes?|"
-    r"go(?:es)?\s+(?:with|for)|prefers?|opts?|switch(?:es)?|stay|stays|renew|renews|buy|buys|select|selects|"
-    r"are\s+(?:switching|choosing|picking|moving|going|taking))\b"
-    r"|\b(?:everyone|everybody)\s+(?:\w+\s+)?(?:picks|chooses|takes|goes\s+(?:with|for)|prefers|switches|is\s+(?:switching|choosing))\b"
-    r"|\b(?:most\s+)?popular\s+(?:choice|option|pick|insurer|one)\b|\bpopular\s+with\b"
+    r"(?:people|owners|customers|drivers|users|buyers|car\s+owners|clients)\b[^.;?]{0,30}?\b(?:are\s+|now\s+|usually\s+)?"
+    rf"{_TAKES}\s+"
+    rf"|\b(?:everyone|everybody)\s+(?:\w+\s+)?(?:is\s+)?{_TAKES}\s+", re.I,
+)
+_SOCIAL_FIXED = re.compile(
+    r"\b(?:most\s+)?popular\s+(?:choice|option|pick|insurer|one)\b|\bpopular\s+with\b"
     r"|\b(?:zyada\s*tar|zyaadatar|adhiktar|sab|bahut\s+se|kai)\s+(?:log|customers|owners|grahak)\b[^.;?]{0,40}?"
     r"\b(?:lete|chunte|lenge|le\s+rahe|chun\s+rahe|jaate|jaa\s+rahe)\b", re.I,
 )
+_AN_OPTION = re.compile(
+    r"[*_\"“‘']*(?:the\s+|a\s+)?(?:cheapest|cheaper\s+one|lowest(?:[\s-]+(?:premium|price|priced|cost|quote))?|least\s+expensive|"
+    r"most\s+affordable|one\s+with\b|highest\b|largest\b|cashless\s+one|current\s+(?:insurer|one)|"
+    r"(?:this|that|the\s+first|the\s+second|the\s+other)\s+(?:one|option|insurer|quote)\b|"
+    r"(?:it|them|that|this)(?=\s*(?:[.,;!:]|$|\s+(?:one|option|instead|then|too|over)\b)))", re.I,
+)
+
+
+def _takes_an_option(sentence: _Sentence, at: int) -> bool:
+    """Does the verb that ends at ``at`` take an insurer ("SBI General") or an option ("the cheapest", "this one", "it")?"""
+    rest = sentence.text[at:]
+    lead = re.match(r"[*_\"“‘'\s]*(?:the\s+)?", rest)
+    start = at + (lead.end() if lead else 0)
+    if any(begin == start for _, begin, _ in sentence.named):
+        return True
+    return bool(_AN_OPTION.match(rest))
+
+
 _PICK_RANKED = re.compile(
     rf"{_OPENS}(?:{_SELECT}|you\s+should\s+(?:take|pick|choose|go\s+(?:with|for)))\s+(?:the\s+|a\s+)?"
     r"(?:cheapest|cheaper\s+one|lowest(?:[\s-]+(?:premium|price|priced|cost|quote))?|least\s+expensive|most\s+affordable|"
@@ -3008,9 +3035,13 @@ def _more_advice(sentence: _Sentence) -> list[Problem]:
     if sentence.is_question:
         return []
     for pattern, what in ((_FIRST_PERSON_PICK, "picks for the owner"), (_SOCIAL, "presses the owner with what others choose"),
+                          (_SOCIAL_FIXED, "presses the owner with what others choose"),
                           (_PICK_RANKED, "picks for the owner"), (_URGED_NOW, "presses the owner to act"),
                           (_LOSS_IF_WAIT, "presses the owner with a loss")):
-        found = pattern.search(text)
+        if pattern in (_FIRST_PERSON_PICK, _SOCIAL):
+            found = next((m for m in pattern.finditer(text) if _takes_an_option(sentence, m.end())), None)
+        else:
+            found = pattern.search(text)
         if found is None:
             continue
         lead = re.split(r"[,;:]", text[:found.start()])[-1]
@@ -3138,7 +3169,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
     named = mentions(text)
     named = sorted(named + _aliases(text, named, panel), key=lambda item: item[1])
     reply = _Reply(ledger, panel, dict(bound or {}), list(dict.fromkeys(code for code, _, _ in mentions(asked or ""))))
-    reply.spoken = list(reply.context)
+    reply.spoken = []  # only insurers the reply itself named set the order of a nameless run (gate finding 1)
     lead_in: list[str] = []  # the insurers of the last line that opens a list ("What you lose with SBI General:")
     seen: set[tuple[str, str]] = set()
 
