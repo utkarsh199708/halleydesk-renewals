@@ -1,5 +1,6 @@
 {
-  "_about": "The reminder schedule (PRD 4.3), counted from the policy end date (day 0): a negative number is days before it, a positive one days after. The console's Send reminder button sends exactly the next step through the reminder gate; there is no background scheduler. A reply from the owner stops the schedule. Every step is a template message.",
+  "_about": "The reminder schedule (PRD 4.3), counted from the policy end date (day 0): a negative number is days before it, a positive one days after. The console's Send reminder button sends exactly the next step through the reminder gate. The background scheduler (off unless RENEWALS_SCHEDULER is on) sends that same next step from send_time, India time, on the step's day, through the same gate. A reply from the owner stops the schedule. Every step is a template message.",
+  "send_time": "10:00",
   "steps": [
     {"step": 1, "days_from_expiry": -30, "template": "renewal_first", "category": "template", "adds": "Offer to show prices."},
     {"step": 2, "days_from_expiry": -15, "template": "renewal_followup", "category": "template", "adds": "Nothing new."},
