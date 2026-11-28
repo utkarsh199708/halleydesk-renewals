@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import re
 import sqlite3
 import subprocess
@@ -73,10 +75,15 @@ def test_caddyfile_proxies_to_the_app_and_sets_headers():
     assert "Strict-Transport-Security" in raw
 
 
-def test_caddyfile_has_no_access_log_because_urls_carry_signed_tokens():
+def test_caddy_logs_never_keep_the_uri_or_credentials():
+    """Signed tokens ride in the URI (/pay/<token>, ?t=<token>); Caddy's default error logger would keep them on a 502."""
     code = "\n".join(line for line in text("Caddyfile").splitlines() if not line.strip().startswith("#"))
-    assert not re.search(r"^\s*log\b", code, re.MULTILINE)
-    assert "output stdout" not in code and "request>uri" not in code
+    head = code.split("{$RENEWALS_DOMAIN}")[0]
+    assert re.search(r"^\s*log\b", head, re.MULTILINE), "a global log block must filter the default logger"
+    assert "format filter" in head and "wrap json" in head
+    for field in ["request>uri delete", "request>headers>Cookie delete", "request>headers>Authorization delete"]:
+        assert field in head
+    assert "output stdout" not in code  # no site access log at all
 
 
 def test_litestream_config_is_ap_south_1_with_180_day_retention_and_env_names():
@@ -120,6 +127,10 @@ def test_adr_names_the_other_files_in_the_var_directory_and_a_workable_drill():
     assert "RENEWALS_SECRET" in raw
     assert "docker compose" in raw and "--container-output" in raw
     assert "/etc/litestream.yml" in raw
+    assert "--env-file /etc/renewals/env" in raw
+    assert "docker compose run" not in raw.replace("docker compose --env-file /etc/renewals/env run", "")
+    assert "rm -rf /var/tmp/drill" in raw
+    assert "python3" in raw and "error log" in raw
     assert "continuous replication" not in raw or "renewals.db" in raw  # the claim is scoped to the database file
 
 
@@ -144,6 +155,11 @@ def make_source(path: Path) -> None:
     con.close()
 
 
+def command_string(words: list[str]) -> str:
+    """One --litestream-bin string, quoted the way the drill splits it (POSIX shell rules; Windows rules on Windows)."""
+    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
+
+
 def fake_litestream(bin_dir: Path, replica: Path) -> list[str]:
     """A stand-in for the litestream binary, run through this Python (portable): 'restore ... -o OUT ...' copies the fake replica."""
     script = bin_dir / "fake_litestream.py"
@@ -157,7 +173,7 @@ def fake_litestream(bin_dir: Path, replica: Path) -> list[str]:
         f"shutil.copyfile({str(replica / 'db.sqlite')!r}, {str(bin_dir / 'restored.db')!r} if out.startswith('/drill') else out)\n",
         encoding="utf-8",
     )
-    return [sys.executable, str(script)]
+    return [sys.executable, "-I", "-B", str(script)]  # dash-prefixed words, like docker compose run --rm -u root
 
 
 def run_drill(tmp_path: Path, *extra: str, replica_has_db: bool = True, tables: tuple[str, ...] = ("renewals",)):
@@ -167,7 +183,7 @@ def run_drill(tmp_path: Path, *extra: str, replica_has_db: bool = True, tables: 
         make_source(replica / "db.sqlite")
     binary = fake_litestream(tmp_path, replica)
     out = tmp_path / "restored.db"
-    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", *binary, "--output", str(out),
+    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", command_string(binary), "--output", str(out),
            *[a for t in tables for a in ("--table", t)], *extra]
     return subprocess.run(cmd, capture_output=True, text=True, cwd=tmp_path, check=False), out
 
@@ -191,6 +207,33 @@ def test_restore_drill_fails_when_nothing_is_restored(tmp_path):
     assert proc.returncode == 1
 
 
+def test_restore_drill_expect_rows_per_table_and_ambiguity(tmp_path):
+    proc, _ = run_drill(tmp_path, "--expect-rows", "renewals=2")
+    assert proc.returncode == 0, proc.stdout
+
+
+def test_restore_drill_per_table_count_mismatch_fails(tmp_path):
+    proc, _ = run_drill(tmp_path, "--expect-rows", "renewals=9")
+    assert proc.returncode == 1
+    assert "expected 9" in proc.stdout
+
+
+def test_restore_drill_bare_count_needs_exactly_one_table(tmp_path):
+    proc, _ = run_drill(tmp_path, "--expect-rows", "2", tables=("renewals", "messages"))
+    assert proc.returncode == 2
+    assert "TABLE=N" in proc.stderr
+
+
+def test_restore_drill_shows_the_restore_error_tail(tmp_path):
+    bad = tmp_path / "bad.py"
+    bad.write_text("import sys\nprint('boom: no replica found', file=sys.stderr)\nsys.exit(1)\n", encoding="utf-8")
+    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", command_string([sys.executable, "-I", str(bad)]),
+           "--output", str(tmp_path / "r.db"), "--table", "renewals"]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    assert proc.returncode == 1
+    assert "boom: no replica found" in proc.stdout
+
+
 def test_restore_drill_requires_a_table(tmp_path):
     proc, _ = run_drill(tmp_path, tables=())
     assert proc.returncode == 2
@@ -208,7 +251,7 @@ def test_restore_drill_fails_on_an_empty_restored_file(tmp_path):
     replica.mkdir()
     (replica / "db.sqlite").write_bytes(b"")
     binary = fake_litestream(tmp_path, replica)
-    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", *binary, "--output",
+    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", command_string(binary), "--output",
            str(tmp_path / "r.db"), "--table", "renewals"]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 1 and "PASS" not in proc.stdout
@@ -221,7 +264,7 @@ def test_restore_drill_can_pass_a_container_side_output_path(tmp_path):
     make_source(replica / "db.sqlite")
     binary = fake_litestream(tmp_path, replica)
     host_out = tmp_path / "restored.db"
-    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", *binary, "--output", str(host_out),
+    cmd = [sys.executable, str(DEPLOY / "restore_drill.py"), "--litestream-bin", command_string(binary), "--output", str(host_out),
            "--container-output", "/drill/restored.db", "--table", "renewals", "--expect-rows", "2"]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stdout + proc.stderr
