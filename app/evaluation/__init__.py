@@ -1,35 +1,25 @@
-"""Offline-first evaluation helpers for assistant drafts."""
+"""Pairwise draft evaluation on top of the canonical RR-89 judge (tests/eval/judge.py)."""
 
 from app.evaluation.judge import (
-    JUDGE_EFFORT,
-    JUDGE_MODEL,
-    RUBRIC_VERSION,
-    BatchAnthropicJudge,
     Case,
     EvaluationError,
-    MockJudge,
-    RealAnthropicJudge,
     calibrate,
+    canonical,
     evaluate,
-    judge_from_options,
-    load_calibration,
     load_cases,
     load_deterministic,
+    mock_judge,
+    real_judge,
 )
 
 __all__ = [
-    "JUDGE_EFFORT",
-    "JUDGE_MODEL",
-    "RUBRIC_VERSION",
-    "BatchAnthropicJudge",
     "Case",
     "EvaluationError",
-    "MockJudge",
-    "RealAnthropicJudge",
     "calibrate",
+    "canonical",
     "evaluate",
-    "judge_from_options",
-    "load_calibration",
     "load_cases",
     "load_deterministic",
+    "mock_judge",
+    "real_judge",
 ]

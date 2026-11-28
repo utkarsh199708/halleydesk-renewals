@@ -1,0 +1,257 @@
+{
+  "_about": "Synthetic. Each case starts from the first item of renewals_due.json, applies 'set' and 'delete' (dotted paths) and must be refused with the codes in 'expect' (path -> code). Values are made up.",
+  "cases": [
+    {
+      "name": "expiry date that is not a calendar date",
+      "set": {
+        "policy.expiry_date": "2026-02-30"
+      },
+      "expect": {
+        "policy.expiry_date": "bad_date"
+      }
+    },
+    {
+      "name": "expiry date written day first",
+      "set": {
+        "policy.expiry_date": "25/12/2026"
+      },
+      "expect": {
+        "policy.expiry_date": "bad_date"
+      }
+    },
+    {
+      "name": "expiry date written without dashes",
+      "set": {
+        "policy.expiry_date": "20261225"
+      },
+      "expect": {
+        "policy.expiry_date": "bad_date"
+      }
+    },
+    {
+      "name": "expiry date sent as a date-time",
+      "set": {
+        "policy.expiry_date": "2026-12-25T00:00:00+05:30"
+      },
+      "expect": {
+        "policy.expiry_date": "bad_date"
+      }
+    },
+    {
+      "name": "policy ends before it starts",
+      "set": {
+        "policy.start_date": "2027-01-01"
+      },
+      "expect": {
+        "policy.expiry_date": "order"
+      }
+    },
+    {
+      "name": "registration date that is not a date",
+      "set": {
+        "vehicle.registration_date": "sometime in 2023"
+      },
+      "expect": {
+        "vehicle.registration_date": "bad_date"
+      }
+    },
+    {
+      "name": "consent time without an offset",
+      "set": {
+        "customer.opt_in_at": "2025-01-10T11:00:00"
+      },
+      "expect": {
+        "customer.opt_in_at": "bad_datetime"
+      }
+    },
+    {
+      "name": "insured value with paise",
+      "set": {
+        "policy.idv": 450000.5
+      },
+      "expect": {
+        "policy.idv": "not_whole_rupees"
+      }
+    },
+    {
+      "name": "insured value as a decimal with no paise",
+      "set": {
+        "policy.idv": 450000.0
+      },
+      "expect": {
+        "policy.idv": "not_whole_rupees"
+      }
+    },
+    {
+      "name": "insured value as text",
+      "set": {
+        "policy.idv": "450000"
+      },
+      "expect": {
+        "policy.idv": "not_whole_rupees"
+      }
+    },
+    {
+      "name": "insured value as a boolean",
+      "set": {
+        "policy.idv": true
+      },
+      "expect": {
+        "policy.idv": "not_whole_rupees"
+      }
+    },
+    {
+      "name": "negative insured value",
+      "set": {
+        "policy.idv": -1
+      },
+      "expect": {
+        "policy.idv": "bad_value"
+      }
+    },
+    {
+      "name": "premium total with paise",
+      "set": {
+        "policy.premium_total": 12000.75
+      },
+      "expect": {
+        "policy.premium_total": "not_whole_rupees"
+      }
+    },
+    {
+      "name": "breakdown line with paise",
+      "set": {
+        "policy.premium_breakdown.gst": 1900.5
+      },
+      "expect": {
+        "policy.premium_breakdown.gst": "not_whole_rupees"
+      }
+    },
+    {
+      "name": "ex-showroom price in paise text",
+      "set": {
+        "vehicle.ex_showroom_price": "8,50,000.00"
+      },
+      "expect": {
+        "vehicle.ex_showroom_price": "not_whole_rupees"
+      }
+    },
+    {
+      "name": "opt-in flag missing",
+      "delete": [
+        "customer.whatsapp_opt_in"
+      ],
+      "expect": {
+        "customer.whatsapp_opt_in": "consent"
+      }
+    },
+    {
+      "name": "opt-in flag as text",
+      "set": {
+        "customer.whatsapp_opt_in": "yes"
+      },
+      "expect": {
+        "customer.whatsapp_opt_in": "consent"
+      }
+    },
+    {
+      "name": "opted in with no consent time",
+      "delete": [
+        "customer.opt_in_at"
+      ],
+      "expect": {
+        "customer.opt_in_at": "consent"
+      }
+    },
+    {
+      "name": "opted in with no consent source",
+      "delete": [
+        "customer.opt_in_source"
+      ],
+      "expect": {
+        "customer.opt_in_source": "consent"
+      }
+    },
+    {
+      "name": "opted in with an empty consent source",
+      "set": {
+        "customer.opt_in_source": ""
+      },
+      "expect": {
+        "customer.opt_in_source": "consent"
+      }
+    },
+    {
+      "name": "opted in with a null consent time",
+      "set": {
+        "customer.opt_in_at": null
+      },
+      "expect": {
+        "customer.opt_in_at": "consent"
+      }
+    },
+    {
+      "name": "required field missing",
+      "delete": [
+        "vehicle.rto_code"
+      ],
+      "expect": {
+        "vehicle.rto_code": "missing"
+      }
+    },
+    {
+      "name": "required section missing",
+      "delete": [
+        "dealer"
+      ],
+      "expect": {
+        "dealer": "missing"
+      }
+    },
+    {
+      "name": "unknown cover type",
+      "set": {
+        "policy.cover_type": "everything"
+      },
+      "expect": {
+        "policy.cover_type": "bad_value"
+      }
+    },
+    {
+      "name": "mobile not in international form",
+      "set": {
+        "customer.mobile_e164": "0000000111"
+      },
+      "expect": {
+        "customer.mobile_e164": "bad_value"
+      }
+    },
+    {
+      "name": "bonus over a hundred percent",
+      "set": {
+        "policy.ncb_percent": 150
+      },
+      "expect": {
+        "policy.ncb_percent": "bad_value"
+      }
+    },
+    {
+      "name": "add-ons not a list",
+      "set": {
+        "policy.addons": "zero_dep"
+      },
+      "expect": {
+        "policy.addons": "type"
+      }
+    },
+    {
+      "name": "claim month in the wrong shape",
+      "set": {
+        "policy.last_claim_month": "05/2026"
+      },
+      "expect": {
+        "policy.last_claim_month": "bad_value"
+      }
+    }
+  ]
+}

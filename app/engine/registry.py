@@ -27,12 +27,22 @@ _exact: dict[str, TapHandler] = {}
 _prefix: dict[str, TapHandler] = {}
 
 
-def on_tap(tap_id: str) -> Callable[[TapHandler], TapHandler]:
-    """Register the decorated function for ``tap_id`` (an exact id, or a prefix that ends with ':')."""
+_pinned: set[str] = set()  # ids registered with pin=True: a later plain registration leaves them as they are
+
+
+def on_tap(tap_id: str, *, pin: bool = False) -> Callable[[TapHandler], TapHandler]:
+    """Register the decorated function for ``tap_id`` (an exact id, or a prefix that ends with ':').
+
+    ``pin=True`` keeps this handler when a module loaded later registers the same id without ``pin``.
+    """
     if not tap_id or not isinstance(tap_id, str):
         raise ValueError("A tap handler needs an id.")
 
     def register(handler: TapHandler) -> TapHandler:
+        if tap_id in _pinned and not pin:
+            return handler
+        if pin:
+            _pinned.add(tap_id)
         if tap_id.endswith(":"):
             _prefix[tap_id] = handler
         else:
@@ -46,6 +56,7 @@ def dispatch(tap_id: str | None) -> TapHandler | None:
     """The handler for a tapped id, or None when nothing is registered for it."""
     if not tap_id:
         return None
+    _load_choose_taps()
     handler = _exact.get(tap_id)
     if handler is not None:
         return handler
@@ -62,4 +73,26 @@ def is_registered(tap_id: str) -> bool:
 
 def registered_ids() -> list[str]:
     """Every registered id and prefix, sorted (for tests and for the hand-off note)."""
+    _load_choose_taps()
     return sorted([*_exact, *_prefix])
+
+
+_choose_loaded = False
+
+
+def _load_choose_taps() -> None:
+    """RR-15: register the 'Help me choose' question and its three sorts, once, when taps are first looked up.
+
+    Done lazily because ``cards_choose`` imports the handlers, which import this file.
+    """
+    global _choose_loaded
+    if _choose_loaded:
+        return
+    _choose_loaded = True
+    import importlib
+    import logging
+
+    try:
+        importlib.import_module("app.engine.cards_choose")
+    except Exception:
+        logging.getLogger("renewals.engine").exception("app/engine/cards_choose.py could not be loaded.")

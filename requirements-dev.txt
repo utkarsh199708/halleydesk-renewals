@@ -2,5 +2,3 @@
 -r requirements.txt
 pytest==9.2.0
 pytest-asyncio==1.4.1.post1
-# Reads tests/golden/judge_calibration.yaml (the judge's hand-labelled calibration set).
-pyyaml==6.0.3
