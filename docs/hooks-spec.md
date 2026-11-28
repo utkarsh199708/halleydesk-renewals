@@ -248,6 +248,11 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 
 - "IFS is mentioned in the line" is decided on the words the shell sees, not on the raw text: `I''FS`, `I\FS`, `"I"FS` and `$'IFS'` are all `IFS`. Any `declare -n`, `typeset -n` or `local -n` (a nameref, which may point at IFS) counts as a mention too. After a mention, a known variable that is split into command words or arguments (`c=git,push,...; $c`) is unsure. The IFS-writer builtins (`read`, `printf -v`, `mapfile`, `declare`, `typeset`, `local`, `export`, `eval` ...) are matched on `IFS` anywhere in an argument, so `declare -n r=IFS` is a writer.
 
+### 4.m Round 18 rules
+
+- A shell's own options end at its first operand: after the script file (or after the command string of `-c`) every word is an argument of the script, so `bash script.sh -n` runs the script and `bash start.sh -n` is still a launch. `bash /dev/stdin -n`, `bash <(...) -n`, `bash - -n` and `bash -s -n` still read stdin. One scanner (`scan_shell_args`) answers "syntax check?", "reads stdin?" and "unknown option?" for every guard.
+- Process substitutions are judged in both directions: the bodies of `<(...)` and `>(...)` are walked like `$(...)` and backticks, with quotes honoured and one level of nested parentheses (`cat <(git push ...; (true))`). `tee >(sh)` is a shell reading a pipe. When a line has more `<(` / `>(` openers than bodies the hook could read, the line is unsure and every guard denies it.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:

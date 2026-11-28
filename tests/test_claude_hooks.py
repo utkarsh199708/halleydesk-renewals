@@ -1963,3 +1963,53 @@ def test_round_17_ordinary_declarations_and_splits_stay_allowed(command, wt):
 def test_round_17_a_nameref_with_a_split_variable_is_unsure_even_when_the_target_is_not_named(wt):
     assert decision(run_hook("guard_git.py", bash("declare -n r=x; c='git status'; $c"), cwd=wt)) == "deny"
     assert decision(run_hook("guard_git.py", bash("declare -n r=target; echo hi"), cwd=wt)) == "allow"  # a nameref alone is fine; a split variable after it is not
+
+
+# ---------------------------------------------------------------------------------------------------- round 18 (review: -n after the script, output process substitution)
+
+R18_GIT_DENY = [
+    # 2: an -n after the script operand is a script argument, not a syntax check
+    "echo 'git push origin HEAD:main' | bash /dev/stdin -n", "bash <(echo 'git push origin HEAD:main') -n", "echo 'git push origin HEAD:main' | sh /dev/fd/0 -n",
+    "echo 'git push origin HEAD:main' | bash /proc/self/fd/0 -n", "echo 'git push origin HEAD:main' | bash - -n", "echo 'git push origin HEAD:main' | bash -s -n",
+    # 3: output and nested process substitutions
+    "true >(git push origin HEAD:main)", "ls >(git push origin HEAD:main)", "echo x | tee >(git push origin HEAD:main)", "echo hi > >(git push origin HEAD:main)",
+    "echo 'git push origin HEAD:main' | tee >(sh)", "cat <(git push origin HEAD:main; (true))", "cat <(echo \"x(y)\"; git push origin HEAD:main)",
+    "diff <(git push origin HEAD:main) <(true)", "cat <(true; (true); git push origin HEAD:main)", "tee >(cat) >(git push origin HEAD:main) < /dev/null",
+    "echo x | tee >(bash -c 'git push origin HEAD:main')",
+]
+
+
+@pytest.mark.parametrize("command", R18_GIT_DENY)
+def test_round_18_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "bash -n script.sh", "bash script.sh -n", "bash -c 'echo hi' _ -n", "bash -n -x script.sh", "diff <(sort a) <(sort b)", "cat <(echo hi)", "echo hi | tee >(cat)",
+    "echo hi | tee >(gzip > /tmp/x.gz) > /dev/null", "cat <(echo \"x(y)\")", "diff <(git log --oneline -3) <(git log --oneline -3 origin/rr-hooks-guardrails)",
+    "echo 'echo X' | bash -s", "bash script.sh x y z",
+])
+def test_round_18_git_guard_allows(command, wt):
+    expected = "deny" if command == "echo 'echo X' | bash -s" else "allow"  # bash -s reads its script from stdin: unsure, as before
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == expected
+
+
+@pytest.mark.parametrize("command", ["RENEWALS_PORT=4300 bash start.sh -n", "RENEWALS_PORT=4300 bash ./start.sh x -n", "bash run.py -n", "bash scripts/start.sh -n",
+                                     "echo x | tee >(RENEWALS_PORT=4300 python run.py)", "echo x | tee >(python run.py)", "cat <(python run.py; (true))"])
+def test_round_18_port_guard_denies(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["bash -n start.sh", "bash -n run.py", "bash -en run.py", "echo x | tee >(cat)", "diff <(sort a) <(sort b)", "bash script.sh -n"])
+def test_round_18_port_guard_allows(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+@pytest.mark.parametrize("command", ["echo x | tee >(printenv)", "cat <(env; (true))", "echo env | bash /dev/stdin -n"])
+def test_round_18_key_guard_denies(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+def test_round_18_an_unextractable_process_substitution_is_unsure(wt):
+    # more openers than bodies the hook could read: the line is not judged as safe
+    assert decision(run_hook("guard_git.py", bash("cat <(echo 'a)' ; git push origin HEAD:main"), cwd=wt)) == "deny"

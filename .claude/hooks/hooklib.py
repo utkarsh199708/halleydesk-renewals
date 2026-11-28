@@ -15,7 +15,9 @@ from pathlib import Path
 
 SHARED_DOCS = ("README.md", "docs/KNOWN_ISSUES.md", "docs/PRD.md")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)")
+_SUBST_BODY = r"(?:[^()'\"]|'[^']*'|\"[^\"]*\"|\((?:[^()'\"]|'[^']*'|\"[^\"]*\")*\))*"
+SUBST = re.compile(r"\$\((" + _SUBST_BODY + r")\)|`([^`]*)`|[<>]\((" + _SUBST_BODY + r")\)")
+PROCESS_SUBST_OPEN = re.compile(r"(?<![<>&\d])[<>]\(")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 
 
@@ -175,7 +177,7 @@ def split_segments(command: str) -> list[list[str]]:
     # an extended glob inside a word (HEAD:@(main), x+(a|b)) is a pattern, not a subshell: make it a bracket glob so it stays one word
     text = re.sub(r"(?<!\$)([@+!?*])\(([^()]*)\)", r"\1[\2]", text)
     # a process substitution <(...) / >(...) is a /dev/fd path as an argument; its body is judged separately (see substitutions())
-    text = re.sub(r"(?<![<>&\d])[<>]\((?:[^()'\"]|'[^']*'|\"[^\"]*\")*\)", " /dev/fd/63 ", text)
+    text = re.sub(r"(?<![<>&\d])[<>]\(" + _SUBST_BODY + r"\)", " /dev/fd/63 ", text)
     try:
         lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -475,62 +477,80 @@ SHELL_KNOWN_LONG = {"--norc", "--noprofile", "--posix", "--login", "--verbose", 
                     "--dump-strings", "--dump-po-strings", "--rpm-requires"}
 
 
-def shell_noexec(args: list) -> bool:
-    """True when the shell is told only to check syntax: -n (alone or in a bundle of known letters) or -o noexec, and not turned off
-    again by a later +n or +o noexec."""
-    noexec, i = False, 0
+def scan_shell_args(args: list) -> dict:
+    """Read the options a shell (sh, bash ...) is given, up to its first operand: everything after the script file, or after the
+    command string of -c, belongs to the script ($1 ...) and is not an option. Returns noexec (a syntax check: -n or -o noexec, not
+    turned off by a later +n), command (-c), stdin (-s, -, or a script that is /dev/stdin ...), unknown (an option bash would read
+    differently from the single-letter bundle it looks like, -norc, -noprofile, -login ...), version and script."""
+    out = {"noexec": False, "command": False, "stdin": False, "unknown": False, "version": False, "script": None}
+    i = 0
     while i < len(args):
         a = args[i]
-        if a in ("-o", "+o") and i + 1 < len(args):
-            if args[i + 1] == "noexec":
-                noexec = a == "-o"
+        if a in ("-o", "+o", "-O", "+O"):
+            if a in ("-o", "+o") and i + 1 < len(args) and args[i + 1] == "noexec":
+                out["noexec"] = a == "-o"
             i += 2
             continue
-        if a.startswith(("-", "+")) and not a.startswith("--") and len(a) > 1:
-            body = a[1:]
-            letters = body[:-1] if body[-1:] in ("o", "O") else body
-            if letters and all(ch in SHELL_KNOWN_SHORT for ch in letters) and "n" in letters:
-                noexec = a[0] == "-"
-        i += 1
-    return noexec
-
-
-def shell_reads_stdin(args: list) -> bool:
-    """True when a shell (sh, bash ...) with these arguments takes its commands from stdin: no script operand, a script operand
-    that is /dev/stdin, /dev/fd/N or /proc/.../fd/N, or -s, or an option the hook does not know (bash -norc, -noprofile, -login: bash
-    reads a single dash as a bundle of letters, but these are long options). The values of -o, -O, +o, --rcfile and --init-file are not
-    scripts. A syntax check (-n, -o noexec) runs nothing, unless a later +n turns it off."""
-    skip = has_c = False
-    for a in args:
-        if skip:
-            skip = False
-            continue
-        if a in SHELL_VALUED_OPTS:
-            skip = True
+        if a in ("--rcfile", "--init-file"):
+            i += 2
             continue
         if a in ("--version", "--help"):
-            return False
+            out["version"] = True
+            i += 1
+            continue
         if a == "-":
-            return True
+            out["stdin"] = True
+            out["script"] = "-"
+            break
+        if a == "--":
+            out["script"] = args[i + 1] if i + 1 < len(args) else None
+            break
         if a.startswith("--"):
-            if a in SHELL_KNOWN_LONG or a.startswith(("--rcfile=", "--init-file=")):
-                continue
-            return True  # an option the hook does not know
+            if not (a in SHELL_KNOWN_LONG or a.startswith(("--rcfile=", "--init-file="))):
+                out["unknown"] = True
+            i += 1
+            continue
         if a.startswith(("-", "+")):
             body = a[1:]
             letters = body[:-1] if body[-1:] in ("o", "O") else body
-            if not letters and body not in ("o", "O"):
-                return True
-            if any(ch not in SHELL_KNOWN_SHORT for ch in letters):
-                return True
-            if body[-1:] in ("o", "O"):
-                skip = True
-            if "s" in letters and a.startswith("-"):
-                return True
-            has_c = has_c or ("c" in letters and a.startswith("-"))
+            if (not letters and body not in ("o", "O")) or any(ch not in SHELL_KNOWN_SHORT for ch in letters):
+                out["unknown"] = True
+            else:
+                if a[0] == "-" and "s" in letters:
+                    out["stdin"] = True
+                if a[0] == "-" and "c" in letters:
+                    out["command"] = True
+                if "n" in letters:
+                    out["noexec"] = a[0] == "-"
+                if body[-1:] in ("o", "O"):
+                    if body[-1:] == "o" and i + 1 < len(args) and args[i + 1] == "noexec":
+                        out["noexec"] = a[0] == "-"
+                    i += 1
+            i += 1
             continue
-        return False if (has_c or shell_noexec(args)) else bool(STDIN_SCRIPT.match(a))
-    return not (has_c or shell_noexec(args))
+        out["script"] = a
+        break
+    return out
+
+
+def shell_noexec(args: list) -> bool:
+    """True when the shell is told only to check syntax (-n alone or in a bundle of known letters, or -o noexec) before its first
+    operand, and not turned off again by a later +n or +o noexec. An -n after the script file is an argument of the script."""
+    return scan_shell_args(args)["noexec"]
+
+
+def shell_reads_stdin(args: list) -> bool:
+    """True when a shell takes its commands from stdin: no script operand, a script operand that is -, /dev/stdin, /dev/fd/N or
+    /proc/.../fd/N (a process substitution is one), -s, or an option the hook does not know. -c, -n and --version read nothing from
+    stdin."""
+    r = scan_shell_args(args)
+    if r["version"]:
+        return False
+    if r["unknown"] or r["stdin"]:
+        return True
+    if r["command"] or r["noexec"]:
+        return False
+    return r["script"] is None or bool(STDIN_SCRIPT.match(r["script"]))
 
 
 # Interpreters that run a program from stdin when they are given no code and no script file. Per interpreter: the option letters that
@@ -798,8 +818,13 @@ def iter_commands(command: str, depth: int = 0):
     command = strip_comments(strip_heredocs(command))
     for body in substitutions(command):
         yield from iter_commands(body, depth + 1)
+    # more <( / >( openers than bodies the hook could read: part of the line is not judged, so the line is unsure
+    unread = len(PROCESS_SUBST_OPEN.findall(command)) > sum(1 for m in SUBST.finditer(command) if m.group(0)[:1] in "<>")
     for seg in split_segments(command):
         cmd = Cmd(seg)
+        if unread:
+            cmd.unsure = True
+            unread = False
         if cmd.name in ("bash", "sh", "zsh", "dash", "ksh") and "-c" in cmd.args:
             idx = cmd.args.index("-c")
             if idx + 1 < len(cmd.args) and cmd.args[idx + 1].lstrip().startswith(("$", "`")):
