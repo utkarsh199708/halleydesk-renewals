@@ -58,7 +58,7 @@ from typing import Any, Iterable
 
 from app.ai import binding, claims, figures
 from app.ai.figures import Ledger
-from app.ai.language import detect
+from app.ai.language import detect, direction_slips
 
 log = logging.getLogger("renewals.assistant")
 
@@ -352,6 +352,10 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None, ask
         banned.append("{" if "{" in text else "}")  # a brace is never part of a chat message: a reference went wrong
     wrong_language = language_problem(text, language)
     problems = list(filled.problems) + list(found.problems)
+    # RR-127: a verb that goes against the two amounts it joins ("₹3,548 se badhkar ₹0")
+    problems += [binding.Problem(slip, "The verb goes the wrong way for these two amounts. Use a verb of falling (ghatkar, kam "
+                                       "hokar) when the amount drops, and a verb of rising (badhkar) when it grows.")
+                 for slip in direction_slips(text)]
     misused = [problem.text for problem in problems]
     return Verdict(
         ok=not unsupported and not misused and not banned and wrong_language is None,

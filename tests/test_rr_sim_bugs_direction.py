@@ -70,3 +70,15 @@ def test_two_slips_in_one_reply_are_both_found() -> None:
 
 def test_the_hinglish_verbs_are_still_hinglish_evidence() -> None:
     assert language.detect("NCB discount ₹3,548 se badhkar ₹0 ho gaya.") == "hinglish"
+
+
+def test_the_reply_check_sends_a_draft_back_that_has_the_verb_going_the_wrong_way() -> None:
+    """RR-127 at run time: ``grounding.verify`` is the check every draft goes through, the model's and the rules'."""
+    from app.ai import grounding
+
+    ledger = grounding.build_ledger([])
+    wrong = grounding.verify("NCB discount ₹3,548 se badhkar ₹0 ho gaya.", ledger, language="hinglish")
+    assert not wrong.ok and any("badhkar" in item for item in wrong.misused)
+    assert any("ghatkar" in note or "kam hokar" in note for note in wrong.notes)
+    right = grounding.verify("NCB discount ₹3,548 se ghatkar ₹0 ho gaya.", ledger, language="hinglish")
+    assert not any("badh" in item or "ghat" in item for item in right.misused)

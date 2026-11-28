@@ -274,14 +274,19 @@ OUT_OF_SCOPE = _rx(r"\bweather\b", r"\bcricket\b", r"\bhealth\s+insurance\b", r"
                    r"\bmusic\b", r"\bfootball\b", r"\bshopping\b", r"\bpetrol\s+price\b")
 
 
+# "I don't want the bank's name removed / taken off / changed": the owner says to KEEP it. A participle after the bank means no
+# wish to be rid of it, however the sentence goes on.
+_KEEP_CHECK = r"(?![^.?!]*\b(?:remov\w+|delet\w+|chang\w+|updat\w+|taken|dropp?ed|cancel\w*|corrected|modif\w+|endors\w+|amend\w*|transferred|touched|off)\b)"
+
 # The bank's name itself is to come off: only then does a handoff reason say so.
 BANK_REMOVAL = _rx(
     r"\b(remov\w+|delet\w+|drop|take\s+off|taken\s+off|hata\w*|hatwa\w*|nikal\w*|nikaal\w*)\b[^.?!]*"
     r"\b(bank|financier|hypothecation|lender)\b",
     r"\b(bank|financier|hypothecation|lender)\b[^.?!]*\b(remov\w+|delet\w+|dropped|taken\s+off|hata\w*|hatwa\w*|nikal\w*|nikaal\w*)\b",
     r"\btake\b[^.?!]*\b(bank|financier|hypothecation|lender)\b[^.?!]*\boff\b",      # "Take the bank's name off my policy"
-    r"\b(?:i|we)\s+(?:do\s*n[o']?t|don['’]?t|dont)\s+want\s+(?:the\s+|my\s+|our\s+)?(?:bank|hypothecation|financier|lender)\b"
-    r"[^.?!]*\b(?:on|in|from|anymore|any\s+more|now|there)\b",                              # "I don't want the bank's name on my policy anymore"
+    # "I don't want the bank's name on my policy anymore" (not "... removed / taken off / changed": that keeps it)
+    r"\b(?:i|we)\s+(?:do\s*n[o']?t|don['’]?t|dont)\s+want\s+(?:the\s+|my\s+|our\s+)?(?:bank|hypothecation|financier|lender)"
+    r"(?:['’]s)?(?:\s+name)?\s+(?:on|in|from|anymore|any\s+more|now|there)\b" + _KEEP_CHECK,
 )
 _CHANGE_SENTENCE = re.compile(r"[^.!?\n]+[.!?\n]*")
 _OPENING_WORDS = r"^\W*(?:(?:and|but|so|ok|okay|hi|hello|hey|also|ria)\W+)*"
@@ -338,9 +343,9 @@ _ASKS_FOR = _rx(
     r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)help\s+me\s+(?:to\s+)?(?:get|have)\b",
     r"\b(?:don['’]?t\s+forget\s+to|do\s+not\s+forget\s+to|dont\s+forget\s+to|remember\s+to|make\s+sure(?:\s+you|\s+to)?)"
     r"\s*(?:remov|delet|chang|updat|correct|cancel|modif|endors|amend|transfer|drop|fix)\w*",
-    # "I don't want the bank's name on my policy anymore"
-    r"\b(?:i|we)\s+(?:do\s*n[o']?t|don['’]?t|dont)\s+want\s+(?:the\s+|my\s+|our\s+)?(?:bank|hypothecation|financier|lender)\b"
-    r"[^.?!]*\b(?:on|in|from|anymore|any\s+more|now|there)\b",
+    # "I don't want the bank's name on my policy anymore" (not "... removed / taken off / changed": that keeps it)
+    r"\b(?:i|we)\s+(?:do\s*n[o']?t|don['’]?t|dont)\s+want\s+(?:the\s+|my\s+|our\s+)?(?:bank|hypothecation|financier|lender)"
+    r"(?:['’]s)?(?:\s+name)?\s+(?:on|in|from|anymore|any\s+more|now|there)\b" + _KEEP_CHECK,
     r"\b(required|needed|zaroori)\b",
     r"\b(kar|karwa|hata|hatwa|badal|badalwa|nikal|nikaal)\s*(do|dijiye|dena|dein|den|lijiye)\b",
     r"\b(karna|karwana|hatana|hatwana|badalna|badalwana|nikalna|nikalwana)\s+(hai|h|chahta|chahti|chahte|chahiye)\b",
@@ -373,9 +378,12 @@ _REQUEST_OF_US = _rx(
 
 # An instruction that opens the sentence is a request, whatever comes after it: "Please remove the bank's name after renewal?",
 # "Remove the bank's name later, please?". Neither a "?" nor "later" turns it into a question.
+_WONDER_ASK = re.compile(
+    r"\bwonder\w*\s+(?:if|whether)\s+(?:you|u|(?:the\s+|your\s+|our\s+)?team|someone|somebody|anyone)\s+(?:could|can|would|will)\s+"
+    r"(?:(?:please|kindly)\s+)?(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|take\s+off|get|have)\b", re.I)
 _IMPERATIVE = re.compile(
-    _OPENING_WORDS + r"(?:(?:please|pls|plz|kindly)\W+)?(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|"
-    r"take\s+(?:[\w'’]+\s+){0,5}?off)\s+(?:the|my|our|this|that|it|bank|hypothecation|financier|address|name|nominee)\b", re.I)
+    _OPENING_WORDS + r"(?:(?:please|pls|plz|kindly)\W+)?(?:(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer)\s+"
+    r"(?:the|my|our|this|that|it|bank|hypothecation|financier|address|name|nominee)\b|take\s+(?:[\w'’]+\s+){0,5}?off\b)", re.I)
 # "please" straight before the verb asks for it whatever else the sentence says
 _PLEASE_VERB = re.compile(r"\b(?:please|pls|plz|kindly)\s+(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|"
                           r"take\s+(?:[\w'’]+\s+){0,5}?off|get|have)\b", re.I)
@@ -388,8 +396,10 @@ _INFO_WISH = _rx(
     r"(?:\w+\s+)?to\s+(?:just\s+)?"
     r"(?:know|understand|find\s+out|check|ask|clarify|learn|confirm\s+(?:if|whether)|see\s+(?:if|whether|how)|"
     r"be\s+sure|make\s+sure)\b",
+    # ... but "I wonder if you could remove the bank's name" goes on to ask us to do it: that is a request
     r"\b(?:wonder|wondering|wondered|curious)\b(?!\s+(?:if|whether)\s+(?:you|u|the\s+team|someone|somebody|anyone)\s+"
-    r"(?:could|can|would|will)\b)",             # "I wonder if you could remove the bank's name" is a request r"\b(?:just|only|simply)\s+(?:asking|enquiring|inquiring|checking|curious)\b",
+    r"(?:could|can|would|will)\b)",
+    r"\b(?:just|only|simply)\s+(?:asking|enquiring|inquiring|checking|curious)\b",
     r"\basking\s+(?:if|whether|how|what|when|why|about)\b",
     _ASK_POLITELY + r"\b(?:tell\s+me|let\s+me\s+know|help\s+me\s+understand|explain\s+(?:to\s+me\s+)?(?:if|whether|how|what|why|when))\b",
     r"\b(?:my|one|a\s+quick|a\s+small)\s+question\b", r"\bfor\s+(?:my\s+)?information\b",
@@ -408,7 +418,10 @@ _CHANGE_STEM = (r"(?:remov\w*|delet\w*|chang\w*|updat\w*|correct\w*|cancel\w*|mo
 _REFUSAL = re.compile(
     r"\b(?:do\s*n[o']?t|don['’]?t|dont|never|no\s+need\s+to|not\s+to)\s+(?:(?:want|need|wish|like|have|got)\s+to\s+|"
     r"(?:please|pls|plz|kindly)\s+|ask\s+(?:you\s+|them\s+)?to\s+|let\s+(?:them|anyone)\s+)?"
-    rf"(?:take\s+\w+\s+off\b|touch\b|{_CHANGE_STEM})|\b(?:mat|nahi|nahin)\s+{_CHANGE_STEM}|\b{_CHANGE_STEM}\s+(?:mat|nahi|nahin)\b",
+    rf"(?:take\s+\w+\s+off\b|touch\b|{_CHANGE_STEM})|\b(?:mat|nahi|nahin)\s+{_CHANGE_STEM}|\b{_CHANGE_STEM}\s+(?:mat|nahi|nahin)\b"
+    # "I don't want the bank's name removed from my policy", "We don't want the bank removed now": the owner says to keep it
+    r"|\b(?:i|we)\s+(?:do\s*n[o']?t|don['’]?t|dont)\s+want\s+(?:[\w'’]+\s+){1,8}?"
+    r"(?:removed|deleted|taken\s+off|changed|updated|corrected|cancell?ed|modified|dropped|transferred|touched|endorsed|amended)\b",
     re.I,
 )
 
@@ -445,7 +458,7 @@ def _requests_of_us(sentence: str) -> bool:
 def _is_a_question(sentence: str) -> bool:
     """A sentence that asks nothing of us: a question that is not a polite request ("Is the loan paid off if the car is
     stolen?"), a wish for information ("I want to know if ...") or a wish to leave things as they are ("Please don't ...")."""
-    if _IMPERATIVE.search(sentence):
+    if _IMPERATIVE.search(sentence) or _WONDER_ASK.search(sentence):
         return False                       # "Please remove the bank's name later?": asked for, whatever the mark says
     if _INFO_ASK.search(sentence) and not _asks_of_us(sentence):
         return True

@@ -56,6 +56,7 @@ BANK_REQUESTS = [
     "Bank name removal from policy.",
 ]
 ADDRESS_REQUESTS = [
+    "I wonder if you can update my address after renewal?",
     "I'd like my address updated on the policy.",
     "Get my address updated on the policy.",                       # gate finding 2
     "Have my address changed on the policy.",
@@ -67,7 +68,13 @@ BANK_REQUESTS += [
     "Remove the bank's name after renewal, please?",
     "I wonder if you could remove the bank's name.",
     "I need to know nothing more, just remove the bank's name.",
-    # gate finding 2: the forms next to the ticket's own examples
+    # gate round 3: "wonder if you could <change>" and "take ... off" stay requests with a "?" and "later" too
+    "I wonder if you could remove the bank's name later?",
+    "I was wondering whether you could remove the bank's name after renewal?",
+    "I wonder whether you can remove the bank's name later?",
+    "Please take the bank's name off after renewal?",
+    "Please take the bank's name off later?",
+    # gate finding 2 (round 2): the forms next to the ticket's own examples
     "Help me get the bank's name removed.",
     "I don't want the bank's name on my policy anymore.",
     "Don't forget to remove the bank's name.",
@@ -216,3 +223,45 @@ def test_in_claude_mode_the_models_own_handoff_for_a_plain_request_stands(conn, 
     after = _row(conn, renewal["id"])
     assert after["handled_by"] == "operator" and after["handoff_reason"] == reason
     assert simulated.only_asks_about_a_change(words) is False
+
+
+# Gate round 3: an owner who says to KEEP the bank's name asks for no change, whatever the participle after it.
+KEEP_THE_BANK = [
+    "I don't want the bank's name removed from my policy.",
+    "I don't want the bank's name taken off from my policy.",
+    "We don't want the bank name taken off now.",
+    "I don't want the bank's name changed on the policy.",
+    "I don't want the bank name in the policy changed.",
+    "I do not want the bank removed from the policy.",
+    "We don't want the bank removed now, maybe later.",
+    "I don't want the hypothecation removed from the policy yet.",
+    "My loan is still running so I don't want the bank's name removed from the policy.",
+    "I don't want the bank's name deleted.",
+    "I don't want the bank's name removed now. Can it be removed later?",
+]
+
+
+@pytest.mark.parametrize("words", KEEP_THE_BANK)
+def test_a_wish_to_keep_the_banks_name_is_no_request_for_its_removal(words) -> None:
+    assert simulated.policy_change_reason(words) is None
+
+
+@pytest.mark.parametrize("words", KEEP_THE_BANK)
+def test_in_simulated_mode_a_wish_to_keep_the_banks_name_hands_nothing_over(conn, make_renewal, words) -> None:
+    reply = ask(conn, make_renewal(state="quotes_shown"), words)
+    assert reply.handoff_reason is None and "request_person" not in [call["name"] for call in reply.tool_calls]
+
+
+@pytest.mark.parametrize("words", KEEP_THE_BANK)
+def test_in_claude_mode_code_does_not_override_a_model_that_answers_in_the_chat(conn, make_renewal, words) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    answer = ("Nothing on the policy has been changed, and the bank's name stays as it is. A person from the team can "
+              "answer questions about it if you ask for one.")
+    _claude_turn(renewal["id"], words, _message(_text(answer)))
+    after = _row(conn, renewal["id"])
+    assert after["handled_by"] == "assistant" and after["handoff_reason"] is None
+
+
+def test_the_wish_to_have_the_banks_name_off_is_still_a_request() -> None:
+    assert simulated.policy_change_reason("I don't want the bank's name on my policy anymore.") == simulated.HANDOFF_BANK
+    assert simulated.policy_change_reason("We don't want the bank name there now.") == simulated.HANDOFF_BANK
