@@ -108,22 +108,62 @@ def test_the_demo_order_and_shortlist_do_not_change(rohan_set):
 # ---------------------------------------------------------------- the file decides
 
 
-def test_an_approved_version_changes_the_shortlist(rule_file, rohan_set):
-    rule_file([version(1), version(2, shortlist_lowest_count=2)])
-    assert ranking_rules.active().version == 2
-    assert codes(compare.shortlist(rohan_set, "HDFC_ERGO")) == ["HDFC_ERGO", "SBI_GENERAL", "BAJAJ_ALLIANZ"]
+def test_an_approved_version_comes_into_force(rule_file, rohan_set):
+    rule_file([version(1), version(2, group_share_cap_percent=30)])
+    active = ranking_rules.active()
+    assert active.version == 2 and active.rules.group_share_cap_percent == 30
+    assert codes(compare.shortlist(rohan_set, "HDFC_ERGO")) == SHIPPED_SHORTLIST
+    compare.shortlist(rohan_set, "HDFC_ERGO")
+    assert log_lines()[-1]["rule_version"] == 2
 
 
-def test_without_current_insurer_first_price_alone_orders(rule_file, rohan_set):
-    rule_file([version(1, current_insurer_first=False)])
+# The card, its Hinglish copy, the re-priced card and the assistant all state the fixed rule
+# ("your current insurer, then the three lowest premiums"). Until that wording follows the file, a
+# version that changes the count or the order would make the product misstate its own rule to owners.
+
+
+@pytest.mark.parametrize(
+    "change, rule",
+    [
+        ({"shortlist_lowest_count": 2}, "shortlist_lowest_count"),
+        ({"shortlist_lowest_count": 4}, "shortlist_lowest_count"),
+        ({"shortlist_lowest_count": 9}, "shortlist_lowest_count"),
+        ({"current_insurer_first": False}, "current_insurer_first"),
+    ],
+)
+def test_an_approved_version_the_owner_text_cannot_state_is_not_applied(rule_file, rohan_set, change, rule):
+    rule_file([version(1), version(2, **change)])
+    book = ranking_rules.load()
+    flagged = book.versions[1]
+    assert flagged.status == "not applied: the owner-facing wording states a different rule"
+    assert not flagged.approved
+    problem = " ".join(flagged.problems)
+    assert rule in problem and "card wording" in problem
+    assert "app/engine/cards.py prices.footer" in problem and "app/ai/render.py" in problem
+    assert ranking_rules.active().version == 1
+    assert codes(compare.shortlist(rohan_set, "HDFC_ERGO")) == SHIPPED_SHORTLIST
     ordered = compare.order(rohan_set, "HDFC_ERGO")
-    totals = [(int(q.premium.total), q.insurer_code) for q in ordered]
-    assert totals == sorted(totals)
-    assert codes(compare.shortlist(rohan_set, "HDFC_ERGO")) == ["SBI_GENERAL", "BAJAJ_ALLIANZ", "NEW_INDIA"]
+    assert ordered[0].insurer_code == "HDFC_ERGO"
+
+
+def test_a_lone_version_the_owner_text_cannot_state_gives_the_built_in_order(rule_file, rohan_set):
+    rule_file([version(1, current_insurer_first=False, shortlist_lowest_count=2)])
+    active = ranking_rules.active()
+    assert active.version == 0 and "no approved version" in active.problem
+    assert codes(compare.shortlist(rohan_set, "HDFC_ERGO")) == SHIPPED_SHORTLIST
+
+
+def test_the_endpoint_names_the_card_wording_for_a_flagged_version(client, rule_file):
+    rule_file([version(1), version(2, shortlist_lowest_count=2)])
+    body = client.get("/api/ranking/rules").json()
+    second = body["versions"][1]
+    assert second["status"].startswith("not applied") and second["in_force"] is False
+    assert any("card wording" in problem for problem in second["problems"])
+    assert body["active"]["version"] == 1
 
 
 def test_a_draft_is_not_applied(rule_file, rohan_set):
-    rule_file([version(1), version(2, approved=False, shortlist_lowest_count=1)])
+    rule_file([version(1), version(2, approved=False, group_share_cap_percent=30)])
     book = ranking_rules.load()
     assert [v.status for v in book.versions] == ["approved", "draft"]
     assert ranking_rules.active().version == 1
@@ -131,15 +171,15 @@ def test_a_draft_is_not_applied(rule_file, rohan_set):
 
 
 def test_an_edit_after_sign_off_voids_the_approval(rule_file, rohan_set):
-    edited = version(2, shortlist_lowest_count=2)
-    edited["rules"]["shortlist_lowest_count"] = 1  # changed after the digest was signed
+    edited = version(2, group_share_cap_percent=30)
+    edited["rules"]["group_share_cap_percent"] = 40  # changed after the digest was signed
     rule_file([version(1), edited])
     assert ranking_rules.load().versions[1].status == "approval does not match the rules"
     assert ranking_rules.active().version == 1
 
 
 def test_the_author_cannot_approve_their_own_version(rule_file):
-    own = version(2, shortlist_lowest_count=2)
+    own = version(2, group_share_cap_percent=30)
     own["approval"]["approved_by"] = own["drafted_by"]["name"]
     rule_file([version(1), own])
     assert ranking_rules.load().versions[1].status == "approved by its own author"
@@ -147,7 +187,7 @@ def test_the_author_cannot_approve_their_own_version(rule_file):
 
 
 def test_a_version_applies_from_its_effective_time(rule_file, rohan_set):
-    rule_file([version(1), version(2, effective="2026-12-01T00:00:00+05:30", shortlist_lowest_count=2)])
+    rule_file([version(1), version(2, effective="2026-12-01T00:00:00+05:30", group_share_cap_percent=30)])
     assert ranking_rules.active().version == 1
     assert ranking_rules.load().versions[1].status == "approved"
     clock.set_fixed(datetime(2026, 12, 1, 9, 0, tzinfo=clock.IST))
@@ -158,7 +198,7 @@ def test_a_version_applies_from_its_effective_time(rule_file, rohan_set):
 def test_an_edit_of_the_file_applies_without_a_restart(rule_file, rohan_set):
     rule_file([version(1)])
     assert ranking_rules.active().version == 1
-    rule_file([version(1), version(2, shortlist_lowest_count=2)])
+    rule_file([version(1), version(2, group_share_cap_percent=30)])
     assert ranking_rules.active().version == 2
 
 
@@ -195,7 +235,7 @@ def test_a_broken_file_falls_back_to_the_neutral_built_in_order(rule_file, rohan
 
 
 def test_no_approved_version_uses_the_built_in_order(rule_file, rohan_set):
-    rule_file([version(1, approved=False, shortlist_lowest_count=1)])
+    rule_file([version(1, approved=False, group_share_cap_percent=30)])
     active = ranking_rules.active()
     assert active.version == 0 and not active.approved
     assert "no approved version" in active.problem
@@ -277,7 +317,7 @@ async def test_the_prices_card_shows_the_same_four_and_its_decision_is_logged(ma
 
 
 def test_the_rules_endpoint_shows_who_approved_which_version(client, rule_file):
-    rule_file([version(1), version(2, approved=False, shortlist_lowest_count=2)])
+    rule_file([version(1), version(2, approved=False, group_share_cap_percent=30)])
     body = client.get("/api/ranking/rules").json()
     assert body["active"]["version"] == 1 and body["active"]["approved"] is True
     first, second = body["versions"]
@@ -367,7 +407,7 @@ def test_forget_logged_lets_the_same_decision_be_written_again(rohan_set):
     ],
 )
 def test_the_author_cannot_approve_under_a_respelling_of_their_name(rule_file, approver):
-    own = version(2, shortlist_lowest_count=2)
+    own = version(2, group_share_cap_percent=30)
     own["approval"]["approved_by"] = approver
     rule_file([version(1), own])
     assert ranking_rules.load().versions[1].status == "approved by its own author"
@@ -378,3 +418,43 @@ def test_the_doc_says_what_the_digest_proves_and_does_not():
     text = (ranking_rules.RULES_FILE.parent.parent.parent / "docs" / "ranking-rules.md").read_text(encoding="utf-8")
     assert "What `rules_sha256` proves" in text
     assert "does not prove who approved" in text
+
+
+# ---------------------------------------------------------------- review finding: the next-best row is not on the card text yet
+
+
+def test_the_next_best_row_is_a_known_limitation_on_the_record(client, rule_file):
+    rule_file([version(1, group_insurer_codes=["SBI_GENERAL"])])
+    body = client.get("/api/ranking/rules").json()
+    [entry] = body["versions"]
+    limits = " ".join(entry["known_limitations"])
+    assert "next-best" in limits and "card" in limits and "does not explain" in limits
+    assert body["known_limitations"] == entry["known_limitations"]  # the version in force
+
+
+def test_a_version_naming_no_group_insurer_has_no_known_limitation(client):
+    body = client.get("/api/ranking/rules").json()
+    assert body["versions"][0]["known_limitations"] == [] and body["known_limitations"] == []
+
+
+def test_the_shipped_file_states_the_known_limitation():
+    about = shipped()["_about"]
+    assert "known limitation" in about.lower() and "next-best" in about
+
+
+@pytest.mark.parametrize("change", [{"shortlist_lowest_count": 2}, {"current_insurer_first": False}])
+async def test_the_prices_card_never_misstates_its_rule(make_renewal, conn, rule_file, change):
+    """The reviewer's reproduction: v1 plus an approved v2 that changes the count or the order, through the real card."""
+    from app.engine.conversation import handle_inbound
+    from app.engine.reminders import send_reminder
+    from app.models import InboundMessage
+
+    rule_file([version(1), version(2, **change)])
+    renewal = make_renewal()
+    send_reminder(renewal["id"], "operator")
+    await handle_inbound(renewal["id"], InboundMessage(kind="button", id="see_options", text=""))
+    body = json.loads(conn.execute("SELECT body FROM messages WHERE kind = 'list' ORDER BY id DESC LIMIT 1").fetchone()["body"])
+    rows = [row["id"].split("-", 2)[-1] for row in body["rows"] if row["id"].startswith("choose:")]
+    assert rows == SHIPPED_SHORTLIST  # the current insurer, then the three lowest: what the footer says
+    assert "your current insurer, then the three lowest premiums" in body["text"]
+    assert f"showing {len(rows)} of 10" in body["text"]
