@@ -123,19 +123,36 @@ def test_simulated_mode_never_reaches_the_library(conn, make_renewal, monkeypatc
 # ------------------------------------------------------------------ switched on: inside the bounds
 
 
+INSIDE_ZERO_DEP = "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim."
+
+
 def test_a_model_reply_inside_the_bounds_goes_out_unchanged(conn, make_renewal, switched_on, monkeypatch) -> None:
-    client = fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
+    """Zero dep is the one topic that still takes free model text (NCB and cashless are fixed since gate round 7)."""
+    client = fake_model(monkeypatch, message(text_block(INSIDE_ZERO_DEP)))
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "how does zero dep work?"))
+
+    assert len(client.requests) == 1
+    assert reply["answered_by"] == "model"
+    assert reply["body"]["text"] == INSIDE_ZERO_DEP
+    assert audit_rows(conn, renewal["id"], "reply_blocked") == []
+    status = approved.library_status()
+    assert status["checked"] == 1 and status["inside"] == 1 and status["replaced"] == 0
+    assert status["by_topic"] == {"zero_dep": {"inside": 1, "replaced": 0}}
+
+
+def test_a_harmless_ncb_reply_is_replaced_by_the_library_answer(conn, make_renewal, switched_on, monkeypatch) -> None:
+    """Gate round 7: NCB takes the library wording only, so even a correct free reply is replaced."""
+    fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
     renewal = make_renewal(state="quotes_shown")
 
     (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
 
-    assert len(client.requests) == 1
-    assert reply["answered_by"] == "model"
-    assert reply["body"]["text"] == INSIDE_NCB
-    assert audit_rows(conn, renewal["id"], "reply_blocked") == []
-    status = approved.library_status()
-    assert status["checked"] == 1 and status["inside"] == 1 and status["replaced"] == 0
-    assert status["by_topic"] == {"ncb": {"inside": 1, "replaced": 0}}
+    expected, _ = approved.answer_text(approved.library()["ncb"], "en", [], today=clock.now())
+    assert reply["answered_by"] == "simulated" and reply["body"]["text"] == expected
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["problems"] == ["fixed"] and detail["topic"] == "ncb"
 
 
 def test_a_model_reply_off_the_library_topics_is_never_checked(conn, make_renewal, switched_on, monkeypatch) -> None:

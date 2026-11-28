@@ -136,9 +136,13 @@ def _engine(monkeypatch: pytest.MonkeyPatch, renewal_id: int, question: str, tex
 
 @pytest.mark.parametrize("topic,question,text", FREE)
 def test_the_free_base_replies_are_inside_their_bounds(topic, question, text) -> None:
+    """Inside the deny-list bounds; on NCB and cashless (fixed since gate round 7) the only problem is ``fixed``."""
     assert approved.topic_for(question) == topic
-    assert topic not in approved.FIXED
-    assert approved.inside(LIB[topic], text, "en", [], today=clock.now()).ok
+    verdict = approved.inside(LIB[topic], text, "en", [], today=clock.now())
+    if topic in approved.FIXED:
+        assert kinds(verdict) == {"fixed"}, verdict.problems
+    else:
+        assert verdict.ok, verdict.problems
 
 
 # ------------------------------------------------------------------ finding 1 and 2: the gate's probes, engine path

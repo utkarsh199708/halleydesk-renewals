@@ -119,6 +119,12 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:paisa|paise|paisaa|rupaye|refund) wapas\b",
     r"\bin your favou?r\b",
     r"\b(?:will|would|shall) (?:\w+ )?be (?:resolved|sorted|fixed|settled)\b",
+    # Gate round 7: refunds and compensation in plain words.
+    r"\brefund\w*",
+    r"\bmoney (?:is |gets |will be |would be )?(?:returned|refunded|repaid|reimbursed)\b",
+    r"\bcompensat\w*",
+    r"\b(?:not|never) (?:\w+ )?(?:pay|spend) (?:a|one|any|even a|a single) (?:rupee|paisa|paise|penny)\b",
+    r"\btaken care of\b",
     # Roman-script Hindi
     r"\bpakk[aei]\b",
     r"\bzaroor (?:milega|milegi|milenge|hoga|hogi|ho jayega|ho jaayega)\b",
@@ -158,6 +164,16 @@ AUTHORITY: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:licensed|registered|certified|accredited) (?:insurance )?(?:broker|agent|intermediar\w*|partner|advis[eo]r)s?\b",
     r"\bregistered with\b",
     r"\bofficial (?:partner|agent|broker|representative)s?\b",
+    # Gate round 7: the next most likely forms of the same claims.
+    r"\bregulated\b",
+    r"\bgovt\b",
+    r"\bgovernment[- ]?(?:certified|recogni[sz]ed|sponsored|regulated|licensed|accredited)\b",
+    r"(?<![a-z])i\.? ?r\.? ?d\.? ?a(?:\.? ?i)?\b",
+    r"\b(?:broking|broker'?s?|brokerage|insurance|agency|agent'?s?|intermediary|irda\w*) licen[cs]e\w*",
+    r"\b(?:hold|holds|have|has|got|with) (?:a |an |the |our |its |their )?(?:valid |full |official )?licen[cs]e\b",
+    r"\bstate[- ]?(?:backed|run|owned|approved|certified|sponsored|recogni[sz]ed|regulated)\b",
+    r"\bministr(?:y|ies)\b",
+    r"\baccredit\w*",
 ))
 """Claims of an authority the assistant does not have ("working for the insurance regulator", "IRDAI-authorised",
 "an IRDA-registered broker", "government-backed", "a licensed broker"). No library answer names the regulator, a

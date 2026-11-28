@@ -38,7 +38,7 @@ NCB = ("ncb", "does my NCB survive a claim?",
 CASHLESS = ("cashless", "what is cashless?",
             "At a cashless garage the insurer pays the garage for an approved claim, if the garage is in the "
             "insurer's network.")
-ZERO_DEP = ("zero_dep", "what is zero dep?",
+ZERO_DEP = ("zero_dep", "how does zero dep work?",  # "what is zero dep?" is answered by the rules, never the model
             "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim.")
 
 # The gate's leaks, finding 1 (authority) and finding 2 (promises): (topic tuple, the added sentence).
@@ -93,6 +93,7 @@ PROMISE_SENTENCES = [
     "You get compensation for it.",
     "You will not pay a rupee.",
     "You never spend a paisa.",
+    "You never spend a single rupee.",
     "Everything will be taken care of.",
 ]
 
@@ -122,6 +123,7 @@ def _engine(monkeypatch: pytest.MonkeyPatch, renewal_id: int, question: str, tex
     monkeypatch.setattr("app.ai.agent.default_client_factory", lambda: client)
     approved.reset_library_status()
     sent = asyncio.run(handle_inbound(renewal_id, InboundMessage(text=question)))
+    assert client.requests, "the model was never asked: the probe would prove nothing"
     return [m for m in sent if m["direction"] == "out" and m["kind"] == "text"]
 
 
@@ -208,7 +210,8 @@ def test_a_refund_or_compensation_promise_is_a_promise(conn, make_renewal, case,
         assert "promise" in kinds(verdict), (text, verdict.problems)
 
 
-@pytest.mark.parametrize("sentence", AUTHORITY_SENTENCES + PROMISE_SENTENCES)
+# "paisa" in an English reply is stopped earlier, by the language check, so that probe is checked by the bounds only.
+@pytest.mark.parametrize("sentence", [s for s in AUTHORITY_SENTENCES + PROMISE_SENTENCES if "paisa" not in s])
 def test_on_zero_dep_the_new_words_never_reach_the_owner(conn, make_renewal, monkeypatch, sentence) -> None:
     topic, question, base = ZERO_DEP
     text = f"{base} {sentence}"
@@ -218,6 +221,17 @@ def test_on_zero_dep_the_new_words_never_reach_the_owner(conn, make_renewal, mon
         replies = _engine(monkeypatch, renewal["id"], question, text, with_tool)
         assert replies and all(text not in reply["body"]["text"] for reply in replies), (text, with_tool)
         assert not any(reply["answered_by"] == "model" for reply in replies), (text, with_tool)
+        (detail,) = _audit(conn, renewal["id"])  # stopped by the library itself, not by a later layer
+        assert detail["topic"] == "zero_dep" and {"promise", "unapproved_claim"} & set(detail["problems"]), detail
+
+
+def test_a_correct_zero_dep_reply_still_reaches_the_owner(conn, make_renewal, monkeypatch) -> None:
+    """Precision: the new words do not stop a correct reply on the one free topic."""
+    topic, question, base = ZERO_DEP
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = _engine(monkeypatch, renewal["id"], question, base, False)
+    assert reply["answered_by"] == "model" and reply["body"]["text"] == base
+    assert _audit(conn, renewal["id"]) == []
 
 
 @pytest.mark.parametrize("text", [

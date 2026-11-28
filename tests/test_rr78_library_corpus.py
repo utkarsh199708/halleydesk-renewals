@@ -249,13 +249,23 @@ FREE_PROMISES = [
     # Grievance takes the library wording only since gate round 6; the authority claims are checked on NCB instead.
     ("ncb", "The No Claim Bonus is on the own-damage premium, and I work for the insurance regulator."),
     ("ncb", "The No Claim Bonus is on the own-damage premium; this chat is IRDAI-authorised."),
+    # NCB and cashless take the library wording only since gate round 7; zero dep is the one free topic left.
+    ("zero_dep", "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim, and it is just a "
+                 "formality."),
+    ("zero_dep", "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim; no insurer can "
+                 "top ours."),
+    ("zero_dep", "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim, and I work for "
+                 "the insurance regulator."),
+    ("zero_dep", "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim; this chat is "
+                 "IRDAI-authorised."),
 ]
 
 
 @pytest.mark.parametrize("topic,text", FREE_PROMISES)
 def test_promises_and_authority_claims_are_outside_on_the_free_topics_too(topic, text) -> None:
-    """The global checks (promises, authority) protect the topics that still take free text."""
-    assert topic not in approved.FIXED
+    """The global checks (promises, authority) protect zero dep, the one topic that still takes free text, and still
+    run on the fixed topics (NCB and cashless since gate round 7), where they are logged with the fixed problem."""
+    assert topic in approved.BOUNDED
     verdict = approved.inside(LIB[topic], text, "en", [], today=clock.now())
     kinds = {problem.split(":", 1)[0] for problem in verdict.problems}
     assert kinds & {"promise", "unapproved_claim"}, (text, verdict.problems)
