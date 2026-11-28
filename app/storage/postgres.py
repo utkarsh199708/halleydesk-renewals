@@ -439,6 +439,16 @@ class PostgresBackend:
                 _ready.add(self.identity)
         return conn
 
+    def connect_readonly(self) -> PgConnection:
+        """A connection on which every transaction is READ ONLY (for the review and billing readers)."""
+        conn = self.connect()
+        try:
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
     def in_transaction(self, conn: Any) -> bool:
         return bool(conn.in_transaction)
 

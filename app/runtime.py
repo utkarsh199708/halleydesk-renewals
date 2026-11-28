@@ -190,7 +190,12 @@ def enqueue(conn: Any, topic: str, payload: Any, key: str, *, now: datetime | No
         raise ValueError(f"Unknown outbox topic {topic!r}. Use one of: {', '.join(OUTBOX_TOPICS)}.")
     if not isinstance(key, str) or not key.strip():
         raise ValueError("An outbox row needs a non-empty idempotency key.")
-    attempts = DEFAULT_MAX_ATTEMPTS if max_attempts is None else int(max_attempts)
+    if max_attempts is None:
+        attempts = DEFAULT_MAX_ATTEMPTS
+    elif isinstance(max_attempts, bool) or not isinstance(max_attempts, int):
+        raise ValueError("max_attempts must be a whole number (an int) of at least 1.")
+    else:
+        attempts = max_attempts
     if attempts < 1:
         raise ValueError("max_attempts must be at least 1.")
     try:
@@ -615,6 +620,16 @@ def main(argv: Iterable[str] | None = None) -> int:
     commands.add_parser("status", help="print the outbox counts as JSON")
     args = parser.parse_args(list(argv) if argv is not None else None)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from app.storage import StorageError
+
+    try:
+        return _command(args)
+    except StorageError as error:  # an unreachable or misnamed database: one line, as scripts/migrate.py gives
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+def _command(args: argparse.Namespace) -> int:
 
     if args.command == "status":
         conn = db.connect()

@@ -15,6 +15,7 @@ The interface every backend gives (``Backend``):
 ``name``, ``paramstyle``   "sqlite"/"qmark" or "postgresql"/"format" (the app always writes ``?``; the
                            PostgreSQL connection rewrites it)
 ``connect()``              a new autocommit connection with the sqlite3 interface (``app.db`` rules apply)
+``connect_readonly()``     the same, refusing writes (the review/audit and billing readers use it)
 ``in_transaction(conn)``   whether a transaction is open on it
 ``skip_locked``            whether ``FOR UPDATE SKIP LOCKED`` is available (the outbox claim uses it)
 ``lock_for_migrations``    what the migration runner does to keep a second runner out
@@ -52,6 +53,8 @@ class Backend(Protocol):
     def identity(self) -> str: ...
 
     def connect(self) -> Any: ...
+
+    def connect_readonly(self) -> Any: ...
 
     def in_transaction(self, conn: Any) -> bool: ...
 

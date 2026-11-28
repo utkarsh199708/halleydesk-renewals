@@ -40,6 +40,18 @@ class SqliteBackend:
             migrate.migrate(conn, backend=self)
         return conn
 
+    def connect_readonly(self) -> sqlite3.Connection:
+        """A read-only connection to the file (never created here). StorageError when there is no file."""
+        from app.storage import StorageError
+
+        if not self.path.is_file():
+            raise StorageError(f"There is no database at {str(self.path)!r}.")
+        conn = sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True,
+                               timeout=db.BUSY_TIMEOUT_MS / 1000, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only = ON")
+        return conn
+
     def in_transaction(self, conn: Any) -> bool:
         return bool(conn.in_transaction)
 

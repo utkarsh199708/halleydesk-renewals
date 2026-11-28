@@ -476,3 +476,23 @@ def test_a_non_finite_or_huge_delay_is_refused_clearly(conn, tick, delay: float)
 def test_a_negative_delay_is_refused(conn, tick) -> None:
     with pytest.raises(ValueError, match="delay_seconds"):
         runtime.enqueue(conn, "reminder", {}, "kneg", now=tick(), delay_seconds=-5)
+
+
+# ---------------------------------------------------------------- gate round 3
+
+
+@pytest.mark.parametrize("attempts", [2.7, True, False, "x", "3", 3.0])
+def test_max_attempts_must_be_a_whole_number(conn, tick, attempts) -> None:
+    with pytest.raises(ValueError, match="max_attempts must be a whole number"):
+        runtime.enqueue(conn, "reminder", {}, "kt", now=tick(), max_attempts=attempts)
+
+
+@pytest.mark.parametrize("command", [["status"], ["worker", "--once"]])
+def test_an_unreachable_database_is_one_error_line_and_exit_2(command: list[str]) -> None:
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    env["RENEWALS_DATABASE_URL"] = "postgresql://gate:pa/ss@localhost:1/nope"
+    done = subprocess.run([sys.executable, "-m", "app.runtime", *command], cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2, done.stderr
+    assert "Traceback" not in done.stderr and "pa/ss" not in done.stdout + done.stderr
+    assert [line for line in done.stderr.splitlines() if line.startswith("error: ")]

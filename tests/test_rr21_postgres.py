@@ -250,3 +250,31 @@ def make_pg_renewal(pconn, renewal_record):
         return dict(pconn.execute("SELECT * FROM renewals WHERE id = ?", (cursor.lastrowid,)).fetchone())
 
     return make
+
+
+def test_the_review_readers_use_postgres_read_only_not_a_leftover_file(pg_url: str) -> None:
+    """Gate round 3: the weekly sample and the transcript export read PostgreSQL, never RENEWALS_DB_PATH."""
+    from fastapi.testclient import TestClient
+
+    from app import seed
+    from app.config import get_settings
+    from app.main import create_app
+    from app.review import transcripts
+
+    seed.reset()
+    db.connect(get_settings().db_path).close()  # a leftover, empty SQLite book
+    with transcripts.open_readonly() as conn:
+        assert isinstance(conn, storage.postgres.PgConnection)
+        assert conn.execute("SELECT COUNT(*) FROM renewals").fetchone()[0] == 60
+        with pytest.raises(sqlite3.Error):
+            conn.execute("DELETE FROM audit_log")
+    with TestClient(create_app(seed_on_start=False), follow_redirects=False) as client:
+        counts = client.get("/api/review/counts", params={"week": "2026-W48"})
+        assert counts.status_code == 200, counts.text
+        assert counts.json()["total"] > 0
+        sample = client.get("/api/review/sample", params={"seed": "gate", "week": "2026-W48"})
+        assert sample.status_code == 200, sample.text
+        with transcripts.open_readonly() as conn:
+            first_id = conn.execute("SELECT MIN(id) FROM renewals").fetchone()[0]
+        first = client.get(f"/api/review/transcripts/{first_id}")
+        assert first.status_code == 200, first.text
