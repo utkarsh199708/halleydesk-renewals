@@ -480,6 +480,17 @@ def _refuse_tap(conn: sqlite3.Connection, renewal: dict[str, Any], inbound: Inbo
     outbound.send(conn, renewal["id"], cards.unknown_option(cards.language_of(renewal), offer_options=True))
 
 
+def _cancel_snooze(conn: sqlite3.Connection, renewal: dict[str, Any], reason: str) -> None:
+    """Cancel a reminder the owner asked for (``snooze_until``), audited as ``snooze_cleared``. Never commits.
+
+    A browsing owner with a snooze is the one case the reminder gate still lets a reminder through for
+    (``reminders.blocked``); without it the owner's reply blocks the schedule (``OWNER_REPLIED``)."""
+    if not renewal.get("snooze_until"):
+        return
+    conn.execute("UPDATE renewals SET snooze_until = NULL WHERE id = ?", (renewal["id"],))
+    audit.record(conn, renewal["id"], "owner", "snooze_cleared", {"was": renewal["snooze_until"], "reason": reason})
+
+
 def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage) -> int:
     cursor = conn.execute(
         "INSERT INTO messages (renewal_id, direction, kind, category, body, answered_by, status, at)"
@@ -568,6 +579,9 @@ def _before_the_assistant(
         # Nothing is stopped on the typed words: the confirm card asks about the stop (its tap acts), and the
         # wish to renew gets the standard price card, built in code, so the answer does not depend on how an
         # assistant reads the stop clause. A plain STOP never gets here, nor a renewal "elsewhere".
+        # The reminder part of the stop is honoured in code at once (review of PR #41): a reminder the owner had
+        # asked for (Remind me later) is cancelled, so the reply blocks the schedule as any reply does.
+        _cancel_snooze(conn, renewal, "the owner asked for no more reminders")
         if not offer_opt_out_confirm(conn, renewal_id):
             opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
         elif renewal["handled_by"] != "operator":

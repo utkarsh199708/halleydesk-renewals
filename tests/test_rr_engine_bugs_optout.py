@@ -662,3 +662,51 @@ def test_rr119_a_stop_clause_that_says_more_keeps_the_stop(phone, conn, rohan, w
 ])
 def test_rr119_a_plain_stop_clause_with_a_plain_wish_still_asks(words) -> None:
     assert consent.wants_to_renew(words) is True
+
+
+# --------------------------------------------------------------------------
+# RR-119 review: the reminder part of a mixed stop is honoured in code, also when the owner had a snooze set
+# --------------------------------------------------------------------------
+
+MIXED_STOPS = ["dont send me reminders, I will renew now. what is the price?", "stop sending me reminders. I will renew now"]
+
+
+def reminders_sent_after(conn: Any, renewal_id: int, days: int = 40) -> list[str]:
+    from datetime import timedelta
+
+    from app.scheduler import tick
+
+    before = conn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND template_name LIKE 'renewal_%'",
+                          (renewal_id,)).fetchone()[0]
+    moment = clock.now()
+    for _ in range(days * 4):
+        moment += timedelta(hours=6)
+        clock.set_fixed(moment)
+        tick()
+    rows = conn.execute("SELECT template_name FROM messages WHERE renewal_id = ? AND template_name LIKE 'renewal_%'"
+                        " ORDER BY id", (renewal_id,)).fetchall()
+    return [row[0] for row in rows][before:]
+
+
+@pytest.mark.parametrize("target", ["reminded", "quotes_shown"])
+@pytest.mark.parametrize("words", MIXED_STOPS)
+def test_rr119_a_mixed_stop_after_a_snooze_sends_no_more_reminders(phone, conn, rohan, target, words) -> None:
+    phone.drive_to(rohan, target)
+    phone.tap(rohan, "remind_later")
+    phone.tap(rohan, "snooze:3d", kind="list")
+    assert row(conn, rohan)["snooze_until"] is not None
+    replies = phone.say(rohan, words)
+    assert is_confirm_card(replies[0]) and row(conn, rohan)["opted_out_at"] is None
+    after = row(conn, rohan)
+    assert after["snooze_until"] is None                         # the asked-for reminder is cancelled
+    (cleared,) = audit.list(conn, rohan, action="snooze_cleared")
+    assert cleared["actor"] == "owner"
+    assert reminders_sent_after(conn, rohan) == []
+
+
+@pytest.mark.parametrize("words", MIXED_STOPS)
+def test_rr119_a_mixed_stop_without_a_snooze_sends_no_more_reminders(phone, conn, rohan, words) -> None:
+    phone.drive_to(rohan, "reminded")
+    phone.say(rohan, words)
+    assert row(conn, rohan)["opted_out_at"] is None
+    assert reminders_sent_after(conn, rohan) == []
