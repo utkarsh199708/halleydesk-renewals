@@ -37,3 +37,23 @@ def test_report_keeps_old_columns_first_and_adds_new_last(conn, make_renewal):
     assert header.startswith('"dealer_code","dealer_name","due","reminded","engaged","renewed","lapsed"')
     assert header.endswith('"renewed_elsewhere"')
     assert "renewed_elsewhere" in report.to_text(credit.weekly_summary(conn, WEEK))
+
+
+def test_text_report_columns_line_up(conn, make_renewal):
+    make_renewal(dealer_code="DLR-027", expiry_date=_expiry(-1), state="closed", closed_reason="renewed_elsewhere")
+    lines = report.to_text(credit.weekly_summary(conn, WEEK)).splitlines()
+    header = next(l for l in lines if l.startswith("Dealer"))
+    data = next(l for l in lines if l.startswith("DLR-027"))
+    assert len(header) == len(data)
+    assert header.endswith("renewed_elsewhere") and data.endswith(" 1")
+
+
+async def test_owner_tap_lands_in_the_bucket_not_lapsed(conn, make_renewal):
+    from app.engine.conversation import handle_inbound
+
+    r = make_renewal(dealer_code="DLR-027", expiry_date=_expiry(-1), state="reminded")
+    from tests.test_engine import StubAssistant, tap
+
+    await handle_inbound(r["id"], tap("renewed_elsewhere"), assistant=StubAssistant())
+    row = _row(conn)
+    assert row["renewed_elsewhere"] == 1 and row["lapsed"] == 0
