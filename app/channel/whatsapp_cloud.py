@@ -112,7 +112,8 @@ TOKEN_ERROR_CODES = frozenset({190})
 
 BLOCKED_TEMPLATE_STATUSES = frozenset({"PENDING", "REJECTED", "PAUSED", "DISABLED", "PENDING_DELETION", "DELETED"})
 STATUS_RANK = {"sending": 0, "unknown": 0, "sent": 1, "delivered": 2, "read": 3}
-PAYMENT_TEMPLATES = ("payment_received", "policy_issued")
+PAYMENT_TEMPLATES = ("payment_received", "policy_issued", "payment_received_no_policy", "payment_received_hold_ended")
+"""The same list as ``app.engine.send.PAYMENT_TEMPLATES`` (kept here, not imported: the engine imports the channel)."""
 
 
 class CloudNotConfigured(ChannelRefused):
