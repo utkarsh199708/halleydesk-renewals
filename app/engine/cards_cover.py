@@ -99,9 +99,9 @@ STRINGS: dict[str, dict[str, str]] = {
         ),
         "card.tp_warning": (
             "Sirf third party mein sirf doosre logon aur unki property ke nuksaan ka paisa milta hai. Ismein aapki apni "
-            "gaadi ka own damage cover, no-claim bonus ki chhoot aur saare add-ons nahi rehte."
+            "car ka own damage cover, no-claim bonus ki chhoot aur saare add-ons nahi rehte."
         ),
-        "card.on_tp": "Apni gaadi ko phir se cover karne ke liye Comprehensive lein dabayein{addons}.",
+        "card.on_tp": "Apni car ko phir se cover karne ke liye Comprehensive lein dabayein{addons}.",
         "card.on_tp_addons": ", aapki current policy ke add-ons ke saath",
         "list.button": "Cover badlein",
         "row.add": "{addon} jodein",
