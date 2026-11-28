@@ -46,6 +46,7 @@ from app.channel import templates
 from app.engine import cards, consent, registry, state
 from app.engine import send as outbound
 from app.models import AssistantReply, InboundMessage, MessageMeta, OutboundMessage, PaymentEvent, TurnContext
+from app.policy.posp import REFUSAL as NO_PERSON_REFUSAL, posp_line
 from app.quotes import catalog
 
 log = logging.getLogger("renewals.engine")
@@ -66,6 +67,15 @@ REASON_ASKED = "asked for a person"
 REASON_TAKEOVER = "an operator took over"
 REASON_PAID_NOT_ISSUED = "payment confirmed but the policy could not be issued"
 REASON_PAID_NOT_EXPECTED = "payment confirmed on a renewal that was not waiting for one"
+
+
+def _refusal_reason(refused: BaseException) -> str:
+    """The handoff reason for a refused issue.
+
+    The qualified-person refusal (RR-68) names the exact record fix an operator must make, so it is
+    surfaced as-is to the person; any other refusal keeps the generic reason.
+    """
+    return str(refused) if str(refused) == NO_PERSON_REFUSAL else REASON_PAID_NOT_ISSUED
 
 _STATE_WORDS = {
     "due": "reminder not sent yet",
@@ -669,6 +679,7 @@ def _announce_issue(
             "policy_issued", renewal, insurer=policy["insurer_code"], policy_number=policy["policy_number"],
             period_start=policy["start_date"], period_end=policy["end_date"],
             document_url=_document_link(policy["id"]), document_name=f"{policy['policy_number']}.pdf",
+            person_line=posp_line(policy),
         )
         outbound.send(conn, renewal_id, message, detail={"policy_number": policy["policy_number"]})
 
@@ -702,9 +713,12 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     While a person holds the conversation the renewal stops at ``paid``: the payment is final
     (R-13) and the receipt goes out, but the policy waits for the hand-back (``release``). A
     handoff may be about the record itself (PRD 4.8), which is why the pay page is on hold; a
-    signed event that still arrives must not issue a policy on that record either.
+    signed event that still arrives must not issue a policy on that record either. When the issue
+    is refused (no qualified person, say) the renewal also stops at ``paid`` — never stranded at
+    ``payment_pending`` — so the hand-back can issue it once the record is fixed, and the refusal
+    reason is surfaced to the person, not only logged.
     """
-    from app.policy.issue import issue_policy
+    from app.policy.issue import PolicyRefused, issue_policy
 
     policy: dict[str, Any] | None = None
     held = False
@@ -724,6 +738,8 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED, message=told)
         _send_receipt(conn, renewal_id, payment)
         return "needs a person"
+
+    paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
     try:
         with db.transaction(conn):
             # One transaction: paid, the policy, issued. Committed before any message goes out (R-13).
@@ -741,18 +757,30 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             else:
                 policy = issue_policy(conn, payment["id"])
                 state.transition(conn, renewal_id, "issued", "system")
+    except PolicyRefused as refused:
+        # The transaction rolled the move to "paid" back; re-commit it so the renewal is not stuck
+        # at payment_pending with a paid payment, and hand it to a person with the reason why.
+        log.warning("The policy was refused for renewal %s: %s. The payment stands.", renewal_id, refused)
+        with db.transaction(conn):
+            state.transition(conn, renewal_id, "paid", "payment_provider")
+            _needs_person_after_payment(conn, renewal_id, _refusal_reason(refused))
     except Exception:
         log.exception("The policy could not be issued for renewal %s. The payment stands.", renewal_id)
         with db.transaction(conn):
+            state.transition(conn, renewal_id, "paid", "payment_provider")
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_ISSUED)
-        return "needs a person"
-    if held:
-        paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
-        _send_receipt(conn, renewal_id, payment)
-        _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
-        return "held for a person"
-    _announce_issue(conn, renewal_id, payment, policy)
-    return "issued"
+    else:
+        if held:
+            _send_receipt(conn, renewal_id, payment)
+            _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
+            return "held for a person"
+        _announce_issue(conn, renewal_id, payment, policy)
+        return "issued"
+
+    # The payment stands and a person has it; the receipt and the "paid" status still go out (R-13).
+    _send_receipt(conn, renewal_id, payment)
+    _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
+    return "needs a person"
 
 
 def _issue_held_policy(conn: sqlite3.Connection, renewal_id: int) -> str | None:
@@ -761,7 +789,7 @@ def _issue_held_policy(conn: sqlite3.Connection, renewal_id: int) -> str | None:
     Returns None when there is nothing held (the renewal is not at ``paid``, or has its policy), else
     what was done. A failure brings the person back in; the payment stands.
     """
-    from app.policy.issue import issue_policy
+    from app.policy.issue import PolicyRefused, issue_policy
 
     try:
         with db.transaction(conn):
@@ -775,6 +803,11 @@ def _issue_held_policy(conn: sqlite3.Connection, renewal_id: int) -> str | None:
             payment = dict(found)
             policy = issue_policy(conn, payment["id"])
             state.transition(conn, renewal_id, "issued", "system")
+    except PolicyRefused as refused:
+        log.warning("The held policy was refused for renewal %s: %s. The payment stands.", renewal_id, refused)
+        with db.transaction(conn):
+            _needs_person_after_payment(conn, renewal_id, _refusal_reason(refused))
+        return "needs a person"
     except Exception:
         log.exception("The held policy could not be issued for renewal %s. The payment stands.", renewal_id)
         with db.transaction(conn):

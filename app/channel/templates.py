@@ -350,13 +350,15 @@ def _policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
     first = f"Your policy is issued. {insurer}, policy number {number}, valid {format_date(start)} to {format_date(end)}."
     if document_url:
         first += " The policy document is attached."
-    text = "\n".join(
-        [
-            first,
-            "(Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)",
-            f"Renewed through {facts.dealer_name}. Reply here any time if you need help.",
-        ]
-    )
+    lines = [
+        first,
+        "(Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)",
+        f"Renewed through {facts.dealer_name}. Reply here any time if you need help.",
+    ]
+    person_line = params.get("person_line")
+    if person_line:
+        lines.insert(1, person_line)
+    text = "\n".join(lines)
     fields: dict[str, Any] = {"buttons": [Button(id="report_claim", title="Report a claim")]}
     if document_url:
         fields["document_url"] = document_url
