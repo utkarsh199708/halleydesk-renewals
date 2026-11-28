@@ -16,7 +16,7 @@ import csv
 import hashlib
 import importlib.util
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -391,3 +391,42 @@ def test_the_new_audit_action_is_named():
 def test_the_financial_year_starts_in_april():
     assert neutrality.financial_year_start(datetime(2026, 3, 31, tzinfo=clock.IST)) == date(2025, 4, 1)
     assert neutrality.financial_year_start(datetime(2026, 4, 1, tzinfo=clock.IST)) == date(2026, 4, 1)
+
+
+# ---------------------------------------------------------------- gate findings (RR-71 review)
+
+
+def unmatched_showings(conn) -> list[dict]:
+    """Showings whose card can be read but whose decision is not matched, over every month with a showing."""
+    months = sorted({row["at"][:7] for row in conn.execute("SELECT at FROM audit_log WHERE action = 'quotes_shown'")})
+    return [event for month in months for event in neutrality.reason_log(conn, month)
+            if event["shown_on_card"] is not None and not event["decision_logged"]]
+
+
+async def test_after_two_demo_resets_in_one_process_every_showing_has_its_decision(conn):
+    from app import seed
+
+    seed.reset()
+    assert unmatched_showings(conn) == []
+    before = len(ranking_rules.read_log())
+    clock.set_fixed(clock.now() + timedelta(minutes=7))  # a live server's clock moves on between resets
+    seed.reset()  # same process, same quote-set ids, new created_at
+    assert len(ranking_rules.read_log()) > before
+    assert unmatched_showings(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'quotes_shown'").fetchone()[0] > 0
+
+
+@pytest.mark.parametrize("month", ["0001-01", "0001-03", "0001-12", "9999-12"])
+def test_a_month_out_of_range_is_refused_not_a_crash(client, month, tmp_path):
+    with pytest.raises(ValueError, match="out of range"):
+        neutrality.parse_month(month)
+    for path in ("/api/ranking/export", "/api/ranking/neutrality", "/api/ranking/log"):
+        response = client.get(path, params={"month": month})
+        assert response.status_code == 400, (path, response.status_code)
+    assert load_script().main(["--month", month, "--out", str(tmp_path)]) == 2
+
+
+def test_the_earliest_and_latest_months_still_work(conn):
+    assert neutrality.parse_month("0002-01")[0] == date(2, 1, 1)
+    assert neutrality.monthly_export(conn, "0002-04")["month"] == "0002-04"
+    assert neutrality.parse_month("9999-11")[1] == date(9999, 12, 1)

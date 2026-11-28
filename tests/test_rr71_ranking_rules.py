@@ -322,3 +322,59 @@ def test_a_day_before_the_first_version_uses_the_built_in_order(rule_file):
     active = ranking_rules.active()
     assert active.version == 0 and "no approved version" in active.problem
     assert ranking_rules.active(at=clock.now() + timedelta(days=1)).version == 1
+
+
+# ---------------------------------------------------------------- gate findings (RR-71 review)
+
+
+def test_a_reused_quote_set_id_with_a_new_created_at_is_written_again(rohan_set):
+    """A demo reset rebuilds the database in the same process and reuses quote-set ids 1..N."""
+    compare.shortlist(rohan_set, "HDFC_ERGO")
+    rebuilt = rohan_set.model_copy(update={"created_at": clock.now() + timedelta(minutes=5)})
+    compare.shortlist(rebuilt, "HDFC_ERGO")
+    lines = log_lines()
+    assert len(lines) == 2
+    assert [line["quote_set_id"] for line in lines] == [41, 41]
+    assert lines[0]["quote_set_created_at"] != lines[1]["quote_set_created_at"]
+    assert lines[1]["quote_set_created_at"] == clock.iso(rebuilt.created_at)
+
+
+def test_a_rebuilt_database_clears_the_logged_cache(rohan_set):
+    other = rohan_set.model_copy(update={"id": 42})
+    compare.shortlist(rohan_set, "HDFC_ERGO")
+    compare.shortlist(other, "HDFC_ERGO")
+    assert ranking_rules.logged_count() == 2
+    compare.shortlist(rohan_set.model_copy(update={"created_at": clock.now() + timedelta(minutes=5)}), "HDFC_ERGO")
+    assert ranking_rules.logged_count() == 1  # the old database's keys are gone
+
+
+def test_forget_logged_lets_the_same_decision_be_written_again(rohan_set):
+    compare.shortlist(rohan_set, "HDFC_ERGO")
+    ranking_rules.forget_logged()
+    assert ranking_rules.logged_count() == 0
+    compare.shortlist(rohan_set, "HDFC_ERGO")
+    assert len(log_lines()) == 2
+
+
+@pytest.mark.parametrize(
+    "approver",
+    [
+        "Operations  lead (sample)",
+        "Operations lead (sample).",
+        " OPERATIONS LEAD (SAMPLE) ",
+        "Operations\tlead (sample)!",
+        "operations lead (sample)...",
+    ],
+)
+def test_the_author_cannot_approve_under_a_respelling_of_their_name(rule_file, approver):
+    own = version(2, shortlist_lowest_count=2)
+    own["approval"]["approved_by"] = approver
+    rule_file([version(1), own])
+    assert ranking_rules.load().versions[1].status == "approved by its own author"
+    assert ranking_rules.active().version == 1
+
+
+def test_the_doc_says_what_the_digest_proves_and_does_not():
+    text = (ranking_rules.RULES_FILE.parent.parent.parent / "docs" / "ranking-rules.md").read_text(encoding="utf-8")
+    assert "What `rules_sha256` proves" in text
+    assert "does not prove who approved" in text

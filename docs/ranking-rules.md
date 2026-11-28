@@ -48,6 +48,9 @@ A new kind of rule needs a code change and a new approval; the file cannot inven
   separators=(",", ":"))`), and the approver is not the author. Statuses: `approved`, `draft`,
   `approval does not match the rules` (edited after sign-off), `approved by its own author`,
   `approval is incomplete`.
+* The approver's name is compared with the author's after folding case, turning runs of spaces into
+  one, and trimming punctuation at both ends, so `Operations  lead (sample).` counts as the author
+  `Operations lead (sample)`. Use distinct people, not respellings.
 * The version **in force** is the highest-numbered approved version whose `effective_from` and
   `approved_at` have both come. Edits to the file apply without a restart.
 * With no approved version in force, or a file that cannot be read or is refused, the built-in
@@ -55,12 +58,27 @@ A new kind of rule needs a code change and a new approval; the file cannot inven
   three lowest). The problem is logged and shown at `/api/ranking/rules`; it is never hidden.
 * `python -m app.quotes.ranking_rules` prints each version, its status and the digest to sign.
 
+### What `rules_sha256` proves, and what it does not
+
+* **It proves** the `rules` of a version are byte-for-byte (in canonical form) the rules the
+  approval record was written for. Any later edit to those rules, however small, voids the
+  approval, and the product falls back to the previous approved version.
+* **It does not prove who approved.** It is a plain, unkeyed SHA-256. Anyone who can edit the file
+  can change the rules, recompute the digest and write a new approval under any name. The names,
+  roles and times in `approval` are what the file says, not a signature.
+* Proof of who approved comes from outside the file: the change history of the file (who committed
+  or merged each version, after which review), or a keyed signature, which is a follow-up. Keep
+  the rule file under reviewed change control, and have compliance approve the change itself.
+
 ### Every comparison is logged
 
 Each `order` and `shortlist` on a stored quote set appends one line to
-`<folder of the database>/ranking_log.jsonl` (append-only; the same decision is written once per
-run): time, renewal, quote set, purpose (`order` or `shortlist`), the rule version, its digest,
-whether it was approved and by whom, and for each insurer shown its position, premium and reasons:
+`<folder of the database>/ranking_log.jsonl` (append-only). The same decision for the same quote
+set is written once per run. "The same quote set" includes its creation time, so after a demo reset
+that reuses quote-set ids the new decisions are written again; a reused id with a new creation time
+also clears what the process remembers (`ranking_rules.forget_logged()` does the same by hand).
+A line holds the time, renewal, quote set, purpose (`order` or `shortlist`), the rule version, its
+digest, whether it was approved and by whom, and for each insurer shown its position, premium and reasons:
 
 | Reason code | Meaning |
 | --- | --- |

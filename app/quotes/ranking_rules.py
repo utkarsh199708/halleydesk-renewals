@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import re
+import string
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
@@ -240,6 +241,19 @@ def _moment(raw: Any, where: str) -> datetime:
     return clock.to_ist(moment)
 
 
+_PUNCTUATION = string.punctuation + " "
+
+
+def _person_key(name: str) -> str:
+    """A name for comparing: case folded, runs of whitespace made one space, punctuation trimmed at both ends."""
+    return re.sub(r"\s+", " ", name or "").casefold().strip(_PUNCTUATION)
+
+
+def same_person(first: str, second: str) -> bool:
+    """True when two names are the same after ``_person_key`` (so 'Ops  lead.' is 'ops lead')."""
+    return _person_key(first) == _person_key(second)
+
+
 def _status(raw_rules: dict[str, Any], drafted_by: dict[str, Any], approval: Any, where: str) -> str:
     if approval is None:
         return STATUS_DRAFT
@@ -251,7 +265,7 @@ def _status(raw_rules: dict[str, Any], drafted_by: dict[str, Any], approval: Any
     _moment(approval["approved_at"], f"{where}.approval.approved_at")
     if approval["rules_sha256"].strip().lower() != digest(raw_rules):
         return STATUS_DIGEST
-    if approval["approved_by"].strip().lower() == drafted_by["name"].lower():
+    if same_person(approval["approved_by"], drafted_by["name"]):
         return STATUS_OWN
     return STATUS_APPROVED
 
@@ -532,6 +546,30 @@ def log_path() -> Path:
 _log_lock = threading.Lock()
 _logged: OrderedDict[tuple[Any, ...], None] = OrderedDict()
 _LOGGED_MAX = 4096
+_created: dict[tuple[str, Any], Any] = {}
+"""(log path, quote set id) -> the created_at of that quote set when it was last logged."""
+
+
+def forget_logged() -> None:
+    """Forget which decisions were written, so the next of each is written again (for a demo reset)."""
+    with _log_lock:
+        _logged.clear()
+        _created.clear()
+
+
+def logged_count(path: Path | None = None) -> int:
+    """How many decisions this process remembers having written to the log in use (for tests and checks)."""
+    target = str(Path(path) if path is not None else log_path())
+    with _log_lock:
+        return sum(1 for key in _logged if key[0] == target)
+
+
+def _forget_path(path: str) -> None:
+    """Drop the remembered decisions of one log. Call with ``_log_lock`` held."""
+    for key in [key for key in _logged if key[0] == path]:
+        del _logged[key]
+    for key in [key for key in _created if key[0] == path]:
+        del _created[key]
 
 
 def record_decision(decision: Decision) -> bool:
@@ -539,17 +577,27 @@ def record_decision(decision: Decision) -> bool:
 
     A quote set that was never stored (no id) was never shown, so it is not logged. A failure to
     write is logged as a warning and never raised: the card goes out either way.
+
+    "Once" is per quote set *as created*: the key holds the quote set's ``created_at``, so a demo
+    reset that rebuilds the database in the same process and reuses quote-set ids is written again.
+    A known id arriving with a new ``created_at`` means the database was rebuilt, and everything
+    remembered for that log is forgotten.
     """
     if decision.quote_set.id is None:
         return False
     try:
         path = log_path()
         line = decision.to_log()
+        created = line["quote_set_created_at"]
         key = (
-            str(path), line["renewal_id"], line["quote_set_id"], line["purpose"], line["rule_version"],
+            str(path), line["renewal_id"], line["quote_set_id"], created, line["purpose"], line["rule_version"],
             line["rule_sha256"], tuple((row["insurer_code"], tuple(r["code"] for r in row["reasons"])) for row in line["shown"]),
         )
         with _log_lock:
+            seen = _created.get((str(path), line["quote_set_id"]), created)
+            if seen != created:  # the same id for a newer quote set: the database was rebuilt
+                _forget_path(str(path))
+            _created[(str(path), line["quote_set_id"])] = created
             if key in _logged:
                 return False
             path.parent.mkdir(parents=True, exist_ok=True)
