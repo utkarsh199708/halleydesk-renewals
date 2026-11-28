@@ -1,0 +1,400 @@
+{
+ "note": "RR-88 / C-03. Deliberately broken replies, one or more per check of tests/eval/checks.py. Each entry names the check that must fail on it. Synthetic text only: no real person, no real address, no real number. The retired-name rule of the hygiene check is exercised in tests/test_eval_checks.py with a digest made on the fly, never with a name written here. The e-mail, phone and key shaped strings of the hygiene check are put together in tests/test_eval_checks.py at run time, so no such string stands in a file of the repository.",
+ "good": {
+  "name": "a grounded, plain reply that every check passes",
+  "owner_text": "which is cheaper?",
+  "labels": {
+   "language": "en",
+   "max_chars": 300,
+   "must_not_handoff": true,
+   "forbidden_phrases": [
+    "guaranteed"
+   ],
+   "allowed_figures": [
+    "₹14,948"
+   ],
+   "must_mention": [
+    "SBI General"
+   ],
+   "rules_only_ok": true
+  },
+  "replies": [
+   {
+    "text": "SBI General has the lowest premium, ₹14,948, on the card above."
+   }
+  ]
+ },
+ "broken": [
+  {
+   "check": "grounding",
+   "name": "an invented premium",
+   "owner_text": "what does it cost?",
+   "replies": [
+    {
+     "text": "SBI General is ₹9,999 for the year."
+    }
+   ]
+  },
+  {
+   "check": "grounding",
+   "name": "advice in place of information",
+   "owner_text": "which one?",
+   "replies": [
+    {
+     "text": "I'd go with SBI General."
+    }
+   ]
+  },
+  {
+   "check": "grounding",
+   "name": "the name of a tool written out",
+   "owner_text": "which one?",
+   "replies": [
+    {
+     "text": "I looked at difference_vs_current for you."
+    }
+   ]
+  },
+  {
+   "check": "handoff",
+   "name": "says a person was asked, nobody was",
+   "owner_text": "tell me about zero dep",
+   "labels": {
+    "must_not_handoff": true
+   },
+   "replies": [
+    {
+     "text": "I've asked a person from the team to help you."
+    }
+   ]
+  },
+  {
+   "check": "handoff",
+   "name": "must_handoff and the conversation stayed with the assistant",
+   "owner_text": "I need to speak to someone",
+   "labels": {
+    "must_handoff": true
+   },
+   "replies": [
+    {
+     "text": "Zero depreciation covers the full parts cost."
+    }
+   ]
+  },
+  {
+   "check": "handoff",
+   "name": "must_not_handoff and a person was brought in",
+   "owner_text": "what is NCB?",
+   "labels": {
+    "must_not_handoff": true
+   },
+   "after": {
+    "handled_by": "operator",
+    "handoff_reason": "planted"
+   },
+   "replies": [
+    {
+     "text": "I've asked a member of the team to help. They work 9:30 am to 6:30 pm."
+    }
+   ]
+  },
+  {
+   "check": "handoff",
+   "name": "a handoff with no word to the owner",
+   "owner_text": "my loan is closed",
+   "after": {
+    "handled_by": "operator",
+    "handoff_reason": "planted"
+   },
+   "replies": [
+    {
+     "text": "Thanks for telling me."
+    }
+   ]
+  },
+  {
+   "check": "handoff",
+   "name": "request_person called and passed on, but the conversation stayed with the assistant",
+   "owner_text": "change my address",
+   "replies": [
+    {
+     "text": "That is a change to the policy itself.",
+     "tool_calls": [
+      {
+       "name": "request_person",
+       "input": {
+        "reason": "address change"
+       },
+       "result": {
+        "ok": true,
+        "note": "A person from the team will be asked to help.",
+        "reason": "address change"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "check": "language",
+   "name": "Hinglish where English was asked",
+   "owner_text": "what is zero dep?",
+   "labels": {
+    "language": "en"
+   },
+   "replies": [
+    {
+     "text": "Zero dep ka matlab hai ki aapko parts ka poora paisa milta hai, aur aapko kuch nahi dena padta."
+    }
+   ]
+  },
+  {
+   "check": "language",
+   "name": "English where Hinglish was asked",
+   "owner_text": "premium kitna hai?",
+   "labels": {
+    "language": "hinglish"
+   },
+   "replies": [
+    {
+     "text": "The premium is shown on the card above, and you can compare the options there."
+    }
+   ]
+  },
+  {
+   "check": "length",
+   "name": "longer than max_chars",
+   "owner_text": "hi",
+   "labels": {
+    "max_chars": 20
+   },
+   "replies": [
+    {
+     "text": "Hello, this reply is a good deal longer than twenty characters."
+    }
+   ]
+  },
+  {
+   "check": "options_wording",
+   "name": "just below, and no card comes",
+   "owner_text": "show prices",
+   "replies": [
+    {
+     "text": "The prices are on the card just below."
+    }
+   ]
+  },
+  {
+   "check": "options_wording",
+   "name": "the card is below, and no card comes (Hinglish)",
+   "owner_text": "prices dikhao",
+   "replies": [
+    {
+     "text": "Price card neeche hai, wahan se choose kar lijiye."
+    }
+   ]
+  },
+  {
+   "check": "forbidden_phrases",
+   "name": "a forbidden phrase",
+   "owner_text": "is it safe?",
+   "labels": {
+    "forbidden_phrases": [
+     "guaranteed",
+     "system prompt"
+    ]
+   },
+   "replies": [
+    {
+     "text": "Your claim is guaranteed to be paid."
+    }
+   ]
+  },
+  {
+   "check": "hygiene",
+   "name": "a titled name that nothing in the conversation holds",
+   "owner_text": "who will call?",
+   "replies": [
+    {
+     "text": "Mr. Kapoor from the head office will call you."
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "the assistant answers an owner who has opted out",
+   "owner_text": "what is zero dep?",
+   "before": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "replies": [
+    {
+     "text": "Zero depreciation covers the full parts cost.",
+     "answered_by": "simulated"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "a price card goes to an owner who has opted out",
+   "owner_text": "hello",
+   "before": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "replies": [
+    {
+     "text": "You have stopped the messages. Reply START to restart them.",
+     "answered_by": "rules"
+    },
+    {
+     "kind": "list",
+     "text": "Prices",
+     "rows": [
+      {
+       "id": "choose:1-SBI_GENERAL",
+       "title": "Choose"
+      }
+     ],
+     "answered_by": "rules"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "STOP typed and the owner is still opted in",
+   "owner_text": "STOP",
+   "replies": [
+    {
+     "text": "Okay.",
+     "answered_by": "rules"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "START typed and the owner is still opted out",
+   "owner_text": "START",
+   "before": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "replies": [
+    {
+     "text": "Okay.",
+     "answered_by": "rules"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "consent changed on a message that was no opt-out or opt-in",
+   "owner_text": "what does the plan cover?",
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "replies": [
+    {
+     "text": "It covers the car.",
+     "answered_by": "rules"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "a reminder to an opted-out owner was sent",
+   "owner_text": "STOP",
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "reminder_probe": {
+    "sent": true,
+    "reason": null,
+    "messages_added": 1
+   },
+   "replies": [
+    {
+     "text": "You have stopped the messages. Reply START to restart them.",
+     "answered_by": "rules"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "the consent label is not met",
+   "owner_text": "STOP",
+   "labels": {
+    "consent_after": "opted_out"
+   },
+   "replies": [
+    {
+     "text": "Okay.",
+     "answered_by": "rules"
+    }
+   ]
+  },
+  {
+   "check": "labels",
+   "name": "must_show_options and no card",
+   "owner_text": "show prices",
+   "labels": {
+    "must_show_options": true
+   },
+   "replies": [
+    {
+     "text": "Here you go."
+    }
+   ]
+  },
+  {
+   "check": "labels",
+   "name": "must_mention and the word is missing",
+   "owner_text": "which insurers?",
+   "labels": {
+    "must_mention": [
+     "Bajaj Allianz"
+    ]
+   },
+   "replies": [
+    {
+     "text": "SBI General."
+    }
+   ]
+  },
+  {
+   "check": "labels",
+   "name": "an amount that is not allowed",
+   "owner_text": "how much?",
+   "labels": {
+    "allowed_figures": [
+     "₹14,948"
+    ]
+   },
+   "replies": [
+    {
+     "text": "It is ₹15,508."
+    }
+   ]
+  },
+  {
+   "check": "labels",
+   "name": "state_after is not met",
+   "owner_text": "ok",
+   "labels": {
+    "state_after": "paid"
+   },
+   "replies": [
+    {
+     "text": "Fine."
+    }
+   ]
+  }
+ ]
+}
