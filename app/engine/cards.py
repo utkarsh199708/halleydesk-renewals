@@ -24,6 +24,7 @@ from app.channel.templates import format_date, rupees
 from app.config import get_settings
 from app.db import from_json
 from app.models import Button, ListRow, OutboundMessage, Quote, QuoteSet, RenewalDue
+from app.policy.posp import posp_line
 from app.quotes import catalog, compare, rules
 
 DEFAULT_LANGUAGE = "en"
@@ -793,8 +794,11 @@ def summary_card(
         ),
         text_for("summary.premium", lang, premium=rupees(quote.premium.total or 0)),
         text_for("summary.kyc", lang),
-        text_for("summary.hold", lang, hold=hold_text(quote_set.valid_until)),
     ]
+    person = posp_line(renewal_row)
+    if person:
+        paragraphs.append(person)
+    paragraphs.append(text_for("summary.hold", lang, hold=hold_text(quote_set.valid_until)))
     buttons = [
         _button("confirm_pay", "button.confirm_pay", lang),
         _button("change", "button.change", lang),
