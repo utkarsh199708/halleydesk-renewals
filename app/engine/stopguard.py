@@ -8,10 +8,10 @@ The first three are invariants over what the tables already hold, checked after 
 
 * ``policy_without_payment``: every ``policies`` row points at a payment of the same renewal whose
   status is ``paid``, and every ``policy_issued`` audit row names such a policy.
-* ``figure_mismatch``: every figure in a reply of the assistant (``answered_by`` ``model`` or
-  ``simulated``) is backed by a tool result stored with this conversation up to that reply, read by
-  the same check the assistant's drafts pass (``app.ai.grounding.verify``; only its figure part
-  counts here).
+* ``figure_mismatch``: every amount, percentage and date in a reply of the assistant
+  (``answered_by`` ``model`` or ``simulated``) is backed by a tool result stored with this
+  conversation up to that reply, read by the same check the assistant's drafts pass
+  (``app.ai.grounding.verify``; only its figure part counts here, see ``SYSTEM_KINDS``).
 * ``opted_out_message``: no message went to an owner while they were opted out, except the ones
   PRD 4.8 allows (the one confirmation, the fixed "messages are stopped" line, and the receipt and
   policy of a confirmed payment). Read from the audit trail (``opted_out``, ``opted_in`` and
@@ -22,8 +22,9 @@ The fourth, ``data_incident``, cannot be read from the tables: a person reports 
 (``report_incident``).
 
 ``check`` runs the three detectors and turns the pause on (``app.engine.pause``) for what they find.
-It runs before and after every send (``guard_send``, ``after_send``, called by ``app.engine.send``)
-and on every scheduler tick (``tick``). Evidence a review has already closed does not pause sending
+It runs over the whole book before every send (``guard_send``), over the conversation again after
+the message went out (``after_send``; both called by ``app.engine.send``), and over the whole book
+on every scheduler tick (``tick``). Evidence a review has already closed does not pause sending
 again. A detector that fails with an error is logged and audited, and is not taken as a clean result.
 """
 
@@ -205,9 +206,21 @@ def _text_of(body: Any) -> str:
     return ""
 
 
+SYSTEM_KINDS = ("amount", "percent", "date", "month", "words")
+"""The kinds of figure the system holds for an owner: money (in digits or in words), percentages and dates.
+A plain count or a clock time that no tool returned is still kept out of every reply by the assistant's own
+check before it is sent (``app.ai.grounding``); after the fact it is not a stop condition."""
+
+MAX_REMEMBERED = 20_000
+_clean_replies: set[tuple[Any, ...]] = set()
+"""Replies already found clean, so the check before every send does not read them again. A stored message never
+changes; the key holds its id, time, words and how many tool results stood before it, so a demo reset that reuses
+an id with other words is read afresh."""
+
+
 def figures_not_in_system(conn: sqlite3.Connection, renewal_id: int | None = None) -> list[Violation]:
     """Replies of the assistant that state a figure no tool result of the conversation holds."""
-    from app.ai import grounding  # late import: the engine works before the assistant exists
+    from app.ai import figures, grounding  # late import: the engine works before the assistant exists
 
     found: list[Violation] = []
     where, params = _scope(renewal_id)
@@ -226,11 +239,22 @@ def figures_not_in_system(conn: sqlite3.Connection, renewal_id: int | None = Non
         text = _text_of(db.from_json(row["body"], {}))
         if not text.strip():
             continue
-        moment = clock.parse(row["at"])
-        verdict = grounding.verify(text, grounding.build_ledger(list(known), today=moment))
-        if not verdict.unsupported:
+        mark = (rid, int(row["id"]), row["at"], text, len(known))
+        if mark in _clean_replies:
             continue
-        listed = ", ".join(f'"{item}"' for item in verdict.unsupported[:MAX_LISTED])
+        moment = clock.parse(row["at"])
+        ledger = grounding.build_ledger(list(known), today=moment)
+        verdict = grounding.verify(text, ledger)
+        kinds: dict[str, set[str]] = {}
+        for figure in figures.figures_in(text, ledger):
+            kinds.setdefault(figure.text, set()).add(figure.kind)
+        stated = [item for item in verdict.unsupported if kinds.get(item, {"amount"}) & set(SYSTEM_KINDS)]
+        if not stated:
+            if len(_clean_replies) >= MAX_REMEMBERED:
+                _clean_replies.clear()
+            _clean_replies.add(mark)
+            continue
+        listed = ", ".join(f'"{item}"' for item in stated[:MAX_LISTED])
         found.append(Violation(
             pause.FIGURE_MISMATCH, (f"message:{row['id']}",),
             f"Renewal {rid}: the assistant stated {listed}, which no tool result of the conversation holds.",
@@ -317,11 +341,15 @@ def exempt(conn: sqlite3.Connection, renewal: dict[str, Any], message: Any, purp
 
 
 def guard_send(conn: sqlite3.Connection, renewal: dict[str, Any], message: Any, purpose: str | None) -> str | None:
-    """Before a message goes out: check this conversation, then say why the message must not go, or None.
+    """Before a message goes out: check the whole book, then say why the message must not go, or None.
 
-    The reason names the stop condition. Exempt replies (``exempt``) go out whatever the pause.
+    The reason names the stop condition. Exempt replies (``exempt``) go out whatever the pause. A
+    check that cannot run is logged; the stored pause still decides.
     """
-    check(conn, int(renewal["id"]))
+    try:
+        check(conn)
+    except Exception:
+        log.exception("The stop-condition check before a send failed for renewal %s.", renewal.get("id"))
     current = pause.current(conn)
     if current is None or exempt(conn, renewal, message, purpose):
         return None

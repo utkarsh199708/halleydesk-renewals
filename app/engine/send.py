@@ -25,7 +25,7 @@ from typing import Any, Iterator
 from app import audit
 from app.channel import get_channel
 from app.db import from_json, transaction
-from app.engine import cards
+from app.engine import cards, stopguard
 from app.interfaces import ChannelLimitError, ChannelRefused
 from app.models import OutboundMessage, SendOutcome
 
@@ -182,6 +182,10 @@ def send(
     renewal = get_renewal(conn, renewal_id)
     if renewal is None:
         return SendOutcome(ok=False, reason="There is no such renewal.")
+    paused = stopguard.guard_send(conn, renewal, message, purpose)  # RR-25: a stop condition pauses every send
+    if paused is not None:
+        return _refuse(conn, renewal_id, actor, message, paused, purpose,
+                       {**(detail or {}), "stop_conditions": stopguard.stop_conditions(conn)})
     if renewal["opted_out_at"] and not _allowed_after_opt_out(conn, renewal, message, purpose):
         return _refuse(conn, renewal_id, actor, message, OPTED_OUT_REASON, purpose, detail)
 
@@ -200,6 +204,7 @@ def send(
     audit.record(
         conn, renewal_id, actor, "message_out", {"message_id": message_id, **_describe(message, purpose, detail)}
     )
+    stopguard.after_send(conn, renewal_id)  # RR-25: the message just sent is checked too
     return SendOutcome(ok=True, message_id=int(message_id))
 
 

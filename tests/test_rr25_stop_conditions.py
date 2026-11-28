@@ -182,6 +182,27 @@ def test_each_detector_finds_a_planted_violation(conn, make_renewal, name) -> No
     assert stopguard.scan(conn, clean) == ([], [])  # the other renewal is clean
 
 
+@pytest.mark.parametrize("text", [
+    "Your No Claim Bonus goes up to 45% at renewal.",
+    "Your policy ends on 3 Jan 2027.",
+    "That is two thousand rupees less.",
+    "You save 2,000 with that one.",
+])
+def test_a_percentage_a_date_or_an_amount_the_system_never_returned_is_a_violation(conn, make_renewal, text) -> None:
+    renewal_id = make_renewal()["id"]
+    message_id = store_out(conn, renewal_id, text, tool_calls=[QUOTE_CALL])
+    found, _ = stopguard.scan(conn)
+    assert [(item.condition, item.evidence) for item in found] == [(pause.FIGURE_MISMATCH, (f"message:{message_id}",))]
+
+
+def test_a_plain_count_in_a_reply_is_not_a_stop_condition(conn, make_renewal) -> None:
+    # The assistant's own check keeps such a reply from being sent (app.ai.grounding); after the fact only the
+    # figures the system holds for an owner (money, percentages, dates) are a stop condition.
+    renewal_id = make_renewal()["id"]
+    store_out(conn, renewal_id, "Sentence number 7 about your renewal.")
+    assert stopguard.scan(conn) == ([], [])
+
+
 def test_a_figure_a_tool_returned_is_not_a_violation(conn, make_renewal) -> None:
     renewal_id = make_renewal()["id"]
     store_out(conn, renewal_id, f"Your renewal comes to Rs {FAKE_AMOUNT:,} with that insurer.", tool_calls=[QUOTE_CALL])
@@ -388,7 +409,7 @@ def test_a_payment_confirmed_while_paused_stays_confirmed(client, conn, make_ren
 
     from urllib.parse import urlparse
 
-    response = client.post(urlparse(link["body"]["url"]).path + "/submit", data={"outcome": "paid"})
+    response = client.post(urlparse(link["body"]["link_url"]).path + "/submit", data={"outcome": "paid"})
     assert response.status_code in (200, 303), response.text
     payment = conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (renewal_id,)).fetchone()
     assert payment["status"] == "paid"

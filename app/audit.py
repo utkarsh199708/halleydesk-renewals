@@ -77,6 +77,13 @@ OTHER_ACTIONS = (
     # The owner typed START after an opt-out. Detail {source, opted_out_at, earlier_consent_at,
     # earlier_consent_source}: the consent record that the restoration replaced.
     "opted_in",
+    # The stop conditions of the pilot (RR-25, PRD 11). Sending paused: detail {condition, reason, evidence,
+    # more_evidence, new_pause}. Resumed after a review: detail {reviewer, note, at, paused_since, conditions,
+    # evidence}. A person reported a data incident: detail {reported_by, note}. A detector failed: detail {check}.
+    "sends_paused",
+    "sends_resumed",
+    "data_incident_reported",
+    "stop_check_failed",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS
