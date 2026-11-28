@@ -1,0 +1,89 @@
+{
+  "id": "AA-NCB",
+  "topic": "ncb",
+  "version": 4,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "how does NCB work?",
+      "how does my NCB work?",
+      "What is my no claim bonus?",
+      "do I lose my NCB if I switch insurer?"
+    ],
+    "hinglish": [
+      "NCB kaise kaam karta hai?",
+      "mera NCB kitna hai?"
+    ]
+  },
+  "kb_note": {
+    "term": "ncb",
+    "sha256": "356475a9e8bd1ae7d78dea424fe2b84a9adfb07dc9f425c950537dde44df586c"
+  },
+  "answer": {
+    "en": "It is kept only if the policy is renewed within the bonus window.",
+    "hinglish": "Yeh tabhi bana rehta hai jab policy bonus window ke andar renew ho."
+  },
+  "figure_line": [
+    {
+      "en": "Your bonus is {{get_renewal.ncb_percent_now}} now and {{get_renewal.ncb_percent_at_renewal}} at this renewal.",
+      "hinglish": "Aapka bonus abhi {{get_renewal.ncb_percent_now}} hai, is renewal par {{get_renewal.ncb_percent_at_renewal}} hoga."
+    },
+    {
+      "en": "Your bonus is {{explain_term(term=ncb).your_figure.ncb_percent_now}} now and {{explain_term(term=ncb).your_figure.ncb_percent_at_renewal}} at this renewal.",
+      "hinglish": "Aapka bonus abhi {{explain_term(term=ncb).your_figure.ncb_percent_now}} hai, is renewal par {{explain_term(term=ncb).your_figure.ncb_percent_at_renewal}} hoga."
+    }
+  ],
+  "contact_line": null,
+  "figures": [
+    "get_renewal.ncb_percent_now",
+    "get_renewal.ncb_percent_at_renewal",
+    "get_renewal.claims_in_term",
+    "explain_term(term=ncb).your_figure.ncb_percent_now",
+    "explain_term(term=ncb).your_figure.ncb_percent_at_renewal",
+    "explain_term(term=ncb).your_figure.claims_in_term"
+  ],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\bown[- ]damage\\b"
+      ],
+      "hinglish": [
+        "\\bown[- ]damage\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\b(?:whole|entire|total|full|complete) premium\\b",
+      "\\bdiscount on (?:the |your )?third[- ]party\\b",
+      "\\bnever (?:lose|lost|reset|goes? down)\\b",
+      "\\bkept (?:even )?(?:after|with|despite) a claim\\b",
+      "\\bncb protect\\w*",
+      "\\b(?:poore|pure|poora|pura) premium\\b",
+      "\\b(?:will not|do not|does not|would not|cannot|never|not) (?:\\w+ ){0,2}(?:lose|lost|losing|reset|affect)\\w*\\b[^.;,]*\\b(?:if|after|when|with|even|despite|on|for) (?:you |a |one |making |filing |having )?(?:make |file |have |had )?(?:a )?claim",
+      "\\b(?:stays?|remains?|survives?|kept|keeps?|safe) (?:\\w+ ){0,3}even (?:if|after|when|with)\\b",
+      "\\beven (?:if|after|when|with) (?:you |a |one )?(?:make |file |have |had )?(?:a )?claim",
+      "\\bclaim (?:ke baad|hone par|hone pe) bhi\\b",
+      "\\bclaims? (?:\\w+ ){0,2}(?:do not|does not|will not|would not|cannot|have no|has no|never) (?:\\w+ ){0,2}(?:touch|affect|reduce|change|effect|lower)\\w*",
+      "\\b(?:will not|do not|does not|would not|never) (?:\\w+ ){0,2}(?:reduce|touch|affect|lower)\\w* (?:it|the bonus|your bonus|your ncb|the ncb|the discount)\\b",
+      "\\bno effect on (?:the |your )?(?:bonus|ncb|no claim bonus|discount)\\b",
+      "\\bcarr(?:y|ies) (?:over|forward) (?:whether|even|regardless|no matter)\\b",
+      "\\bclaim karne par bhi\\b"
+    ],
+    "related_topics": [
+      "claims_handler",
+      "lapse"
+    ],
+    "sentence_rules": [
+      {
+        "when": [
+          "(?<!no )(?<!no-)\\bclaim(?:s|ed|ing)?\\b(?! bonus)(?!-free)(?! free)",
+          "\\b(?:bonus|ncb|it|yeh|discount)\\b"
+        ],
+        "needs": "\\b(?:reset\\w*|zero|drop\\w*|lose|lost|loses|losing|reduc\\w*|goes (?:back )?down|falls?|cut|ghat\\w*|khatam)\\b",
+        "forbids": "\\b(?:not|never|nahi|nahin|cannot|without)\\b"
+      }
+    ]
+  }
+}

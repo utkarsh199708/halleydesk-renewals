@@ -1,0 +1,27 @@
+{
+  "_about": "RR-23 (T-45) what a JSON log line from app/logsetup.py holds. The test tests/test_rr23_hosting_config.py keeps dropped_fields equal to app.logsetup.CONTENT_FIELDS.",
+  "switch": "RENEWALS_JSON_LOGS",
+  "default": "off",
+  "format": "one JSON object per line on stderr",
+  "always": {
+    "ts": "ISO 8601 time in India time (+05:30), milliseconds",
+    "level": "DEBUG, INFO, WARNING, ERROR or CRITICAL",
+    "logger": "logger name, for example renewals.engine or uvicorn.error",
+    "msg": "the log template with only numbers, booleans and short identifiers filled in; other arguments read [withheld]"
+  },
+  "on_exception": {
+    "exc_type": "exception class name only",
+    "exc_frames": "list of file:line:function, no exception message"
+  },
+  "extra_fields": "kept when a number, boolean or short identifier; phone-, key-, secret- and token-named fields are masked; anything else reads [withheld]",
+  "dropped_fields": ["text", "body", "message", "message_text", "owner_text", "reply", "reply_text", "draft", "prompt",
+                     "completion", "content", "note", "notes", "transcript", "caption", "name", "owner_name", "address",
+                     "email"],
+  "dropped_field_parts": ["owner", "customer", "message", "reply", "text", "body", "name", "email", "address",
+                          "transcript", "content"],
+  "withheld_arguments": "free text, anything with a space or @ (so email addresses), a capitalised single word (Nahi, Rohan), and any message that is not a string",
+  "masked_everywhere": ["+91 numbers, any run of ten or more digits, and ten digits in groups of 3+ (or single digits) split by up to three of space . - dashes / _ ( ) +, with an optional +91 / 91 / 0 prefix -> [phone]",
+                        "values of secret-named environment variables, user:password@ in URLs, password= / pwd= / secret= / token= / api_key= values, *_URL / *_DSN / *_URI values carrying credentials and their bare passwords, key-shaped strings, bearer tokens, private-key blocks -> [secret]"],
+  "retention_days": 180,
+  "store_region": "${INDIA_REGION}"
+}

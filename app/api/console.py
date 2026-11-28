@@ -243,14 +243,28 @@ def _check_sort(sort: str | None, order: str, allowed: tuple[str, ...]) -> None:
         raise HTTPException(status_code=422, detail="Order is asc or desc.")
 
 
+def _sort_key(value: Any) -> tuple[Any, ...]:
+    """A comparable key for one cell, so a column whose types mix still sorts (type tag first, then value)."""
+    if isinstance(value, bool):
+        return (0, 0, int(value))
+    if isinstance(value, (int, float)):
+        return (0, 1, value)
+    if isinstance(value, str):
+        return (0, 2, value.lower())
+    return (0, 3, str(value))
+
+
 def _sorted(rows: list[dict[str, Any]], sort: str | None, order: str) -> list[dict[str, Any]]:
-    """Stable sort on one allow-listed key; empty values go last in either direction."""
+    """Stable sort on one allow-listed key; empty values go last in either direction.
+
+    Mixed types in one column sort by (type tag, value) instead of assuming one type, so a
+    string next to a number never raises and the order stays deterministic.
+    """
     if sort is None:
         return rows
     present = [row for row in rows if row.get(sort) is not None]
     missing = [row for row in rows if row.get(sort) is None]
-    key = (lambda row: row[sort].lower()) if present and isinstance(present[0][sort], str) else (lambda row: row[sort])
-    return sorted(present, key=key, reverse=order == "desc") + missing
+    return sorted(present, key=lambda row: _sort_key(row[sort]), reverse=order == "desc") + missing
 
 
 def _book_rows(dealer: str | None, state: str | None, sort: str | None, order: str) -> list[dict[str, Any]]:
@@ -583,7 +597,7 @@ def _csv_response(name: str, header: tuple[str, ...], rows: list[list[Any]]) -> 
     for row in rows:
         writer.writerow([csv_cell(cell) for cell in row])
     return Response(
-        content=out.getvalue(),
+        content="\ufeff" + out.getvalue(),  # UTF-8 BOM: Excel would garble bullets and Devanagari without it
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
     )
@@ -612,11 +626,18 @@ def book_csv(
 
 
 @router.get("/audit.csv")
-def audit_csv(limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT), renewal_id: int | None = Query(None, ge=1, le=SQLITE_MAX_INT)) -> Response:
-    """The audit trail as CSV, newest first. The detail is JSON text with phone numbers masked and links cut down."""
+def audit_csv(
+    limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT),
+    renewal_id: int | None = Query(None, ge=1, le=SQLITE_MAX_INT),
+    dealer: str | None = Query(None, max_length=40),
+) -> Response:
+    """The audit trail as CSV, newest first. The detail is JSON text with phone numbers masked and links cut down.
+
+    ``dealer`` follows the console's dealer filter: only rows tied to that dealer's renewals are exported.
+    """
     conn = db.connect()
     try:
-        found = _scrub(audit.list(conn, renewal_id, limit=limit, newest_first=True))
+        found = _scrub(audit.list(conn, renewal_id, limit=limit, newest_first=True, dealer=dealer))
     finally:
         conn.close()
     _audit_export("audit", len(found))
