@@ -5,7 +5,7 @@ Purpose: give a respectful, checkable answer. Every factual claim about the othe
 ## The answer, in one paragraph
 "We are not a replacement for a platform. We do one narrow job on top of the one you already have: renewal reminders and a guided renewal chat on WhatsApp for private cars, measured against a hold-out in 90 days. If you want to know whether a WhatsApp renewal flow shortens your renewal time, a small pilot answers it."
 
-This paragraph says nothing about any other company. Do not add "they are established" or "that is a different purchase": those describe the other company and belong in the claims table below.
+This paragraph says nothing about any other company. Any statement about the other company belongs in the claims table below, marked verify before use.
 
 ## Comparison of approach (about our product only)
 | # | What our product does / does not do | Source in this repo |
