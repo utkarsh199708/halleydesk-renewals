@@ -280,3 +280,48 @@ def test_the_bare_password_of_a_credential_url_variable_is_masked(capture, monke
     monkeypatch.setenv("RENEWALS_DATABASE_URL", "postgres://renewals:planted-bare-0007@db.example.com/r")
     log.info("retry with planted-bare-0007")
     assert "planted-bare-0007" not in buf.getvalue()
+
+
+# ------------------------------------------------------------------------------------------- review round (RR-23)
+
+OWNER_LINE = "Ananya Deshpande " + "+910000000118"
+
+
+@pytest.mark.parametrize("call", [
+    lambda log: log.info("owner %s took %d", OWNER_LINE, float("inf")),
+    lambda log: log.info("owner %s code %c", OWNER_LINE, 10 ** 12),
+    lambda log: log.info("owner %s", OWNER_LINE, extra={"count": 10 ** 5000}),
+    lambda log: log.info("owner %(who)s took %(n)d", {"who": OWNER_LINE, "n": float("nan")}),
+], ids=["inf-d", "big-c", "huge-int-extra", "nan-dict"])
+def test_a_formatting_error_fails_closed(capture, capsys: pytest.CaptureFixture, call):
+    """A record that cannot be formatted becomes a withheld line; nothing raw reaches the stream or stderr."""
+    log, buf = capture
+    call(log)
+    captured = capsys.readouterr()
+    for out in (buf.getvalue(), captured.err, captured.out):
+        assert "Ananya" not in out and "0000000118" not in out, out
+    [line] = _lines(buf)
+    assert line["level"] == "INFO" and line["logger"] == "renewals.test"
+    assert logsetup.WITHHELD in line["msg"] or line.get("log_error")
+
+
+def test_the_handler_never_prints_the_record_on_a_write_error(capsys: pytest.CaptureFixture, monkeypatch):
+    """A stream that fails to write must not make logging print the template and raw arguments to stderr."""
+    class Broken:
+        def write(self, _text):
+            raise OSError("disk full")
+
+        def flush(self):
+            pass
+
+    monkeypatch.setenv("RENEWALS_JSON_LOGS", "1")
+    root = logging.getLogger()
+    saved = (root.handlers[:], root.level)
+    try:
+        logsetup.configure(Broken())
+        logging.getLogger("renewals.test").info("owner %s", OWNER_LINE)
+    finally:
+        root.handlers[:] = saved[0]
+        root.setLevel(saved[1])
+    captured = capsys.readouterr()
+    assert "Ananya" not in captured.err and "0000000118" not in captured.err, captured.err
