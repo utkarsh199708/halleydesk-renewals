@@ -20,7 +20,11 @@ from app.ai.tools import TOOL_SCHEMAS
 PARTNER = "Demo Motors Insurance Broking"
 GOLDEN_SYSTEM_SHA = "05f18f2f52081c39ee956e7b06c7e50321c6cbd7016259585e1758a4dcc8c73f"
 GOLDEN_SYSTEM_LEN = 17684
-GOLDEN_HISTORY_KEY = "69b20e17e4cdb27993bc9eb395bf4bbd36673af61583d61797f9006bc32743d4"  # model "model-x", demo partner prompt; RR-15 added the compare_quotes sort tool
+# The pin changed on purpose: RR-15 changed the compare_quotes tool schema (a new description and the
+# ``sort`` property), and the history key hashes the tool schemas. The system prompt is unchanged (its
+# pin above still holds). Stored assistant histories are dropped once under the new key, as intended.
+# Before RR-15 the key was 4aae04035f3defb36989c8408ef2f87944fae6656cb39f0fcf8341105fd7648e.
+GOLDEN_HISTORY_KEY = "69b20e17e4cdb27993bc9eb395bf4bbd36673af61583d61797f9006bc32743d4"  # model "model-x", demo partner prompt
 GOLDEN_TURN = {
     "min": "c90631e076b43328796af2d560ec2616f07f738944a7b9f8a71c79b1235c893c",
     "full": "42a1e62bf8be587a2652a51fe8bd0b0e11942e831d33eba3723501cedf62f961",
