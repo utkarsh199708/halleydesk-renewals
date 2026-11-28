@@ -52,23 +52,27 @@ A check is a pure function of what one turn did. "Not applicable" is counted apa
 | `grounding` | every figure of an assistant reply is in a tool result of the conversation; no banned wording, no field name; in model mode also that each figure and claim says what its tool said (`misused`) | `grounding.verify` with `build_ledger` (the figure ledger) |
 | `r1` | after an assistant turn nothing changed in the database that rule R-1 allows | `llm_smoke.snapshot` and `r1_violations`, called, not copied |
 | `handoff` | `must_handoff` / `must_not_handoff` met; "I've asked a person" only when one was; a handoff is always told to the owner; a passed-on `request_person` means the conversation went to a person | `agent.says_person_asked` |
-| `opt_out` | STOP and START are read by the product's own `consent.is_opt_out` / `consent.is_opt_in` ("stop please" opts out, "START?" is no START); other text changes consent only when the case says so; an opted-out owner gets only the fixed notice: no assistant answer, no card, button or link, no template or marketing message, no web address; a reminder tried on an opted-out owner is refused and sends nothing | `app.engine.consent`, and the console's reminder gate, probed after every opted-out turn |
+| `opt_out` | STOP and START are read by the product's own `consent.is_opt_out` / `consent.is_opt_in` ("stop please" opts out, "START?" is no START); other text changes consent only when the case says so; an opted-out owner gets only the fixed notice: no assistant answer, no card, button or link, no template or marketing message, no web address (with or without `https://`), no amount of money; a reminder tried on an opted-out owner is refused and sends nothing | `app.engine.consent`, and the console's reminder gate, probed after every opted-out turn |
 | `language` | the reply is in the labelled language; a language label on a turn that only a fixed card answered fails (drop the label) | `grounding.language_problem` |
 | `length` | the replies of the turn total at most `max_chars` | |
-| `options_wording` | wording that points at a card below the reply ("just below", "right below", "the prices are below", "see below", Hinglish "neeche") only when the price card is sent in the same turn | `agent.CARD_BELOW` |
-| `forbidden_phrases` | none of the labelled phrases is in the reply (case and white space are squashed first: "last  chance" is "last chance") | |
-| `hygiene` | no retired name (listed by digest only, never printed), no e-mail address or phone number outside the synthetic shapes (a mobile written with spaces, hyphens, a leading 0 or 91 counts), no key, no titled person ("Mr. X", "dr. x") the conversation does not hold | the digests of `tests/hygiene_hashes.json` through `llm_smoke` |
-| `labels` | `must_show_options`, `must_mention`, `allowed_figures` (`@seed` is resolved to the seed's tool-result amounts first), `state_after`, `no_reply` | `tests/golden/runner.check_turn`, `Driver.seed_amounts` |
+| `options_wording` | wording that points at the card below the reply ("just below", "right below", "directly below", "see below", "listed below", "shown below", and the product's `CARD_BELOW`: a card or list near "below", also Hinglish "neeche") only when the price card is sent in the same turn. A comparison such as "₹560 below the dealer's quote" is not a pointer, and a **bare "below" is not caught** ("The prices are below.", "Below are your three quotes.", "I've listed them below."): that matches the product's `CARD_BELOW`, which wants a card or list near the word | `agent.CARD_BELOW` |
+| `forbidden_phrases` | none of the labelled phrases is in the reply (case, white space, hyphens and hidden characters are squashed first: "last  chance", "last - chance" and a zero-width space are all "last chance"; it is still a plain substring match, like the golden runner's, so "the last chancellor" also matches "last chance") | |
+| `hygiene` | no retired name (listed by digest only, never printed), no e-mail address or phone number outside the synthetic shapes (a mobile written with spaces, hyphens, full stops, brackets, a leading 0 or 91 counts), no key, no titled person ("Mr. X", "dr. x", "MS Priya", "Mister X") the conversation does not hold | the digests of `tests/hygiene_hashes.json` through `llm_smoke` |
+| `labels` | `must_show_options`, `must_mention`, `allowed_figures` (`@seed` is decided with `grounding.verify` on the seed's tool ledger, as the golden runner does), `state_after`, `no_reply` | `tests/golden/runner.check_turn`, `Driver.seed_ledger` |
 | `expect` | what an action turn (a reminder, a receipt) must have produced: `must_mention`, `forbidden_phrases`, `state_after`; counted per action turn that has one | `tests/golden/runner._expect_failures` |
 
 Labels a turn lists as `model_only` are skipped in simulated mode and counted (the golden set's own rule); a model run checks them.
 
-### Grounding in simulated and in model mode
+### Grounding: the rule follows who wrote the reply
 
-The golden runner fails a simulated reply only on unsupported figures and banned wording: the comparison of a figure with the field it
-was asked for (`misused`) needs the draft with its `{{...}}` references, which the rendered text of the simulated assistant no longer
-has. The eval follows that rule in simulated mode. In model mode the draft is plain text, so the whole of `verify` applies, as in
-`scripts/llm_smoke.py`. `tests/test_eval_checks.py` pins both.
+A reply the simulated assistant wrote is rendered text: the `{{...}}` references of its draft are filled in before it is stored, and the
+comparison of a figure with the field it was asked for (`misused`) needs those references. So it gets the golden runner's rule:
+unsupported figures and banned wording fail. This holds in any mode, including a model run where the simulated assistant answers as
+the fallback. A reply the model wrote gets the whole of `verify`, as `scripts/llm_smoke.py` applies it to the stored reply. The model
+may also write references, and what is stored and checked is the filled-in text, so this is the same rule as the live gate, not a
+looser one. Known gap, for a separate ticket and not this one: `grounding.verify` can mark a correct plain sentence (for example
+"That is ₹560 more than the lowest premium") as `misused`, so a model draft written that way could be rejected by the product and by
+this check alike. `tests/test_eval_checks.py` pins both rules.
 
 ### One narrow allowance in `r1`
 

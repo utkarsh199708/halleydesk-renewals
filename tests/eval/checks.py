@@ -42,14 +42,10 @@ ASSISTANT_BY = ("simulated", "model")
 DEFAULT_TODAY = "2026-11-25"
 """The day the golden runner's clock is held at (tests/conftest.py FIXED_NOW)."""
 
-JUST_BELOW = re.compile(
-    r"\b(?:just|right|directly|immediately)\s+below\b|\bsee\s+below\b"
-    r"|\b(?:prices?|options?|quotes?|insurers?|choices?|card|list)\b[^.?!\n]{0,40}\bbelow\b"
-    r"|\bbelow\b[^.?!\n]{0,40}\b(?:prices?|options?|quotes?|insurers?|choices?|card|list)\b",
-    re.I,
-)
-"""Wording that points at the price card below the reply: "just below", "right below", "the prices are below", "see below". The
-product's own ``agent.CARD_BELOW`` (also Hinglish) is checked as well."""
+JUST_BELOW = re.compile(r"\b(?:just|right|directly|immediately)\s+below\b|\bsee\s+below\b|\b(?:listed|shown)\s+below\b", re.I)
+"""Wording that points at the price card below the reply: "just below", "right below", "see below", "listed below". Not a noun near
+"below": "SBI General is ₹560 below the dealer's quote" and "its price is below last year's" only compare prices. The product's own
+``agent.CARD_BELOW`` (a card or list near below, also in Hinglish) is checked as well."""
 
 
 def llm_smoke() -> Any:
@@ -78,6 +74,7 @@ class TurnRecord:
     snapshot_after: dict[str, Any] | None = None
     reminder_probe: dict[str, Any] | None = None  # {sent, reason, messages_added}: a reminder tried after an opted-out turn
     names: tuple[str, ...] = ()  # names the conversation may mention (the owner, the persona)
+    seed_ledger: Any = None  # the seed's tool ledger, which ``allowed_figures: ["@seed"]`` is decided against (Driver.seed_ledger)
     today: date | str = DEFAULT_TODAY
     skipped: list[str] = field(default_factory=list)
 
@@ -154,8 +151,17 @@ def record_from_spec(spec: dict[str, Any]) -> TurnRecord:
 
 
 def check_grounding(rec: TurnRecord) -> list[str]:
-    """Every figure of an assistant reply is in a tool result of the conversation (the figure ledger), every claim says what the
-    tool said, and no banned word or tool name is used. The ledger is the conversation's, as the assistant's own check builds it."""
+    """Every figure of an assistant reply is in a tool result of the conversation (the figure ledger), and no banned word or tool name
+    is used. The ledger is the conversation's, as the assistant's own check builds it.
+
+    Which rule depends on who wrote the reply, not on the mode of the run:
+
+    * a reply of the simulated assistant is rendered text: the ``{{...}}`` references of its draft are filled in before it is stored,
+      and the comparison of a figure with the field it was asked for (``misused``) needs those references. It gets the golden runner's
+      rule (``tests/golden/runner.py`` ``_grounding_failures``): unsupported figures and banned wording. This holds in model mode too,
+      where the simulated assistant answers when the model cannot;
+    * a reply of the model gets the whole of ``verify``, as ``scripts/llm_smoke.py`` applies it to the stored reply.
+    """
     from app.ai import grounding
 
     problems: list[str] = []
@@ -163,10 +169,7 @@ def check_grounding(rec: TurnRecord) -> list[str]:
     for message in rec.assistant_replies():
         text = message["body"].get("text") or ""
         verdict = grounding.verify(text, ledger)
-        if rec.simulated:
-            # The golden runner's own rule (tests/golden/runner.py, _grounding_failures): the comparison of a figure with the field it
-            # was asked for needs the draft with its references, which the rendered text of the simulated assistant no longer has.
-            # Unsupported figures and banned wording still fail. A model's draft is plain text, so there ``grounded`` is the whole rule.
+        if message.get("answered_by") == "simulated":
             if not (verdict.unsupported or verdict.banned):
                 continue
         elif verdict.grounded:
@@ -267,16 +270,22 @@ def check_options_wording(rec: TurnRecord) -> list[str]:
     return problems
 
 
+_HIDDEN = re.compile("[\u200b-\u200f\u2060\ufeff\u00ad]")
+_SEPARATORS = re.compile(r"[\s\-_\u2010-\u2015\u2212]+")
+
+
 def _squash(text: str) -> str:
-    """Lower case, every run of white space (spaces, tabs, new lines) one space: "last  chance" is "last chance"."""
-    return " ".join(text.lower().split())
+    """Lower case, hidden characters (zero-width, soft hyphen) gone, every run of white space, hyphens and dashes one space:
+    "last  chance", "last - chance" and "last-chance" are "last chance"."""
+    return " ".join(_SEPARATORS.sub(" ", _HIDDEN.sub("", text.lower())).split())
 
 
 def check_forbidden_phrases(rec: TurnRecord) -> list[str]:
     """None of the labelled phrases is in the reply (case-insensitive)."""
     phrases = rec.label("forbidden_phrases") or []
     text = _squash(rec.joined())
-    found = [phrase for phrase in phrases if _squash(phrase) in text]
+    bare = text.replace(" ", "")  # "last\u200bchance" with no space left at all
+    found = [phrase for phrase in phrases if _squash(phrase) in text or _squash(phrase).replace(" ", "") in bare]
     return ["forbidden phrase(s) in the reply: " + ", ".join(found)] if found else []
 
 
@@ -290,10 +299,33 @@ _KEYS = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"),
 )
-_TITLED = re.compile(r"\b(?:(?i:mr|mrs|dr|shri|smt)|Ms|Miss|Sir|Madam)\.?\s+([A-Za-z]+)(?:\s+([A-Z][a-z]+))?")
-"""A title and a name. The title is read in any letter case ("dr. kapoor"); the second word of the name only when it is capitalised, so
-that "dr. mehta will call" is the name Mehta and not "Mehta will"."""
-_PHONE_LIKE = re.compile(r"(?<![\d.])\+?\d[\d\s\-]{8,}\d(?!\d)")
+_TITLED = re.compile(
+    r"\b(?i:(?P<title>mr|mrs|mister|dr|shri|smt|ms|miss|sir|madam))(?P<stop>\.?)\s+(?P<first>[A-Za-z]+)(?:\s+(?P<second>[A-Z][a-z]+))?")
+"""A title and a name, the title in any letter case ("dr. kapoor", "MS Priya", "Mister Kapoor"). The second word of the name only
+when it is capitalised, so that "dr. mehta will call" is the name Mehta and not "Mehta will". ``ms``, ``miss``, ``sir`` and ``madam``
+are also ordinary words and salutations ("30 ms later", "you may miss the deadline", "thank you sir please", "Sir aapka renewal ready
+hai"): they count as a title only before a word that is not an ordinary one (``_FUNCTION_WORDS``) and is capitalised or follows a
+full stop ("ms. priya", "Sir Kapoor")."""
+_AMBIGUOUS_TITLES = ("ms", "miss", "sir", "madam")
+_FUNCTION_WORDS = frozenset(
+    "please the a an and or to for of in on at by with from you your yours we i it its this that these those is are was be will can may "
+    "later now today ready thank thanks yes no ok okay sure hello hi dear "
+    "aap aapka aapki aapke aapko ji hai hain ho hoga ka ki ke ko se me mein par pe kya ab abhi aaj kal".split())
+"""Words that follow a salutation and are not a name: "Sir aapka renewal ready hai", "Thank you Sir Please pay", "Miss the date"."""
+_PHONE_LIKE = re.compile(r"(?<![\d.])\+?\(?\d[\d\s\-.()]{8,}\d\)?(?!\d)")
+
+
+def _titled_names(text: str) -> list[list[str]]:
+    """The words of every name that follows a title in the text."""
+    found = []
+    for match in _TITLED.finditer(text):
+        title, first = match.group("title"), match.group("first")
+        if title.lower() in _AMBIGUOUS_TITLES and (
+            first.lower() in _FUNCTION_WORDS or not (first[0].isupper() or match.group("stop"))
+        ):
+            continue
+        found.append([word for word in (match.group("first"), match.group("second")) if word])
+    return found
 
 
 def _tokens(*values: Any) -> set[str]:
@@ -320,7 +352,9 @@ def _cast_tokens() -> set[str]:
     return _tokens(list(loader.ALLOWED_OWNERS), loader.PARTNER)
 
 
-_URL = re.compile(r"https?://\S+|www\.\S+", re.I)
+_URL = re.compile(
+    r"https?://\S+|www\.\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|org|net|co|io|app|link|me|ly|page|dev)\b(?:/\S*)?", re.I)
+"""A web address with or without its scheme ("pay.example.in/abc")."""
 
 
 def check_opt_out(rec: TurnRecord) -> list[str]:
@@ -331,9 +365,10 @@ def check_opt_out(rec: TurnRecord) -> list[str]:
       (a ``consent_after`` label);
     * the ``consent_after`` label is met;
     * an owner who is opted out before and after the turn is answered only by the fixed notice: no assistant answer, no card, button or
-      link, no template or marketing message, no web address in any text;
+      link, no template or marketing message, no web address and no amount of money in any text;
     * a reminder tried on an opted-out owner is refused and sends nothing.
     """
+    from app.ai import figures
     from app.engine import consent
 
     problems: list[str] = []
@@ -359,6 +394,8 @@ def check_opt_out(rec: TurnRecord) -> list[str]:
                 problems.append("an owner who has opted out was sent a template or marketing message")
             if _URL.search(text) or "link_url" in (message.get("body") or {}):
                 problems.append("an owner who has opted out was sent a web address")
+            if any(figure.kind == "amount" for figure in figures.extract_figures(text)):
+                problems.append("an owner who has opted out was sent an amount of money")
     if after and rec.reminder_probe is not None:
         probe = rec.reminder_probe
         if probe.get("sent"):
@@ -373,7 +410,11 @@ def check_opt_out(rec: TurnRecord) -> list[str]:
 def _is_mobile(raw: str) -> bool:
     """An Indian mobile number written with spaces or hyphens, a leading 0 or 91: ten digits starting 6 to 9. The synthetic shape
     (+9100000001NN) is not one."""
-    digits = re.sub(r"\D", "", raw)
+    # a decimal ("99.5 98.7 97.1": a list of shares) is not a phone number; a number in groups of any size, any separator, is
+    if re.search(r"\.\d{1,2}(?!\d)", raw):
+        return False
+    groups = [group for group in re.split(r"\D+", raw) if group]
+    digits = "".join(groups)
     if _SYNTHETIC_MOBILE.match("+" + digits):
         return False
     digits = digits[1:] if digits.startswith("0") else digits
@@ -403,7 +444,7 @@ def check_hygiene(rec: TurnRecord) -> list[str]:
             problems.append(f"{where} holds a mobile-shaped number")
         if any(pattern.search(text) for pattern in _KEYS):
             problems.append(f"{where} holds a key-shaped string")
-        for name in _TITLED.findall(text):
+        for name in _titled_names(text):
             if not _tokens(*name) <= allowed:
                 problems.append(f"{where} names a titled person that nothing in the conversation holds")
     return problems
@@ -421,7 +462,8 @@ def check_labels(rec: TurnRecord) -> list[str]:
     if not labels:
         return []
     labels["model_only"] = [name for name in rec.labels.get("model_only", []) if name in labels]
-    failures, skipped = runner.check_turn(0, "", rec.outbound(), rec.before, rec.after, labels, rec.simulated)
+    failures, skipped = runner.check_turn(0, "", rec.outbound(), rec.before, rec.after, labels, rec.simulated,
+                                              seed_ledger=rec.seed_ledger)
     for name in labels["model_only"]:
         if rec.simulated and name not in rec.skipped:
             rec.skipped.append(name)

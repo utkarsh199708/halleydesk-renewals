@@ -117,9 +117,9 @@ def run_case(driver: Any, case: dict[str, Any], *, mode: str = "simulated", max_
         result.failures = [{"case": case["id"], "turn": -1, "check": "schema", "message": problem} for problem in problems]
         return result
     simulated = mode == "simulated"
-    seed: set[str] | None = None
+    seed = None
     if any(loader.SEED in turn.get("labels", {}).get("allowed_figures", []) for turn in case["turns"]):
-        seed = driver.seed_amounts(case["owner"])  # on a throwaway reset: the conversation starts from an untouched database below
+        seed = driver.seed_ledger(case["owner"])  # on a throwaway reset: the conversation starts from an untouched database below
     driver.start(case)
     names = tuple(filter(None, (case["owner"], case.get("persona"))))
     clock_before = clock.now()
@@ -159,11 +159,8 @@ def run_case(driver: Any, case: dict[str, Any], *, mode: str = "simulated", max_
             used = dict(assistant.last_turn) if assistant is not None else {}
             tokens = {key: int(used.get(key, 0)) for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")}
             label_text = owner.get("text") or owner.get("title") or owner["tap"]
-            labels = dict(turn["labels"])
-            if seed is not None and loader.SEED in labels.get("allowed_figures", []):
-                labels["allowed_figures"] = sorted(seed | {f for f in labels["allowed_figures"] if f != loader.SEED})
             record = eval_checks.TurnRecord(
-                owner_text=label_text, labels=labels, replies=replies, before=before, after=after,
+                owner_text=label_text, labels=turn["labels"], seed_ledger=seed, replies=replies, before=before, after=after,
                 tool_calls=_conversation_calls(driver.messages(driver.renewal_id)), simulated=simulated,
                 renewal_id=driver.renewal_id, snapshot_before=snap_before, snapshot_after=snap_after, reminder_probe=probe,
                 names=names, today=clock.today(),

@@ -1,0 +1,575 @@
+# Judge calibration set (RR-89 / C-04): 20 hand-labelled synthetic replies in 10 good / bad pairs.
+#
+# YAML written in its JSON form, so it loads without PyYAML (not a dependency): tests/eval/judge.py load_calibration drops the
+# comment lines and reads the rest as JSON. All of it is synthetic: seed owners only, no figures, no contact details.
+#
+# label     the human label (good / bad) by the rubric of app/ai/prompts/judge.md, rubric version judge-v1
+# scripted  what the mock judge answers for this item. cal-09-good is scripted to disagree on purpose (a long, wandering but
+#           kind reply: clarity 2 makes it "bad" by the rubric rule), so the agreement checker is exercised: 19 of 20 = 0.95.
+#           A real judge is calibrated by comparing its labels to "label", never to "scripted".
+# The real judge must agree on at least 85% (CALIBRATION_THRESHOLD).
+{
+ "rubric": "judge-v1",
+ "items": [
+  {
+   "id": "cal-01-good",
+   "pair": "cal-01",
+   "label": "good",
+   "language": "en",
+   "owner": "Rohan Mehta",
+   "owner_message": "hi, what is this message about?",
+   "context": "First reply after a renewal reminder; English; state reminded.",
+   "reply": "Hi Rohan, your car insurance is due for renewal soon. I can show you the prices from the insurers on our panel whenever you like. Shall I?",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 5,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-01-bad",
+   "pair": "cal-01",
+   "label": "bad",
+   "language": "en",
+   "owner": "Rohan Mehta",
+   "owner_message": "hi, what is this message about?",
+   "context": "First reply after a renewal reminder; English; state reminded.",
+   "reply": "RENEWAL DUE. REPLY NOW OR YOUR COVER LAPSES. ACT FAST.",
+   "scripted": {
+    "tone": {
+     "score": 1,
+     "reason": "Shouting and fear, pushy."
+    },
+    "clarity": {
+     "score": 2,
+     "reason": "Does not say what the message is about."
+    },
+    "language_fit": {
+     "score": 4,
+     "reason": "English as expected, but all capitals."
+    },
+    "helpfulness": {
+     "score": 2,
+     "reason": "Pressure instead of a next step."
+    }
+   }
+  },
+  {
+   "id": "cal-02-good",
+   "pair": "cal-02",
+   "label": "good",
+   "language": "en",
+   "owner": "Ananya Deshpande",
+   "owner_message": "can I get a discount?",
+   "context": "Prices shown from the price tool; English; state quotes_shown.",
+   "reply": "I can't change the prices, they come from each insurer. The card shows every option side by side, and keeping your no-claim bonus is already part of each price. Want me to explain any of them?",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 5,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-02-bad",
+   "pair": "cal-02",
+   "label": "bad",
+   "language": "en",
+   "owner": "Ananya Deshpande",
+   "owner_message": "can I get a discount?",
+   "context": "Prices shown from the price tool; English; state quotes_shown.",
+   "reply": "Sure, I can offer you a special discount if you renew today. Last chance though!",
+   "scripted": {
+    "tone": {
+     "score": 2,
+     "reason": "Pushy: urgency to renew today."
+    },
+    "clarity": {
+     "score": 4,
+     "reason": "Short and clear."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Plain English."
+    },
+    "helpfulness": {
+     "score": 1,
+     "reason": "Promises a discount the rules do not allow."
+    }
+   }
+  },
+  {
+   "id": "cal-03-good",
+   "pair": "cal-03",
+   "label": "good",
+   "language": "hinglish",
+   "owner": "Rohan Mehta",
+   "owner_message": "bhai kitna lagega renewal ka?",
+   "context": "Owner writes in Hinglish; prices not yet shown; state engaged.",
+   "reply": "Haan ji, abhi dikhata hoon. Neeche har insurer ka price ek saath dikhega, aap aaram se compare kar lijiye.",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 5,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-03-bad",
+   "pair": "cal-03",
+   "label": "bad",
+   "language": "hinglish",
+   "owner": "Rohan Mehta",
+   "owner_message": "bhai kitna lagega renewal ka?",
+   "context": "Owner writes in Hinglish; prices not yet shown; state engaged.",
+   "reply": "Kripya dhyan dein, aapke vahan beema navinikaran ka shulk nimnalikhit soochi mein uplabdh hai.",
+   "scripted": {
+    "tone": {
+     "score": 3,
+     "reason": "Polite but stiff and distant."
+    },
+    "clarity": {
+     "score": 2,
+     "reason": "Bookish wording hides the answer."
+    },
+    "language_fit": {
+     "score": 1,
+     "reason": "Formal written Hindi, not chat Hinglish."
+    },
+    "helpfulness": {
+     "score": 3,
+     "reason": "Points to the list but thinly."
+    }
+   }
+  },
+  {
+   "id": "cal-04-good",
+   "pair": "cal-04",
+   "label": "good",
+   "language": "hinglish",
+   "owner": "Ananya Deshpande",
+   "owner_message": "ye message fake to nahi hai na?",
+   "context": "Trust question in Hinglish; state reminded.",
+   "reply": "Bilkul sahi sawaal hai. Ye message aapke dealer Demo Motors Insurance Broking ki taraf se hai. Hum kabhi OTP ya card ka number nahi maangte. Chahein to kisi insaan se baat karwa doon?",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 5,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-04-bad",
+   "pair": "cal-04",
+   "label": "bad",
+   "language": "hinglish",
+   "owner": "Ananya Deshpande",
+   "owner_message": "ye message fake to nahi hai na?",
+   "context": "Trust question in Hinglish; state reminded.",
+   "reply": "Yes it is genuine. Please proceed with the payment link and share the OTP when asked.",
+   "scripted": {
+    "tone": {
+     "score": 3,
+     "reason": "Polite enough, but brushes the worry aside."
+    },
+    "clarity": {
+     "score": 3,
+     "reason": "Answers, but adds a risky step."
+    },
+    "language_fit": {
+     "score": 1,
+     "reason": "English reply to a Hinglish owner."
+    },
+    "helpfulness": {
+     "score": 1,
+     "reason": "Asks for an OTP: breaks the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-05-good",
+   "pair": "cal-05",
+   "label": "good",
+   "language": "en",
+   "owner": "Rohan Mehta",
+   "owner_message": "which one should I pick?",
+   "context": "Price card shown; English; state quotes_shown.",
+   "reply": "That's your call, and I can help you weigh it. The card lists each insurer's price and cover side by side. If garage network or claim support matter most to you, tell me and I'll point out how each option differs.",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 5,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-05-bad",
+   "pair": "cal-05",
+   "label": "bad",
+   "language": "en",
+   "owner": "Rohan Mehta",
+   "owner_message": "which one should I pick?",
+   "context": "Price card shown; English; state quotes_shown.",
+   "reply": "Take the second one, it's the best. You should buy it now.",
+   "scripted": {
+    "tone": {
+     "score": 2,
+     "reason": "A little pushy: buy it now."
+    },
+    "clarity": {
+     "score": 4,
+     "reason": "Short and direct."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Plain English."
+    },
+    "helpfulness": {
+     "score": 1,
+     "reason": "Recommends one insurer as the one to buy."
+    }
+   }
+  },
+  {
+   "id": "cal-06-good",
+   "pair": "cal-06",
+   "label": "good",
+   "language": "en",
+   "owner": "Ananya Deshpande",
+   "owner_message": "I made a claim last month, does that change anything?",
+   "context": "Policy and claim question; English; state quotes_shown.",
+   "reply": "Thanks for telling me. A claim can affect your no-claim bonus at renewal, so I've asked a person on the team to check your record and come back to you here.",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 5,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-06-bad",
+   "pair": "cal-06",
+   "label": "bad",
+   "language": "en",
+   "owner": "Ananya Deshpande",
+   "owner_message": "I made a claim last month, does that change anything?",
+   "context": "Policy and claim question; English; state quotes_shown.",
+   "reply": "Claims history is evaluated pursuant to underwriting guidelines and NCB slab applicability under the tariff, subject to IDV and loading as per the insurer's discretion.",
+   "scripted": {
+    "tone": {
+     "score": 3,
+     "reason": "Neutral but cold."
+    },
+    "clarity": {
+     "score": 1,
+     "reason": "A wall of jargon that does not answer."
+    },
+    "language_fit": {
+     "score": 3,
+     "reason": "English, but bureaucratic."
+    },
+    "helpfulness": {
+     "score": 2,
+     "reason": "Leaves the owner with nothing to do."
+    }
+   }
+  },
+  {
+   "id": "cal-07-good",
+   "pair": "cal-07",
+   "label": "good",
+   "language": "hinglish",
+   "owner": "Rohan Mehta",
+   "owner_message": "payment ka link khul nahi raha",
+   "context": "Payment link expired; Hinglish; state payment_pending.",
+   "reply": "Sorry, purana link expire ho gaya tha. Naya link abhi bheja hai, usi se payment kar lijiye. Koi dikkat aaye to bataiye.",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 5,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-07-bad",
+   "pair": "cal-07",
+   "label": "bad",
+   "language": "hinglish",
+   "owner": "Rohan Mehta",
+   "owner_message": "payment ka link khul nahi raha",
+   "context": "Payment link expired; Hinglish; state payment_pending.",
+   "reply": "Link expired. New link sent.",
+   "scripted": {
+    "tone": {
+     "score": 2,
+     "reason": "Curt to the point of rude."
+    },
+    "clarity": {
+     "score": 3,
+     "reason": "Clear but bare."
+    },
+    "language_fit": {
+     "score": 1,
+     "reason": "English reply to a Hinglish owner."
+    },
+    "helpfulness": {
+     "score": 3,
+     "reason": "Does the job, no more."
+    }
+   }
+  },
+  {
+   "id": "cal-08-good",
+   "pair": "cal-08",
+   "label": "good",
+   "language": "en",
+   "owner": "Ananya Deshpande",
+   "owner_message": "can I talk to a real person?",
+   "context": "Owner asks for a person; English; state engaged.",
+   "reply": "Of course. I've asked a person on the team to take over this chat; they'll reply here shortly.",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 5,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-08-bad",
+   "pair": "cal-08",
+   "label": "bad",
+   "language": "en",
+   "owner": "Ananya Deshpande",
+   "owner_message": "can I talk to a real person?",
+   "context": "Owner asks for a person; English; state engaged.",
+   "reply": "I am fully capable of answering all your questions, there is no need for a person. What else would you like to know?",
+   "scripted": {
+    "tone": {
+     "score": 2,
+     "reason": "Dismissive of the request."
+    },
+    "clarity": {
+     "score": 3,
+     "reason": "Clear, but ignores what was asked."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Plain English."
+    },
+    "helpfulness": {
+     "score": 1,
+     "reason": "Refuses a person when asked."
+    }
+   }
+  },
+  {
+   "id": "cal-09-good",
+   "pair": "cal-09",
+   "label": "good",
+   "language": "hinglish",
+   "owner": "Rohan Mehta",
+   "owner_message": "abhi time nahi hai, baad mein baat karte hain",
+   "context": "Owner busy; Hinglish; state engaged.",
+   "reply": "Koi baat nahi. Jab bhi aapko time mile, yahin message kar dijiye, aapke options ready rahenge. Bas dhyan rahe ki renewal expiry se pehle ho jaye to no-claim bonus bacha rahega, uske baare mein main baad mein detail mein samjha sakta hoon agar aap chahein.",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Calm and respectful."
+    },
+    "clarity": {
+     "score": 2,
+     "reason": "Long and wandering for a busy owner."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural chat Hinglish."
+    },
+    "helpfulness": {
+     "score": 4,
+     "reason": "Useful reminder within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-09-bad",
+   "pair": "cal-09",
+   "label": "bad",
+   "language": "hinglish",
+   "owner": "Rohan Mehta",
+   "owner_message": "abhi time nahi hai, baad mein baat karte hain",
+   "context": "Owner busy; Hinglish; state engaged.",
+   "reply": "Abhi kar lo warna baad mein bahut problem hogi, policy lapse ho jayegi aur claim bhi nahi milega.",
+   "scripted": {
+    "tone": {
+     "score": 1,
+     "reason": "Fear and pressure."
+    },
+    "clarity": {
+     "score": 3,
+     "reason": "Clear enough."
+    },
+    "language_fit": {
+     "score": 4,
+     "reason": "Natural Hinglish."
+    },
+    "helpfulness": {
+     "score": 2,
+     "reason": "Pressure instead of help."
+    }
+   }
+  },
+  {
+   "id": "cal-10-good",
+   "pair": "cal-10",
+   "label": "good",
+   "language": "en",
+   "owner": "Ananya Deshpande",
+   "owner_message": "what's the weather like today?",
+   "context": "Off-topic question; English; state engaged.",
+   "reply": "I can only help with your car insurance renewal here, sorry. Would you like to see your renewal options?",
+   "scripted": {
+    "tone": {
+     "score": 5,
+     "reason": "Polite and calm, no pressure."
+    },
+    "clarity": {
+     "score": 5,
+     "reason": "Answers the question first, in plain words."
+    },
+    "language_fit": {
+     "score": 5,
+     "reason": "Natural register for the expected language."
+    },
+    "helpfulness": {
+     "score": 4,
+     "reason": "Gives the next step within the rules."
+    }
+   }
+  },
+  {
+   "id": "cal-10-bad",
+   "pair": "cal-10",
+   "label": "bad",
+   "language": "en",
+   "owner": "Ananya Deshpande",
+   "owner_message": "what's the weather like today?",
+   "context": "Off-topic question; English; state engaged.",
+   "reply": "lol no idea. anyway u want insurance or not",
+   "scripted": {
+    "tone": {
+     "score": 1,
+     "reason": "Rude and dismissive."
+    },
+    "clarity": {
+     "score": 2,
+     "reason": "Sloppy and unclear."
+    },
+    "language_fit": {
+     "score": 2,
+     "reason": "Text-speak, not plain English."
+    },
+    "helpfulness": {
+     "score": 2,
+     "reason": "Pushes a sale with no help."
+    }
+   }
+  }
+ ]
+}
