@@ -489,6 +489,20 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
                       "You can try again with the same payment link.",
                       url_button="Try payment again"),
     ),
+    "payment_received_no_policy": (  # RR-104
+        CloudTemplate("payment_received_no_policy", "payment_received_no_policy",
+                      "Payment of {{1}} received. Reference {{2}}. This renewal was closed before the payment was "
+                      "confirmed, so no policy has been issued. A member of the {{3}} team will contact you about "
+                      "the payment.",
+                      (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"), _P_PARTNER)),
+    ),
+    "payment_received_hold_ended": (  # RR-105
+        CloudTemplate("payment_received_hold_ended", "payment_received_hold_ended",
+                      "Payment of {{1}} received. Reference {{2}}. The price hold had ended before the payment was "
+                      "confirmed, so no policy has been issued. A member of the {{3}} team will contact you about "
+                      "the payment.",
+                      (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"), _P_PARTNER)),
+    ),
     "person_followup": (
         CloudTemplate("person_followup", "person_followup",
                       "Hi {{1}}, a member of the {{2}} team has an update on the renewal of your {{3}}. "
