@@ -295,13 +295,22 @@ OWNER_LINE = "Ananya Deshpande " + "+910000000118"
 ], ids=["inf-d", "big-c", "huge-int-extra", "nan-dict"])
 def test_a_formatting_error_fails_closed(capture, capsys: pytest.CaptureFixture, call):
     """A record that cannot be formatted becomes a withheld line; nothing raw reaches the stream or stderr."""
-    log, buf = capture
-    call(log)
+    _root_log, buf = capture
+    # Only our handler, as in the running app: pytest's own capture handler on the root would format the record itself.
+    log = logging.getLogger("renewals.test.failclosed")
+    log.handlers[:] = [h for h in logging.getLogger().handlers if isinstance(h.formatter, logsetup.JsonFormatter)]
+    assert log.handlers
+    log.propagate = False
+    try:
+        call(log)
+    finally:
+        log.handlers[:] = []
+        log.propagate = True
     captured = capsys.readouterr()
     for out in (buf.getvalue(), captured.err, captured.out):
         assert "Ananya" not in out and "0000000118" not in out, out
     [line] = _lines(buf)
-    assert line["level"] == "INFO" and line["logger"] == "renewals.test"
+    assert line["level"] == "INFO" and line["logger"] == "renewals.test.failclosed"
     assert logsetup.WITHHELD in line["msg"] or line.get("log_error")
 
 
@@ -319,8 +328,13 @@ def test_the_handler_never_prints_the_record_on_a_write_error(capsys: pytest.Cap
     saved = (root.handlers[:], root.level)
     try:
         logsetup.configure(Broken())
-        logging.getLogger("renewals.test").info("owner %s", OWNER_LINE)
+        log = logging.getLogger("renewals.test.brokenstream")
+        log.handlers[:] = [h for h in root.handlers if isinstance(h.formatter, logsetup.JsonFormatter)]
+        log.propagate = False
+        log.info("owner %s", OWNER_LINE)
     finally:
+        log.handlers[:] = []
+        log.propagate = True
         root.handlers[:] = saved[0]
         root.setLevel(saved[1])
     captured = capsys.readouterr()
