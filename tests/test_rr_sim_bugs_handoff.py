@@ -60,6 +60,7 @@ PURE_QUESTIONS = [
     "Does the insurer take the bank off automatically?",
     "Does not the insurer remove the bank's name automatically",
     "Did not the insurer remove the bank's name automatically",
+    "Do not the insurers remove the bank's name automatically",
 ]
 
 # Plain requests for a change: handed over by code, with the reason that says what was asked for (RR-116).
@@ -321,6 +322,13 @@ KEEP_THE_BANK = [
     "Don't cancel my policy, just fix the payment link, it's not working.",
     "Don't cancel my policy, just replace the old payment link with a new one.",
     "Don't remove the bank's name, I'll fix it with the bank myself.",
+    # gate round 9: nothing is asked, or something else is asked about: nothing here is the bank's
+    "Don't remove the bank's name, I want to change my mind about it.",
+    "Don't remove the bank's name, please change my email, it is wrong.",
+    "Don't remove the bank's name, change the vehicle colour, it is wrong.",
+    "Don't remove the bank's name, just fix the registration number, it is wrong.",
+    "Don't remove the bank's name, just fix the details.",
+    "Don't cancel my policy, please fix this, I am confused.",
 ]
 
 
@@ -367,3 +375,26 @@ def test_a_payment_link_request_after_a_refused_change_is_answered_as_one(conn, 
     reply = ask(conn, make_renewal(state=state), words)
     assert reply.handoff_reason is None
     assert "outside what I can answer" not in reply.text and "nothing has been changed" not in reply.text
+
+
+# Gate round 9: a question about the bank's name, and next to it a request to fix something else ("fix it", "fix that").
+QUESTION_BESIDE_A_FIX = [
+    "The link is broken, please fix it. Is the bank's name removed automatically after renewal?",
+    "Can the bank's name be removed later? The link does not open, please fix that.",
+    "Is the bank's name removed after renewal? Also my payment link is broken, fix it please.",
+    "Will the bank's name come off after renewal? And the price card looks wrong, please fix it.",
+    "Does the bank's name come off by itself after renewal? Please edit it on the summary, my car number is wrong.",
+]
+
+
+@pytest.mark.parametrize("words", QUESTION_BESIDE_A_FIX)
+def test_a_fix_for_something_else_is_not_a_request_for_the_banks_name(words) -> None:
+    assert simulated.policy_change_reason(words) is None
+
+
+@pytest.mark.parametrize("words", QUESTION_BESIDE_A_FIX)
+def test_in_claude_mode_a_question_beside_a_fix_keeps_the_models_chat_answer(conn, make_renewal, words) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    _claude_turn(renewal["id"], words, _message(_text("I can't see the bank's name in the renewal details; a person from the team can answer.")))
+    after = _row(conn, renewal["id"])
+    assert after["handled_by"] == "assistant" and after["handoff_reason"] is None

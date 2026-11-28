@@ -325,7 +325,7 @@ _INFO_ASK = re.compile(
 )
 _QUESTION_START = re.compile(
     # "Do not remove the bank's name" opens with "do" and is an instruction, not a question
-    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|did|do(?!\s+not\b)|will|"
+    _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|did|do(?!\s+not\s+(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|take|touch|get|have|amend|alter|replace)\b)|will|"
     r"would(?!\s+(?:like|love|prefer)\b)|can|could|should|shall|may|kya|kaise|kyun|kyon|kyu)\b", re.I,
 )
 _QUESTION_END = re.compile(r"\bkya\W*$", re.I)  # "... apne aap hat jayega kya"
@@ -534,8 +534,10 @@ def _is_a_question(sentence: str) -> bool:
 _RENEWAL_PART = re.compile(r"\b(insurers?|quotes?|prices?|premiums?|add[\s-]?ons?|plans?|covers?|zero[\s-]*dep\w*|idv|ncb|payment|pay|"
                            r"links?|cards?|renew\w*|options?|summary|discount\w*|third[\s-]?party|list)\b", re.I)
 # ... and one that names only "it" or the spelling is about the thing refused: "just correct it", "but fix the spelling"
-_BARE_OBJECT = re.compile(r"\b(?:it|its|that|this|them|spelling|wording|details?)\b", re.I)
-_INSTRUCTION_ON_IT = re.compile(rf"\b(?:{_CHANGE_STEM}|fix\w*|edit\w*)\s+(?:it|that|this|them|the\s+same)\b", re.I)
+_BARE_OBJECT = re.compile(
+    r"\b(?:remov\w*|delet\w*|chang\w*|updat\w*|correct\w*|modif\w*|amend\w*|fix(?:ed|es|ing)?|edit(?:ed|s|ing)?|rectif(?:y|ied|ies|ying)|"
+    r"alter(?:ed|s|ing)?|replac(?:e|ed|es|ing)|revis(?:e|ed|es|ing))\s+(?:it|its(?:\s+spelling)?|(?:the\s+)?(?:spelling|wording))\b", re.I)
+_INSTRUCTION_ON_IT = re.compile(rf"\b{_CHANGE_STEM}\s+(?:it|that|this|them|the\s+same)\b", re.I)
 
 
 def policy_change_reason(text: str | None) -> str | None:
