@@ -34,7 +34,7 @@ from typing import Any
 
 from app import clock, db, runtime
 from app.config import get_settings
-from app.engine import reminders, state
+from app.engine import reminders, state, stopguard
 from app.engine import send as outbound
 from app.scheduler import queue
 from app.scheduler.due import Schedule, due_step
@@ -56,6 +56,7 @@ class TickResult:
     queued: list[tuple[int, int]] = field(default_factory=list)
     dropped: list[tuple[int, int]] = field(default_factory=list)
     errors: int = 0
+    paused: bool = False  # RR-25: a stop condition holds, so nothing was sent, released or dropped
     skipped: bool = False
     """True when the tick did not run at all, because the demo data was being built or reset."""
 
@@ -63,7 +64,7 @@ class TickResult:
         """The counts, as stored under ``LAST_TICK_KEY``."""
         return {
             "at": clock.iso(self.at), "sent": len(self.sent), "queued": len(self.queued),
-            "dropped": len(self.dropped), "errors": self.errors,
+            "dropped": len(self.dropped), "errors": self.errors, **({"paused": True} if self.paused else {}),
         }
 
     def note(self, outcome: tuple[str, int, int] | None) -> None:
@@ -112,8 +113,10 @@ def _tick() -> TickResult:
     conn = db.connect()
     try:
         schedule = Schedule.load()
-        _release_queue(conn, now, result)
-        _send_due(conn, now, schedule, result)
+        result.paused = stopguard.check(conn, now=now) is not None  # RR-25: the checks run on every tick
+        if not result.paused:  # while paused the queue waits, and nothing is sent or dropped
+            _release_queue(conn, now, result)
+            _send_due(conn, now, schedule, result)
         runtime.set(conn, LAST_TICK_KEY, json.dumps(result.as_dict()))
     finally:
         conn.close()
