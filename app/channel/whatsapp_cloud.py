@@ -100,6 +100,8 @@ OPTED_OUT_REASON = "The owner has opted out, so no message is sent."
 SUPPRESSED_REASON = "The Cloud API reported that this number has opted out of messages, so no message is sent."
 NOT_REACHED_REASON = "The channel could not reach the Cloud API, so the message was not sent."
 RATE_LIMIT_REASON = "The Cloud API rate limit was reached; the message was not sent and is not retried."
+SYNTHETIC_REASON = "The owner's number is a synthetic demo number, so it is sent only to the local mock, never to the real service."
+SYNTHETIC_NUMBER = re.compile(r"910\d{9}")
 MISMATCH_REASON = "The message does not match the approved template wording for {name}, so it is not sent."
 
 # Error codes of the service (to confirm against the current documentation, see the go-live note).
@@ -181,10 +183,13 @@ def load_config(*, need_business_account: bool = False) -> CloudConfig:
 # The adapter's own tables
 # --------------------------------------------------------------------------
 
+# Every row that points at a message or a renewal goes with it (ON DELETE CASCADE): the demo reset empties
+# ``db.TABLES``, which does not list these, and ids are reused afterwards. The stop list, template state and
+# number quality belong to the business number, not to a renewal, and stay.
 _TABLES = (
     """CREATE TABLE IF NOT EXISTS wa_cloud_outbound (
-        message_id       INTEGER PRIMARY KEY REFERENCES messages (id),
-        renewal_id       INTEGER NOT NULL REFERENCES renewals (id),
+        message_id       INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+        renewal_id       INTEGER NOT NULL REFERENCES renewals (id) ON DELETE CASCADE,
         to_number        TEXT    NOT NULL,
         wamid            TEXT    UNIQUE,
         status           TEXT    NOT NULL,
@@ -198,14 +203,14 @@ _TABLES = (
         sent_at          TEXT    NOT NULL
     )""",
     """CREATE TABLE IF NOT EXISTS wa_cloud_status_events (
-        wamid   TEXT NOT NULL,
-        status  TEXT NOT NULL,
-        meta_at TEXT,
-        PRIMARY KEY (wamid, status)
+        message_id INTEGER NOT NULL REFERENCES wa_cloud_outbound (message_id) ON DELETE CASCADE,
+        status     TEXT    NOT NULL,
+        meta_at    TEXT,
+        PRIMARY KEY (message_id, status)
     )""",
     """CREATE TABLE IF NOT EXISTS wa_cloud_inbound (
         wamid       TEXT    PRIMARY KEY,
-        renewal_id  INTEGER NOT NULL REFERENCES renewals (id),
+        renewal_id  INTEGER NOT NULL REFERENCES renewals (id) ON DELETE CASCADE,
         kind        TEXT    NOT NULL,
         meta_at     TEXT,
         received_at TEXT    NOT NULL
@@ -252,6 +257,12 @@ def to_wa_number(mobile: str | None) -> str:
     if not text.startswith("+") or not 8 <= len(digits) <= 15:
         raise ChannelRefused("The owner's mobile number is not in international form, so no message is sent.")
     return digits
+
+
+def is_synthetic_number(number: str) -> bool:
+    """A demo number: country code 91 followed by a 0, which no real Indian mobile has (+9100000001NN is the
+    seed range). These go only to the local mock, never to the real service."""
+    return SYNTHETIC_NUMBER.fullmatch(number) is not None
 
 
 def _renewal(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any]:
@@ -690,6 +701,8 @@ class WhatsAppCloudChannel:
                 raise ChannelRefused(f"The template {spec.name} ({language}) is {state} at Meta, so it is not sent.")
             payload = build_template_payload(number, message, language)
         config = load_config()
+        if is_synthetic_number(number) and not _is_loopback(config.api_base):
+            raise ChannelRefused(SYNTHETIC_REASON)
 
         message_id = _store(conn, renewal_id, message)
         conn.execute(
@@ -832,21 +845,35 @@ def _renewal_for(conn: sqlite3.Connection, number: str) -> int | None:
     return int(row["id"]) if row is not None else None
 
 
+def _text(value: Any) -> str | None:
+    """A JSON string as text; anything else (a number, a list, null) is not stored."""
+    return value if isinstance(value, str) else None
+
+
+def _obj(value: Any) -> dict[str, Any]:
+    """``value`` when it is a JSON object, else an empty one: a signed body of the wrong shape is ignored, not a crash."""
+    return value if isinstance(value, dict) else {}
+
+
+def _objects(value: Any) -> list[dict[str, Any]]:
+    """The JSON objects in ``value`` when it is a list; anything else gives none."""
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
 def _to_inbound(item: Mapping[str, Any]) -> tuple[InboundMessage | None, str | None]:
     kind = str(item.get("type") or "")
     try:
-        if kind == "text":
-            body = str((item.get("text") or {}).get("body") or "")[:MAX_OWNER_TEXT]
-            return InboundMessage(kind="text", text=body), None
+        if kind == "text" and isinstance(_obj(item.get("text")).get("body"), str):
+            return InboundMessage(kind="text", text=_obj(item.get("text"))["body"][:MAX_OWNER_TEXT]), None
         if kind == "interactive":
-            interactive = item.get("interactive") or {}
+            interactive = _obj(item.get("interactive"))
             sub = interactive.get("type")
             if sub in ("button_reply", "list_reply"):
-                tap = interactive.get(sub) or {}
+                tap = _obj(interactive.get(sub))
                 return InboundMessage(kind="button" if sub == "button_reply" else "list",
                                       id=str(tap.get("id") or ""), text=str(tap.get("title") or "")[:MAX_OWNER_TEXT]), None
         if kind == "button":  # a quick-reply tap on a template
-            tap = item.get("button") or {}
+            tap = _obj(item.get("button"))
             return InboundMessage(kind="button", id=str(tap.get("payload") or ""),
                                   text=str(tap.get("text") or "")[:MAX_OWNER_TEXT]), None
     except ValueError:  # a tap with no id: never guessed
@@ -886,30 +913,30 @@ def _status(conn: sqlite3.Connection, item: Mapping[str, Any], result: WebhookRe
         result.ignored += 1
         return
     at = _meta_time(item.get("timestamp"))
-    cursor = conn.execute("INSERT OR IGNORE INTO wa_cloud_status_events (wamid, status, meta_at) VALUES (?, ?, ?)",
-                          (wamid, status, clock.iso(at) if at else None))
+    cursor = conn.execute("INSERT OR IGNORE INTO wa_cloud_status_events (message_id, status, meta_at) VALUES (?, ?, ?)",
+                          (row["message_id"], status, clock.iso(at) if at else None))
     if cursor.rowcount == 0:
         result.duplicates += 1
         return
     result.statuses += 1
     message_id = row["message_id"]
 
-    pricing = item.get("pricing") or {}
-    if isinstance(pricing, dict) and pricing:
-        billable = pricing.get("billable")
+    pricing = _obj(item.get("pricing"))
+    if pricing:
+        billable = pricing.get("billable")  # only a real boolean counts: this feeds the cost screen
         conn.execute(
             "UPDATE wa_cloud_outbound SET pricing_category = ?, pricing_model = ?, pricing_type = ?, billable = ?"
             " WHERE message_id = ?",
             (pricing.get("category"), pricing.get("pricing_model"), pricing.get("type"),
-             None if billable is None else int(bool(billable)), message_id),
+             int(billable) if isinstance(billable, bool) else None, message_id),
         )
 
     current = row["status"]
     if status == "failed":
         moves = current not in ("delivered", "read")
-        errors = item.get("errors") or [{}]
-        error = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
-        code = error.get("code") if isinstance(error.get("code"), int) else None
+        errors = _objects(item.get("errors"))
+        error = errors[0] if errors else {}
+        code = error.get("code") if isinstance(error.get("code"), int) and not isinstance(error.get("code"), bool) else None
         conn.execute("UPDATE wa_cloud_outbound SET error_code = ?, error_title = ? WHERE message_id = ?",
                      (code, str(error.get("title") or "")[:200] or None, message_id))
         if code in OPT_OUT_ERROR_CODES:
@@ -941,29 +968,45 @@ def process_webhook(conn: sqlite3.Connection, headers: Mapping[str, str], raw_bo
     result = WebhookResult()
     with transaction(conn):
         ensure_tables(conn)
-        for entry in document.get("entry") or []:
-            for change in (entry or {}).get("changes") or []:
-                name = (change or {}).get("field")
-                value = (change or {}).get("value") or {}
-                if name == "messages":
-                    for item in value.get("messages") or []:
-                        _inbound(conn, item, result)
-                    for item in value.get("statuses") or []:
-                        _status(conn, item, result)
-                elif name == "message_template_status_update":
-                    _upsert_template(conn, str(value.get("message_template_name")), str(value.get("message_template_language")),
-                                     status=value.get("event"), reason=value.get("reason"))
-                    result.other += 1
-                elif name == "message_template_quality_update":
-                    _upsert_template(conn, str(value.get("message_template_name")), str(value.get("message_template_language")),
-                                     quality=value.get("new_quality_score"))
-                    result.other += 1
-                elif name == "phone_number_quality_update":
+        entries = document.get("entry")
+        if not isinstance(entries, list):
+            result.ignored += 1
+            entries = []
+        for entry in entries:
+            changes = _obj(entry).get("changes")
+            if not isinstance(changes, list) or not changes:
+                result.ignored += 1
+                continue
+            for change in changes:
+                change = _obj(change)
+                name, value = change.get("field"), change.get("value")
+                if not isinstance(value, dict):
+                    result.ignored += 1
+                elif name == "messages":
+                    for key, handle in (("messages", _inbound), ("statuses", _status)):
+                        raw = value.get(key)
+                        items = _objects(raw)
+                        result.ignored += (len(raw) if isinstance(raw, list) else int(raw is not None)) - len(items)
+                        for item in items:
+                            handle(conn, item, result)
+                elif name in ("message_template_status_update", "message_template_quality_update"):
+                    template, language = value.get("message_template_name"), value.get("message_template_language")
+                    if not (isinstance(template, str) and template and isinstance(language, str) and language):
+                        result.ignored += 1
+                    elif name == "message_template_status_update":
+                        _upsert_template(conn, template, language, status=_text(value.get("event")),
+                                         reason=_text(value.get("reason")))
+                        result.other += 1
+                    else:
+                        _upsert_template(conn, template, language, quality=_text(value.get("new_quality_score")))
+                        result.other += 1
+                elif name == "phone_number_quality_update" and isinstance(value.get("display_phone_number"), str):
                     conn.execute(
                         "INSERT INTO wa_cloud_number_quality (display_phone_number, event, current_limit, updated_at)"
                         " VALUES (?, ?, ?, ?) ON CONFLICT (display_phone_number) DO UPDATE SET event = excluded.event,"
                         " current_limit = excluded.current_limit, updated_at = excluded.updated_at",
-                        (str(value.get("display_phone_number")), value.get("event"), value.get("current_limit"), clock.iso()),
+                        (value["display_phone_number"], _text(value.get("event")), _text(value.get("current_limit")),
+                         clock.iso()),
                     )
                     result.other += 1
                 else:
