@@ -360,7 +360,8 @@ async def test_the_receipt_survives_a_channel_that_refuses_any_message_with_a_do
     assert refused == [COMBINED, "policy_issued"]
 
 
-async def test_the_policy_message_alone_is_not_sent_again_after_the_combined_one(conn, make_renewal) -> None:
+async def test_the_policy_message_of_the_announcement_is_skipped_right_after_the_combined_one(conn, make_renewal, monkeypatch) -> None:
+    monkeypatch.setenv("RENEWALS_OFFER_RATING", "0")  # no rating card after the policy, so the combined message is the last
     renewal_id = await drive_to_payment_pending(conn, make_renewal)
     await handle_payment_event(paid_event(conn, renewal_id))
     policy = dict(conn.execute("SELECT * FROM policies").fetchone())
@@ -614,3 +615,26 @@ def test_the_golden_set_saving_is_never_negative_and_matches_the_combined_messag
     off, on = result["golden"], result["merge_answer_card_on"]["golden"]
     assert on["saved_messages"] >= off["saved_messages"]
     assert result["demo_saved_messages"] == 1 and result["demo_saved_templates"] == 1
+
+
+async def test_a_policy_copy_asked_for_later_is_sent_even_after_the_combined_message(conn, make_renewal) -> None:
+    """RR-85 sends the policy message again when the owner asks for the document. It must never be swallowed."""
+    from app.engine import self_service
+
+    renewal_id = await drive_to_payment_pending(conn, make_renewal)
+    await handle_payment_event(paid_event(conn, renewal_id))
+    assert names(conn, renewal_id)[-1] == COMBINED
+    await handle_inbound(renewal_id, InboundMessage(kind="text", text="please send the policy again"), assistant=Stub())
+    before = len([m for m in out_messages(conn, renewal_id) if m["template_name"] == "policy_issued"])
+    self_service.send_policy_copy(conn, renewal_id)
+    copies = [m for m in out_messages(conn, renewal_id) if m["template_name"] == "policy_issued"]
+    assert len(copies) == before + 1 and copies[-1]["body"]["document_url"]
+
+
+async def test_a_policy_copy_is_sent_even_when_the_combined_message_is_the_last_message(conn, make_renewal) -> None:
+    from app.engine import self_service
+
+    renewal_id = await drive_to_payment_pending(conn, make_renewal)
+    await handle_payment_event(paid_event(conn, renewal_id))
+    self_service.send_policy_copy(conn, renewal_id)  # "reason: policy_copy" is enough on its own
+    assert [m["template_name"] for m in out_messages(conn, renewal_id) if m["template_name"] == "policy_issued"] != []

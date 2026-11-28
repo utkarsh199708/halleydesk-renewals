@@ -242,13 +242,24 @@ def _combined_receipt(
 def _already_sent_combined(
     conn: sqlite3.Connection, renewal_id: int, message: OutboundMessage, detail: dict[str, Any] | None
 ) -> SendOutcome | None:
-    """The policy message is skipped when the combined message with this policy has already been sent."""
+    """The policy message of the announcement is skipped when the combined message with this policy has just gone.
+
+    "Just" is structural: the combined message must still be the last message of the chat. A policy message sent
+    later (the owner asked for the document again, so the owner's message comes after it, and the caller says
+    ``reason: policy_copy``) is a new request and is always sent.
+    """
     number = (detail or {}).get("policy_number")
-    if message.meta.template_name != "policy_issued" or not number:
+    if message.meta.template_name != "policy_issued" or not number or (detail or {}).get("reason") == "policy_copy":
+        return None
+    last = conn.execute("SELECT id FROM messages WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)).fetchone()
+    if last is None:
         return None
     for row in audit.list(conn, renewal_id, action="message_out"):
         found = row["detail"]
-        if found.get("template_name") == COMBINED_TEMPLATE and found.get("policy_number") == number:
+        if (
+            found.get("template_name") == COMBINED_TEMPLATE and found.get("policy_number") == number
+            and found.get("message_id") == last["id"]
+        ):
             return SendOutcome(ok=True, message_id=found.get("message_id"))
     return None
 

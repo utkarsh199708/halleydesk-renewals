@@ -102,7 +102,9 @@ async def test_rating_refused_before_issue_and_out_of_range(conn, make_renewal) 
 async def test_issue_messages_stay_the_same_and_one_rating_card_follows(conn, make_renewal) -> None:
     rid = await _issued(conn, make_renewal)
     msgs = out_messages(conn, rid)
-    assert [m["template_name"] for m in msgs[-3:-1]] == ["payment_received", "policy_issued"]
+    # RR-96: the policy was issued in the same minute as the payment, so receipt and policy are one message.
+    assert [m["template_name"] for m in msgs[-2:-1]] == ["payment_received_policy_issued"]
+    assert not [m for m in msgs if m["template_name"] in ("payment_received", "policy_issued")]
     assert msgs[-1]["kind"] == "list" and msgs[-1]["body"]["rows"][0]["id"] == "rate:1"
 
 
@@ -175,7 +177,7 @@ async def test_rating_offer_after_issue_follows_the_flag(conn, make_renewal, mon
     monkeypatch.setenv("RENEWALS_OFFER_RATING", "0")
     rid2 = await _issued(conn, make_renewal)
     assert rating_cards(rid2) == []
-    assert [m["template_name"] for m in out_messages(conn, rid2)[-2:]] == ["payment_received", "policy_issued"]
+    assert [m["template_name"] for m in out_messages(conn, rid2)[-1:]] == ["payment_received_policy_issued"]  # RR-96
 
 
 @pytest.mark.parametrize("words", ["send my policy copy again", "Please send the policy document again", "policy pdf"])
