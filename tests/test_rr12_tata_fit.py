@@ -246,6 +246,18 @@ def test_every_flag_on_card_passes_the_channel_limits(conn, renewals, monkeypatc
                 assert message.text.strip()
 
 
+def test_a_section_is_never_split_across_two_messages(conn, renewals, monkeypatch) -> None:
+    monkeypatch.setenv(FLAG, "on")
+    for renewal in renewals:
+        quote_set, shown = priced(conn, renewal)
+        built = cards.prices_card(renewal, quote_set, shown, also="TATA_AIG", note="A note.")
+        assert 2 <= len(built) <= 3
+        for message in built:
+            lines = message.text.splitlines()
+            assert lines[-1] not in SECTIONS
+            assert lines[0] in SECTIONS or message is built[0]
+
+
 def test_the_engine_sends_the_four_section_card_for_a_tap(conn, make_renewal, monkeypatch) -> None:
     import asyncio
 
@@ -342,7 +354,7 @@ def test_the_panel_file_marks_its_figures_and_factors_as_sample() -> None:
 
 def test_the_claims_paid_note_says_unsourced_figures_are_samples() -> None:
     note = kb.load_note("claims_paid_share")
-    assert "A figure with no source named is a sample." in note["en"]
+    assert "Figures without a source are samples." in note["en"]
     assert "sample" in note["hinglish"]
 
 
@@ -383,6 +395,14 @@ def test_an_unknown_or_past_third_party_date_is_not_guessed(conn, make_renewal, 
         "Own damage only: these prices cover damage to your own car. Third-party cover is a separate policy, "
         "and I do not have its end date on record; please check it. It is not part of these prices."
     )
+
+
+def test_a_past_third_party_date_on_the_record_says_it_ended(conn, make_renewal, monkeypatch) -> None:
+    monkeypatch.setenv(FLAG, "on")
+    renewal = make_renewal(policy={"cover_type": "own_damage", "tp_expiry_date": "2026-10-31"})
+    quote_set, shown = priced(conn, renewal)
+    first = text_of(cards.prices_card(renewal, quote_set, shown)).splitlines()[0]
+    assert "Your separate third-party policy ended on 31 Oct 2026; third-party cover is required by law to drive." in first
 
 
 def test_other_covers_have_no_own_damage_line(conn, make_renewal, monkeypatch) -> None:

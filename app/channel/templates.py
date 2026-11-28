@@ -79,6 +79,8 @@ def rate_for(name: str) -> float:
     return CATEGORY_RATE_INR[category_for(name)]
 
 STOP_LINE = "Reply STOP at any time to stop these messages."
+HANDOFF_CALL_LINE = "To talk now, call our 1600 number: 1600-000-0000. (Demo: placeholder number.)"
+"""RR-12: the one fixed line the handoff messages end with when RENEWALS_TATA_FIT is on (app.engine.cards_tata)."""
 SAMPLE_PROVIDER_REF = "DEMO-PAY-000000"
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
