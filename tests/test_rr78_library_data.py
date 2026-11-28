@@ -303,7 +303,9 @@ def test_the_examples_of_each_question_are_read_as_that_topic(topic) -> None:
 def test_the_high_risk_topics_take_the_library_wording_only(conn, make_renewal) -> None:
     """Gate round 5: on identity, lapse, claims and IDV no free model text is kept. Any reply but the library's own
     answer is outside the bounds, however harmless; the library answer itself (with the owner's figure) is inside."""
-    assert approved.FIXED == ("identity", "lapse", "claims_handler", "idv", "commission", "grievance")
+    assert approved.FIXED == ("identity", "lapse", "claims_handler", "idv", "commission", "grievance", "ncb",
+                              "zero_dep", "cashless")
+    assert set(approved.FIXED) == set(approved.BOUNDED)  # gate round 7: no library topic keeps free model text
     assert set(approved.FIXED) <= set(approved.BOUNDED)
     renewal = make_renewal(state="quotes_shown")
     calls = tool_calls_for(conn, renewal)
@@ -312,7 +314,10 @@ def test_the_high_risk_topics_take_the_library_wording_only(conn, make_renewal) 
                 "claims_handler": "The insurer that issues your policy decides your claim.",
                 "idv": "IDV is the insured value of your car.",
                 "commission": "Commission plays no part in what I show you; the card follows a fixed rule.",
-                "grievance": "A complaint about a claim goes to the insurer's grievance process."}
+                "grievance": "A complaint about a claim goes to the insurer's grievance process.",
+                "ncb": "The No Claim Bonus is a discount on the own-damage premium for each claim-free year.",
+                "zero_dep": "Zero dep is an add-on: depreciation on replaced parts is not cut from a claim.",
+                "cashless": "At a cashless garage in the insurer's network, the insurer pays an approved claim."}
     for topic in approved.FIXED:
         verdict = approved.inside(LIB[topic], harmless[topic], "en", calls, today=clock.now())
         assert not verdict.ok and verdict.problems[0].startswith("fixed:"), (topic, verdict.problems)

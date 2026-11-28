@@ -123,19 +123,22 @@ def test_simulated_mode_never_reaches_the_library(conn, make_renewal, monkeypatc
 # ------------------------------------------------------------------ switched on: inside the bounds
 
 
-def test_a_model_reply_inside_the_bounds_goes_out_unchanged(conn, make_renewal, switched_on, monkeypatch) -> None:
+def test_a_correct_model_reply_on_a_library_question_still_gets_the_library_answer(conn, make_renewal, switched_on,
+                                                                                    monkeypatch) -> None:
+    """Gate round 7: every library topic is fixed. A correct, in-bounds reply on NCB is replaced by the library answer
+    too, and the audit row says why (``fixed`` and nothing else)."""
     client = fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
     renewal = make_renewal(state="quotes_shown")
 
     (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
 
     assert len(client.requests) == 1
-    assert reply["answered_by"] == "model"
-    assert reply["body"]["text"] == INSIDE_NCB
-    assert audit_rows(conn, renewal["id"], "reply_blocked") == []
+    expected, _ = approved.answer_text(approved.library()["ncb"], "en", [], today=clock.now())
+    assert reply["answered_by"] == "simulated" and reply["body"]["text"] == expected
+    assert audit_rows(conn, renewal["id"], "reply_blocked")[0]["problems"] == ["fixed"]
     status = approved.library_status()
-    assert status["checked"] == 1 and status["inside"] == 1 and status["replaced"] == 0
-    assert status["by_topic"] == {"ncb": {"inside": 1, "replaced": 0}}
+    assert status["checked"] == 1 and status["inside"] == 0 and status["replaced"] == 1
+    assert status["by_topic"] == {"ncb": {"inside": 0, "replaced": 1}}
 
 
 def test_a_model_reply_off_the_library_topics_is_never_checked(conn, make_renewal, switched_on, monkeypatch) -> None:
@@ -370,17 +373,19 @@ QUOTE_ANSWER = "The first option, SBI General at {{get_quotes[SBI General].premi
 
 @pytest.mark.parametrize("words", ["does my policy have zero dep?", "is zero dep included for my car?",
                                    "does my renewal include zero dep?"])
-def test_an_answer_from_the_owners_quotes_is_kept(conn, make_renewal, switched_on, monkeypatch, words) -> None:
-    """The model read the owner's quotes (a tool beyond the topic's own figures): its grounded answer about the
-    owner's own case is kept, as long as it makes no promise, gives no contact and no forbidden claim."""
+def test_an_answer_from_the_owners_quotes_gets_the_library_answer(conn, make_renewal, switched_on, monkeypatch,
+                                                                  words) -> None:
+    """Gate round 7: zero dep is fixed. An answer from the owner's quotes passes the deny-list (own case), and is
+    replaced by the library answer all the same: the only problem recorded is ``fixed``."""
     assert approved.topic_for(words) == "zero_dep"
     fake_model(monkeypatch, message(use("get_quotes"), stop="tool_use"), message(text_block(QUOTE_ANSWER)))
     renewal = make_renewal(state="quotes_shown")
     (reply,) = texts(engine_turn(renewal["id"], words))
-    assert reply["answered_by"] == "model"
-    assert reply["body"]["text"].startswith("The first option, SBI General at ₹")
+    assert reply["answered_by"] == "simulated"
+    assert reply["body"]["text"].startswith(approved.library()["zero_dep"].answer["en"][:40])
+    assert audit_rows(conn, renewal["id"], "reply_blocked")[0]["problems"] == ["fixed"]
     status = approved.library_status()
-    assert status["checked"] == 1 and status["inside"] == 1
+    assert status["checked"] == 1 and status["replaced"] == 1
 
 
 def test_an_answer_from_the_owners_quotes_with_a_promise_is_still_replaced(conn, make_renewal, switched_on,
