@@ -34,6 +34,14 @@ FALSE_CURRENT = [
     "HDFC ERGO card par rahega, kyunki woh aapka current insurer hai.",
     "Right now you're with HDFC ERGO, so it stays on the card.",
     "You're still with HDFC ERGO, so it stays on the card.",
+    # gate round 3: a word after the name does not undo "currently", "still" or "right now"
+    "You're currently with HDFC ERGO until your renewal date, so it stays on the card.",
+    "You're still with HDFC ERGO until the policy ends, so it stays.",
+    "You're currently with HDFC ERGO from last year, so it stays on the card.",
+    "You're currently with HDFC ERGO, so you pay nothing extra to stay.",
+    "Right now you're with HDFC ERGO, and you pay ₹15,508 to stay.",
+    "You're with HDFC ERGO, so it stays on the card.",
+    "You're now with HDFC ERGO, so it stays on the card.",
 ]
 
 

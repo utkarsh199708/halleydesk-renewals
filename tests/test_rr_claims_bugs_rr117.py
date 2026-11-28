@@ -120,3 +120,39 @@ def test_a_false_ranking_in_other_words_is_sent_back(ledger, draft) -> None:
 def test_a_true_ranking_in_other_words_passes(ledger, draft) -> None:
     verdict = verify(draft, ledger)
     assert verdict.ok, (verdict.misused, verdict.notes, verdict.text)
+
+
+# gate round 3: a nameless cashless claim said of a ranking or of switching, in both forms --------------------
+
+H_FLAG = FLAG % "HDFC ERGO"
+NAMELESS_FALSE = [
+    f"HDFC ERGO costs ₹15,508. The cheapest is {H_FLAG}.",
+    f"HDFC ERGO costs ₹15,508. The cheapest one is {H_FLAG}.",
+    f"HDFC ERGO costs ₹15,508. Your cheapest option is {H_FLAG}.",
+    f"HDFC ERGO costs ₹15,508. The lowest premium on the card is also {H_FLAG}.",
+    f"HDFC ERGO costs ₹15,508. Each of them is {H_FLAG}.",
+    f"HDFC ERGO is your current insurer. If you switch, you stay {H_FLAG}.",
+    f"HDFC ERGO is your current insurer. After switching you remain {H_FLAG}.",
+    f"HDFC ERGO is your current insurer. Even with the cheaper one you are {H_FLAG}.",
+    f"HDFC ERGO is your current insurer. The new insurer would be {H_FLAG} as well.",
+    f"HDFC ERGO is your current insurer. Whichever you pick, you are {H_FLAG}.",
+]
+
+
+@pytest.mark.parametrize("draft", NAMELESS_FALSE + [d.replace(H_FLAG, "cashless at your dealer's workshop") for d in NAMELESS_FALSE])
+def test_a_nameless_cashless_claim_of_a_ranking_or_a_switch_is_read_against_whom_it_means(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.misused, verdict.text
+
+
+@pytest.mark.parametrize("draft", [
+    "The cheapest is not cashless at your dealer's workshop.",
+    "If you switch, you may lose cashless at your dealer's workshop.",
+    "If you switch, not every option is cashless at your dealer's workshop.",
+    "Whichever you pick, the card shows whether it is cashless at your dealer's workshop.",
+    "If you switch to Bajaj Allianz, you stay cashless at your dealer's workshop.",
+    f"HDFC ERGO is your current insurer. You keep {H_FLAG}.",
+])
+def test_a_true_nameless_cashless_claim_still_passes(ledger, draft) -> None:
+    verdict = verify(draft, ledger)
+    assert verdict.ok, (verdict.misused, verdict.notes, verdict.text)

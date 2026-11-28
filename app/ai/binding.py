@@ -682,6 +682,8 @@ _AFTER_THE_CHOICE = re.compile(
     r"\b(?:once|when|after|as\s+soon\s+as|from|by\s+the\s+time|until|thanks|paid|pay|payment|issued|received|chose|chosen|"
     r"renewed|switched)\b", re.I,
 )
+_DONE = re.compile(r"\b(?:payment|premium)\s+(?:is|was|has\s+been)\s+(?:received|done|made|complete)\b"
+                   r"|\bpolicy\s+(?:is|was|has\s+been)\s+issued\b", re.I)
 _YOU_ARE_WITH = re.compile(r"\byou(?:'re|’re|\s+are)\s+(?:currently\s+|now\s+|already\s+|still\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I)
 _CURRENT_ALIAS = re.compile(r"\b(?:(?:your|the|aapk[aei])\s+)?(?:current|existing|present|maujooda)\s+(?:insurer|one|company)\b", re.I)
 _CURRENT_BEFORE = re.compile(r"(?:\s*,|\s*\(|\s+is|\s+hai|\s*[-–:])?\s*(?:your|the|aapk[aei])?\s*", re.I)
@@ -2054,6 +2056,61 @@ _SAID_TWICE = re.compile(
 )
 
 
+_CASHLESS_PHRASE = re.compile(r"\b(?P<not>not\s+)?cashless\s+at\s+(?:your|the)\s+dealer['’]s\s+workshop\b", re.I)
+_GROUPS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("lowest", _rx(r"\b(?:the|your)\s+(?:cheapest|least\s+expensive|lowest[\s-]priced)(?:\s+(?:one|option|insurer|quote))?\b",
+                   r"\bthe\s+lowest\s+premium\b")),
+    ("cheaper", _rx(r"\bthe\s+cheaper\s+(?:one|option|insurer)s?\b", r"\bthe\s+cheaper\s+ones\b")),
+    ("each", _rx(r"\b(?:each|all|every\s+one|any)\s+of\s+(?:them|these|those)\b", r"\beach\s+(?:option|insurer|one)\b",
+                 r"\bwhichever\s+(?:one\s+)?(?:you\s+)?(?:pick|choose|take)\b")),
+    ("switch", _rx(r"\b(?:if|when|once)\s+you\s+switch\b", r"\bafter\s+switching\b", r"\bby\s+switching\b",
+                   r"\bthe\s+new\s+insurer\b", r"\bswitching\s+(?:means|keeps|still)\b")),
+)
+_HEDGED = _rx(r"\bmay\b", r"\bmight\b", r"\bcould\b", r"\bcan\b", r"\bsome\b", r"\bnot\s+(?:all|every)\b", r"\bmost\b",
+              r"\bwhether\b", r"\bif\s+it\b", r"\bdepends\b", r"\bcheck\b", r"\bshows?\b")
+
+
+def _cashless_of_a_group(sentence: _Sentence, panel: Panel, context: list[str] | None) -> list[Problem]:
+    """Gate round 3: "The cheapest is cashless at your dealer's workshop", "If you switch, you stay cashless ...",
+    "Whichever you pick, you are cashless ...": a cashless claim that names no insurer and is said of a ranking, of
+    the other options or of every option is read against the insurers it means, by hand or by reference."""
+    text = sentence.text
+    if sentence.is_question or not panel.cashless:
+        return []
+    for phrase in _CASHLESS_PHRASE.finditer(text):
+        opens = max([m.end() for m in re.finditer(r"[;:]|\.\s", text[:phrase.start()])] + [0])
+        lead = text[opens:phrase.start()]
+        if any(start < phrase.start() for _, start, _ in sentence.named):
+            continue                                   # named ("HDFC ERGO: ..., but cashless"): the rules on a named insurer read it
+        found = next(((kind, m) for kind, pattern in _GROUPS for m in [pattern.search(lead)] if m), None)
+        if found is None or _HEDGED.search(lead) or _HEDGED.search(text[phrase.end():phrase.end() + 40]):
+            continue
+        kind, match = found
+        prices = next(iter(panel.price_sets()), {})
+        options = [code for code in (panel.card or list(prices)) if code in panel.cashless]
+        if kind == "lowest":
+            group = sorted(panel.lowest)
+        elif kind == "each":
+            group = [code for code in (context or []) if code in panel.cashless]
+            group = group if len(group) >= 2 else options
+        elif kind == "cheaper":
+            mine = prices.get(panel.current)
+            group = [code for code in options if mine is not None and code in prices and prices[code] < mine]
+        else:
+            group = [code for code in options if code != panel.current]
+        group = [code for code in group if code in panel.cashless]
+        if not group:
+            continue
+        denied = bool(phrase.group("not") or _DENIES.search(text[match.end():phrase.start()]) or _LOSES.search(lead))
+        wrong = [code for code in group if panel.cashless[code] == denied]
+        if wrong:
+            fact = "is cashless" if denied else "is not cashless"
+            return [Problem(phrase.group(), f'"{text[opens:phrase.end()].strip()}" is not true of every insurer it is said of: '
+                                            f"the tool results say that {_names(wrong)} {fact} at the dealer's workshop. "
+                                            "Name each insurer with its own fact.")]
+    return []
+
+
 def _said_twice(sentence: _Sentence) -> list[Problem]:
     """RR-117: "SBI General is not cashless at your dealer's workshop, which is not cashless at your dealer's
     workshop": the same fact twice in one clause, the sign of a reference written where a name belongs."""
@@ -2781,11 +2838,15 @@ def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | Non
         said = _POLICY_IS_WITH.search(lead) or (_INSURED_WITH.search(lead) if _NOW.search(text) and not _AT_RENEWAL.search(text) else None)
         if said is None and not _AT_RENEWAL.search(text) and not _SUPPOSES.search(lead):
             said = _YOU_ARE_WITH.search(lead)
-            clause = re.split(r"[;:]", lead)[-1] + text[end:end + 30]
-            if said is not None and (_AFTER_THE_CHOICE.search(clause) or not (
-                    re.search(r"\b(?:currently|already|still)\b", said.group(), re.I)
-                    or re.search(r"\b(?:right\s+now|at\s+the\s+moment|at\s+present|today)\b", clause, re.I))):
-                said = None
+            if said is not None:
+                # Only what stands before "you're" can make it the new insurer ("Once you pay, you're with X", "Thanks,
+                # your payment is received and you're with X now"), or a sentence that says the payment went through.
+                # A word after the name ("until", "from", "pay") never undoes "currently", "still" or "right now".
+                before_claim = re.split(r"[;:]", lead[:said.start()])[-1]
+                explicit = re.search(r"\b(?:currently|already|still)\b", said.group(), re.I) or re.search(
+                    r"\b(?:right\s+now|at\s+the\s+moment|at\s+present|today)\b", before_claim + said.group() + text[end:end + 20], re.I)
+                if not explicit and (_AFTER_THE_CHOICE.search(before_claim) or _DONE.search(text)):
+                    said = None
         if code != panel.current and said is not None:
             return [Problem(
                 text[said.start():end].strip(),
@@ -3286,7 +3347,8 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                       _rankings(sentence, panel),
                       _cashless(sentence, panel), _cashless_many(sentence, panel, reply.context), _current_insurer(sentence, panel, reply.context),
                       _advice(sentence, panel),
-                      _pressure(sentence), _more_advice(sentence), _said_twice(sentence), _set_against(sentence, panel)):
+                      _pressure(sentence), _more_advice(sentence), _said_twice(sentence),
+                      _cashless_of_a_group(sentence, panel, reply.context), _set_against(sentence, panel)):
             for problem in found:
                 report(problem)
         if sentence.named:
