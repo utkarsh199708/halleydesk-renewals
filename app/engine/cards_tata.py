@@ -52,12 +52,13 @@ LONG_TERM_TP_FROM = date(2018, 9, 1)
 
 SAMPLE_LABEL = "sample figure"
 PLACEHOLDER_SOURCES = frozenset({
-    "", "n a", "na", "none", "nil", "null", "unknown", "tbd", "tba", "todo", "sample", "sample figure", "sample data",
-    "not known", "not available", "not applicable", "placeholder", "dummy", "test", "testing", "estimate",
-    "estimated", "example", "demo", "fake", "tbc", "xxx",
+    "n a", "na", "none", "nil", "null", "unknown", "tbd", "tba", "tbc", "todo", "sample", "samples", "placeholder",
+    "placeholders", "not known", "not available", "not applicable", "dummy", "test", "testing", "estimate",
+    "estimated", "estimates", "example", "demo", "fake", "xxx",
 })
-"""Source names that name no source (compared lower case, with punctuation taken out). A name must also hold a
-letter: a bare year or number is not a source."""
+"""Words and phrases that mark a source name as no source. Compared lower case, with punctuation taken out, as
+whole words anywhere in the name ("unknown source", "placeholder data", "n/a 2025" are not sources). A name must
+also hold a letter: a bare year or number is not a source."""
 
 NO_SOURCED_FIGURE = {
     "en": "I do not have a published claims-paid share or garage count for these insurers, so I can't compare them on that.",
@@ -189,7 +190,8 @@ def is_sourced(figure: Mapping[str, Any] | None) -> bool:
         return False
     name = rest.rsplit(",", 1)[0] if "," in rest else rest
     plain = " ".join(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
-    return bool(re.search(r"[a-z]", plain)) and plain not in PLACEHOLDER_SOURCES
+    padded = f" {plain} "
+    return bool(re.search(r"[a-z]", plain)) and not any(f" {word} " in padded for word in PLACEHOLDER_SOURCES)
 
 
 def for_the_assistant(result: Any, language: str = cards.DEFAULT_LANGUAGE) -> Any:
