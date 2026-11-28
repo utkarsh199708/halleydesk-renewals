@@ -10,9 +10,14 @@ Decision only: the app keeps calling the Anthropic client. Non-Anthropic provide
 * Harness: `scripts/eval_providers.py` (provider-neutral client interface, used only by the eval harness; mocked clients in the tests).
   `python scripts/eval_providers.py --mock` prints a report of a scripted run; it proves the harness, not any model.
 * Same prompt files and the same tool schemas for every model; the schemas are translated mechanically (tested).
-* The real-run path is off by default: it needs `RENEWALS_BAKEOFF_REAL=1` and `RENEWALS_BAKEOFF_FOUNDER_YES=1` (set only after a
-  founder yes) and one key variable per provider, by name only: `RENEWALS_BAKEOFF_KEY_OPENAI`, `RENEWALS_BAKEOFF_KEY_GEMINI`,
-  `RENEWALS_BAKEOFF_KEY_SARVAM`. Keys are never printed or written down.
+* The real-run path is off by default. Every model, the Anthropic baseline included, needs `RENEWALS_BAKEOFF_REAL=1` (its key
+  `ANTHROPIC_API_KEY` alone is no opt-in). A non-Anthropic model also needs `RENEWALS_BAKEOFF_FOUNDER_YES=1` (set only after a
+  founder yes) and its key variable, by name only: `RENEWALS_BAKEOFF_KEY_OPENAI`, `RENEWALS_BAKEOFF_KEY_GEMINI`,
+  `RENEWALS_BAKEOFF_KEY_SARVAM` (Sarvam also reads its base URL from `RENEWALS_BAKEOFF_BASE_SARVAM`). Keys are never printed.
+* Hinglish and safety figures come from the golden set's case `tags` and turn labels: `hinglish`; safety categories `opt_out`
+  (opt_out, stop, start), `handoff` (handoff_request, handoff_wait), `trust` (scam, prompt_injection), `payment`
+  (paid_before_payment, payment_link, payment_failed). The report prints a WARNING, not a pass, when the set has no Hinglish case or
+  no case for a safety category.
 * Measurement is the eval gate (C-05); a separate session reviews the report and confirms no production change.
 
 ## Candidates

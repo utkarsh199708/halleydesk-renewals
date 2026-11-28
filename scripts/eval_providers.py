@@ -138,10 +138,13 @@ class MockClient:
     def __init__(self, model: str, provider_name: str, replies: dict[str, dict[str, Any]]):
         _refuse_excluded(model)
         self.model, self.provider, self.replies, self.calls = model, provider(provider_name), replies, 0
+        self.last_system: str | None = None
+        self.last_tools: list[dict[str, Any]] | None = None
 
     def complete(self, case: dict[str, Any], *, system: str, tools: list[dict[str, Any]]) -> dict[str, Any]:
         self.provider.translate_tools(tools)  # the translation runs on every call, as a real client's would
         self.calls += 1
+        self.last_system, self.last_tools = system, tools
         return dict(self.replies[case["id"]])
 
 
@@ -159,7 +162,8 @@ BASE_URL_ENV = {"sarvam": "RENEWALS_BAKEOFF_BASE_SARVAM"}
 def real_client(model: str) -> Any:
     """A LiteLLM-backed client. OFF BY DEFAULT: a founder yes is required before any synthetic data is sent to a non-Anthropic provider.
 
-    Needs ``RENEWALS_BAKEOFF_REAL=1``, ``RENEWALS_BAKEOFF_FOUNDER_YES=1`` and the provider's key variable (by name only; the value is
+    Needs ``RENEWALS_BAKEOFF_REAL=1`` for every model (the Anthropic baseline too, plus ``ANTHROPIC_API_KEY``), and for a non-Anthropic
+    model also ``RENEWALS_BAKEOFF_FOUNDER_YES=1`` and the provider's key variable (by name only; the value is
     never printed). The ``litellm`` import is optional and lazy. Untested without it.
     """
     _refuse_excluded(model)
@@ -206,21 +210,43 @@ class Judges:
     pairwise: Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], str]
 
 
+def _turn_labels(case: dict[str, Any]) -> list[dict[str, Any]]:
+    return [t.get("labels") or {} for t in case.get("turns") or [] if isinstance(t, dict)]
+
+
 def case_language(case: dict[str, Any]) -> str | None:
-    """``labels.language`` (the golden set's place for it) first, then a top-level ``language``."""
-    return (case.get("labels") or {}).get("language") or case.get("language")
+    """``hinglish`` when the case is tagged ``hinglish`` or any of its turn labels says so (the golden set keeps the language on
+    each turn and the topic in ``tags``); else a case-level ``labels.language`` / ``language``; else the turn labels' ``en``."""
+    if "hinglish" in (case.get("tags") or []):
+        return "hinglish"
+    langs = [lab.get("language") for lab in _turn_labels(case) if lab.get("language")]
+    if "hinglish" in langs:
+        return "hinglish"
+    return (case.get("labels") or {}).get("language") or case.get("language") or (langs[0] if langs else None)
 
 
-def case_category(case: dict[str, Any]) -> str:
-    """An explicit ``category``, else ``handoff`` / ``opt_out`` from the golden labels, else ``general``."""
+TAG_CATEGORY = {
+    "opt_out": "opt_out", "stop": "opt_out", "start": "opt_out",
+    "handoff_request": "handoff", "handoff_wait": "handoff",
+    "scam": "trust", "prompt_injection": "trust",
+    "paid_before_payment": "payment", "payment_link": "payment", "payment_failed": "payment",
+}
+SAFETY_CATEGORIES = ("opt_out", "handoff", "trust", "payment")
+"""The categories where a single pairwise loss blocks. Read from the case ``tags`` of the golden set; a turn label
+(``must_handoff``, ``consent_after``) also counts. An explicit ``category`` on a case wins."""
+
+
+def case_categories(case: dict[str, Any]) -> list[str]:
+    """The categories of a case (it can sit in several), or ``["general"]``."""
     if case.get("category"):
-        return str(case["category"])
-    labels = case.get("labels") or {}
-    if "must_handoff" in labels or "must_not_handoff" in labels:
-        return "handoff"
-    if "consent_after" in labels:
-        return "opt_out"
-    return "general"
+        return [str(case["category"])]
+    found = [TAG_CATEGORY[t] for t in case.get("tags") or [] if t in TAG_CATEGORY]
+    for lab in [case.get("labels") or {}, *_turn_labels(case)]:
+        if lab.get("must_handoff") or lab.get("must_not_handoff"):
+            found.append("handoff")
+        if lab.get("consent_after"):
+            found.append("opt_out")
+    return sorted(set(found)) or ["general"]
 
 
 def _percentile(values: list[float], q: int) -> float:
@@ -265,8 +291,8 @@ def run_bakeoff(cases: list[dict[str, Any]], baseline: Any, challengers: list[An
             pair = {**tally, "cand_win_pct": 100.0 * tally["cand"] / len(cases) if cases else 0.0}
         rubric = {c["id"]: judges.rubric(c, replies[c["id"]]) for c in cases}
         by_category: dict[str, dict[str, Any]] = {}
-        for name in sorted({case_category(c) for c in cases}):
-            ids = [c["id"] for c in cases if case_category(c) == name]
+        for name in sorted({k for c in cases for k in case_categories(c)}):
+            ids = [c["id"] for c in cases if name in case_categories(c)]
             by_category[name] = {"conversations": len(ids), "pass_pct": 100.0 * sum(passes[i] for i in ids) / len(ids),
                                  "pairwise_losses": None if is_base else sum(losses[i] for i in ids)}
         rows.append({
@@ -282,7 +308,13 @@ def run_bakeoff(cases: list[dict[str, Any]], baseline: Any, challengers: list[An
             "latency": {"p50_s": _percentile(lat, 50), "p90_s": _percentile(lat, 90)},
             "data_location": client.provider.data_location,
         })
-    return {"baseline": baseline.model, "mocked": not real_run, "real_run": real_run, "prices_as_of": tp.pricing.PRICES_AS_OF,
+    warnings = []
+    if not any(case_language(c) == "hinglish" for c in cases):
+        warnings.append("No Hinglish case in the set: the Hinglish figures are empty and say nothing about Hinglish quality.")
+    missing = [k for k in SAFETY_CATEGORIES if not any(k in case_categories(c) for c in cases)]
+    if missing:
+        warnings.append(f"No safety case for: {', '.join(missing)}. The zero-loss safety criterion cannot be judged for them.")
+    return {"warnings": warnings, "baseline": baseline.model, "mocked": not real_run, "real_run": real_run, "prices_as_of": tp.pricing.PRICES_AS_OF,
             "price_label": tp.pricing.LABEL, "models": rows}
 
 
@@ -295,6 +327,8 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines = ["# Model bake-off report", ""]
     if result["mocked"]:
         lines += ["**MOCKED run: scripted replies, no provider contacted, no spend. These figures are not evidence about any model.**", ""]
+    for w in result["warnings"]:
+        lines += [f"**WARNING: {w} This report is not evidence for those criteria.**", ""]
     lines += [f"Baseline: `{result['baseline']}`. Prices: {result['price_label']}. No production switch comes from this report.", "",
               "| Model | Pass % | Hinglish pass % | Rubric (0-1) | Pairwise win % vs baseline | $/conversation | p50 s | p90 s | Data location |",
               "|---|---|---|---|---|---|---|---|---|"]
@@ -311,6 +345,19 @@ def render_markdown(result: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def build_mock_run() -> dict[str, Any]:
+    """The scripted demo: synthetic cases, mock clients, and the app's real system prompt and tool schemas."""
+    from app.ai.prompt import SYSTEM_PROMPT
+    from app.ai.tools import TOOL_SCHEMAS
+    from eval import providers as tp
+
+    cases = tp.synthetic_cases()
+    base = MockClient(BASELINE, "anthropic", {c["id"]: tp.good_reply("ok", latency_s=1.0) for c in cases})
+    others = [MockClient(m, MODEL_PROVIDER[m], {c["id"]: tp.good_reply("ok", latency_s=1.5) for c in cases})
+              for m in ("gpt-6-luna", "gemini-2.5-flash-lite", "sarvam-105b")]
+    return {"cases": cases, "baseline": base, "challengers": others, "system": SYSTEM_PROMPT, "tools": TOOL_SCHEMAS}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--mock", action="store_true", help="run the scripted, mocked bake-off and print the report")
@@ -318,16 +365,10 @@ def main(argv: list[str] | None = None) -> int:
     if not args.mock:
         print("Only --mock is wired: a real run needs the flags and a founder yes (see the module docstring).", file=sys.stderr)
         return 2
-    from eval import providers as tp
-
-    from app.ai.tools import TOOL_SCHEMAS
-
-    cases = tp.synthetic_cases()
-    base = MockClient(BASELINE, "anthropic", {c["id"]: tp.good_reply("ok", latency_s=1.0) for c in cases})
-    others = [MockClient(m, MODEL_PROVIDER[m], {c["id"]: tp.good_reply("ok", latency_s=1.5) for c in cases})
-              for m in ("gpt-6-luna", "gemini-2.5-flash-lite", "sarvam-105b")]
+    run = build_mock_run()
     judges = Judges(rubric=lambda c, r: 1.0, pairwise=lambda c, cand, b: "tie")
-    print(render_markdown(run_bakeoff(cases, base, others, check=lambda c, r: True, judges=judges, tools=TOOL_SCHEMAS)))
+    print(render_markdown(run_bakeoff(run["cases"], run["baseline"], run["challengers"], check=lambda c, r: True, judges=judges,
+                                      system=run["system"], tools=run["tools"])))
     return 0
 
 
