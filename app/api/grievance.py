@@ -51,7 +51,11 @@ def update_grievance(grievance_id: int, body: GrievanceUpdate) -> dict:
     conn = db.connect()
     try:
         with db.transaction(conn):
-            if not grievance.update_grievance(conn, grievance_id, status=body.status, note=body.note):
+            try:
+                found = grievance.update_grievance(conn, grievance_id, status=body.status, note=body.note)
+            except grievance.GrievanceConflict as error:
+                raise HTTPException(status_code=409, detail=str(error)) from error
+            if not found:
                 raise HTTPException(status_code=404, detail="There is no such grievance.")
         return _public(grievance.get_grievance(conn, grievance_id) or {})
     finally:

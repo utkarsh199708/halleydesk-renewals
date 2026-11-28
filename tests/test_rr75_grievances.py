@@ -26,6 +26,16 @@ COMPLAINTS = [
     "Consumer forum mein jaunga",
     "I have a grievance about my claim",
     "How do I make a complaint?",
+    "Fraud! Why did you charge me twice?",
+    "This is a scam. Why no refund?",
+    "aap log dhokebaaz ho",
+    "chor company",
+    "I will file an FIR",
+    "will report you to IRDA",
+    "consumer case karunga",
+    "I will go to the police about this",
+    "vakil se notice bhejunga, legal notice",
+    "I will report this to IRDAI",
 ]
 NOT_COMPLAINTS = [
     "What is the renewal price?",
@@ -33,6 +43,15 @@ NOT_COMPLAINTS = [
     "Can I add zero dep?",
     "Please send the link",
     "",
+    "Is this insurer IRDAI approved?",
+    "No complaints, please renew it",
+    "I am a lawyer, send me the link",
+    "Police seized my car, can I still renew?",
+    "my vakil asked for the policy copy",
+    "What is the grievance process?",
+    "I have no grievance, just send the quote",
+    "fir se bhej do",
+    "Is this a scam?",
 ]
 
 
@@ -74,8 +93,7 @@ async def test_reminders_stop_for_the_owner(conn, make_renewal):
 
     r = make_renewal(state="reminded", reminders_sent=1)
     await handle_inbound(r["id"], InboundMessage(kind="text", text="I want to complain, this is cheating"), assistant=Boom())
-    ok, reason = reminders.can_send(_row(conn, r["id"]))
-    assert not ok and reason
+    assert reminders.blocked(_row(conn, r["id"])) == reminders.WITH_A_PERSON
     assert _row(conn, r["id"])["handled_by"] == "operator"
 
 
@@ -133,7 +151,8 @@ def test_console_api_list_and_update(conn, client, make_renewal):
         gid = grievance.open_grievance(conn, r["id"], "fraud")
     body = client.get("/api/console/grievances").json()
     assert body["grievances"][0]["days_left"] == 14
-    assert "0000000101" not in str(body) or "•" in str(body)
+    shown = body["grievances"][0]["mobile"]
+    assert "0000000101" not in str(body) and shown.startswith("+91") and shown.endswith("101") and "•" in shown
     assert body["officer"]["name"]
     res = client.post(f"/api/console/grievances/{gid}", json={"status": "resolved", "note": "done"})
     assert res.status_code == 200
@@ -147,3 +166,54 @@ def test_console_page_loads_the_grievance_script():
 
     html = (Path(__file__).resolve().parents[1] / "web" / "console.html").read_text()
     assert '/js/grievance.js' in html
+
+
+async def test_opted_out_owner_who_complains_gets_the_fixed_stopped_line_and_a_ticket(conn, make_renewal):
+    r = make_renewal(state="reminded", reminders_sent=1, opted_out_at=clock.iso())
+    sent = await handle_inbound(r["id"], InboundMessage(kind="text", text="This is a fraud, legal notice"), assistant=Boom())
+    assert len(grievance.list_grievances(conn)) == 1
+    assert sent and "grievance officer" not in str(sent)  # the old fixed line; send.py allows nothing else after an opt-out
+
+
+def test_open_payment_link_pause_is_still_told(conn, make_renewal):
+    from app.engine import cards
+
+    r = make_renewal(state="payment_pending")
+    text = grievance.complaint_reply(_row(conn, r["id"]), pay_link_paused=True).text
+    assert cards.text_for("handoff.pay_paused", "en") in text
+
+
+async def test_repeat_complaint_while_a_person_holds_it_is_not_answered_again(conn, make_renewal):
+    r = make_renewal(state="reminded", reminders_sent=1)
+    first = await handle_inbound(r["id"], InboundMessage(kind="text", text="fraud, legal notice"), assistant=Boom())
+    second = await handle_inbound(r["id"], InboundMessage(kind="text", text="fraud again, consumer court"), assistant=Boom())
+    assert first and not second
+    assert len(grievance.list_grievances(conn)) == 1
+
+
+async def test_unclear_stop_with_a_complaint_gets_the_confirm_card(conn, make_renewal):
+    r = make_renewal(state="reminded", reminders_sent=1)
+    sent = await handle_inbound(r["id"], InboundMessage(kind="text", text="stop it, I will complain"), assistant=Boom())
+    assert any(m.get("buttons") for m in sent) or "stop_confirm" in str(sent)
+
+
+def test_reopening_onto_a_newer_open_ticket_is_a_409(conn, client, make_renewal):
+    r = make_renewal(state="reminded")
+    with conn:
+        first = grievance.open_grievance(conn, r["id"], "a")
+        grievance.update_grievance(conn, first, status="resolved")
+        grievance.open_grievance(conn, r["id"], "b")
+    assert client.post(f"/api/console/grievances/{first}", json={"status": "open"}).status_code == 409
+
+
+def test_demo_reset_survives_a_grievance(conn, client, make_renewal):
+    from app import db
+
+    assert "grievances" in db.TABLES
+    r = make_renewal(state="reminded")
+    with conn:
+        grievance.open_grievance(conn, r["id"], "a")
+    from app import seed
+
+    seed._empty(conn)
+    assert conn.execute("SELECT COUNT(*) AS n FROM grievances").fetchone()["n"] == 0

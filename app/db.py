@@ -1,4 +1,4 @@
-"""SQLite access: one file, nine tables, written-down locking rules (PRD 11.4 and 12).
+"""SQLite access: one file, ten tables, written-down locking rules (PRD 11.4 and 12).
 
 The rules every task follows:
 
@@ -234,15 +234,18 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
-    # The newest table is the mark: a file made by an earlier build has the others and gets this one here.
-    newest = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (TABLES[-1],)).fetchone()
-    if newest is None:
+    # A file made by an earlier build lacks a newer table: when any table is missing, add what is missing.
+    marks = ", ".join("?" * len(TABLES))
+    found = conn.execute(
+        f"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ({marks})", TABLES
+    ).fetchone()[0]
+    if found < len(TABLES):
         init_schema(conn)
     return conn
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Create the nine tables and their indexes. Safe to call again: it only adds what is missing."""
+    """Create the ten tables and their indexes. Safe to call again: it only adds what is missing."""
     if conn.in_transaction:
         for statement in SCHEMA.split(";"):
             if statement.strip():
