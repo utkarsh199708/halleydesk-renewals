@@ -336,7 +336,9 @@ def is_complaint(text: str | None) -> bool:
         asks_start = bool(_ASKS.match(_GREETING.sub("", plain)))
         # How to reach the regulator ("How can I complain to IRDAI?"): only the regulator rules step aside, every
         # other rule still reads the sentence.
-        process_q = (question or asks_start) and not _INTENT.search(plain) and bool(re.search(r"\birdai?\b", plain))
+        process_q = (question or asks_start) and not _INTENT.search(plain) and bool(
+            re.search(r"\b(?:irdai?|complain(?:s|ing)?|grievances?|shikayat)\b", plain)
+        )
         hypothetical = (question or asks_start) and bool(_HYPOTHETICAL.search(plain)) and not _INTENT.search(plain)
         if process_q:
             process_asked = True

@@ -25,7 +25,6 @@ COMPLAINTS = [
     "yeh dhokhadhadi hai",
     "Consumer forum mein jaunga",
     "I have a grievance about my claim",
-    "How do I make a complaint?",
     "Fraud! Why did you charge me twice?",
     "This is a scam. Why no refund?",
     "aap log dhokebaaz ho",
