@@ -207,3 +207,76 @@ def test_an_extra_field_named_for_the_owner_is_dropped_whole(capture):
     log.info("x", extra={"owner": "00000-00117", "owner_message": "haan", "renewal_id": "RN-0004"})
     [line] = _lines(buf)
     assert "owner" not in line and "owner_message" not in line and line["renewal_id"] == "RN-0004"
+
+
+# ------------------------------------------------------------------------------------------- gate round 2 (RR-23)
+
+import time  # noqa: E402
+
+LONG_INPUTS = [
+    "1" * 64 + "a",
+    ("1" * 30 + "a ") * 20,
+    "20261128103000123456789Z",
+    "27182818284590452353602874713527abcdef",
+    "1 " * 5000 + "a",
+    "1-" * 5000 + "a",
+    "(1)" * 3000 + "a",
+    "+91" + " " * 5000 + "a",
+    "postgres://" + "u" * 5000,
+    "ey" + "a" * 20000,
+]
+
+
+@pytest.mark.parametrize("text", LONG_INPUTS, ids=range(len(LONG_INPUTS)))
+def test_redact_takes_linear_time_on_long_digit_runs(text):
+    started = time.perf_counter()
+    logsetup.redact(text)
+    assert time.perf_counter() - started < 0.1
+
+
+def test_a_long_id_through_the_logger_is_fast(capture):
+    log, buf = capture
+    started = time.perf_counter()
+    log.info("job %s", "27182818284590452353602874713527abcdef")
+    log.info("x", extra={"ref": "1" * 64 + "a"})
+    log.info("template " + "1" * 64 + "a")
+    assert time.perf_counter() - started < 0.2
+
+
+@pytest.mark.parametrize("template", [
+    "owner 00000 - 00117 replied",
+    "owner 00000–00117 replied",
+    "owner 00000/00117 replied",
+    "owner 00000_00117 replied",
+    "owner 0 0 0 0 0 0 0 1 1 7 replied",
+    "owner +91-00000-00117",
+])
+def test_more_split_phone_shapes_in_the_template_are_masked(capture, template):
+    log, buf = capture
+    log.info(template)
+    out = buf.getvalue()
+    assert "00117" not in out and "1 1 7" not in out, out
+    assert logsetup.PHONE_MASK in out
+
+
+def test_a_password_with_an_unencoded_at_sign_is_masked_whole(capture):
+    log, buf = capture
+    log.info("db postgresql://user:planted-p@ss-0005@db.example.com/r")
+    out = buf.getvalue()
+    assert "planted" not in out and "ss-0005" not in out, out
+    assert "db.example.com" in out
+
+
+@pytest.mark.parametrize("template", ["host=db password=planted-pw-0006", "pwd=planted-pw-0006 user=x",
+                                      "token = planted-pw-0006", "secret=planted-pw-0006"])
+def test_key_value_secrets_in_the_template_are_masked(capture, template):
+    log, buf = capture
+    log.info(template)
+    assert "planted-pw-0006" not in buf.getvalue()
+
+
+def test_the_bare_password_of_a_credential_url_variable_is_masked(capture, monkeypatch: pytest.MonkeyPatch):
+    log, buf = capture
+    monkeypatch.setenv("RENEWALS_DATABASE_URL", "postgres://renewals:planted-bare-0007@db.example.com/r")
+    log.info("retry with planted-bare-0007")
+    assert "planted-bare-0007" not in buf.getvalue()
