@@ -20,7 +20,7 @@ the rate card (``app.quotes.pricing``). Loaded from the end of ``app.engine.card
 * ``choose`` wraps ``handlers.choose``: once the cover has changed, a Choose row of any quote set other
   than the set of the last card with Choose rows is refused with a fixed line.
 
-Strings are English; another language falls back to English for a key it does not have.
+Strings are in English and Hinglish (FR-26); a language without a table, or a missing key, falls back to English.
 """
 
 from __future__ import annotations
@@ -91,6 +91,51 @@ STRINGS: dict[str, dict[str, str]] = {
             "Those prices were for an earlier cover, so they can no longer be chosen. Please choose from the latest prices card."
         ),
     },
+    "hinglish": {
+        "card.now": "Aapke prices abhi {cover} ke liye hain.",
+        "card.how": (
+            "Ek add-on jodne ya hatane ke liye, ya sirf third party par jaane ke liye ek row dabayein. Har badlav ka "
+            "price rate card se dobara nikalta hai, aur naye prices pehle walon ki jagah le lete hain."
+        ),
+        "card.tp_warning": (
+            "Sirf third party mein sirf doosre logon aur unki property ke nuksaan ka paisa milta hai. Ismein aapki apni "
+            "gaadi ka own damage cover, no-claim bonus ki chhoot aur saare add-ons nahi rehte."
+        ),
+        "card.on_tp": "Apni gaadi ko phir se cover karne ke liye Comprehensive lein dabayein{addons}.",
+        "card.on_tp_addons": ", aapki current policy ke add-ons ke saath",
+        "list.button": "Cover badlein",
+        "row.add": "{addon} jodein",
+        "row.drop": "{addon} hatayein",
+        "row.third_party": "Sirf third party",
+        "row.comprehensive": "Comprehensive lein",
+        "change.add": "Aapne {addon} joda.",
+        "change.drop": "Aapne {addon} hataya.",
+        "change.third_party": (
+            "Aap sirf third party par aa gaye: own damage cover nahi, no-claim bonus ki chhoot nahi "
+            "(pehle {ncb}% thi) aur koi add-on nahi."
+        ),
+        "change.comprehensive": "Aap wapas {cover} par aa gaye.",
+        "change.ended": (
+            "{hold} tak ke held prices khatam ho gaye, isliye yeh aaj ke prices hain, aur pehle wala figure pehle ke "
+            "cover ka aaj ka price hai."
+        ),
+        "figure.more": "{insurer} (aapka current insurer) pehle ke cover ke liye {old} tha aur is cover ke liye {new} hai: {difference} zyada.",
+        "figure.less": "{insurer} (aapka current insurer) pehle ke cover ke liye {old} tha aur is cover ke liye {new} hai: {difference} kam.",
+        "figure.same": "{insurer} (aapka current insurer) is cover ke liye {new} hai, pehle jitna hi.",
+        "figure.gone": "{insurer} (aapka current insurer) ne is cover ke liye price nahi bheja.",
+        "refuse.not_offered": "Yeh add-on yahan offer nahi hai, isliye kuch nahi badla.",
+        "refuse.third_party_no_addons": (
+            "Sirf third party mein koi add-on nahi hota, isliye kuch nahi badla. Pehle cover card par Comprehensive lein dabayein."
+        ),
+        "refuse.own_damage_policy": (
+            "Aapki policy ek standalone own damage policy hai: uska third party cover alag se hai, isliye sirf third party "
+            "yahan offer nahi hai. Madad ke liye Kisi se baat karein dabayein."
+        ),
+        "refuse.already": "Aapke prices pehle se usi cover ke hain, isliye kuch nahi badla.",
+        "refuse.old_row": (
+            "Woh prices pehle ke cover ke the, isliye ab unhe choose nahi kiya ja sakta. Kripya sabse naye prices card se chunein."
+        ),
+    },
 }
 
 
@@ -141,6 +186,7 @@ def cover_card(record: Any, current: rules.CoverChoice, lang: str = cards.DEFAUL
     for tap_id, kind, code in listed:
         if kind in ("add", "drop"):
             title = text(f"row.{kind}", lang, addon=catalog.ADDON_SHORT.get(code or "", (code or "").replace("_", " ")))
+            title = title[:1].upper() + title[1:]
         else:
             title = text(f"row.{kind}", lang)
         rows.append(ListRow(id=tap_id, title=_fit(title, MAX_ROW_TITLE)))

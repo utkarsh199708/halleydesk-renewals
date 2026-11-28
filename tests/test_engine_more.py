@@ -437,8 +437,9 @@ async def test_hinglish_for_the_other_paths_and_the_core_cards(conn, make_renewa
     send_reminder(renewal_id, "operator")
     await handle_inbound(renewal_id, tap("see_options"), assistant=stub)
     cover = await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)
-    assert "cover:drop:zero_dep" in controls(cover)  # RR-14: the full cover card
-    assert [item.title for item in cards_more.cover_choice_card("hinglish")[0].buttons] == ["Bina zero dep", "Jaisa hai waisa"]
+    # RR-14 (FR-15): the live Change cover card is the full cover card, in Hinglish.
+    assert [item["title"] for item in cover[-1]["body"]["rows"]][:2] == ["Zero dep hatayein", "Roadside help hatayein"]
+    assert cover[-1]["body"]["list_button"] == "Cover badlein" and "ke saath" in texts(cover)
     reduced = await handle_inbound(renewal_id, tap("cover:no_zero_dep"), assistant=stub)
     assert "sasta hai" in texts(reduced)
     helped = await handle_inbound(renewal_id, tap("help_me_choose"), assistant=stub)

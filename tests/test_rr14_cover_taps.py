@@ -444,10 +444,65 @@ async def test_a_lapsed_policy_gets_a_person_not_a_price(conn, make_renewal) -> 
     assert quote_set_count(conn, renewal_id) == sets
 
 
-async def test_hinglish_owner_gets_the_card_in_english_words_with_the_same_rows(conn, make_renewal) -> None:
+def _english_fragments() -> list[str]:
+    """The fixed words of every English string of the cover card: the parts between placeholders."""
+    import re
+
+    fragments: list[str] = []
+    for template in cards_cover.STRINGS["en"].values():
+        fragments += [part.strip() for part in re.split(r"\{[a-z_]+\}", template) if len(part.strip()) >= 8]
+    return fragments
+
+
+def _words(messages: list[dict]) -> list[str]:
+    """Every text, list button, row and button title of these messages."""
+    found: list[str] = []
+    for item in messages:
+        body = item["body"]
+        found.append(body.get("text", ""))
+        found.append(body.get("list_button") or "")
+        found += [entry["title"] for entry in body.get("rows", [])]
+        found += [button["title"] for button in body.get("buttons", [])]
+    return found
+
+
+async def test_a_hinglish_owner_gets_every_cover_card_and_line_in_hinglish(conn, make_renewal) -> None:
+    """FR-26: the live Change cover card, the change lines and every refusal follow the owner's language."""
+    assert set(cards_cover.STRINGS["hinglish"]) == set(cards_cover.STRINGS["en"])
     renewal_id = make_renewal(language="hinglish")["id"]
-    _, card = await to_cover_card(renewal_id, Stub())
-    assert "cover:tp_only" in controls(card)
+    stub = Stub()
+    prices, card = await to_cover_card(renewal_id, stub)
+    seen = [card]
+    assert [item["title"] for item in card[-1]["body"]["rows"]] == [
+        "Zero dep hatayein", "Roadside help hatayein", "Engine protect jodein", "Consumables jodein",
+        "Sirf third party", "Kisi se baat karein",
+    ]
+    assert card[-1]["body"]["list_button"] == "Cover badlein"
+    assert "zero depreciation aur roadside assistance ke saath" in texts(card)
+
+    dropped = await handle_inbound(renewal_id, tap("cover:drop:zero_dep"), assistant=stub)
+    assert "aapka current insurer" in texts(dropped) and "hataya" in texts(dropped)
+    seen.append(dropped)
+    seen.append(await handle_inbound(renewal_id, tap("cover:drop:zero_dep"), assistant=stub))  # already
+    old_row = await handle_inbound(renewal_id, tap(choose_id(prices, CURRENT)), assistant=stub)
+    assert "pehle ke cover" in texts(old_row)
+    seen.append(old_row)
+    seen.append(await handle_inbound(renewal_id, tap("cover:tp_only"), assistant=stub))
+    seen.append(await handle_inbound(renewal_id, tap("cover:add:engine_protect"), assistant=stub))  # no add-ons on TP
+    seen.append(await handle_inbound(renewal_id, tap("change_cover"), assistant=stub))  # the card on TP
+    clock.advance(hours=169)
+    seen.append(await handle_inbound(renewal_id, tap("cover:comprehensive"), assistant=stub))  # hold had ended
+
+    own_damage = make_renewal(language="hinglish", policy={"cover_type": "own_damage"})["id"]
+    await to_cover_card(own_damage, stub)
+    seen.append(await handle_inbound(own_damage, tap("cover:tp_only"), assistant=stub))
+
+    words = [word for messages in seen for word in _words(messages)]
+    for fragment in _english_fragments():
+        hits = [word for word in words if fragment in word]
+        assert hits == [], f"English left in a Hinglish card: {fragment!r}"
+    for reason in cover.REASONS:
+        assert cards_cover.text(f"refuse.{reason}", "hinglish") != cards_cover.text(f"refuse.{reason}", "en")
 
 
 async def test_a_changed_cover_row_is_refused_after_going_back_to_the_standard_prices(conn, make_renewal) -> None:
