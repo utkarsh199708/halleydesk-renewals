@@ -56,9 +56,9 @@ class TickResult:
     queued: list[tuple[int, int]] = field(default_factory=list)
     dropped: list[tuple[int, int]] = field(default_factory=list)
     errors: int = 0
+    paused: bool = False  # RR-25: a stop condition holds, so nothing was sent, released or dropped
     skipped: bool = False
     """True when the tick did not run at all, because the demo data was being built or reset."""
-    paused: bool = False  # RR-25: a stop condition holds, so nothing was sent, released or dropped
 
     def as_dict(self) -> dict[str, Any]:
         """The counts, as stored under ``LAST_TICK_KEY``."""
