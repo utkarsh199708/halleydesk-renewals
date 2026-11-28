@@ -388,3 +388,20 @@ def test_a_phrase_cannot_hide_behind_a_hidden_character_or_a_dash(text: str) -> 
 def test_an_innocent_text_passes_the_phrase_check() -> None:
     record = build({"owner_text": "x", "labels": {"forbidden_phrases": ["last chance"]}, "replies": [{"text": "Your last claim was in 2025, a chance event."}]})
     assert "forbidden_phrases" not in failed(record)
+
+
+# ------------------------------------------------------------------------------------------------ @seed, decided on the seed's ledger
+
+
+def test_seed_is_decided_on_the_seeds_ledger_the_way_the_golden_runner_does() -> None:
+    """``allowed_figures: ["@seed"]`` is not expanded into a list: the golden runner decides it with ``grounding.verify`` on the seed's
+    tool ledger, and the check hands it that ledger."""
+    from app.ai import grounding
+
+    ledger = grounding.build_ledger(CALLS)
+    ok = build({"owner_text": "x", "labels": {"allowed_figures": ["@seed"]}, "replies": [{"text": "SBI General is ₹14,948."}]})
+    ok.seed_ledger = ledger
+    assert "labels" not in failed(ok)
+    stray = build({"owner_text": "x", "labels": {"allowed_figures": ["@seed"]}, "replies": [{"text": "SBI General is ₹9,999."}]})
+    stray.seed_ledger = ledger
+    assert "labels" in failed(stray)

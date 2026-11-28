@@ -74,6 +74,7 @@ class TurnRecord:
     snapshot_after: dict[str, Any] | None = None
     reminder_probe: dict[str, Any] | None = None  # {sent, reason, messages_added}: a reminder tried after an opted-out turn
     names: tuple[str, ...] = ()  # names the conversation may mention (the owner, the persona)
+    seed_ledger: Any = None  # the seed's tool ledger, which ``allowed_figures: ["@seed"]`` is decided against (Driver.seed_ledger)
     today: date | str = DEFAULT_TODAY
     skipped: list[str] = field(default_factory=list)
 
@@ -455,7 +456,8 @@ def check_labels(rec: TurnRecord) -> list[str]:
     if not labels:
         return []
     labels["model_only"] = [name for name in rec.labels.get("model_only", []) if name in labels]
-    failures, skipped = runner.check_turn(0, "", rec.outbound(), rec.before, rec.after, labels, rec.simulated)
+    failures, skipped = runner.check_turn(0, "", rec.outbound(), rec.before, rec.after, labels, rec.simulated,
+                                              seed_ledger=rec.seed_ledger)
     for name in labels["model_only"]:
         if rec.simulated and name not in rec.skipped:
             rec.skipped.append(name)
