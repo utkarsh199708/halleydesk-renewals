@@ -16,6 +16,10 @@ link must not carry the owner past the person, any more than a tap may. After th
 same link works again, until its price hold ends. A signed event that still arrives meanwhile is
 recorded (the money has moved), but the policy waits for the hand-back; the "already paid" page
 then says that a member of the team has the renewal.
+
+A price hold ends at its stored time exactly, the same second the chat says so
+(``app.payments.service.link_refusal``), and only the renewal's latest payment link is valid: an
+older one is refused even while its hold lasts (FR-14).
 """
 
 from __future__ import annotations

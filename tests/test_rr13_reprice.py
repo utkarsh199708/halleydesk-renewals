@@ -417,3 +417,25 @@ def test_the_reprice_event_is_not_in_the_state_table_of_this_branch() -> None:
     """The follow-up for app/engine/state.py; when it lands, the test above runs without the patch."""
     assert reprice.REPRICE_EVENT == "reprice"
     assert state.can("payment_pending", reprice.REPRICE_EVENT) is False
+
+
+async def test_the_assistant_hook_only_offers_the_fixed_line_once_a_hold_has_ended(conn, journey) -> None:
+    """``reprice.offer`` is what a later assistant tool would call: it re-prices nothing and chooses nothing."""
+    renewal = await journey("quotes_shown")
+    sent = len(out_messages(conn, renewal["id"]))
+    assert reprice.offer(conn, renewal["id"]) is False  # still held: nothing to offer
+    assert len(out_messages(conn, renewal["id"])) == sent
+
+    to_hold_end(conn, renewal["id"])
+    conn.execute("UPDATE renewals SET window_expires_at = ? WHERE id = ?", (clock.iso(clock.now() + timedelta(hours=1)), renewal["id"]))
+    assert reprice.offer(conn, renewal["id"]) is True
+    line = out_messages(conn, renewal["id"])[-1]
+    assert line["body"]["text"] == FIXED_LINE and [b["id"] for b in line["body"]["buttons"]] == ["see_options"]
+    assert count(conn, "quote_sets") == 1 and row(conn, renewal["id"])["state"] == "quotes_shown"
+
+
+async def test_the_assistant_hook_stays_quiet_on_an_expired_payment_without_the_state_row(conn, journey) -> None:
+    renewal = await journey("payment_pending")
+    to_hold_end(conn, renewal["id"])
+    assert reprice.ended_hold(conn, renewal["id"]) is not None
+    assert reprice.offer(conn, renewal["id"]) is False
