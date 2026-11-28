@@ -74,12 +74,6 @@ def rebase_item(item: dict[str, Any], today: date | None = None) -> dict[str, An
         person = qualified_person_for((result.get("dealer") or {}).get("dealer_code"))
         if person:
             result["qualified_person"] = person
-    if "relationship_manager" not in result:  # RR-80: the sample file keeps the PRD 7.1 shape, like the POSP block
-        from app.policy import segment
-
-        manager = relationship_manager_for((result.get("dealer") or {}).get("dealer_code"))
-        if manager and segment.is_premium(result):
-            result["relationship_manager"] = manager
     days = (result.get("_demo") or {}).get("expires_in_days")
     if days is None:
         return result
@@ -88,6 +82,22 @@ def rebase_item(item: dict[str, Any], today: date | None = None) -> dict[str, An
     expiry = (today or clock.today()) + timedelta(days=int(days))
     policy["expiry_date"] = expiry.isoformat()
     policy["start_date"] = (expiry - term).isoformat()
+    return result
+
+
+def with_manager(item: dict[str, Any]) -> dict[str, Any]:
+    """A copy of one rebased item with its dealer's relationship manager added when the owner is premium (RR-80).
+
+    Done when a page is served, not in ``rebase_item``: the sample file keeps the PRD 7.1 shape, and the strict
+    check (RR-19) still sees exactly the contract's fields.
+    """
+    result = json.loads(json.dumps(item))
+    if "relationship_manager" not in result:
+        from app.policy import segment
+
+        manager = relationship_manager_for((result.get("dealer") or {}).get("dealer_code"))
+        if manager and segment.is_premium(result):
+            result["relationship_manager"] = manager
     return result
 
 
@@ -122,7 +132,7 @@ class MockAdapter:
         today = clock.today()
         due = []
         for raw in load_feed():
-            item = RenewalDue.model_validate(rebase_item(raw, today))
+            item = RenewalDue.model_validate(with_manager(rebase_item(raw, today)))
             if due_from <= item.policy.expiry_date <= due_to:
                 due.append(item)
         due.sort(key=lambda item: (item.policy.expiry_date, item.renewal_id))
