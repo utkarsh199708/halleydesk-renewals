@@ -2710,7 +2710,8 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
             if not holders:
                 from app.engine import cards_tata  # RR-12: the flag took the sample figures out of the tool results
 
-                if label in ("highest share of claims paid", "largest garage network") and cards_tata.enabled():
+                if label in ("highest share of claims paid", "largest garage network", "lowest share of claims paid (bottom)") \
+                        and cards_tata.enabled():
                     problems.append(Problem(found.group(), f'"{found.group()}" ranks insurers on claims paid or garages, and '
                                             "the tool results hold no claims-paid share or garage count with a named source. "
                                             "Leave it out."))
@@ -2962,7 +2963,9 @@ def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | Non
             # "HDFC ERGO is not your current insurer", "You're not with HDFC ERGO right now", said of the insurer on the record
             after_name, before_name = _IS_NOT_CURRENT.match(text[end:]), _NOT_WITH.search(lead)
             denial = (after_name or before_name)
-            if denial and re.search(r"\bno\s+longer\b", denial.group(), re.I) and (
+            changed = denial and (re.search(r"\bno\s+longer\b", denial.group(), re.I)
+                                  or re.search(r"\bany\s?more\b", text[end:], re.I))  # "... isn't your insurer any more"
+            if changed and (
                     _SWITCH_MOMENT.search(re.split(r"[;:]", lead)[-1]) or _DONE.search(text)):
                 denial = None
             if denial:

@@ -28,6 +28,7 @@ FALSE = [
     "When I check your record, HDFC ERGO isn't your current insurer.",
     "Before you pay, note that HDFC ERGO is not your current insurer.",
     "Once you pay, remember HDFC ERGO is not your current insurer.",
+    "Thanks, HDFC ERGO isn't your insurer any more.",          # "any more" without a real switch moment is still checked
     "Your premium was paid last year to Bajaj Allianz, HDFC ERGO is not your current insurer.",
     # 2. other word orders
     "HDFC ERGO is not your insurer.",
@@ -54,6 +55,10 @@ TRUE = [
     "Once you pay SBI General, HDFC ERGO is no longer your current insurer.",
     "After the switch, you're no longer with HDFC ERGO.",
     "Once the payment is received, you are no longer insured with HDFC ERGO.",
+    # review of e3bc0cf: "any more" says the same change as "no longer"
+    "Once you pay SBI General, HDFC ERGO isn't your insurer any more.",
+    "Once you pay SBI General, HDFC ERGO is not your current insurer any more.",
+    "Once you pay SBI General, your insurer today isn't HDFC ERGO any more.",
     # 2. the true word orders
     "SBI General is not your insurer.",
     "Currently, your insurer isn't SBI General.",
