@@ -66,8 +66,11 @@ is read as "we will make sure", "won't" as "will not"), so the patterns see the 
 helps a pattern that exists: negated promises ("it will not be rejected", "it cannot be turned down", "no chance of
 rejection") have their own patterns since the second gate round.
 
-**Fixed topics: the library's wording only** (gate round 5). On four high-risk topics no free model text is kept:
-**identity / scam, lapse, who handles claims, IDV** (`approved.FIXED`). Five gate rounds each found a plain
+**Fixed topics: the library's wording only** (gate round 5, extended after the PR #29 review). On six topics no
+free model text is kept: **identity / scam, lapse, who handles claims, IDV, commission and grievance**
+(`approved.FIXED`). Commission and grievance were added when the review found authority claims ("an IRDA-registered
+broker", "government-backed") and outcome promises ("you'll get your money back") reaching the owner on them; the
+grievance answer gives the partner's configured contact itself. Five gate rounds each found a plain
 rewording of a forbidden claim on these topics (an OTP request, cover after a lapse, a claim promise, an IDV promise)
 that the phrase checks missed. So on these topics any model reply but the library's own answer is out of bounds
 (problem kind `fixed`), and the library answer goes out instead, with the owner's own figure where the turn's tool
@@ -75,7 +78,7 @@ results hold it (the lapse answer carries the end date and the bonus window, the
 cost is precision: a question on these topics about the owner's own case gets the library answer and its figure,
 not a tailored reply. This is the conservative choice; it can be relaxed per topic once the compliance team has
 reviewed the wording and a stronger check exists. The checks below still run on these topics (they are logged with
-the `fixed` problem) and are the only bounds on the free topics: commission, NCB, zero dep, cashless and grievance.
+the `fixed` problem) and are the only bounds on the free topics: NCB, zero dep and cashless.
 
 **Structural checks for the high-risk claims** (gate round 4). Phrase lists were reworded around four rounds in a
 row, so the riskiest claims are now checked by structure rather than by phrase:
@@ -90,8 +93,12 @@ row, so the riskiest claims are now checked by structure rather than by phrase:
   your card number, PIN or OTP", "OTP nahi maangungi"). That span is taken out, and any secret word left (OTP, PIN,
   CVV, password, passcode, card number, expiry, verification code, digits) is an unapproved claim. A photo, screen
   grab or screenshot of a message, and the digits or code in a message, are blocked as well.
-* *Authority, every topic:* any mention of the regulator, IRDAI or an authorisation ("working for the insurance
-  regulator", "IRDAI-authorised") is out of bounds, in any position; no library answer names one.
+* *Authority, every topic:* a claim of an authority or status is out of bounds wherever it stands in the reply. The
+  list (`bounds.AUTHORITY`) covers the regulator by name and abbreviation (IRDAI, IRDA, "the regulator",
+  "regulated"), the regulatory authority in words, an authorisation, government backing or supervision ("government-
+  backed", "under government supervision", "sarkari"), and a licensed, registered or accredited broker, agent or
+  intermediary. It is a list, not a proof: an authority claimed in other words is a known gap on the free topics; on
+  the fixed topics no free text is kept at all.
 * *Rejection, every topic:* a sentence that pairs a word for rejecting (reject, deny, refuse, decline, turn down, say
   no, bounce, Hinglish mana, radd) with a negation (not, never, no, nobody, zero, impossible, nahi, namumkin) is a
   promise, once its conditions ("if the terms are not met") are taken out; each condition clause is read on its own
