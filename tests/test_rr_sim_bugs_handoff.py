@@ -44,6 +44,13 @@ PURE_QUESTIONS = [
     "Let me know if a refund is possible when I cancel the policy.",
     "Wanted to know if the bank's name can be removed.",           # the bare past tense too
     "I wondered whether the bank's name can be removed after renewal.",
+    # gate round 4: "get" and "have" ask for the change only when the change follows them
+    "I wonder if someone could have a look at whether the bank's name can be removed later?",
+    "I wonder if you can get back to me on whether the bank's name can be removed after renewal?",
+    "I wonder if you could get me details on whether the bank's name can be removed?",
+    "I wonder if you can have someone explain whether the bank's name comes off by itself?",
+    "I was wondering if you could have a word with the team about whether my address can be changed later?",
+    "I wonder if you can get me an answer: can my address be changed after renewal?",
 ]
 
 # Plain requests for a change: handed over by code, with the reason that says what was asked for (RR-116).
@@ -56,6 +63,7 @@ BANK_REQUESTS = [
     "Bank name removal from policy.",
 ]
 ADDRESS_REQUESTS = [
+    "I wonder if you could have my address changed after renewal?",
     "I wonder if you can update my address after renewal?",
     "I'd like my address updated on the policy.",
     "Get my address updated on the policy.",                       # gate finding 2
@@ -63,6 +71,13 @@ ADDRESS_REQUESTS = [
 ]
 # A clear request stays one whatever "later", "after renewal", a trailing "?" or "wonder" says next to it (gate finding 1).
 BANK_REQUESTS += [
+    "I wonder if you could get the bank's name removed later?",
+    "I wonder if you can have the bank's name taken off after renewal?",
+    "I don't want the bank's name on my policy anymore since the loan is paid off.",     # "off" in "paid off" keeps nothing
+    "I don't want the bank there anymore.",
+    "Kindly take the bank off later?",
+    "Please take the bank off later.",
+    "Take the bank off my policy.",
     "Please remove the bank's name after renewal?",
     "Please remove the bank's name later?",
     "Remove the bank's name after renewal, please?",
@@ -238,6 +253,17 @@ KEEP_THE_BANK = [
     "My loan is still running so I don't want the bank's name removed from the policy.",
     "I don't want the bank's name deleted.",
     "I don't want the bank's name removed now. Can it be removed later?",
+    # gate round 4: "take ... off", "get ... removed" and "want <someone> to ..." said as a wish to leave it
+    "Please don't take the bank's name off.",
+    "I don't want you to take the bank's name off.",
+    "Please do not take the bank's name off the policy, my loan is running.",
+    "Please don't get the bank's name removed.",
+    "Don't take the bank's name off my policy.",
+    "Don't take off the bank's name.",
+    "I don't want them to remove the bank's name.",
+    "I really don't want the bank's name removed.",
+    "I don't want anyone to remove the bank's name.",
+    "I don't want the bank's name on the policy changed or removed.",
 ]
 
 
