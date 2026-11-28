@@ -1,0 +1,21 @@
+/* The console sign-in page (RR-22). Builds on /css/base.css, which the page carries inline. */
+
+[hidden] { display: none !important; }
+
+.signin-stack {
+  display: grid;
+  gap: 16px;
+  width: min(560px, 100%);
+}
+
+.signin-stack .card { width: 100%; box-sizing: border-box; }
+
+.signin-stack form { display: grid; gap: 12px; }
+
+.signin-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+#users-table select { min-width: 9em; }
+
+#settings-saved:empty { display: none; }
+
+.signin-stack h3 { margin: 20px 0 4px; }

@@ -196,6 +196,7 @@ class Customer(_Open):
     whatsapp_opt_in: bool
     opt_in_at: datetime | None = None
     opt_in_source: str | None = None
+    vip: Any = None  # RR-80: v2.0 marks a VIP owner; typed loosely so a bad value never stops the import. Only a real true counts.
 
     @model_validator(mode="after")
     def _consent_record(self) -> "Customer":
@@ -238,6 +239,18 @@ class QualifiedPerson(_Open):
     role: Any = None  # POSP or BQP
 
 
+class RelationshipManager(_Open):
+    """The named relationship manager v2.0 holds for a premium owner (RR-80). Optional in the IN record.
+
+    Typed loosely like ``QualifiedPerson``: a wrong type never stops the import. ``app.engine.rm_route``
+    reads only a text name with a visible letter or digit and an E.164 phone; anything else is no manager
+    and the v2.0 dealer list is asked. A block that is not an object is kept under ``unreadable``.
+    """
+
+    name: Any = None
+    phone_e164: Any = None
+
+
 class DemoBlock(_Open):
     """Mock-only convenience on a feed item. Not part of the contract."""
 
@@ -258,6 +271,7 @@ class RenewalDue(_Open):
     dealer: Dealer
     kyc: Kyc | None = None
     qualified_person: QualifiedPerson | None = None  # RR-68; when absent the v2.0 dealer list is asked
+    relationship_manager: RelationshipManager | None = None  # RR-80; premium owners only
     demo: DemoBlock | None = Field(default=None, alias="_demo")
 
     @field_validator("qualified_person", mode="before")
@@ -265,6 +279,14 @@ class RenewalDue(_Open):
     def _person_block_never_stops_the_import(cls, value: Any) -> Any:
         """A person block that is not an object (a string, a number, a list) is kept, unread, to be refused at issue."""
         if value is None or isinstance(value, dict) or isinstance(value, QualifiedPerson):
+            return value
+        return {"unreadable": value}
+
+    @field_validator("relationship_manager", mode="before")
+    @classmethod
+    def _manager_block_never_stops_the_import(cls, value: Any) -> Any:
+        """A manager block that is not an object (a string, a number, a list) is kept, unread, and means no manager."""
+        if value is None or isinstance(value, dict) or isinstance(value, RelationshipManager):
             return value
         return {"unreadable": value}
 

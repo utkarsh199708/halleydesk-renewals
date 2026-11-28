@@ -40,6 +40,11 @@ const MOCK_LABEL = "Mock v2.0 adapter. No real system called.";
 const PROPOSED = "Proposed, not in this demo";
 const BASELINE_LABEL = "entered by you, not measured";
 const SAMPLE_HISTORY = "sample history";
+const DEALER_SORTS = [
+  ["dealer_name", "Dealer"], ["due", "Due"], ["sent", "Sent"], ["issued", "Issued"],
+  ["completion_rate", "Completion"], ["median_engaged_seconds", "Median engaged TAT"],
+  ["open_handoffs", "Handoffs"], ["opt_outs", "Opt-outs"],
+];
 // Modes shown exactly as the server words them; the others start with a capital letter.
 const LOWERCASE_MODES = new Set(["prices", "issuance"]);
 const MODE_FALLBACK = {
@@ -76,6 +81,7 @@ const el = {
   bookRows: document.getElementById("book-rows"),
   bookCount: document.getElementById("book-count"),
   stateFilter: document.getElementById("state-filter"),
+  dealerHead: document.getElementById("dealer-head"),
   dealerRows: document.getElementById("dealer-rows"),
   mixRows: document.getElementById("mix-rows"),
   mixStayed: document.getElementById("mix-stayed"),
@@ -103,6 +109,8 @@ const el = {
 const state = {
   dealer: "",
   stateFilter: "",
+  dealerSort: { sort: "dealer_name", order: "asc" },
+  dealers: [],
   tab: "tab-renewals",
   drawn: new Map(),       // section -> JSON of the data last drawn, to skip unchanged redraws
   rowNotes: new Map(),    // renewal id -> {text, kind}: the answer to the last Send reminder
@@ -494,10 +502,13 @@ async function takeOver(renewalId) {
 // ---- the renewal book ------------------------------------------------------------------
 
 function drawBook(book) {
-  const rows = (book && book.rows) || [];
-  for (const row of rows) {
+  const allRows = (book && book.rows) || [];
+  for (const row of allRows) {
     state.names.set(row.id, row.owner_name);
   }
+  // The state filter is applied here so the bulk table (console-tools.js) can show the whole
+  // dealer-filtered book while the book panel shows one state, all from a single /renewals fetch.
+  const rows = allRows.filter((row) => !state.stateFilter || row.state === state.stateFilter);
   if (!changed("book", [rows, [...state.rowNotes]])) {
     return;
   }
@@ -587,12 +598,59 @@ async function sendReminder(renewalId, control) {
 
 // ---- dealers and insurer mix (P1) --------------------------------------------------------
 
-function drawDealers(dealers) {
-  if (!changed("dealers", dealers)) {
+/** Compare two dealer cell values; empty values go last in either direction, mixed types sort by type tag. */
+function compareDealerCells(a, b, order) {
+  const missingA = a === null || a === undefined;
+  const missingB = b === null || b === undefined;
+  if (missingA || missingB) return missingA && missingB ? 0 : missingA ? 1 : -1;
+  const sign = order === "desc" ? -1 : 1;
+  if (typeof a === "string" && typeof b === "string") {
+    const left = a.toLowerCase();
+    const right = b.toLowerCase();
+    return sign * (left < right ? -1 : left > right ? 1 : 0);
+  }
+  if (typeof a !== typeof b) return sign * (typeof a < typeof b ? -1 : 1);
+  return sign * (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function sortedDealers(dealers) {
+  const { sort, order } = state.dealerSort;
+  return [...(dealers || [])].sort((x, y) => compareDealerCells(x[sort], y[sort], order));
+}
+
+let dealerHeadKey = "";
+
+function dealerSortButton(key, label) {
+  const th = make("th");
+  const button = make("button", "sort-btn", label);
+  button.type = "button";
+  if (state.dealerSort.sort === key) {
+    th.setAttribute("aria-sort", state.dealerSort.order === "asc" ? "ascending" : "descending");
+    button.textContent = label + (state.dealerSort.order === "asc" ? " ▲" : " ▼");
+  }
+  button.addEventListener("click", () => {
+    const current = state.dealerSort;
+    current.order = current.sort === key && current.order === "asc" ? "desc" : "asc";
+    current.sort = key;
+    redrawDealers();
+  });
+  th.append(button);
+  return th;
+}
+
+function renderDealerHeader() {
+  const key = state.dealerSort.sort + state.dealerSort.order;
+  if (key === dealerHeadKey) {
     return;
   }
+  dealerHeadKey = key;
+  el.dealerHead.replaceChildren(...DEALER_SORTS.map(([sortKey, label]) => dealerSortButton(sortKey, label)));
+}
+
+function renderDealerRows(dealers) {
+  const rows = sortedDealers(dealers);
   el.dealerRows.replaceChildren();
-  for (const item of dealers || []) {
+  for (const item of rows) {
     const tr = make("tr");
     const name = make("td");
     name.append(make("div", "", item.dealer_name));
@@ -613,9 +671,23 @@ function drawDealers(dealers) {
     );
     el.dealerRows.append(tr);
   }
-  if (!(dealers || []).length) {
+  if (!rows.length) {
     el.dealerRows.append(emptyRow(8, "No dealers yet."));
   }
+}
+
+function redrawDealers() {
+  renderDealerHeader();
+  renderDealerRows(state.dealers);
+}
+
+function drawDealers(dealers) {
+  state.dealers = dealers || [];
+  renderDealerHeader();
+  if (!changed("dealers", state.dealers)) {
+    return;
+  }
+  renderDealerRows(state.dealers);
 }
 
 function drawMix(mix) {
@@ -921,7 +993,7 @@ async function refresh() {
   }
   const [summary, book] = await Promise.all([
     getJSON("/api/console/summary" + query({ dealer: state.dealer })),
-    getJSON("/api/console/renewals" + query({ dealer: state.dealer, state: state.stateFilter })),
+    getJSON("/api/console/renewals" + query({ dealer: state.dealer })),
   ]);
   const receivedAt = Date.now();  // after the responses: a slow poll must not inflate the offset (RR-121)
   if (state.resetting) {
@@ -937,6 +1009,7 @@ async function refresh() {
   drawDealers(summary.dealers);
   drawMix(summary.insurer_mix);
   drawCost(summary.cost);
+  window.dispatchEvent(new CustomEvent("console:data", { detail: { summary, book } }));
   if (state.tab === "tab-integration") {
     drawIntegration(await getJSON("/api/console/integration"));
   } else if (state.tab === "tab-pilot") {
@@ -1050,6 +1123,7 @@ function boot() {
   window.setInterval(tickClock, 250);
   window.addEventListener("scroll", placeDetail, { passive: true });
   window.addEventListener("resize", placeDetail);
+  window.addEventListener("console:refresh", refreshSoon);
   placeDetail();
 
   poll(runRefresh, POLL_MS, (error) => showNotice(errorText(error), "danger", true));

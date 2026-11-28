@@ -420,6 +420,8 @@ def change(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
 def check_again(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
     """'Check again': the payment status, read from what the payment provider has confirmed."""
     renewal = _renewal(conn, renewal_id)
+    if renewal["state"] == "payment_pending" and conversation.answer_late_paid(conn, renewal_id):
+        return  # RR-105: the payment is recorded after the hold ended; never "I do not see a payment"
     payment = _open_payment(conn, renewal_id) if renewal["state"] == "payment_pending" else None
     if payment is not None and not _link_expired(payment):
         outbound.send_all(conn, renewal_id, cards.payment_not_seen(cards.language_of(renewal)))

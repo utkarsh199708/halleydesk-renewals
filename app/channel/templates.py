@@ -31,6 +31,8 @@ TEMPLATE_NAMES = (
     "policy_issued",
     "payment_failed",
     "person_followup",
+    "payment_received_no_policy",
+    "payment_received_hold_ended",
 )
 
 REMINDER_BUTTONS = (
@@ -59,6 +61,8 @@ TEMPLATE_META: dict[str, dict[str, Any]] = {
         ("policy_issued", "utility"),
         ("payment_failed", "utility"),
         ("person_followup", "utility"),
+        ("payment_received_no_policy", "utility"),
+        ("payment_received_hold_ended", "utility"),
     )
 }
 """Reminders are written as utility notices. With RENEWALS_REMINDER_STYLE=marketing they are
@@ -79,6 +83,8 @@ def rate_for(name: str) -> float:
     return CATEGORY_RATE_INR[category_for(name)]
 
 STOP_LINE = "Reply STOP at any time to stop these messages."
+HANDOFF_CALL_LINE = "To talk now, call our 1600 number: 1600-000-0000. (Demo: placeholder number.)"
+"""RR-12: the one fixed line the handoff messages end with when RENEWALS_TATA_FIT is on (app.engine.cards_tata)."""
 SAMPLE_PROVIDER_REF = "DEMO-PAY-000000"
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -339,6 +345,32 @@ def _payment_received(facts: _Facts, **params: Any) -> OutboundMessage:
     return _message("payment_received", text)
 
 
+def _payment_received_no_policy(facts: _Facts, **params: Any) -> OutboundMessage:
+    """RR-104: the receipt for a payment confirmed after its renewal was closed. It says that no policy
+    follows, and it is a template, so it goes out whether or not the 24-hour window is open."""
+    amount = params.get("amount", facts.premium_total or 0)
+    reference = params.get("provider_ref", SAMPLE_PROVIDER_REF)
+    text = (
+        f"Payment of {rupees(amount)} received. Reference {reference}. "
+        "This renewal was closed before the payment was confirmed, so no policy has been issued. "
+        f"A member of the {facts.partner} team will contact you about the payment. (Demo: simulated payment.)"
+    )
+    return _message("payment_received_no_policy", text)
+
+
+def _payment_received_hold_ended(facts: _Facts, **params: Any) -> OutboundMessage:
+    """RR-105: the receipt for a payment confirmed after its price hold ended. No policy is issued at the
+    price that is no longer held; a person decides. A template, so it goes out with the window closed."""
+    amount = params.get("amount", facts.premium_total or 0)
+    reference = params.get("provider_ref", SAMPLE_PROVIDER_REF)
+    text = (
+        f"Payment of {rupees(amount)} received. Reference {reference}. "
+        "The price hold had ended before the payment was confirmed, so no policy has been issued. "
+        f"A member of the {facts.partner} team will contact you about the payment. (Demo: simulated payment.)"
+    )
+    return _message("payment_received_hold_ended", text)
+
+
 def policy_figures(facts: _Facts, params: Mapping[str, Any]) -> tuple[str, Any, Any, str]:
     """(insurer name, period start, period end, policy number) of the policy_issued template; shared with app.i18n.templates."""
     insurer = params.get("insurer") or params.get("insurer_name") or facts.insurer_code
@@ -406,6 +438,8 @@ _REGISTRY: dict[str, Callable[..., OutboundMessage]] = {
     "policy_issued": _policy_issued,
     "payment_failed": _payment_failed,
     "person_followup": _person_followup,
+    "payment_received_no_policy": _payment_received_no_policy,
+    "payment_received_hold_ended": _payment_received_hold_ended,
 }
 
 
@@ -415,7 +449,8 @@ def render(name: str, renewal_row: Mapping[str, Any], **params: Any) -> Outbound
     ``renewal_row`` is a ``renewals`` row (it needs ``owner_first_name`` and
     ``record``). Reminders work out the days left from the clock; pass
     ``days_left`` to override. Transactional templates take their figures as
-    parameters: ``amount`` and ``provider_ref`` (payment_received);
+    parameters: ``amount`` and ``provider_ref`` (payment_received, payment_received_no_policy,
+    payment_received_hold_ended);
     ``insurer``, ``policy_number``, ``period_start``, ``period_end``,
     ``document_url``, ``document_name`` (policy_issued); ``pay_url``
     (payment_failed).
