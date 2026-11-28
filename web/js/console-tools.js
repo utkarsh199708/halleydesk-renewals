@@ -156,9 +156,12 @@ function updateCsvLinks() {
   const params = [];
   if (dealer) params.push(["dealer", dealer]);
   params.push(["sort", sort], ["order", order]);
-  const query = params.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&");
+  const bookQuery = params.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join("&");
   const book = document.getElementById("csv-book");
-  if (book) book.href = "/api/console/renewals.csv" + (query ? "?" + query : "");
+  if (book) book.href = "/api/console/renewals.csv" + (bookQuery ? "?" + bookQuery : "");
+  // The audit trail is newest first, so the book's sort does not apply; it follows the dealer filter.
+  const audit = document.getElementById("csv-audit");
+  if (audit) audit.href = "/api/console/audit.csv" + (dealer ? "?dealer=" + encodeURIComponent(dealer) : "");
 }
 
 export async function sendBulk() {

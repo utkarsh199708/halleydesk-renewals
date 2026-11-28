@@ -121,15 +121,23 @@ def list(  # noqa: A001 - the PRD names this function
     *,
     action: str | None = None,
     actor: str | None = None,
+    dealer: str | None = None,
     limit: int | None = None,
     newest_first: bool = False,
 ) -> builtins.list[dict[str, Any]]:
-    """Read audit rows, oldest first unless asked otherwise. ``detail`` comes back as a dict."""
+    """Read audit rows, oldest first unless asked otherwise. ``detail`` comes back as a dict.
+
+    ``dealer`` keeps only rows whose renewal belongs to that dealer; rows with no renewal (a reset,
+    a bulk request) are not any one dealer's and are left out of a dealer-scoped read.
+    """
     where: builtins.list[str] = []
     params: builtins.list[Any] = []
     if renewal_id is not None:
         where.append("renewal_id = ?")
         params.append(renewal_id)
+    if dealer is not None:
+        where.append("renewal_id IN (SELECT id FROM renewals WHERE dealer_code = ?)")
+        params.append(dealer)
     if action is not None:
         where.append("action = ?")
         params.append(action)

@@ -594,11 +594,18 @@ def book_csv(
 
 
 @router.get("/audit.csv")
-def audit_csv(limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT), renewal_id: int | None = Query(None, ge=1, le=SQLITE_MAX_INT)) -> Response:
-    """The audit trail as CSV, newest first. The detail is JSON text with phone numbers masked and links cut down."""
+def audit_csv(
+    limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT),
+    renewal_id: int | None = Query(None, ge=1, le=SQLITE_MAX_INT),
+    dealer: str | None = Query(None, max_length=40),
+) -> Response:
+    """The audit trail as CSV, newest first. The detail is JSON text with phone numbers masked and links cut down.
+
+    ``dealer`` follows the console's dealer filter: only rows tied to that dealer's renewals are exported.
+    """
     conn = db.connect()
     try:
-        found = _scrub(audit.list(conn, renewal_id, limit=limit, newest_first=True))
+        found = _scrub(audit.list(conn, renewal_id, limit=limit, newest_first=True, dealer=dealer))
     finally:
         conn.close()
     _audit_export("audit", len(found))
