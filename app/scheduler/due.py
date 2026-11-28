@@ -8,18 +8,24 @@ and the count stays what it says, the number of reminders really sent.
 The scheduler sends the next step when all of these hold:
 
 1. the step's own day has come;
-2. nothing has been done for this owner since the latest day of the schedule that has come: no
-   reminder sent (``last_reminder_at``), none queued and none dropped (``reminder_queue``); and
+2. nothing has been done for this owner on, or since, the latest day of the schedule that has
+   come: no reminder sent (``last_reminder_at``, whoever sent it), none queued and none dropped
+   (``reminder_queue``). A day here is the calendar day, not the moment a step is due on it; and
 3. it is ``send_time`` or later today. A step on its own day meets this by rule 1; a step that is
    overdue (the renewal arrived late, or the process was down) waits for it like any other.
 
-Rule 2 is what makes a tick safe to repeat, and what keeps a renewal that arrives late from
-getting a burst: with three steps already overdue it gets one reminder now, in step order, and the
-next one on the next day of the schedule. Each message is written on the day it goes out, so it is
-true on that day whatever the step.
+Rule 2 is what makes a tick safe to repeat, and what keeps an owner from getting two reminders
+close together. A renewal that arrives late, with three steps already overdue, gets one reminder
+now, in step order, and the next one on the next day of the schedule. A reminder that went out
+earlier on a step's day (released from the quiet-hours queue at 09:00, or sent from the console
+at 09:30) is that day's reminder: the scheduler does not add the next step at ``send_time``. A
+queued reminder that was dropped that morning is that day's answer too. Each message is written on
+the day it goes out, so it is true on that day whatever the step.
 
-An owner who tapped a "Remind me later" choice is due at the moment they asked for, once. The gate
-decides everything else (``app.engine.reminders.blocked``); nothing here sends or refuses.
+An owner who tapped a "Remind me later" choice is due at the moment they asked for, once: that
+moment is the schedule's time of day on the day they chose (``handlers_more.snooze_moment``). A
+``snooze_until`` written any other way is honoured as written. The gate decides everything else
+(``app.engine.reminders.blocked``); nothing here sends or refuses.
 """
 
 from __future__ import annotations
@@ -64,26 +70,30 @@ def due_step(
 ) -> dict[str, Any] | None:
     """The step to send for this renewal now, or None when nothing is due.
 
-    ``last_queued_at`` is when the scheduler last queued or dropped a reminder for this renewal.
-    This says only whether the schedule asks for a reminder; whether one may go out is the gate's.
+    ``last_queued_at`` is when a reminder was last queued, or a queued one sent or dropped, for
+    this renewal. This says only whether the schedule asks for a reminder; whether one may go out
+    is the gate's.
     """
     step = schedule.next_step(renewal_row)
     if step is None:
         return None
+    dealt_with = [moment for moment in (clock.parse(renewal_row["last_reminder_at"]), last_queued_at) if moment]
+    latest = max(dealt_with) if dealt_with else None
     asked = reminders.snooze_end(renewal_row["snooze_until"])
     if asked is not None:
-        if now < asked:
+        # The one reminder the owner asked for, at the moment they asked for. The owner asked after the
+        # last reminder, so only something done at or after that moment has dealt with it.
+        if now < asked or (latest is not None and latest >= asked):
             return None
-        day = asked  # the one reminder the owner asked for, at the moment they asked for
-    else:
-        expiry = date.fromisoformat(str(renewal_row["expiry_date"])[:10])
-        if now < schedule.due_at(expiry, step):
-            return None
-        if now.time().replace(tzinfo=None) < schedule.send_time:
-            return None  # an overdue step waits for the time of day too: nothing goes out at three in the night
-        day = schedule.latest_day(expiry, now) or schedule.due_at(expiry, step)
-    dealt_with = [moment for moment in (clock.parse(renewal_row["last_reminder_at"]), last_queued_at) if moment]
-    if dealt_with and max(dealt_with) >= day:
+        return step
+    expiry = date.fromisoformat(str(renewal_row["expiry_date"])[:10])
+    if now < schedule.due_at(expiry, step):
+        return None
+    if now.time().replace(tzinfo=None) < schedule.send_time:
+        return None  # an overdue step waits for the time of day too: nothing goes out at three in the night
+    day = schedule.latest_day(expiry, now) or schedule.due_at(expiry, step)
+    # The calendar day, not the moment: a reminder at 09:00 on a step's day is that day's reminder.
+    if latest is not None and latest.date() >= day.date():
         return None
     return step
 
