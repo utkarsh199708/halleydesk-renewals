@@ -334,7 +334,7 @@ class ResponsiblePerson(_Closed):
 
     person_id: str = Field(min_length=1)
     name: str = Field(min_length=1)
-    role: Literal["POSP", "BQP"]
+    role: Literal[QUALIFIED_ROLES]
 
 
 class RenewedPolicy(_Closed):
@@ -342,7 +342,7 @@ class RenewedPolicy(_Closed):
     idempotency_key: str = Field(min_length=1)
     previous_policy_number: str
     dealer_code: str = Field(min_length=1)  # so the dealer keeps the credit
-    qualified_person: ResponsiblePerson | None = None  # the builder always fills it (RR-68)
+    qualified_person: ResponsiblePerson | None = None  # None for a policy issued before the rule (RR-68)
     new_policy: NewPolicy
     payment: PaymentInfo
     documents: Documents = Field(default_factory=Documents)
