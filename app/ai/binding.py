@@ -358,7 +358,13 @@ _BEFORE_DOWN = re.compile(
     r"\b(?:down|decreased|fell|fallen|lower|less|dropped|reduced|cheaper|gone down|went down|ghata|ghati|kam)\s+(?:by\s+)?"
     r"(?:₹|rs\.?\s*)?$", re.I,
 )
-_AFTER_GAP = re.compile(rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE}|{_LESS}|ka\s+(?:farak|fark|antar|difference)|ki\s+bachat)\b", re.I)
+_AFTER_GAP = re.compile(
+    rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE}|{_LESS}|ka\s+(?:farak|fark|antar|difference)|ki\s+bachat|(?:price\s+)?(?:gap|difference)\s+between)\b",
+    re.I,
+)
+# RR-112: "A and B differ by ₹x", "a ₹x difference between A and B"
+_DIFFER_BY = re.compile(r"\s+(?:differ|vary|are\s+apart)\s+(?:only\s+|just\s+)?by\s+(?:only\s+|just\s+|about\s+)?", re.I)
+_GAP_BETWEEN = re.compile(r"\s*(?:price\s+)?(?:gap|difference)\s+between\s+(?:the\s+)?", re.I)
 _BEFORE_GAP = re.compile(
     r"\b(?:gap|difference|farak|fark|antar)\s+(?:of|is|was|hai)?\s*(?:₹|rs\.?\s*)?$"
     r"|\b(?:saves?|saving|save|saved)\s+(?:you\s+|yourself\s+)?(?:about\s+)?(?:₹|rs\.?\s*)?$"
@@ -1195,7 +1201,8 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
     if (owner and _PREMIUM_WORD.search(link) and not _PRICE_PART.search(sentence.text)
             and not _IDV.search(sentence.text) and not last_year):
         # "SBI General's premium is ₹x": x must be a premium total the tools returned for SBI General.
-        if not any(source.premium_set and _code(source.insurer) == owner for source in direct):
+        if not any(source.premium_set and _code(source.insurer) == owner and not source.field.startswith("previous")
+                   for source in direct):  # RR-112: last year's total is not the premium now
             return Problem(
                 figure.text, f'"{figure.text}" is not a premium the tools returned for {catalog.insurer_name(owner)}.',
             )
@@ -1491,6 +1498,12 @@ def _pair(sentence: _Sentence, figure: Figure) -> tuple[str, str, str] | None:
             if _BETWEEN_AND.fullmatch(between) and _BETWEEN_TAIL.fullmatch(link):
                 if re.search(r"\bbetween\s*$", text[:earlier[1]], re.I) or re.search(r"\bke\s+beech\b", link, re.I):
                     return earlier[0], before[0], ""
+            if _BETWEEN_AND.fullmatch(between) and _DIFFER_BY.fullmatch(link):
+                return earlier[0], before[0], ""             # "A and B differ by ₹x"
+    if after is not None and _GAP_BETWEEN.fullmatch(text[end:after[1]]):
+        later = sentence.first_after(after[2])
+        if later is not None and _BETWEEN_AND.fullmatch(text[after[2]:later[1]]):
+            return after[0], later[0], ""                    # "a ₹x difference between A and B"
     if after is not None and _SAVING.search(text[:start] + " ₹"):
         # "You save ₹x by moving from B to A": the saving is A's against B
         later = sentence.first_after(after[2])
@@ -1557,6 +1570,46 @@ def _saves_with(sentence: _Sentence, figure: Figure, named: list[str], reply: _R
         figure.text,
         f'"{figure.text}" is not a saving with {catalog.insurer_name(code)} in the tool results: no premium the tools '
         "returned is that much above its premium.",
+    )
+
+
+_ONE_SIDE_LEAD = re.compile(r"\s+(?:mein|me|par|pe|ke\s+saath)\s+(?:aapko\s+)?", re.I)
+_DEARER_WITH = re.compile(rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE})(?:\s+expensive)?\s+(?:with|for|from|at|by)\s+(?:the\s+)?", re.I)
+
+
+def _dearer_with(sentence: _Sentence, figure: Figure, named: list[str], reply: _Reply) -> Problem | None:
+    """RR-112: "A is ₹x dearer", "With A you pay ₹x more", "You'd pay ₹x extra with A", "A mein ₹x zyada lagega":
+    said of one insurer against nobody named, x must be what A's premium is above another premium of its quote set
+    (or what its own premium rises by for another cover, or its own rise against last year)."""
+    after = sentence.after(figure, 60)
+    if len(named) != 1 or not _AFTER_UP.match(after) or _SETS_AGAINST.search(after):
+        return None
+    start, end = sentence.span(figure)
+    subject = sentence.last_before(start)
+    later = sentence.first_after(end)
+    lead = sentence.text[subject[2]:start] if subject is not None else None
+    if lead is not None and (_LINK.fullmatch(lead) or _ONE_SIDE_LEAD.fullmatch(lead)) and not _LINK_WEAK.fullmatch(lead):
+        code = subject[0]
+    elif subject is None and later is not None and _DEARER_WITH.fullmatch(sentence.text[end:later[1]]):
+        code = later[0]
+    else:
+        return None
+    value = round(float(figure.value))
+    held = [prices for prices in reply.panel.premiums.values() if code in prices]
+    if not held:
+        return None
+    if any(prices[code] - other == value for prices in held for other in prices.values()):
+        return None
+    for first, second, _ in reply.ledger.derivations(value):
+        if _code(first.insurer) == code == _code(second.insurer) or not (_code(first.insurer) or _code(second.insurer)):
+            return None  # the insurer's own price for two covers, or a difference that belongs to no insurer
+    if any(source.from_text or (_code(source.insurer) == code and source.topic == "change" and source.sign > 0)
+           for source in reply.ledger.sources_for(value, "amount")):
+        return None
+    return Problem(
+        figure.text,
+        f'"{figure.text}" is not what {catalog.insurer_name(code)} costs above another premium in the tool results. '
+        "Say which two premiums it lies between, and which is the higher.",
     )
 
 
@@ -1712,7 +1765,7 @@ def _between(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) 
             if all(_involves(value, code, ledger) is False for code in (left[0], right[0])):
                 return wrong(left[0], right[0])
         return None
-    saver = _saves_with(sentence, figure, named, reply)
+    saver = _saves_with(sentence, figure, named, reply) or _dearer_with(sentence, figure, named, reply)
     if saver is not None:
         return saver
     alone = len(named) == 1 and (linked or sentence.last_before(start) is not None)
@@ -2194,6 +2247,80 @@ def _line_as_price(sentence: _Sentence, position: int, figure: Figure, reply: _R
         f"tool results, not the premium the owner pays{' including GST' if with_gst else ''}.{total} Say which line it is, "
         "or state the premium.",
     )
+
+
+_PAST = _rx(r"\bwas\b", r"\bwere\b", r"\bpaid\b", r"\bcharged\b", r"\bused\s+to\b", r"\bth[ai]\b", r"\bearlier\b",
+            r"\bbefore\b", r"\bfrom\b", r"\bprevious\w*", r"\bexpiring\b", r"\bold\b", r"\bagainst\b", r"\bcompared\b",
+            r"\bvs\.?(?!\w)", r"\bversus\b", r"\bpichh?l[ei]\b", r"\blast\s+year", r"\bse\b")
+_UP_WORDS = _rx(r"\b(?:went|gone|goes|go|going|has\s+gone|moved?|moves)\s+up\b", r"\brose\b", r"\brisen\b", r"\brises?\b",
+                r"\bincreas(?:e|es|ed|ing)\b", r"\bhigher\b", r"\bbadh\w*", r"\bjump\w*", r"\bclimb\w*")
+_DOWN_WORDS = _rx(r"\b(?:went|gone|goes|go|going|has\s+gone|came|comes|come|moved?|moves)\s+down\b", r"\bfell\b", r"\bfallen\b",
+                  r"\bfalls?\b", r"\bdropp?(?:ed|s)?\b", r"\bdecreas(?:e|es|ed|ing)\b", r"\breduc(?:e|es|ed|ing)\b", r"\blower\b",
+                  r"\bghat\w*", r"\bcut\b")
+
+
+def _last_year(source: Source) -> bool:
+    return source.tool == "explain_price_change" and source.field.startswith("previous") and not source.from_text
+
+
+def _not_this_price(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """RR-112: an insured value, or last year's premium, stated as what the owner pays ("You pay ₹8,75,000 with HDFC
+    ERGO", "SBI General costs ₹7,50,000", "You pay ₹18,729 to renew with HDFC ERGO")."""
+    exact = reply.bound.get(position)
+    if exact is not None and exact.how:
+        return None
+    held = reply.held(position, figure, "amount")
+    text = sentence.text
+    if not held or any(source.from_text for source in held) or _is_gap(sentence, figure) or not _PRICE_SAID.search(text):
+        return None
+    if all(source.topic == "idv" for source in held) and not _IDV.search(text):
+        return Problem(figure.text, f'"{figure.text}" is an insured value in the tool results, not a price. Call it the insured value.')
+    if all(_last_year(source) for source in held) and not _PAST.search(text):
+        return Problem(
+            figure.text, f'"{figure.text}" is last year\'s figure in the tool results, not what the owner pays now. Say "last year".',
+        )
+    return None
+
+
+def _moves_way(sentence: _Sentence, reply: _Reply) -> list[Problem]:
+    """RR-112: "Your premium went up from ₹18,729 to ₹15,508": a figure of last year and one of this year, joined by
+    "from ... to", must go the way the words say, and in that order (last year's first)."""
+    places = {id(item): position for position, item, _ in sentence.items}
+    for position, figure, source in sentence.items:
+        if source is None:
+            continue
+        run, kind = _run(sentence, figure)
+        if kind != "moves" or len(run) != 2 or run[0] is not figure:
+            continue
+        second = run[1]
+        # the words of the run's own clause: "your bonus goes from 25% to 35%, which makes the premium lower" says
+        # nothing of the bonus going down
+        start, end = figure.start - sentence.start, second.end - sentence.start
+        low = max([m.end() for m in re.finditer(r"[,;:(]", sentence.text[:start])] + [0])
+        high = min([end + m.start() for m in re.finditer(r"[,;:)]|\s(?:which|and|but|so)\s", sentence.text[end:])]
+                   + [len(sentence.text)])
+        clause = sentence.text[low:high]
+        up, down = bool(_UP_WORDS.search(clause)), bool(_DOWN_WORDS.search(clause))
+        if up == down:
+            continue
+        first_held = reply.held(position, figure)
+        second_held = reply.held(places.get(id(second), -1), second)
+        if not first_held or not second_held:
+            continue
+        old_first = all(_last_year(item) for item in first_held)
+        old_second = all(_last_year(item) for item in second_held)
+        mine = any(item.tool == "explain_price_change" for item in first_held + second_held)
+        if not mine or old_first == old_second:
+            continue
+        words = f"{figure.text} to {second.text}"
+        if old_second:
+            return [Problem(words, f'"{figure.text}" is this year\'s figure and "{second.text}" last year\'s in the tool results: '
+                                   "the change goes from last year's figure to this year's.")]
+        rose = float(second.value) > float(figure.value)
+        if rose != up and float(second.value) != float(figure.value):
+            return [Problem(words, f"The tool results show that it went {'up' if rose else 'down'} from {figure.text} to "
+                                   f"{second.text}, not {'down' if rose else 'up'}.")]
+    return []
 
 
 def _called(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
@@ -2893,6 +3020,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 report(_which_year(sentence, position, figure, reply))
                 report(_which_line(sentence, position, figure, reply))
                 report(_line_as_price(sentence, position, figure, reply))
+                report(_not_this_price(sentence, position, figure, reply))
             elif exact:
                 report(_owner(sentence, position, figure, reply))
             else:
@@ -2904,7 +3032,8 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 report(_cover(sentence, position, figure, reply))
             report(_length_of_time(sentence, position, figure, source, reply))
             report(_counts(sentence, position, figure, source, reply))
-        for found in (_topic_and_time(sentence, reply), _start_or_end(sentence, reply), _rankings(sentence, panel),
+        for found in (_topic_and_time(sentence, reply), _start_or_end(sentence, reply), _moves_way(sentence, reply),
+                      _rankings(sentence, panel),
                       _cashless(sentence, panel), _cashless_many(sentence, panel, reply.context), _current_insurer(sentence, panel),
                       _advice(sentence, panel),
                       _pressure(sentence), _set_against(sentence, panel)):
