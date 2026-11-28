@@ -24,6 +24,8 @@ EXPECTED = {
     ("GET", "/api/policies/{policy_id}/pdf"): "open",
     ("POST", "/api/auth/login"): "open",
     ("GET", "/api/auth/me"): "open",
+    ("GET", "/webhooks/whatsapp"): "open",
+    ("POST", "/webhooks/whatsapp"): "open",
     ("POST", "/api/auth/logout"): "viewer",
     ("GET", "/api/console/summary"): "viewer",
     ("GET", "/api/console/renewals"): "viewer",
@@ -33,6 +35,8 @@ EXPECTED = {
     ("GET", "/api/console/dealers"): "viewer",
     ("GET", "/api/console/integration"): "viewer",
     ("GET", "/api/console/pause"): "viewer",
+    ("GET", "/api/console/grievances"): "viewer",
+    ("GET", "/api/console/rm-notifications"): "viewer",
     ("GET", "/api/dealer/credit"): "viewer",
     ("GET", "/api/dealer/weekly"): "viewer",
     ("GET", "/api/ranking/rules"): "viewer",
@@ -43,6 +47,7 @@ EXPECTED = {
     ("GET", "/api/console/pilot-weekly"): "viewer",
     ("GET", "/api/review/counts"): "viewer",
     ("POST", "/api/console/baseline"): "operator",
+    ("POST", "/api/console/grievances/{grievance_id}"): "operator",
     ("POST", "/api/console/renewals/{renewal_id}/remind"): "operator",
     ("POST", "/api/console/conversations/{renewal_id}/takeover"): "operator",
     ("POST", "/api/console/conversations/{renewal_id}/release"): "operator",
@@ -108,7 +113,7 @@ def test_the_route_table_is_the_agreed_one() -> None:
 def test_a_concrete_path_finds_its_role(key: tuple[str, str], role: str) -> None:
     method, template = key
     path = template.replace("{renewal_id}", "12").replace("{message_id}", "7").replace("{token}", "abc.def")
-    path = path.replace("{policy_id}", "3").replace("{username}", "demo-viewer")
+    path = path.replace("{policy_id}", "3").replace("{grievance_id}", "5").replace("{username}", "demo-viewer")
     assert roles.required_role(method, path) == role
     if method == "GET":
         assert roles.required_role("HEAD", path) == role

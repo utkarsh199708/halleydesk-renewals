@@ -33,6 +33,9 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/policies/{policy_id}/pdf", OPEN),
     ("POST", "/api/auth/login", OPEN),
     ("GET", "/api/auth/me", OPEN),
+    # The WhatsApp webhook (RR-136): Meta cannot sign in. GET answers a verify token, POST checks X-Hub-Signature-256.
+    ("GET", "/webhooks/whatsapp", OPEN),
+    ("POST", "/webhooks/whatsapp", OPEN),
     # Viewer: read the console.
     ("POST", "/api/auth/logout", "viewer"),
     ("GET", "/api/console/summary", "viewer"),
@@ -43,6 +46,8 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/console/dealers", "viewer"),
     ("GET", "/api/console/integration", "viewer"),
     ("GET", "/api/console/pause", "viewer"),
+    ("GET", "/api/console/grievances", "viewer"),
+    ("GET", "/api/console/rm-notifications", "viewer"),
     ("GET", "/api/dealer/credit", "viewer"),
     ("GET", "/api/dealer/weekly", "viewer"),
     ("GET", "/api/ranking/rules", "viewer"),
@@ -54,6 +59,7 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/review/counts", "viewer"),
     # Operator: work the book.
     ("POST", "/api/console/baseline", "operator"),
+    ("POST", "/api/console/grievances/{grievance_id}", "operator"),
     ("POST", "/api/console/renewals/{renewal_id}/remind", "operator"),
     ("POST", "/api/console/conversations/{renewal_id}/takeover", "operator"),
     ("POST", "/api/console/conversations/{renewal_id}/release", "operator"),
