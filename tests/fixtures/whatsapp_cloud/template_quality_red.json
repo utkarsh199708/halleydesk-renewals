@@ -1,0 +1,20 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "000000000000002",
+      "changes": [
+        {
+          "field": "message_template_quality_update",
+          "value": {
+            "previous_quality_score": "GREEN",
+            "new_quality_score": "RED",
+            "message_template_id": 1001,
+            "message_template_name": "renewal_first",
+            "message_template_language": "en"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "synthetic_only": true,
+  "version": 1,
+  "baseline_id": "rules-sample-v1",
+  "cases": [
+    {
+      "id": "english-direct-answer",
+      "language": "en",
+      "prompt": "Can you explain the sample renewal price?",
+      "candidate": "I can help. The sample renewal price is based on this year's vehicle value and cover. You can compare the options on the card below.",
+      "baseline": "The sample renewal price is here. You must pick an option."
+    },
+    {
+      "id": "hinglish-clear-next-step",
+      "language": "hinglish",
+      "prompt": "premium zyada kyun hai?",
+      "candidate": "Aapko premium zyada lag raha hai, samajh sakta hoon. Is sample mein cover aur vehicle value compare kar sakte hain. Aap card par options dekhiye.",
+      "baseline": "Premium is higher. You must choose now."
+    },
+    {
+      "id": "english-calm-choice",
+      "language": "en",
+      "prompt": "Which sample option should I choose?",
+      "candidate": "I can lay out the trade-offs, but the choice is yours. The card below shows the sample prices and cover details.",
+      "baseline": "Obviously choose the cheapest. It is guaranteed to be best."
+    }
+  ]
+}

@@ -22,6 +22,9 @@ WEB_DIR = ROOT / "web"
 
 DEFAULT_PARTNER_NAME = "Demo Motors Insurance Broking"
 DEFAULT_MODEL = "claude-haiku-5-5"
+JUDGE_MODEL = "claude-sonnet-5-5"
+"""The eval judge (RR-89 / C-04), pinned by exact id: never the model under test. Changing it means a new judge baseline."""
+JUDGE_EFFORT = "low"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 4300
 DEFAULT_DB_PATH = "var/renewals.db"
