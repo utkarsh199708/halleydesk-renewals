@@ -1,0 +1,11 @@
+{
+  "_note": "Proposed v2.0 issuance result, payment failed. Synthetic sample.",
+  "event_id": "V2-EVT-000002",
+  "renewal_id": "V2-RNW-000001",
+  "idempotency_key": "V2-RNW-000001-payment-1",
+  "payment_ref": "DEMO-PAY-0A1B2C",
+  "status": "failed",
+  "amount": 15447,
+  "insurer_code": "SBI_GENERAL",
+  "occurred_at": "2026-11-25T10:05:00+05:30"
+}
