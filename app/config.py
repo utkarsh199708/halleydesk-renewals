@@ -60,6 +60,7 @@ class Settings:
     quote_valid_hours: int
     show_service_facts: bool
     baseline_tat: str | None
+    reminder_style: str = "utility"
 
     @property
     def var_dir(self) -> Path:
@@ -188,6 +189,10 @@ def get_settings() -> Settings:
     if not db_path.is_absolute():
         db_path = ROOT / db_path
 
+    style = (_text("RENEWALS_REMINDER_STYLE") or "utility").lower()
+    if style not in ("utility", "marketing"):
+        raise ConfigError(f"RENEWALS_REMINDER_STYLE must be utility or marketing, not {style!r}.")
+
     public = _text("RENEWALS_PUBLIC_BASE_URL")
 
     return Settings(
@@ -208,6 +213,7 @@ def get_settings() -> Settings:
         quote_valid_hours=_int("RENEWALS_QUOTE_VALID_HOURS", 168, minimum=1),
         show_service_facts=_bool("RENEWALS_SHOW_SERVICE_FACTS", True),
         baseline_tat=_text("RENEWALS_BASELINE_TAT"),
+        reminder_style=style,
     )
 
 

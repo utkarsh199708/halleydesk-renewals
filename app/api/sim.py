@@ -14,14 +14,16 @@ from __future__ import annotations
 import importlib
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import clock, db
+from app import clock, db, seed
 from app.channel.templates import mask_registration
 from app.models import MAX_OWNER_TEXT, InboundMessage
 
 router = APIRouter(prefix="/api/sim", tags=["simulator"])
+
+RESET_HEADER = "X-Demo-Reset"  # which demo reset the data comes from, so the phone notices a reset at once
 
 ENGINE_MODULE = "app.engine.conversation"
 ENGINE_MISSING = "The conversation engine is not available yet, so the simulator cannot answer. Please try again later."
@@ -53,6 +55,21 @@ def _message_dict(row: Any) -> dict[str, Any]:
         "status": row["status"],
         "at": row["at"],
     }
+
+
+def _reset_mark(conn: Any) -> str:
+    """Which demo reset the data comes from: the id and time of the newest ``demo_reset`` audit row,
+    and how many times this process has built the demo.
+
+    A reset empties the audit log, so its row can get the same id as last time, and two quick
+    resets can share a second; the count tells those apart. After a restart the count starts
+    again, which costs the phone one redraw of an unchanged chat.
+    """
+    row = conn.execute(
+        "SELECT id, at FROM audit_log WHERE action = 'demo_reset' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    stored = f"{row['id']}@{row['at']}" if row is not None else "0"
+    return f"{seed.builds()}:{stored}"
 
 
 def _require_renewal(conn: Any, renewal_id: int) -> Any:
@@ -92,14 +109,19 @@ def conversations() -> list[dict[str, Any]]:
 
 
 @router.get("/conversations/{renewal_id}/messages")
-def messages(renewal_id: int, after: int = Query(0, ge=0)) -> list[dict[str, Any]]:
-    """The messages of one conversation with an id greater than ``after``, oldest first."""
+def messages(renewal_id: int, response: Response, after: int = Query(0, ge=0)) -> list[dict[str, Any]]:
+    """The messages of one conversation with an id greater than ``after``, oldest first.
+
+    The ``X-Demo-Reset`` header names the demo reset the data comes from; it changes with
+    every reset, so a phone polling ``after=<last id>`` sees a reset on its next poll.
+    """
     conn = db.connect()
     try:
         _require_renewal(conn, renewal_id)
         rows = conn.execute(
             "SELECT * FROM messages WHERE renewal_id = ? AND id > ? ORDER BY id", (renewal_id, after)
         ).fetchall()
+        response.headers[RESET_HEADER] = _reset_mark(conn)
     finally:
         conn.close()
     return [_message_dict(row) for row in rows]

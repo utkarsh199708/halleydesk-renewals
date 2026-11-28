@@ -159,7 +159,7 @@ async def test_happy_path_ends_in_one_issued_policy(conn, make_renewal) -> None:
 
     assert send_reminder(renewal_id, "operator").sent is True
     clock.advance(minutes=2)
-    prices = await handle_inbound(renewal_id, tap("see_options", "See renewal options"), assistant=stub)
+    prices = await handle_inbound(renewal_id, tap("see_options", "View policy details"), assistant=stub)
     assert row(conn, renewal_id)["state"] == "quotes_shown"
     assert len(prices) == 1 and "sample prices" in prices[0]["body"]["text"]
 
@@ -628,6 +628,92 @@ async def test_a_payment_on_a_closed_renewal_issues_nothing_and_brings_in_a_pers
     assert after["state"] == "closed" and count(conn, "policies") == 0
     assert after["handled_by"] == "operator" and "payment confirmed" in after["handoff_reason"]
     assert audit.list(conn, renewal["id"], action="transition_rejected")[-1]["detail"]["event"] == "paid"
+
+
+async def test_a_payment_during_a_handoff_is_recorded_and_the_policy_waits_for_the_hand_back(conn, journey) -> None:
+    """KNOWN_ISSUES item 23. The pay page is on hold while a person holds the conversation (PRD 4.8, R-14),
+    because a handoff may be about the record itself. A signed event that still arrives is not lost: the
+    payment is recorded and the receipt sent (R-13), but no policy is issued on the record the person is
+    looking at until they hand back."""
+    renewal = await journey("payment_pending")
+    renewal_id = renewal["id"]
+    assert takeover(renewal_id)["handled_by"] == "operator"
+    event = paid_event(conn, renewal_id)
+
+    assert (await handle_payment_event(event))["outcome"] == "held for a person"
+    held = row(conn, renewal_id)
+    assert held["state"] == "paid" and held["handled_by"] == "operator"
+    assert dict(conn.execute("SELECT status FROM payments WHERE renewal_id = ?", (renewal_id,)).fetchone())["status"] == "paid"
+    assert count(conn, "policies") == 0
+    names = [item["template_name"] for item in out_messages(conn, renewal_id)]
+    assert names[-1] == "payment_received" and "policy_issued" not in names
+    (note,) = audit.list(conn, renewal_id, action="policy_issue_held")
+    assert note["detail"]["payment_id"] == event.payment_id
+    assert "issued" not in statuses(conn, renewal_id)
+
+    # The same event again changes nothing.
+    before = (count(conn, "messages"), count(conn, "v2_outbox"), row(conn, renewal_id))
+    await handle_payment_event(event)
+    assert (count(conn, "messages"), count(conn, "v2_outbox"), row(conn, renewal_id)) == before
+    assert count(conn, "policies") == 0
+
+    # The hand-back issues the policy once, and the receipt is not sent a second time.
+    assert release(renewal_id)["handled_by"] == "assistant"
+    after = row(conn, renewal_id)
+    assert after["state"] == "issued" and count(conn, "policies") == 1
+    names = [item["template_name"] for item in out_messages(conn, renewal_id)]
+    assert names.count("payment_received") == 1 and names[-1] == "policy_issued"
+    assert statuses(conn, renewal_id)[-1] == "issued"
+    assert count(conn, "v2_outbox") > before[1]
+    release(renewal_id)
+    assert count(conn, "policies") == 1 and [m["template_name"] for m in out_messages(conn, renewal_id)] == names
+
+
+async def test_a_held_policy_that_cannot_be_issued_at_the_hand_back_brings_the_person_back(
+    conn, journey, monkeypatch
+) -> None:
+    import app.policy.issue
+
+    renewal = await journey("payment_pending")
+    takeover(renewal["id"])
+    assert (await handle_payment_event(paid_event(conn, renewal["id"])))["outcome"] == "held for a person"
+
+    real, down = app.policy.issue.issue_policy, [True]
+
+    def flaky(conn, payment_id):
+        if down[0]:
+            raise app.policy.issue.PolicyRefused("the insurer is down")
+        return real(conn, payment_id)
+
+    monkeypatch.setattr(app.policy.issue, "issue_policy", flaky)
+    released = release(renewal["id"])
+    assert released["policy"] == "needs a person" and released["handled_by"] == "operator"
+    after = row(conn, renewal["id"])
+    assert after["state"] == "paid" and after["handled_by"] == "operator" and count(conn, "policies") == 0
+    assert after["handoff_reason"] == conversation.REASON_PAID_NOT_ISSUED
+    assert dict(conn.execute("SELECT status FROM payments WHERE renewal_id = ?", (renewal["id"],)).fetchone())["status"] == "paid"
+
+    down[0] = False
+    assert release(renewal["id"])["policy"] == "issued" and row(conn, renewal["id"])["state"] == "issued"
+    assert count(conn, "policies") == 1
+
+
+async def test_the_pay_page_after_a_held_payment_says_a_person_has_it(conn, journey, client) -> None:
+    from urllib.parse import urlparse
+
+    from app.api.pay import process_callback
+
+    renewal = await journey("payment_pending")
+    takeover(renewal["id"])
+    payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (renewal["id"],)).fetchone())
+    headers, raw_body = get_provider().build_event(payment, "paid")
+    assert (await process_callback(headers, raw_body))["outcome"] == "applied"
+    assert row(conn, renewal["id"])["state"] == "paid" and count(conn, "policies") == 0
+
+    page = client.get(urlparse(get_provider().create_link(payment["id"])).path)
+    assert page.status_code == 200 and "Already paid" in page.text
+    assert "renewal was closed" not in page.text and "Your policy is in the chat" not in page.text
+    assert "No policy has been issued yet" in page.text
 
 
 # ------------------------------------------------------------------ the single send path
@@ -1125,7 +1211,7 @@ async def test_a_tap_on_an_expired_price_changes_nothing(conn, journey) -> None:
     clock.advance(days=8)
     before = row(conn, renewal["id"])
     (reply,) = await handle_inbound(renewal["id"], tap(choose_id(prices, "SBI_GENERAL")), assistant=StubAssistant())
-    assert reply["body"]["text"] == "That price is no longer held. Tap See renewal options for today's prices."
+    assert reply["body"]["text"] == "That price is no longer held. Tap View policy details for today's prices."
     assert [button["id"] for button in reply["body"]["buttons"]] == ["see_options"]
     assert changed(before, row(conn, renewal["id"])) <= {"window_expires_at"} and count(conn, "payments") == 0
 
@@ -1136,7 +1222,7 @@ async def test_a_tap_on_an_expired_price_changes_nothing(conn, journey) -> None:
     assert reply["body"]["text"].startswith("That price is no longer held.")
     assert changed(before, row(conn, chosen["id"])) <= {"window_expires_at"} and count(conn, "payments") == 0
 
-    # See renewal options then gives today's prices in a new quote set.
+    # View policy details then gives today's prices in a new quote set.
     (card,) = await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
     assert card["kind"] == "list" and count(conn, "quote_sets") == 3
 

@@ -3,6 +3,8 @@
 // * The owner switcher lists the conversations from GET /api/sim/conversations, the
 //   demo's lead owners first.
 // * The chat polls GET /api/sim/conversations/{id}/messages?after=<last id> every second.
+//   Its X-Demo-Reset header changes with every demo reset; when it does, the chat is
+//   drawn again from the new seed on that same poll.
 // * Typed text posts {kind: "text"}; a tap on a reply button or list row posts
 //   {kind: "button" | "list", id}. The owner's own message shows at once, and a typing
 //   indicator runs while the post is pending.
@@ -10,10 +12,11 @@
 // Every piece of message text is written with textContent. Nothing here builds HTML
 // from a string, so text in a message can never become markup or a script.
 
-import { getJSON, postJSON, poll, markReady, ApiError } from "/js/api.js";
+import { getJSON, getJSONWithHeaders, postJSON, poll, markReady, ApiError } from "/js/api.js";
 
 const POLL_MS = 1000;
-const FULL_CHECK_EVERY = 10;     // every tenth poll re-reads the whole chat, to notice a demo reset
+const RESET_HEADER = "X-Demo-Reset";  // changes with every demo reset: checked on every poll
+const FULL_CHECK_EVERY = 10;     // every tenth poll also re-reads the whole chat, a backstop for a lost message
 const MAX_TEXT = 2000;           // characters, the same cap as the server (FR-56)
 const COUNT_FROM = 1800;         // show the character count from here
 const LEAD_OWNERS = ["Rohan Mehta", "Ananya Deshpande"];  // the demo script's two leads, listed first
@@ -48,6 +51,7 @@ const state = {
   sending: false,
   typing: null,      // the typing indicator's node while it is shown
   polls: 0,
+  resetMark: null,   // the X-Demo-Reset value the chat on screen was drawn from
   ready: false,
   noticeKind: null,  // "poll" or "send": which problem the notice is about
 };
@@ -425,9 +429,19 @@ async function fetchNew(full) {
     return;
   }
   const after = full ? 0 : conv.lastId;
-  const messages = await getJSON(`/api/sim/conversations/${conv.id}/messages?after=${after}`);
+  const { data: messages, headers } = await getJSONWithHeaders(`/api/sim/conversations/${conv.id}/messages?after=${after}`);
   if (conv !== state.current) {
     return;  // the owner was switched while this was on its way
+  }
+  const mark = headers.get(RESET_HEADER);
+  if (mark) {
+    if (state.resetMark !== null && mark !== state.resetMark) {
+      // The demo was reset since the chat was drawn: the ids start over, so an
+      // incremental poll would show nothing new. Draw the chat again now.
+      await reloadAfterReset();
+      return;
+    }
+    state.resetMark = mark;
   }
   const list = Array.isArray(messages) ? messages : [];
   if (full) {
@@ -452,8 +466,9 @@ async function reloadAfterReset() {
   select(selected);
   if (state.current) {
     const conv = state.current;
-    const messages = await getJSON(`/api/sim/conversations/${conv.id}/messages?after=0`);
+    const { data: messages, headers } = await getJSONWithHeaders(`/api/sim/conversations/${conv.id}/messages?after=0`);
     if (conv === state.current) {
+      state.resetMark = headers.get(RESET_HEADER) || state.resetMark;
       render(conv, Array.isArray(messages) ? messages : []);
       el.empty.hidden = conv.ids.size > 0;
     }

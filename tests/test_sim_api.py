@@ -107,7 +107,7 @@ def test_message_meta_is_returned(client, conn, renewal) -> None:
     assert (model_row["answered_by"], model_row["tool_calls"], model_row["sources"]) == ("model", calls, sources)
     assert (model_row["kind"], model_row["category"], model_row["body"]) == ("text", "session", {"text": "Lowest is 14210."})
     assert (template_row["kind"], template_row["category"], template_row["template_name"]) == ("template", "template", "renewal_first")
-    assert template_row["body"]["buttons"][0] == {"id": "see_options", "title": "See renewal options"}
+    assert template_row["body"]["buttons"][0] == {"id": "see_options", "title": "View policy details"}
     assert template_row["tool_calls"] == [] and template_row["sources"] == []
 
 
@@ -129,7 +129,7 @@ def test_inbound_returns_the_handlers_messages(client, renewal, engine) -> None:
 
 
 def test_a_tap_reaches_the_engine_as_a_tap(client, renewal, engine) -> None:
-    client.post(f"/api/sim/conversations/{renewal['id']}/inbound", json={"kind": "button", "text": "See renewal options", "id": "see_options"})
+    client.post(f"/api/sim/conversations/{renewal['id']}/inbound", json={"kind": "button", "text": "View policy details", "id": "see_options"})
     client.post(f"/api/sim/conversations/{renewal['id']}/inbound", json={"kind": "list", "id": "choose:q-1-SBI_GENERAL"})
     assert [(i.kind, i.id) for _, i in engine] == [("button", "see_options"), ("list", "choose:q-1-SBI_GENERAL")]
 
