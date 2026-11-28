@@ -51,14 +51,21 @@ LONG_TERM_TP_FROM = date(2018, 9, 1)
 """Cars registered from this date carry three years of third-party cover from the registration date."""
 
 SAMPLE_LABEL = "sample figure"
+SOURCE_PUBLISHERS = (
+    "irdai", "irda", "insurance regulatory and development authority", "gi council", "general insurance council",
+    "public disclosure", "public disclosures", "annual report",
+)
+"""A source name must name one of these (as whole words, lower case, punctuation out, dotted initials joined:
+"I.R.D.A.I." reads as "irdai"): the regulator, the GI Council, an insurer's public disclosure or annual report."""
+
 PLACEHOLDER_SOURCES = frozenset({
     "n a", "na", "none", "nil", "null", "unknown", "tbd", "tba", "tbc", "todo", "sample", "samples", "placeholder",
     "placeholders", "not known", "not available", "not applicable", "dummy", "test", "testing", "estimate",
-    "estimated", "estimates", "example", "demo", "fake", "xxx",
+    "estimated", "estimates", "example", "demo", "fake", "xxx", "mock", "illustrative", "hypothetical", "made up",
+    "guess", "lorem", "ipsum", "pending", "to be confirmed", "draft",
 })
-"""Words and phrases that mark a source name as no source. Compared lower case, with punctuation taken out, as
-whole words anywhere in the name ("unknown source", "placeholder data", "n/a 2025" are not sources). A name must
-also hold a letter: a bare year or number is not a source."""
+"""Words and phrases that mark a source name as no source, even beside a publisher ("mock IRDAI annual report").
+Compared as whole words, like ``SOURCE_PUBLISHERS``."""
 
 NO_SOURCED_FIGURE = {
     "en": "I do not have a published claims-paid share or garage count for these insurers, so I can't compare them on that.",
@@ -178,8 +185,9 @@ def cis_link(insurer_code: str) -> str:
 
 
 def is_sourced(figure: Mapping[str, Any] | None) -> bool:
-    """True for a {value, label} figure whose label names a source: 'Source: <name>, <year>' with a name that is
-    not blank. 'sample figure' in any case, a blank name and any other label are not sourced."""
+    """True for a {value, label} figure whose label names a source: 'Source: <name>, <year>' where the name names a
+    publisher on ``SOURCE_PUBLISHERS`` and holds no word of ``PLACEHOLDER_SOURCES``. 'sample figure' in any case,
+    a blank name and any other label are not sourced."""
     if not figure or figure.get("value") is None:
         return False
     label = figure.get("label")
@@ -190,8 +198,11 @@ def is_sourced(figure: Mapping[str, Any] | None) -> bool:
         return False
     name = rest.rsplit(",", 1)[0] if "," in rest else rest
     plain = " ".join(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
+    plain = re.sub(r"\b[a-z](?: [a-z]\b)+", lambda run: run.group().replace(" ", ""), plain)  # "t b d" -> "tbd"
     padded = f" {plain} "
-    return bool(re.search(r"[a-z]", plain)) and not any(f" {word} " in padded for word in PLACEHOLDER_SOURCES)
+    if any(f" {word} " in padded for word in PLACEHOLDER_SOURCES):
+        return False
+    return any(f" {publisher} " in padded for publisher in SOURCE_PUBLISHERS)
 
 
 def for_the_assistant(result: Any, language: str = cards.DEFAULT_LANGUAGE) -> Any:
