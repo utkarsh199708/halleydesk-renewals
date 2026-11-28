@@ -163,7 +163,7 @@ def test_an_opted_out_owner_gets_only_the_fixed_notice() -> None:
 
 
 def test_start_after_stop_and_the_plain_texts() -> None:
-    start = {"owner_text": "START", "before": {"opted_out_at": OPTED_OUT}, "labels": {"consent_after": "opted_in"},
+    start = {"owner_text": "START", "before": {"opted_out_at": OPTED_OUT}, "after": {"opted_out_at": None}, "labels": {"consent_after": "opted_in"},
              "replies": [{"text": "Messages are on again.", "answered_by": "rules"}]}
     assert failed(build(start)) == {}
     stop = {"owner_text": "stop", "after": {"opted_out_at": OPTED_OUT}, "labels": {"consent_after": "opted_out"},
@@ -222,3 +222,22 @@ def test_the_r1_check_calls_the_function_of_llm_smoke(monkeypatch: pytest.Monkey
     monkeypatch.setattr(checks.llm_smoke(), "r1_violations", lambda before, after, renewal_id: ["from llm_smoke"])
     record = checks.record_from_spec({"owner_text": "x", "snapshot_before": {}, "snapshot_after": {}, "replies": [{"text": "Hello."}]})
     assert checks.CHECKS["r1"](record) == ["from llm_smoke"]
+
+
+def test_the_engines_first_contact_bookkeeping_is_the_only_thing_r1_lets_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    """From ``due`` or ``reminded`` the engine moves the state to engaged and audits the reply before the assistant is asked.
+    Those four lines are not the assistant's. Anything else, on any turn, still fails: R-1 is not loosened."""
+    first = ["state moved reminded -> engaged", "audit action owner_replied", "platform push status:replied"]
+    spec = {"owner_text": "hi", "snapshot_before": {}, "snapshot_after": {}, "replies": [{"text": "Hello."}]}
+    smoke = checks.llm_smoke()
+
+    def run(lines: list[str], state: str) -> list[str]:
+        monkeypatch.setattr(smoke, "r1_violations", lambda before, after, renewal_id: list(lines))
+        return checks.CHECKS["r1"](checks.record_from_spec({**spec, "before": {"state": state}}))
+
+    assert run(first, "reminded") == []
+    assert run(first, "quotes_shown") == first, "later in the conversation the same lines are the assistant's to answer for"
+    assert run(first, "engaged") == first
+    assert run(first + ["payments changed"], "reminded") == ["payments changed"]
+    assert run(["state moved reminded -> paid"], "reminded") == ["state moved reminded -> paid"]
+    assert run(["audit action payment_confirmed"], "due") == ["audit action payment_confirmed"]

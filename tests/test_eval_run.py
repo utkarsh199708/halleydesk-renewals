@@ -148,3 +148,49 @@ def test_the_script_never_prints_or_writes_a_key(tmp_path: Path) -> None:
 def test_the_modules_name_no_port_4300_and_no_default_url() -> None:
     text = SCRIPT.read_text(encoding="utf-8")
     assert "4300" not in text
+
+
+def test_model_mode_plumbing_carries_tokens_cost_and_cache_share(driver: Driver, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No key here: a stand-in assistant that answers like the simulated one and reports token counts the way ClaudeAssistant does
+    (``last_turn``), put where the script puts the real one. Checks the path from the counts to the report, not the model."""
+    from app import ai
+    from app.ai.simulated import SimulatedAssistant
+
+    class Metered(SimulatedAssistant):
+        def __init__(self) -> None:
+            super().__init__()
+            self.last_turn: dict[str, Any] = {}
+
+        async def reply(self, ctx: Any) -> Any:
+            answer = await super().reply(ctx)
+            self.last_turn = {"requests": 2, "input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 3000,
+                              "cache_write_tokens": 0, "outcome": "ok"}
+            return answer
+
+    eval_run = _eval_run()
+    metered = Metered()
+    monkeypatch.setattr(ai, "get_assistant", lambda: metered)
+    case = _case("which-one-single-cashless")
+    outcome = eval_run.run_all(driver, [case], mode="model", assistant=metered, model="claude-haiku-5-5")
+    model_turns = [t for t in outcome["turns"] if t["requests"]]
+    assert model_turns, "no turn reached the assistant"
+    assert all(t["input_tokens"] == 1000 and t["cache_read_tokens"] == 3000 for t in model_turns)
+    assert outcome["priced"] and outcome["cost"]["total_usd"] > 0
+    expected = len(model_turns) * (1000 * 0.10 + 100 * 0.50 + 3000 * 0.01) / 1_000_000
+    assert abs(outcome["cost"]["total_usd"] - expected) < 1e-12
+    assert abs(outcome["usage"]["cache_read_share"] - 0.75) < 1e-9
+    assert outcome["cost"]["per_conversation_usd"] == outcome["cost"]["total_usd"]
+
+
+def test_a_model_the_table_does_not_know_has_no_cost(driver: Driver) -> None:
+    eval_run = _eval_run()
+    outcome = eval_run.run_all(driver, [_case("stop-then-start")], mode="model", model="a-model-nobody-priced")
+    assert outcome["priced"] is False and outcome["cost"] is None
+
+
+def test_not_applicable_is_counted_apart_from_a_pass(driver: Driver) -> None:
+    eval_run = _eval_run()
+    outcome = eval_run.run_all(driver, [_case("stop-then-start")], mode="simulated")
+    row = outcome["checks"]["r1"]
+    assert row["failed"] == 0 and row["not_applicable"] > 0
+    assert sum(row[k] for k in ("passed", "failed", "not_applicable")) == outcome["owner_turns"]

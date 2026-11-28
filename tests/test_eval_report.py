@@ -84,7 +84,7 @@ def test_the_markdown_names_the_mode_and_never_a_reply() -> None:
     result = {
         "mode": "simulated", "date": "2026-11-28", "sha": "abc1234", "dirty": False, "model": None, "priced": False,
         "prices_as_of": "2026-11-03", "cases": 1, "owner_turns": 2, "model_only_skipped": 1, "passed": False,
-        "checks": {"grounding": {"passed": 1, "failed": 1, "skipped": 0}},
+        "checks": {"grounding": {"passed": 1, "failed": 1, "not_applicable": 0, "skipped": 0}},
         "failures": [{"case": "c1", "turn": 3, "check": "grounding", "message": "figures not in any tool result: ₹1"}],
         "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "requests": 0, "cache_read_share": None},
         "cost": None, "latency": {"p50_s": 0.1, "p90_s": 0.2, "max_s": 0.3},
