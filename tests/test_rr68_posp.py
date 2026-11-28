@@ -152,7 +152,10 @@ async def test_a_paid_renewal_with_no_person_is_flagged_for_a_person(conn, make_
 
     assert result["outcome"] == "needs a person"
     row = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal["id"],)).fetchone())
-    assert row["state"] == "paid" and row["handled_by"] == "operator"
+    # The engine's existing failure path: the payment stands, a person holds the case, no policy.
+    # (Its transaction is rolled back whole, so the renewal state is not moved on to "issued".)
+    assert row["state"] != "issued" and row["handled_by"] == "operator"
+    assert conn.execute("SELECT status FROM payments WHERE id = ?", (payment["id"],)).fetchone()["status"] == "paid"
     assert row["handoff_reason"] == conversation.REASON_PAID_NOT_ISSUED
     assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
     events = [json.loads(r["payload"])["event"] for r in conn.execute(

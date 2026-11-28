@@ -220,6 +220,22 @@ class Kyc(_Open):
     status: Literal["on_record", "needed"] | None = None
 
 
+QUALIFIED_ROLES = ("POSP", "BQP")
+"""Point of Sales Person or Broker Qualified Person: who answers for the sale (RR-68)."""
+
+
+class QualifiedPerson(_Open):
+    """The responsible qualified person for a renewal, as v2.0 sends it. Optional in the IN record.
+
+    Every field may be missing or blank here so that a gap never stops the import; a policy is
+    issued only when ``app.policy.posp.resolve_person`` finds all three filled (fail closed).
+    """
+
+    person_id: str | None = None  # the registration id, for example POSP-DEMO-0001 in the demo
+    name: str | None = None
+    role: str | None = None  # POSP or BQP
+
+
 class DemoBlock(_Open):
     """Mock-only convenience on a feed item. Not part of the contract."""
 
@@ -239,6 +255,7 @@ class RenewalDue(_Open):
     customer: Customer
     dealer: Dealer
     kyc: Kyc | None = None
+    qualified_person: QualifiedPerson | None = None  # RR-68; when absent the v2.0 dealer list is asked
     demo: DemoBlock | None = Field(default=None, alias="_demo")
 
     def to_record(self) -> dict[str, Any]:
@@ -312,11 +329,20 @@ class Journey(_Closed):
     assisted_by_person: bool = False
 
 
+class ResponsiblePerson(_Closed):
+    """The qualified person written back with a renewed policy (RR-68). All three are needed."""
+
+    person_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    role: Literal["POSP", "BQP"]
+
+
 class RenewedPolicy(_Closed):
     renewal_id: str = Field(min_length=1)
     idempotency_key: str = Field(min_length=1)
     previous_policy_number: str
     dealer_code: str = Field(min_length=1)  # so the dealer keeps the credit
+    qualified_person: ResponsiblePerson | None = None  # the builder always fills it (RR-68)
     new_policy: NewPolicy
     payment: PaymentInfo
     documents: Documents = Field(default_factory=Documents)
