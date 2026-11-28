@@ -93,10 +93,10 @@ class Settings:
     show_service_facts: bool
     baseline_tat: str | None
     reminder_style: str = "utility"
-    scheduler: bool = False
-    scheduler_interval_seconds: int = 60
     bsp_markup_inr: float = 0.0
     usd_inr: float = 88.0
+    scheduler: bool = False
+    scheduler_interval_seconds: int = 60
 
     @property
     def var_dir(self) -> Path:
@@ -265,11 +265,11 @@ def get_settings() -> Settings:
         show_service_facts=_bool("RENEWALS_SHOW_SERVICE_FACTS", True),
         baseline_tat=_text("RENEWALS_BASELINE_TAT"),
         reminder_style=style,
+        bsp_markup_inr=_non_negative_float("RENEWALS_BSP_MARKUP_INR", 0.0),
+        usd_inr=_non_negative_float("RENEWALS_USD_INR", 88.0, minimum=1.0),
         # Off unless switched on, so the demo never sends a message nobody pressed a button for (RR-16).
         scheduler=_bool("RENEWALS_SCHEDULER", False),
         scheduler_interval_seconds=_int("RENEWALS_SCHEDULER_INTERVAL_SECONDS", 60, minimum=1),
-        bsp_markup_inr=_non_negative_float("RENEWALS_BSP_MARKUP_INR", 0.0),
-        usd_inr=_non_negative_float("RENEWALS_USD_INR", 88.0, minimum=1.0),
     )
 
 
