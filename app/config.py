@@ -12,7 +12,7 @@ import os
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -61,6 +61,8 @@ class Settings:
     show_service_facts: bool
     baseline_tat: str | None
     reminder_style: str = "utility"
+    scheduler: bool = False
+    scheduler_interval_seconds: int = 60
 
     @property
     def var_dir(self) -> Path:
@@ -103,6 +105,21 @@ class Settings:
         if start <= end:
             return start <= clock_time < end
         return clock_time >= start or clock_time < end  # the window crosses midnight
+
+    def quiet_hours_end(self, moment: datetime) -> datetime | None:
+        """When the quiet hours that hold this moment end; None when the moment is outside them.
+
+        Before midnight in a window that crosses it, that is the end time on the next day; after
+        midnight, the end time on the same day.
+        """
+        window = self.quiet_hours_window
+        if window is None or not self.in_quiet_hours(moment):
+            return None
+        _, end = window
+        ends = moment.replace(hour=end.hour, minute=end.minute, second=0, microsecond=0)
+        if ends <= moment:
+            ends += timedelta(days=1)
+        return ends
 
     @property
     def base_url(self) -> str:
@@ -214,6 +231,9 @@ def get_settings() -> Settings:
         show_service_facts=_bool("RENEWALS_SHOW_SERVICE_FACTS", True),
         baseline_tat=_text("RENEWALS_BASELINE_TAT"),
         reminder_style=style,
+        # Off unless switched on, so the demo never sends a message nobody pressed a button for (RR-16).
+        scheduler=_bool("RENEWALS_SCHEDULER", False),
+        scheduler_interval_seconds=_int("RENEWALS_SCHEDULER_INTERVAL_SECONDS", 60, minimum=1),
     )
 
 
