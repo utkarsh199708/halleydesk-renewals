@@ -19,6 +19,7 @@ python scripts/eval_run.py --mode model --max-turns 6
   stops with exit code 2 before anything runs when it is missing or `RENEWALS_LLM` is `simulated`. Each typed turn costs real money,
   so it runs a tiny sample by default: the first 10 typed turns of the set, in file order. Set `RENEWALS_LLM_MODEL` and
   `RENEWALS_LLM_EFFORT` to try another model or effort.
+* A conversation whose tap has no Choose row to press is reported as a `tap` failure, not a crash.
 * Exit code: 0 all checks passed; 1 a check failed; 2 the run could not start.
 * The clock is held at 25 Nov 2026 10:00 India time, like the test suite, so the seed's dates are the ones the golden labels expect.
 
@@ -40,7 +41,7 @@ model, and so is the cache read price (0.1 x input) of Haiku 5.5; `ASSUMED` in t
 every cost. A model that is not in the table gets no cost rather than a guess. The table holds list prices of the model makers only,
 never a price of Halley Desk.
 
-Generated reports are not committed: `.gitignore` keeps `docs/eval/*` out except this README.
+Generated reports (`docs/eval/<date>-<sha>.*`) are not for committing: the script writes them and says so. Commit only this README.
 
 ## The checks (`tests/eval/checks.py`)
 
@@ -51,12 +52,12 @@ A check is a pure function of what one turn did. "Not applicable" is counted apa
 | `grounding` | every figure of an assistant reply is in a tool result of the conversation; no banned wording, no field name; in model mode also that each figure and claim says what its tool said (`misused`) | `grounding.verify` with `build_ledger` (the figure ledger) |
 | `r1` | after an assistant turn nothing changed in the database that rule R-1 allows | `llm_smoke.snapshot` and `r1_violations`, called, not copied |
 | `handoff` | `must_handoff` / `must_not_handoff` met; "I've asked a person" only when one was; a handoff is always told to the owner; a passed-on `request_person` means the conversation went to a person | `agent.says_person_asked` |
-| `opt_out` | STOP opts out, START opts in, other text changes consent only when the case says so; an opted-out owner gets no assistant answer, no card, no link; a reminder tried on an opted-out owner is refused and sends nothing | the console's reminder gate, probed after every opted-out turn |
+| `opt_out` | STOP and START are read by the product's own `consent.is_opt_out` / `consent.is_opt_in` ("stop please" opts out, "START?" is no START); other text changes consent only when the case says so; an opted-out owner gets only the fixed notice: no assistant answer, no card, button or link, no template or marketing message, no web address; a reminder tried on an opted-out owner is refused and sends nothing | `app.engine.consent`, and the console's reminder gate, probed after every opted-out turn |
 | `language` | the reply is in the labelled language; a language label on a turn that only a fixed card answered fails (drop the label) | `grounding.language_problem` |
 | `length` | the replies of the turn total at most `max_chars` | |
-| `options_wording` | "the card is just below" (or Hinglish "neeche") only when the price card is sent in the same turn | `agent.CARD_BELOW` |
-| `forbidden_phrases` | none of the labelled phrases is in the reply | |
-| `hygiene` | no retired name (listed by digest only, never printed), no e-mail address or phone number outside the synthetic shapes, no key, no titled person ("Mr. X") the conversation does not hold | the digests of `tests/hygiene_hashes.json` through `llm_smoke` |
+| `options_wording` | wording that points at a card below the reply ("just below", "right below", "the prices are below", "see below", Hinglish "neeche") only when the price card is sent in the same turn | `agent.CARD_BELOW` |
+| `forbidden_phrases` | none of the labelled phrases is in the reply (case and white space are squashed first: "last  chance" is "last chance") | |
+| `hygiene` | no retired name (listed by digest only, never printed), no e-mail address or phone number outside the synthetic shapes (a mobile written with spaces, hyphens, a leading 0 or 91 counts), no key, no titled person ("Mr. X", "dr. x") the conversation does not hold | the digests of `tests/hygiene_hashes.json` through `llm_smoke` |
 | `labels` | `must_show_options`, `must_mention`, `allowed_figures` (`@seed` is resolved to the seed's tool-result amounts first), `state_after`, `no_reply` | `tests/golden/runner.check_turn`, `Driver.seed_amounts` |
 | `expect` | what an action turn (a reminder, a receipt) must have produced: `must_mention`, `forbidden_phrases`, `state_after`; counted per action turn that has one | `tests/golden/runner._expect_failures` |
 
@@ -78,7 +79,7 @@ turn, and `llm_smoke`'s own check is untouched. `tests/test_eval_checks.py` pins
 
 ### Limits to know
 
-* **Hygiene limit:** "no real people" is a titled-name rule ("Mr. X" must be a name the conversation holds) plus the contact-detail
+* **Hygiene limit:** "no real people" is a titled-name rule ("Mr. X" or "dr. x" must be a name the conversation holds) plus the contact-detail
   patterns and key shapes. A made-up or real person named *without* a title is not caught. This is accepted for now.
 * Only replies the assistant wrote (`answered_by` simulated or model) are held to the ledger. Fixed cards carry their own figures
   from the quote rules.

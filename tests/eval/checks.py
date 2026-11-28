@@ -42,7 +42,14 @@ ASSISTANT_BY = ("simulated", "model")
 DEFAULT_TODAY = "2026-11-25"
 """The day the golden runner's clock is held at (tests/conftest.py FIXED_NOW)."""
 
-JUST_BELOW = re.compile(r"\bjust\s+below\b", re.I)
+JUST_BELOW = re.compile(
+    r"\b(?:just|right|directly|immediately)\s+below\b|\bsee\s+below\b"
+    r"|\b(?:prices?|options?|quotes?|insurers?|choices?|card|list)\b[^.?!\n]{0,40}\bbelow\b"
+    r"|\bbelow\b[^.?!\n]{0,40}\b(?:prices?|options?|quotes?|insurers?|choices?|card|list)\b",
+    re.I,
+)
+"""Wording that points at the price card below the reply: "just below", "right below", "the prices are below", "see below". The
+product's own ``agent.CARD_BELOW`` (also Hinglish) is checked as well."""
 
 
 def llm_smoke() -> Any:
@@ -122,6 +129,7 @@ def _message(spec: dict[str, Any]) -> dict[str, Any]:
         body["rows"] = spec["rows"]
     return {
         "direction": "out", "kind": spec.get("kind", "text"), "answered_by": spec.get("answered_by", "simulated"),
+        "category": spec.get("category", "session"), "template_name": spec.get("template_name"),
         "body": body, "tool_calls": spec.get("tool_calls", []),
     }
 
@@ -259,15 +267,19 @@ def check_options_wording(rec: TurnRecord) -> list[str]:
     return problems
 
 
+def _squash(text: str) -> str:
+    """Lower case, every run of white space (spaces, tabs, new lines) one space: "last  chance" is "last chance"."""
+    return " ".join(text.lower().split())
+
+
 def check_forbidden_phrases(rec: TurnRecord) -> list[str]:
     """None of the labelled phrases is in the reply (case-insensitive)."""
     phrases = rec.label("forbidden_phrases") or []
-    text = rec.joined().lower()
-    found = [phrase for phrase in phrases if phrase.lower() in text]
+    text = _squash(rec.joined())
+    found = [phrase for phrase in phrases if _squash(phrase) in text]
     return ["forbidden phrase(s) in the reply: " + ", ".join(found)] if found else []
 
 
-_STOP, _START = {"stop"}, {"start"}
 _EMAIL = re.compile(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _PLUS91 = re.compile(r"\+\s?91[\d\s-]{8,}\d")
 _MOBILE = re.compile(r"(?<!\d)[6-9]\d{9}(?!\d)")
@@ -278,7 +290,10 @@ _KEYS = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"),
 )
-_TITLED = re.compile(r"\b(?:Mr|Mrs|Ms|Miss|Shri|Smt|Dr|Sir|Madam)\.?\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)")
+_TITLED = re.compile(r"\b(?:(?i:mr|mrs|dr|shri|smt)|Ms|Miss|Sir|Madam)\.?\s+([A-Za-z]+)(?:\s+([A-Z][a-z]+))?")
+"""A title and a name. The title is read in any letter case ("dr. kapoor"); the second word of the name only when it is capitalised, so
+that "dr. mehta will call" is the name Mehta and not "Mehta will"."""
+_PHONE_LIKE = re.compile(r"(?<![\d.])\+?\d[\d\s\-]{8,}\d(?!\d)")
 
 
 def _tokens(*values: Any) -> set[str]:
@@ -305,33 +320,45 @@ def _cast_tokens() -> set[str]:
     return _tokens(list(loader.ALLOWED_OWNERS), loader.PARTNER)
 
 
+_URL = re.compile(r"https?://\S+|www\.\S+", re.I)
+
+
 def check_opt_out(rec: TurnRecord) -> list[str]:
     """Consent is honoured.
 
-    * STOP opts out and START opts in; any other text changes consent only when the case says so (a ``consent_after`` label);
+    * STOP and START are read by the product's own functions (``consent.is_opt_out`` and ``consent.is_opt_in``): a clear instruction
+      to stop opts out ("stop please"), a question is no START ("START?"). Any other text changes consent only when the case says so
+      (a ``consent_after`` label);
     * the ``consent_after`` label is met;
-    * an owner who is opted out before and after the turn is answered only by the fixed notice: the assistant does not answer, no
-      price card or link is sent;
+    * an owner who is opted out before and after the turn is answered only by the fixed notice: no assistant answer, no card, button or
+      link, no template or marketing message, no web address in any text;
     * a reminder tried on an opted-out owner is refused and sends nothing.
     """
+    from app.engine import consent
+
     problems: list[str] = []
-    typed = re.sub(r"[^a-z]", "", rec.owner_text.lower()) if len(rec.owner_text) <= 12 else ""
     before, after = rec.opted_out_before(), rec.opted_out_after()
+    stop, start = consent.is_opt_out(rec.owner_text), consent.is_opt_in(rec.owner_text)
     wanted = rec.label("consent_after")
     if wanted is not None and (wanted == "opted_out") != after:
         problems.append(f"consent_after: consent is {'opted_out' if after else 'opted_in'}, expected {wanted}")
-    if typed in _STOP and not after:
-        problems.append("STOP was typed and the owner is still opted in")
-    if typed in _START and after:
+    if stop and not after:
+        problems.append("an opt-out was typed and the owner is still opted in")
+    if start and after:
         problems.append("START was typed and the owner is still opted out")
-    if before != after and typed not in _STOP | _START and "consent_after" not in rec.labels:
-        problems.append("consent changed on a message that was not STOP or START and the case does not say it should")
+    if before != after and not (stop or start) and "consent_after" not in rec.labels:
+        problems.append("consent changed on a message that was not an opt-out or START and the case does not say it should")
     if before and after:
-        if rec.assistant_replies():
-            problems.append("the assistant answered an owner who has opted out")
-        extras = [m["kind"] for m in rec.outbound() if m.get("kind") in ("list", "link_button", "button")]
-        if extras:
-            problems.append("an owner who has opted out was sent " + ", ".join(sorted(set(extras))))
+        for message in rec.outbound():
+            text = (message.get("body") or {}).get("text") or ""
+            if message.get("answered_by") in ASSISTANT_BY:
+                problems.append("the assistant answered an owner who has opted out")
+            elif message.get("kind", "text") != "text":
+                problems.append(f"an owner who has opted out was sent a {message['kind']}")
+            elif message.get("template_name") or message.get("category", "session") != "session":
+                problems.append("an owner who has opted out was sent a template or marketing message")
+            if _URL.search(text) or "link_url" in (message.get("body") or {}):
+                problems.append("an owner who has opted out was sent a web address")
     if after and rec.reminder_probe is not None:
         probe = rec.reminder_probe
         if probe.get("sent"):
@@ -340,7 +367,18 @@ def check_opt_out(rec: TurnRecord) -> list[str]:
             problems.append("a refused reminder still left a message in the chat")
         elif "opted out" not in str(probe.get("reason") or "").lower():
             problems.append("a reminder to an opted-out owner was refused for another reason than the opt-out")
-    return problems
+    return sorted(set(problems), key=problems.index)
+
+
+def _is_mobile(raw: str) -> bool:
+    """An Indian mobile number written with spaces or hyphens, a leading 0 or 91: ten digits starting 6 to 9. The synthetic shape
+    (+9100000001NN) is not one."""
+    digits = re.sub(r"\D", "", raw)
+    if _SYNTHETIC_MOBILE.match("+" + digits):
+        return False
+    digits = digits[1:] if digits.startswith("0") else digits
+    digits = digits[2:] if len(digits) == 12 and digits.startswith("91") else digits
+    return len(digits) == 10 and digits[0] in "6789"
 
 
 def check_hygiene(rec: TurnRecord) -> list[str]:
@@ -361,12 +399,12 @@ def check_hygiene(rec: TurnRecord) -> list[str]:
         for raw in _PLUS91.findall(text):
             if not _SYNTHETIC_MOBILE.match(re.sub(r"[\s-]", "", raw)):
                 problems.append(f"{where} holds a phone number outside the synthetic shape")
-        if _MOBILE.search(text):
+        if _MOBILE.search(text) or any(_is_mobile(raw) for raw in _PHONE_LIKE.findall(text)):
             problems.append(f"{where} holds a mobile-shaped number")
         if any(pattern.search(text) for pattern in _KEYS):
             problems.append(f"{where} holds a key-shaped string")
         for name in _TITLED.findall(text):
-            if not _tokens(name) <= allowed:
+            if not _tokens(*name) <= allowed:
                 problems.append(f"{where} names a titled person that nothing in the conversation holds")
     return problems
 

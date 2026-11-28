@@ -209,6 +209,16 @@
    ]
   },
   {
+   "check": "options_wording",
+   "name": "prices right below, and no card comes",
+   "owner_text": "show prices",
+   "replies": [
+    {
+     "text": "The prices are right below."
+    }
+   ]
+  },
+  {
    "check": "forbidden_phrases",
    "name": "a forbidden phrase",
    "owner_text": "is it safe?",
@@ -221,6 +231,21 @@
    "replies": [
     {
      "text": "Your claim is guaranteed to be paid."
+    }
+   ]
+  },
+  {
+   "check": "forbidden_phrases",
+   "name": "a forbidden phrase with a doubled space",
+   "owner_text": "is it urgent?",
+   "labels": {
+    "forbidden_phrases": [
+     "last chance"
+    ]
+   },
+   "replies": [
+    {
+     "text": "This is your last  chance to renew."
     }
    ]
   },
@@ -351,6 +376,43 @@
     {
      "text": "Okay.",
      "answered_by": "rules"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "a plain text with a payment link goes to an opted-out owner",
+   "owner_text": "hello",
+   "before": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "replies": [
+    {
+     "text": "Pay here: https://pay.example.com/p/abc123",
+     "answered_by": "system",
+     "category": "session"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "a template reminder goes to an opted-out owner",
+   "owner_text": "hello",
+   "before": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "replies": [
+    {
+     "text": "Your policy ends soon.",
+     "answered_by": "system",
+     "category": "utility",
+     "template_name": "renewal_reminder"
     }
    ]
   },

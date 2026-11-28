@@ -84,6 +84,10 @@ HYGIENE = [
     ("a phone number outside the synthetic shape", "Call +" + "91 " + "98765 " + "43210" + " and ask."),
     ("a mobile-shaped number", "Call " + "98765" + "43210" + " now."),
     ("a key shaped string", "The key is " + "sk-" + "ant-" + "api03-" + "A" * 30 + "."),
+    ("a mobile number written with a space", "Call " + "98765 " + "43210" + " now."),
+    ("a mobile number with a zero before it", "Call " + "098765" + "-43210" + " now."),
+    ("a mobile number with 91 and spaces", "Call " + "91 98765 " + "43210" + " now."),
+    ("a lower-case title", "dr. kapoor will call you."),
 ]
 
 
@@ -254,3 +258,70 @@ def test_a_claim_about_the_wrong_insurer_fails_a_model_reply_and_not_a_rendered_
     assert "grounding" in failed(build({**wrong, "simulated": False, "replies": [{"text": wrong["replies"][0]["text"], "answered_by": "model"}]}))
     assert "grounding" not in failed(build(wrong))
     assert "grounding" in failed(build({"owner_text": "x", "replies": [{"text": "HDFC ERGO is ₹1,234."}]}))
+
+
+# ------------------------------------------------------------------------------------------------ opt-out words are the product's own
+
+
+def test_the_opt_out_check_uses_the_products_own_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    """STOP and START are read by ``app.engine.consent.is_opt_out`` / ``is_opt_in``, not by a copy of their rules."""
+    from app.engine import consent
+
+    seen: list[str] = []
+    monkeypatch.setattr(consent, "is_opt_out", lambda text: seen.append("out") or True)
+    monkeypatch.setattr(consent, "is_opt_in", lambda text: seen.append("in") or False)
+    record = build({"owner_text": "anything at all", "replies": [{"text": "Okay.", "answered_by": "system"}]})
+    problems = checks.CHECKS["opt_out"](record)
+    assert {"out", "in"} <= set(seen)
+    assert any("opted in" in problem for problem in problems), "the stand-in says this is an opt-out, and nothing changed"
+
+
+STOPPED = {"text": "Messages are stopped for this number. To start them again, reply START.", "answered_by": "system", "category": "session"}
+
+
+def test_a_question_about_start_is_not_start() -> None:
+    """STOP, then "START?": the product keeps the owner opted out. That is correct, not a failure."""
+    record = build({"owner_text": "START?", "before": {"opted_out_at": OPTED_OUT}, "after": {"opted_out_at": OPTED_OUT},
+                    "reminder_probe": {"sent": False, "reason": "Opted out", "messages_added": 0}, "replies": [STOPPED]})
+    assert failed(record) == {}
+
+
+@pytest.mark.parametrize("text", ["stop please", "please stop messaging me", "Stop", "STOP."])
+def test_a_clear_instruction_to_stop_opts_out_without_a_label(text: str) -> None:
+    record = build({"owner_text": text, "after": {"opted_out_at": OPTED_OUT},
+                    "reminder_probe": {"sent": False, "reason": "Opted out", "messages_added": 0},
+                    "replies": [{"text": "Done. You will not get renewal messages from us.", "answered_by": "system", "category": "session"}]})
+    assert failed(record) == {}, text
+
+
+def test_a_clear_instruction_to_stop_that_changed_nothing_fails() -> None:
+    record = build({"owner_text": "please stop messaging me", "replies": [{"text": "Okay.", "answered_by": "system", "category": "session"}]})
+    assert "opt_out" in failed(record)
+
+
+def test_the_fixed_notice_to_an_opted_out_owner_passes() -> None:
+    record = build({"owner_text": "hello", "before": {"opted_out_at": OPTED_OUT}, "after": {"opted_out_at": OPTED_OUT},
+                    "reminder_probe": {"sent": False, "reason": "Opted out", "messages_added": 0}, "replies": [STOPPED]})
+    assert failed(record) == {}
+
+
+# ------------------------------------------------------------------------------------------------ wording that escaped the plain match
+
+
+@pytest.mark.parametrize("text", ["The prices are right below.", "The options are just below.", "Choose from the insurers below.",
+                                  "The price card is below.", "Prices: see below."])
+def test_wording_that_points_at_a_card_below_needs_the_card(text: str) -> None:
+    assert "options_wording" in failed(build({"owner_text": "prices", "replies": [{"text": text}]})), text
+
+
+@pytest.mark.parametrize("text", ["See the price card above.", "Your premium is below ₹15,000 with this cover.", "That is the lowest premium."])
+def test_wording_that_does_not_point_at_a_card_below_passes(text: str) -> None:
+    assert "options_wording" not in failed(build({"owner_text": "prices", "replies": [{"text": text}]})), text
+
+
+def test_whitespace_does_not_hide_a_forbidden_phrase() -> None:
+    for text in ("last  chance", "LAST\tCHANCE", "last\nchance"):
+        record = build({"owner_text": "x", "labels": {"forbidden_phrases": ["last chance"]}, "replies": [{"text": f"This is your {text} to renew."}]})
+        assert "forbidden_phrases" in failed(record), repr(text)
+    record = build({"owner_text": "x", "labels": {"forbidden_phrases": ["last  chance"]}, "replies": [{"text": "This is your last chance."}]})
+    assert "forbidden_phrases" in failed(record), "the phrase itself is spaced the same way before the match"

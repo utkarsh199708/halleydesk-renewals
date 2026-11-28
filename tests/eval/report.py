@@ -69,7 +69,7 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines = [
         "# Eval run: deterministic checks over the golden set",
         "",
-        "Written by `python scripts/eval_run.py`. Do not edit by hand: run the script again. All data is synthetic. Replies are not copied here.",
+        "Written by `python scripts/eval_run.py`. Do not edit by hand: run the script again. All data is synthetic. Replies are not copied here. A generated report, not for committing.",
         "",
         f"- Date: {result['date']}",
         f"- Commit: `{result['sha']}`" + (" (working tree had uncommitted changes)" if result.get("dirty") else ""),

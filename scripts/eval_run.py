@@ -143,7 +143,13 @@ def run_case(driver: Any, case: dict[str, Any], *, mode: str = "simulated", max_
             if assistant is not None:
                 assistant.last_turn = {}
             started = time.monotonic()
-            replies = driver.tap(owner) if "tap" in owner else driver.post({"kind": "text", "text": owner["text"]})
+            try:
+                replies = driver.tap(owner) if "tap" in owner else driver.post({"kind": "text", "text": owner["text"]})
+            except (StopIteration, IndexError):
+                _tally(result.checks, "tap", "failed")
+                result.failures.append({"case": case["id"], "turn": index, "check": "tap", "message":
+                                        f"there is no Choose row for {owner.get('insurer')!r} on the latest price card"})
+                break
             seconds = time.monotonic() - started
             replies = [m for m in replies if m["direction"] == "out"]
             driver.last_link = _link_of(replies) or driver.last_link
@@ -327,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         shown = (out / f"{stem}.md").relative_to(ROOT).as_posix()
     except ValueError:
         shown = str(out / f"{stem}.md")
-    print(f"Wrote {shown} and its .json.")
+    print(f"Wrote {shown} and its .json. They are generated reports, not for committing.")
     return 0 if result["passed"] else 1
 
 

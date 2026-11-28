@@ -212,3 +212,25 @@ def test_an_action_turn_that_expects_something_is_checked(driver: Driver) -> Non
     assert {f["check"] for f in result.failures} == {"expect"}, result.failures
     assert all("reply" not in f["message"].lower() or "not in what it produced" in f["message"] for f in result.failures)
     assert result.checks["expect"]["failed"] == 1
+
+
+def test_a_choose_tap_with_no_price_card_is_a_failure_and_not_a_crash(driver: Driver) -> None:
+    eval_run = _eval_run()
+    case = {"id": "planted-no-card", "title": "t", "owner": "Rohan Mehta", "tags": [], "demo_steps": [],
+            "turns": [{"owner": {"tap": "choose", "insurer": "SBI_GENERAL", "title": "Choose"},
+                       "labels": {"must_not_handoff": True, "rules_only_ok": True}}]}
+    result = eval_run.run_case(driver, case, mode="simulated")
+    assert [f["check"] for f in result.failures] == ["tap"], result.failures
+    assert "no Choose row" in result.failures[0]["message"]
+    outcome = eval_run.run_all(driver, [case], mode="simulated")
+    assert outcome["passed"] is False and outcome["failures"][0]["check"] == "tap"
+
+
+def test_the_script_says_its_reports_are_not_for_committing(tmp_path: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), "--cases", "stop-then-start", "--out-dir", str(tmp_path / "out")],
+        capture_output=True, text=True, env=_env(), cwd=str(ROOT), timeout=300,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "not for committing" in done.stdout.lower()
+    assert "not for committing" in next((tmp_path / "out").glob("*.md")).read_text(encoding="utf-8").lower()

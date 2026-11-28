@@ -19,7 +19,3 @@ var/
 secrets/
 
 node_modules/
-
-# Generated eval reports (scripts/eval_run.py); only the README is kept
-docs/eval/*
-!docs/eval/README.md

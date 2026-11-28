@@ -91,6 +91,7 @@ def test_the_markdown_names_the_mode_and_never_a_reply() -> None:
         "conversations": [{"case": "c1", "turns": 2, "cost_usd": None, "seconds": 0.3}], "turns": [],
     }
     text = report.render_markdown(result)
+    assert "not for committing" in text.lower()
     assert "simulated" in text.lower() and "FAIL" in text and "grounding" in text and "c1" in text
     assert "no model call" in text.lower(), "a simulated run must say that no tokens or money were spent"
 
@@ -132,5 +133,5 @@ def test_the_readme_and_gitignore_follow_the_orchestrator_rulings() -> None:
     assert pricing.LABEL in readme and "1.25" in readme and "0.1" in readme and "assumed" in readme
     assert "temporary database" in readme and "audit row" in readme
     assert "titled" in readme and "not caught" in readme
-    ignore = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
-    assert "docs/eval/*" in ignore and "!docs/eval/README.md" in ignore
+    assert "not for committing" in readme.lower()
+    assert "docs/eval" not in (root / ".gitignore").read_text(encoding="utf-8"), ".gitignore is not in this ticket's file list"
