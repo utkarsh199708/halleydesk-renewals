@@ -18,6 +18,7 @@ DID_NOT_BUY = "The owner did not buy from this dealer, so this dealer may not co
 NO_SELLING_DEALER = "The renewal records no selling dealer, so no dealer may contact the owner"
 NO_CONTACTING_DEALER = "No contacting dealer was given, so the contact is refused"
 AMBIGUOUS = "The renewal's dealer code and its record disagree, so the contact is refused"
+NON_ASCII = "A dealer code with non-ASCII characters is not accepted, so the contact is refused"
 OPTED_OUT = "The owner has opted out"
 NO_CONSENT = "No consent is recorded for this owner"
 
@@ -29,8 +30,17 @@ class Decision:
 
 
 def norm_code(code: Any) -> str:
-    """A dealer code as compared everywhere in the dealer view: trimmed and upper case."""
-    return str(code or "").strip().upper()
+    """A dealer code as compared everywhere in the dealer view: trimmed, ASCII letters upper-cased.
+
+    No Unicode case folding: ``str.upper()`` would turn ``ı`` into ``I`` and ``ß`` into ``SS``, so a
+    look-alike code could match another dealer's. Non-ASCII characters are left as they are.
+    """
+    text = str(code or "").strip()
+    return "".join(c.upper() if c.isascii() else c for c in text)
+
+
+def _is_ascii(code: str) -> bool:
+    return code.isascii()
 
 
 _norm = norm_code
@@ -49,7 +59,7 @@ def _record_dealer(renewal: Mapping[str, Any]) -> str:
     if isinstance(record, str):
         try:
             record = json.loads(record)
-        except ValueError:
+        except (ValueError, RecursionError):  # bad or absurdly nested JSON: ignore the record
             record = None
     dealer = record.get("dealer") if isinstance(record, Mapping) else None
     return _norm(dealer.get("dealer_code")) if isinstance(dealer, Mapping) else ""
@@ -60,7 +70,8 @@ def selling_dealer(renewal: Mapping[str, Any]) -> str | None:
     column, from_record = _norm(_get(renewal, "dealer_code")), _record_dealer(renewal)
     if column and from_record and column != from_record:
         return None
-    return column or from_record or None
+    seller = column or from_record
+    return seller if seller and _is_ascii(seller) else None
 
 
 def may_contact_owner(renewal: Mapping[str, Any], *, contacting_dealer_code: str | None) -> Decision:
@@ -69,16 +80,24 @@ def may_contact_owner(renewal: Mapping[str, Any], *, contacting_dealer_code: str
     Allowed only when the contacting dealer is the selling dealer recorded on the renewal, the owner
     has not opted out, and consent is recorded (``consent_opted_in``, ``consent_at`` and ``consent_source`` all present, as in
     ``reminders.can_send``; a row without them is refused). Takes a dict or a ``sqlite3.Row``.
+
+    The ``record`` field (a mapping or JSON text) is a second source for the selling dealer. A
+    malformed or non-mapping ``record`` (bad JSON, a list, a number, too deeply nested) is ignored
+    and the ``dealer_code`` column alone decides. Codes with non-ASCII characters are refused.
     """
     contacting = _norm(contacting_dealer_code)
     if not contacting:
         return Decision(False, NO_CONTACTING_DEALER)
+    if not _is_ascii(contacting):
+        return Decision(False, NON_ASCII)
     column, from_record = _norm(_get(renewal, "dealer_code")), _record_dealer(renewal)
     if column and from_record and column != from_record:
         return Decision(False, AMBIGUOUS)
     seller = column or from_record
     if not seller:
         return Decision(False, NO_SELLING_DEALER)
+    if not _is_ascii(seller):
+        return Decision(False, NON_ASCII)
     if seller != contacting:
         return Decision(False, DID_NOT_BUY)
     if _get(renewal, "opted_out_at"):
