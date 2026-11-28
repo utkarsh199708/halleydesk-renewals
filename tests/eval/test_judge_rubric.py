@@ -100,5 +100,5 @@ def test_the_judge_is_the_mock_unless_a_flag_says_otherwise(monkeypatch: pytest.
 
 
 def test_reasons_are_cut_to_one_short_line_and_contact_shapes_are_redacted() -> None:
-    assert judge.safe_reason("call +91 00000 00011 or mail someone@example.org now " + "x" * 300).count("[redacted]") == 2
+    assert judge.safe_reason("call +91 00000 00101 or mail someone@example.com now " + "x" * 300).count("[redacted]") == 2
     assert len(judge.safe_reason("y" * 500)) <= judge.REASON_MAX
