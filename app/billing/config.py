@@ -2,9 +2,9 @@
 
 RENEWALS_BILLING_FLAT_FEE_INR   flat fee per renewed case in rupees. Halley Desk's real price is private
                                 and is never committed; the default is a fake DEMO placeholder.
-RENEWALS_BILLING_RATES_PATH     optional path to a rate table file (default: rates.json beside this module).
-RENEWALS_REMINDER_STYLE         'marketing' prices the four reminder templates at the marketing rate,
-                                the same switch the channel uses.
+RENEWALS_BILLING_RATES_PATH     optional path to the source-note file (default: rates.json beside this module).
+Rates, template categories (including RENEWALS_REMINDER_STYLE) and the free allowance are not duplicated
+here: they come from app.channel.templates and PRICE_TABLE, so the invoice and the console cost panel agree.
 """
 from __future__ import annotations
 
@@ -47,9 +47,25 @@ def flat_fee_paise(argument: str | int | Decimal | None = None) -> tuple[int, bo
 
 
 def load_rates(path: str | Path | None = None) -> dict[str, Any]:
-    """The rate table (data, with its source note)."""
+    """The rate table, from the same source as the console cost panel (RR-94, RR-100).
+
+    Template rates come from ``app.channel.templates.CATEGORY_RATE_INR``; the service rate and the monthly
+    free allowance from ``PRICE_TABLE`` in ``app.config``; the optional BSP mark-up from the settings. Only the
+    source note is read from rates.json. All rates are Decimal rupees per message, mark-up included.
+    """
+    from app.channel import templates
+    from app.config import PRICE_TABLE, get_settings
+
     target = Path(path or os.environ.get(RATES_ENV) or DEFAULT_RATES_PATH)
-    return json.loads(target.read_text(encoding="utf-8"))
+    note = json.loads(target.read_text(encoding="utf-8"))["source_note"]
+    markup = Decimal(str(get_settings().bsp_markup_inr))
+    rates = {name: Decimal(str(rate)) + markup for name, rate in templates.CATEGORY_RATE_INR.items() if name != "service"}
+    rates["service"] = Decimal(str(PRICE_TABLE["service_inr"])) + markup
+    return {
+        "source_note": note,
+        "rates_inr": rates,
+        "free_service_messages_per_number_per_month": int(PRICE_TABLE["free_service_messages_per_month"]),
+    }
 
 
 def reminder_style() -> str:

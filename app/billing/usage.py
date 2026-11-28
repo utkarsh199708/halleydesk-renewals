@@ -1,8 +1,10 @@
 """Read-only usage counts for one tenant and one month.
 
 A renewed case is a renewal in state ``issued`` whose policy was issued in the month. Closures
-without a renewal (not my car, sold, ...) are counted but not billed. A billable message is an
-outbound template message that was not marked failed, sent in the month; session replies are free.
+without a renewal (not my car, sold, ...) are counted but not billed. Messages are counted
+the way the console cost panel (app/metrics.py, RR-100) prices them: every outbound message that did
+not fail and was sent in the month, templates by category (utility or marketing) and every other
+outbound message as a service message. The free allowance applies to service messages (see invoice.py).
 Only counts are read: no amount, premium or brokerage column is ever selected.
 
 The tables have no tenant column yet (single tenant 'demo'). ``tenant`` is a real parameter so the
@@ -33,8 +35,8 @@ SQL_NOT_RENEWED = (
     "SELECT COUNT(*) FROM audit_log WHERE action = 'closed' AND substr(at, 1, 7) = ?"
 )
 SQL_MESSAGES = (
-    "SELECT template_name FROM messages WHERE direction = 'out' AND category = 'template'"
-    " AND status != 'failed' AND substr(at, 1, 7) = ? ORDER BY at, id"
+    "SELECT category, template_name, COUNT(*) FROM messages WHERE direction = 'out'"
+    " AND status != 'failed' AND substr(at, 1, 7) = ? GROUP BY category, template_name"
 )
 SQL_STATEMENTS = (SQL_RENEWED, SQL_NOT_RENEWED, SQL_MESSAGES)
 
@@ -52,18 +54,14 @@ def check_tenant(tenant: str) -> str:
     return tenant
 
 
-def template_category(name: str | None, rates: dict[str, Any]) -> str:
-    if name in rates["marketing_style_templates"] and reminder_style() == "marketing":
-        return "marketing"
-    return rates["template_categories"].get(name or "", rates["default_template_category"])
+def template_category(name: str | None) -> str:
+    """The category of a template, from app.channel.templates (an unknown name is priced as utility, as the console does)."""
+    from app.channel import templates
 
-
-def allocate_free(categories_in_order: list[str], allowance: int, rates: dict[str, Any]) -> dict[str, int]:
-    """Chronological free tier: the earliest ``allowance`` messages of the month are free."""
-    free = {category: 0 for category in rates["rates_inr"]}
-    for category in categories_in_order[: max(allowance, 0)]:
-        free[category] += 1
-    return free
+    try:
+        return templates.category_for(str(name))
+    except KeyError:
+        return "utility"
 
 
 def collect_usage(conn: sqlite3.Connection, tenant: str, month: str, rates: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -73,14 +71,11 @@ def collect_usage(conn: sqlite3.Connection, tenant: str, month: str, rates: dict
     rates = rates or load_rates()
     counts = {category: 0 for category in rates["rates_inr"]}
     closed = not_renewed = senders = 0
-    sequence: list[str] = []
     if tenant in KNOWN_TENANTS:
         closed = conn.execute(SQL_RENEWED, (month,)).fetchone()[0]
         not_renewed = conn.execute(SQL_NOT_RENEWED, (month,)).fetchone()[0]
-        for (name,) in conn.execute(SQL_MESSAGES, (month,)).fetchall():
-            category = template_category(name, rates)
-            counts[category] += 1
-            sequence.append(category)
+        for kind, name, count in conn.execute(SQL_MESSAGES, (month,)).fetchall():
+            counts[template_category(name) if kind == "template" else "service"] += count
         senders = 1  # one sender number for the demo tenant
     return {
         "tenant": tenant,
@@ -88,6 +83,5 @@ def collect_usage(conn: sqlite3.Connection, tenant: str, month: str, rates: dict
         "closed_cases": closed,
         "not_renewed_closures": not_renewed,
         "billable_messages": counts,
-        "free_messages": allocate_free(sequence, int(rates["free_messages_per_number_per_month"]) * senders, rates),
         "sender_numbers": senders,
     }

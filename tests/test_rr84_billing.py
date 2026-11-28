@@ -69,12 +69,12 @@ def test_counts(conn, seeded):
     assert u["tenant"] == "demo" and u["month"] == MONTH
     assert u["closed_cases"] == 1
     assert u["not_renewed_closures"] == 1
-    assert u["billable_messages"] == {"utility": 2, "marketing": 0}
+    assert u["billable_messages"] == {"utility": 2, "marketing": 0, "service": 1}
 
 
 def test_empty_month(conn, seeded):
     u = usage_mod.collect_usage(conn, "demo", "2025-01")
-    assert u["closed_cases"] == 0 and u["billable_messages"] == {"utility": 0, "marketing": 0}
+    assert u["closed_cases"] == 0 and u["billable_messages"] == {"utility": 0, "marketing": 0, "service": 0}
     inv = build_invoice(u, flat_fee_paise=100)
     assert inv["total_paise"] == 0
 
@@ -91,57 +91,65 @@ def test_bad_month_rejected(conn):
         usage_mod.collect_usage(conn, "demo", "2026-13")
 
 
-def _usage(utility=0, marketing=0, cases=0, tenant="demo", numbers=1, order=None):
-    """Usage dict; ``order`` is the chronological list of categories (default: utility first, then marketing)."""
-    sequence = order if order is not None else ["utility"] * utility + ["marketing"] * marketing
-    utility, marketing = sequence.count("utility"), sequence.count("marketing")
-    free = usage_mod.allocate_free(sequence, 1000 * numbers, load_rates())
-    return {"free_messages": free, "tenant": tenant, "month": MONTH, "closed_cases": cases, "not_renewed_closures": 0,
-            "billable_messages": {"utility": utility, "marketing": marketing}, "sender_numbers": numbers}
+def _usage(utility=0, marketing=0, service=0, cases=0, tenant="demo", numbers=1):
+    return {"tenant": tenant, "month": MONTH, "closed_cases": cases, "not_renewed_closures": 0,
+            "billable_messages": {"utility": utility, "marketing": marketing, "service": service}, "sender_numbers": numbers}
 
 
-def test_free_tier_per_number():
-    inv = build_invoice(_usage(utility=1000), flat_fee_paise=0)
-    assert inv["total_paise"] == 0
-    inv = build_invoice(_usage(utility=1001), flat_fee_paise=0)
-    assert inv["meta"]["free_messages"] == 1000 and inv["meta"]["charged_messages"] == 1
-    inv2 = build_invoice(_usage(utility=2000, numbers=2), flat_fee_paise=0)
-    assert inv2["total_paise"] == 0
+def test_free_tier_is_for_service_messages_per_number():
+    assert build_invoice(_usage(service=1000), flat_fee_paise=0)["total_paise"] == 0
+    inv = build_invoice(_usage(service=1001), flat_fee_paise=0)
+    assert inv["meta"]["free_messages"] == 1000 and inv["meta"]["charged_by_category"]["service"] == 1
+    assert build_invoice(_usage(service=2000, numbers=2), flat_fee_paise=0)["total_paise"] == 0
 
 
-def test_free_tier_is_chronological():
-    # the earliest 1000 messages are free, whatever their category
-    inv = build_invoice(_usage(order=["marketing"] * 10 + ["utility"] * 1000), flat_fee_paise=0)
-    assert inv["meta"]["charged_by_category"] == {"utility": 10, "marketing": 0}
-    assert inv["total_paise"] == 115
-    inv = build_invoice(_usage(order=["utility"] * 1000 + ["marketing"] * 10), flat_fee_paise=0)
-    assert inv["meta"]["charged_by_category"] == {"utility": 0, "marketing": 10}
-    assert inv["total_paise"] == 863  # 8.631 rupees -> 863 paise
+def test_templates_have_no_free_allowance():
+    inv = build_invoice(_usage(utility=3, marketing=2), flat_fee_paise=0)
+    assert inv["meta"]["free_messages"] == 0
+    assert inv["meta"]["charged_by_category"] == {"utility": 3, "marketing": 2, "service": 0}
+    assert inv["total_paise"] == 35 + 173  # 34.5 -> 35 ; 172.62 -> 173
 
 
-def test_collect_usage_free_tier_uses_message_time(conn, seeded, make_renewal):
+def test_invoice_matches_console_whatsapp_cost(conn, make_renewal):
+    """The invoice's Meta pass-through is the console cost panel's WhatsApp total (app.metrics, RR-100)."""
+    from app import metrics
+
     r = make_renewal()
-    for i in range(1000):
-        _msg(conn, r, f"2026-11-05T10:{i // 60:02d}:{i % 60:02d}+05:30", template="renewal_first")
-    _msg(conn, r, "2026-11-30T10:00:00+05:30", template="renewal_first")  # latest: the only one charged
-    u = usage_mod.collect_usage(conn, "demo", MONTH)
-    assert u["billable_messages"]["utility"] == 1003
-    assert u["free_messages"] == {"utility": 1000, "marketing": 0}
-    assert build_invoice(u, flat_fee_paise=0)["total_paise"] == 35  # 3 charged * 11.5 paise -> 34.5 -> 35
+    for i in range(22):
+        _msg(conn, r, f"2026-11-02T09:{i:02d}:00+05:30", template="renewal_first")
+    _msg(conn, r, "2026-11-03T09:00:00+05:30", template="renewal_first", status="failed")
+    for i in range(1200):
+        _msg(conn, r, f"2026-11-05T{10 + i // 3600:02d}:{(i // 60) % 60:02d}:{i % 60:02d}+05:30", category="session")
+    console = metrics._whatsapp_cost(conn, None)[0]
+    inv = build_invoice(usage_mod.collect_usage(conn, "demo", MONTH), flat_fee_paise=0)
+    assert console["free_service_messages"] == 1000 == inv["meta"]["free_messages"]
+    assert console["messages"]["utility"] == 22 and console["total_inr"] == 25.53
+    assert inv["total_paise"] == round(console["total_inr"] * 100) == 2553
 
 
-def test_inconsistent_free_allocation_refused():
-    bad = {**_usage(utility=1500), "free_messages": {"utility": 0, "marketing": 0}}
-    with pytest.raises(ValueError):
-        build_invoice(bad, flat_fee_paise=0)
+def test_invoice_matches_console_with_marketing_style_and_markup(conn, make_renewal, monkeypatch):
+    from app import metrics
+    from app.config import get_settings
+
+    monkeypatch.setenv("RENEWALS_REMINDER_STYLE", "marketing")
+    monkeypatch.setenv("RENEWALS_BSP_MARKUP_INR", "0.05")
+    get_settings.cache_clear() if hasattr(get_settings, "cache_clear") else None
+    r = make_renewal()
+    for i in range(10):
+        _msg(conn, r, f"2026-11-02T09:{i:02d}:00+05:30", template="renewal_first")
+        _msg(conn, r, f"2026-11-02T10:{i:02d}:00+05:30", template="payment_received")
+    _msg(conn, r, "2026-11-03T09:00:00+05:30", category="session")
+    console = metrics._whatsapp_cost(conn, None)[0]
+    inv = build_invoice(usage_mod.collect_usage(conn, "demo", MONTH), flat_fee_paise=0)
+    assert inv["usage"]["billable_messages"] == {"utility": 10, "marketing": 10, "service": 1}
+    assert inv["total_paise"] == round(console["total_inr"] * 100)
 
 
 def test_rounding_half_up_on_line_total():
-    # 1 utility message beyond free tier = 11.5 paise -> rounds half up to 12
-    inv = build_invoice(_usage(utility=1001), flat_fee_paise=0)
-    assert inv["total_paise"] == 12
+    # 1 service message beyond the free tier = 11.5 paise -> rounds half up to 12
+    assert build_invoice(_usage(service=1001), flat_fee_paise=0)["total_paise"] == 12
     # 3 over: 34.5 -> 35
-    assert build_invoice(_usage(utility=1003), flat_fee_paise=0)["total_paise"] == 35
+    assert build_invoice(_usage(service=1003), flat_fee_paise=0)["total_paise"] == 35
 
 
 def test_flat_fee_and_total_are_integers():
@@ -193,16 +201,22 @@ def test_fee_defaults_to_fake_demo_placeholder(monkeypatch):
     assert inv["demo_fee"] is True and "DEMO" in render_text(inv)
 
 
-def test_rate_table_is_data_with_source_note():
+def test_rates_come_from_the_console_source_not_a_copy():
+    from app.channel import templates
+    from app.config import PRICE_TABLE
+
     rates = load_rates()
-    assert Decimal(rates["rates_inr"]["utility"]) == Decimal("0.115")
-    assert Decimal(rates["rates_inr"]["marketing"]) == Decimal("0.8631")
-    assert rates["free_messages_per_number_per_month"] == 1000
+    for name in ("utility", "marketing"):
+        assert rates["rates_inr"][name] == Decimal(str(templates.CATEGORY_RATE_INR[name]))
+    assert rates["rates_inr"]["service"] == Decimal(str(PRICE_TABLE["service_inr"]))
+    assert rates["free_service_messages_per_number_per_month"] == PRICE_TABLE["free_service_messages_per_month"]
     assert rates["source_note"] == "list price, 1 Oct 2026, to be re-verified"
+    stored = json.loads((ROOT / "app" / "billing" / "rates.json").read_text())
+    assert "rates_inr" not in stored and "template_categories" not in stored
 
 
 def test_renderers():
-    inv = build_invoice(_usage(utility=1002, cases=2), flat_fee_paise=100, demo_fee=True)
+    inv = build_invoice(_usage(service=1002, cases=2), flat_fee_paise=100, demo_fee=True)
     text = render_text(inv)
     assert inv["invoice_number"] in text and "Rs 2.23" in text
     rows = list(csv.reader(io.StringIO(render_csv(inv))))
@@ -255,30 +269,6 @@ def test_cli_refuses_bad_tenant_and_month(db_path, conn, tmp_path):
     assert not out.exists() or not list(out.iterdir())
 
 
-def test_free_tier_through_collect_usage_mixed_and_out_of_id_order(conn, make_renewal):
-    r = make_renewal()
-    # inserted LATEST first (lowest ids): 5 late marketing, then 1000 earlier utility, then 3 earliest marketing
-    for i in range(5):
-        _msg(conn, r, f"2026-11-29T10:00:0{i}+05:30", template="renewal_first")
-    conn.execute("UPDATE messages SET template_name = 'renewal_first'")
-    for i in range(1000):
-        _msg(conn, r, f"2026-11-10T10:{i // 60:02d}:{i % 60:02d}+05:30", template="payment_received")
-    for i in range(3):
-        _msg(conn, r, f"2026-11-01T09:00:0{i}+05:30", template="renewal_first")
-    import os
-    os.environ["RENEWALS_REMINDER_STYLE"] = "marketing"
-    try:
-        u = usage_mod.collect_usage(conn, "demo", MONTH)
-    finally:
-        del os.environ["RENEWALS_REMINDER_STYLE"]
-    # marketing: the 3 earliest + 5 late = 8; utility 1000. Free = earliest 1000 = 3 marketing + 997 utility.
-    assert u["billable_messages"] == {"utility": 1000, "marketing": 8}
-    assert u["free_messages"] == {"utility": 997, "marketing": 3}
-    inv = build_invoice(u, flat_fee_paise=0)
-    assert inv["meta"]["charged_by_category"] == {"utility": 3, "marketing": 5}
-    assert inv["total_paise"] == 35 + 432  # 3*11.5=34.5->35 ; 5*86.31=431.55->432
-
-
 def test_sub_paisa_fee_refused(monkeypatch):
     for bad in ("0.004", "1.005", "0.001"):
         with pytest.raises(ValueError):
@@ -296,9 +286,9 @@ def test_category_follows_style_at_report_time(conn, make_renewal, monkeypatch):
     r = make_renewal()
     _msg(conn, r, "2026-11-02T09:00:00+05:30", template="renewal_first")
     monkeypatch.delenv("RENEWALS_REMINDER_STYLE", raising=False)
-    assert usage_mod.collect_usage(conn, "demo", MONTH)["billable_messages"] == {"utility": 1, "marketing": 0}
+    assert usage_mod.collect_usage(conn, "demo", MONTH)["billable_messages"] == {"utility": 1, "marketing": 0, "service": 0}
     monkeypatch.setenv("RENEWALS_REMINDER_STYLE", "marketing")
-    assert usage_mod.collect_usage(conn, "demo", MONTH)["billable_messages"] == {"utility": 0, "marketing": 1}
+    assert usage_mod.collect_usage(conn, "demo", MONTH)["billable_messages"] == {"utility": 0, "marketing": 1, "service": 0}
 
 
 def test_policy_row_without_issued_state_is_not_billed(conn, make_renewal):

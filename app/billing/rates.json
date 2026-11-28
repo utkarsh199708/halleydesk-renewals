@@ -1,18 +1,4 @@
 {
   "source_note": "list price, 1 Oct 2026, to be re-verified",
-  "currency": "INR",
-  "rates_inr": {"utility": "0.115", "marketing": "0.8631"},
-  "free_messages_per_number_per_month": 1000,
-  "default_template_category": "utility",
-  "template_categories": {
-    "renewal_first": "utility",
-    "renewal_followup": "utility",
-    "renewal_last_week": "utility",
-    "renewal_lapsed": "utility",
-    "payment_received": "utility",
-    "policy_issued": "utility",
-    "payment_failed": "utility",
-    "person_followup": "utility"
-  },
-  "marketing_style_templates": ["renewal_first", "renewal_followup", "renewal_last_week", "renewal_lapsed"]
+  "note": "Rates are not stored here: template categories and rates come from app/channel/templates.py and the service rate and free allowance from PRICE_TABLE in app/config.py, the same source as the console cost panel."
 }

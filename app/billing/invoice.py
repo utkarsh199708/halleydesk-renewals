@@ -1,5 +1,9 @@
 """Invoice for one tenant and month: a flat fee per renewed case plus Meta's message cost at list rate.
 
+The message cost follows the console cost panel (RR-100): every outbound template is charged at its
+category rate with no free allowance; the first 1,000 service (session) messages per number per month
+are free and later ones cost the service rate. Rates come from the same source as the console.
+
 ``build_invoice`` takes the usage counts and the flat fee, and nothing else about money. There is
 no premium, brokerage or commission input, and a usage dict that carries one is refused. Money is
 integer paise; rates are Decimal. The invoice has no clock input, so the same tenant, month and
@@ -15,7 +19,7 @@ from typing import Any
 from app.billing.config import load_rates
 from app.billing.usage import check_month, check_tenant
 
-_USAGE_KEYS = {"tenant", "month", "closed_cases", "not_renewed_closures", "billable_messages", "free_messages", "sender_numbers"}
+_USAGE_KEYS = {"tenant", "month", "closed_cases", "not_renewed_closures", "billable_messages", "sender_numbers"}
 
 
 def invoice_number(tenant: str, month: str) -> str:
@@ -45,12 +49,10 @@ def build_invoice(
     numbers = max(int(usage.get("sender_numbers", 1)), 1)
     counts = {c: int(usage["billable_messages"].get(c, 0)) for c in rates["rates_inr"]}
 
-    allowance = int(rates["free_messages_per_number_per_month"]) * numbers
-    free = {c: int(usage.get("free_messages", {}).get(c, 0)) for c in counts}
-    if any(free[c] < 0 or free[c] > counts[c] for c in counts) or sum(free.values()) > allowance:
-        raise ValueError("free_messages does not fit the counts or the free allowance")
-    if sum(free.values()) < min(allowance, sum(counts.values())):
-        raise ValueError("free_messages must cover the earliest messages up to the allowance (use collect_usage)")
+    allowance = int(rates["free_service_messages_per_number_per_month"]) * numbers
+    free = {c: 0 for c in counts}
+    if "service" in counts:
+        free["service"] = min(allowance, counts["service"])
     free_total = sum(free.values())
     charged = {c: counts[c] - free[c] for c in counts}
 
