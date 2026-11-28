@@ -1,0 +1,11 @@
+{
+  "_about": "RR-23 (T-45) health and uptime checks. Targets are placeholders filled from the environment at set-up; nothing is provisioned. /healthz is open without the access code (app/api/health.py).",
+  "checks": [
+    {"name": "healthz", "kind": "http", "target": "${RENEWALS_PUBLIC_BASE_URL}/healthz", "path": "/healthz", "method": "GET",
+     "expect_status": 200, "expect_json": {"status": "ok"}, "expect_absent": ["problems"],
+     "interval": "60s", "timeout": "10s", "regions": ["${INDIA_REGION}"], "alert": "AppDown"},
+    {"name": "healthz-head", "kind": "http", "target": "${RENEWALS_PUBLIC_BASE_URL}/healthz", "path": "/healthz", "method": "HEAD",
+     "expect_status": 200, "interval": "300s", "timeout": "10s", "regions": ["${INDIA_REGION}"], "alert": "AppDown"}
+  ],
+  "uptime_target": {"objective": "[UPTIME OBJECTIVE, to agree with the customer]", "window": "30d"}
+}

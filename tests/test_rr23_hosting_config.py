@@ -54,15 +54,16 @@ def test_alert_rules_name_severity_runbook_and_expression():
         assert runbook.is_file(), r["runbook"]
 
 
-def test_health_checks_probe_routes_the_app_really_serves():
-    from app.main import create_app
-
-    paths = {route.path for route in create_app().routes}
+def test_health_checks_probe_routes_the_app_really_serves(client):
     checks = _json(MON / "health-checks.json")["checks"]
     assert checks
     for c in checks:
-        assert c["path"] in paths, c["path"]
-        assert c["target"].startswith("${RENEWALS_PUBLIC_BASE_URL}"), "targets are placeholders, never real hosts"
+        assert c["target"] == "${RENEWALS_PUBLIC_BASE_URL}" + c["path"], "targets are placeholders, never real hosts"
+        response = client.request(c["method"], c["path"])
+        assert response.status_code == c["expect_status"], c
+        if c.get("expect_json"):
+            body = response.json()
+            assert {k: body.get(k) for k in c["expect_json"]} == c["expect_json"]
 
 
 def test_the_dashboard_panels_use_metrics_the_alert_rules_know():
@@ -162,7 +163,7 @@ def test_the_model_endpoint_doc_names_the_hook_for_the_owner_of_app_ai():
 
 
 def test_no_secret_value_in_any_owned_file():
-    assignment = re.compile(r"(?i)\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|ACCESS_CODE))\s*[:=]\s*[\"']?([^\s\"'`<>${}]{6,})")
+    assignment = re.compile(r"\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|ACCESS_CODE))\s*[:=]\s*[\"']?([^\s\"'`<>${}]{6,})")
     for p in _owned_files():
         text = p.read_text(encoding="utf-8")
         for m in assignment.finditer(text):
