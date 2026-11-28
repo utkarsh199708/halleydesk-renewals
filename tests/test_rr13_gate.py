@@ -188,9 +188,10 @@ async def test_a_hinglish_earlier_choice_keeps_its_row_with_a_hinglish_footer(co
         return rows
 
     monkeypatch.setattr(catalog, "insurers", dearer)
-    (card,) = await handle_inbound(renewal["id"], InboundMessage(kind="button", id="see_options"), assistant=None)
-    text = card["body"]["text"]
-    assert card["body"]["rows"][4]["id"].endswith("-SBI_GENERAL")
+    sent = await handle_inbound(renewal["id"], InboundMessage(kind="button", id="see_options"), assistant=None)
+    text = " ".join(item["body"]["text"] for item in sent)  # the longer card goes out as two messages
+    card = sent[-1]
+    assert card["kind"] == "list" and card["body"]["rows"][4]["id"].endswith("-SBI_GENERAL")
     assert "aur SBI General, aapki pehli choice." in text and "zyada." in text
     assert "your earlier choice" not in text
 
