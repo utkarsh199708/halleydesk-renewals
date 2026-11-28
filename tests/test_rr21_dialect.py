@@ -106,6 +106,12 @@ def test_comments_in_front_of_ddl_do_not_hide_it() -> None:
     assert dialect.insert_table("-- why\nINSERT INTO audit_log (at) VALUES (?)") == "audit_log"
 
 
+def test_rowid_means_the_id_column() -> None:
+    """Every table with a rowid alias here calls it ``id`` (INTEGER PRIMARY KEY)."""
+    assert pg("SELECT * FROM renewals ORDER BY rowid") == "SELECT * FROM renewals ORDER BY id"
+    assert pg("SELECT 'rowid' FROM t") == "SELECT 'rowid' FROM t"
+
+
 def test_partial_unique_index_passes_through() -> None:
     text = "CREATE UNIQUE INDEX IF NOT EXISTS q ON reminder_queue (renewal_id) WHERE status = 'queued'"
     assert pg(text) == text
@@ -319,3 +325,30 @@ def test_iterating_a_cursor_and_closing(wrapped: PgConnection, fake: FakeDriver)
     wrapped.row_factory = sqlite3.Row  # code that sets it keeps working
     wrapped.close()
     assert fake.closed
+
+
+def test_emptying_a_table_restarts_its_ids_at_once(wrapped: PgConnection, fake: FakeDriver) -> None:
+    """SQLite gives max(id)+1, so an emptied table starts again at 1 even inside the same transaction (the demo
+    reset empties the book and imports it again in one transaction, and relies on the ids)."""
+    realign = ("SELECT setval(pg_get_serial_sequence('renewals', 'id'),"
+               " COALESCE((SELECT MAX(id) FROM renewals), 0) + 1, false)")
+    with db.transaction(wrapped):
+        wrapped.execute("DELETE FROM renewals")
+        sent = _sql(fake)
+        assert sent[sent.index("DELETE FROM renewals") + 1:].count(realign) == 1
+    assert _sql(fake).count(realign) == 1  # a COMMIT keeps it
+
+
+def test_a_rolled_back_empty_realigns_the_ids_again(wrapped: PgConnection, fake: FakeDriver) -> None:
+    """setval is not undone by a ROLLBACK: the ids are set again from the rows that came back."""
+    with pytest.raises(RuntimeError):
+        with db.transaction(wrapped):
+            wrapped.execute("DELETE FROM renewals")
+            raise RuntimeError("undo")
+    sent = _sql(fake)
+    rollback = sent.index("ROLLBACK")
+    assert any("setval(pg_get_serial_sequence('renewals'" in sql for sql in sent[rollback + 1:])
+    before = len([sql for sql in sent if "setval" in sql])
+    wrapped.execute("DELETE FROM renewals WHERE id = ?", (3,))  # a partial delete never restarts ids
+    wrapped.execute("DELETE FROM settings")  # no id column: nothing to restart
+    assert len([sql for sql in _sql(fake) if "setval" in sql]) == before

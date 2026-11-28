@@ -176,7 +176,10 @@ def ensure_outbox(conn: Any) -> None:
 
 def enqueue(conn: Any, topic: str, payload: Any, key: str, *, now: datetime | None = None,
             delay_seconds: float = 0, max_attempts: int | None = None) -> int:
-    """Put one message in the outbox, once per ``key``. Returns the row id. Takes ``conn`` and never commits.
+    """Put one message in the outbox, once per ``key``. Returns the row id.
+
+    Inside the caller's transaction it joins it (so the row lands with the step that made it, or not at all);
+    outside one, the insert is its own small transaction.
 
     The same key with the same topic and payload gives back the row that is there. The same key with something
     else is a bug in the caller and raises ``OutboxConflict``.
@@ -632,5 +635,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__ == "__main__":  # run the copy in app.runtime, so there is one set of classes (pause imports it too)
+    from app.runtime import main as _main
+
+    sys.exit(_main())

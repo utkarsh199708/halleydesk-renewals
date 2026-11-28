@@ -22,6 +22,7 @@ unredacted.
 from __future__ import annotations
 
 import itertools
+import re
 import sqlite3
 import threading
 from datetime import date, datetime
@@ -33,6 +34,8 @@ from app.storage import dialect
 IDLE = 0  # psycopg's TransactionStatus.IDLE
 _CONTROL = ("BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE")
 _savepoints = itertools.count(1)
+_DELETE_ALL = re.compile(r'^\s*DELETE\s+FROM\s+"?(\w+)"?\s*$', re.IGNORECASE)
+_ROLLBACK_TO = re.compile(r"^\s*ROLLBACK\s+(?:WORK\s+|TRANSACTION\s+)?TO\b", re.IGNORECASE)
 
 _ready: set[str] = set()
 _ready_lock = threading.Lock()
@@ -212,6 +215,7 @@ class PgConnection:
         self._raw = raw
         self._statement_savepoints = statement_savepoints
         self._id_tables: set[str] | None = None
+        self._emptied: set[str] = set()  # tables emptied in the open transaction: realign their ids on ROLLBACK
         self.row_factory: Any = None  # set by code written for sqlite3; rows are always Row here
         self.isolation_level = None
 
@@ -280,6 +284,7 @@ class PgConnection:
                     self._run(f"RELEASE SAVEPOINT {name}", ()).close()
                 raise
             self._run(f"RELEASE SAVEPOINT {name}", ()).close()
+        self._after(text)
         description = getattr(raw, "description", None)
         rowcount = getattr(raw, "rowcount", -1)
         lastrowid = None
@@ -289,6 +294,33 @@ class PgConnection:
             lastrowid = int(row[0]) if row is not None else None
             return PgCursor(lastrowid=lastrowid, rows=[], rowcount=rowcount)
         return PgCursor(raw, rowcount=rowcount, description=description)
+
+    def _after(self, text: str) -> None:
+        """Keep SQLite's ids: a table emptied by ``DELETE FROM t`` starts again at max(id) + 1, as a rowid does.
+
+        The demo reset (``app.seed``) empties the book and imports it again in ONE transaction, so the sequence is
+        set at once. ``setval`` is not undone by a ROLLBACK, so after a ROLLBACK the ids of those tables are set
+        again from the rows that came back. Do not empty a table while other processes write to it.
+        """
+        word = text.split(None, 1)[0].upper() if text.strip() else ""
+        if word in ("COMMIT", "END"):
+            self._emptied.clear()
+        elif word == "ROLLBACK" and not _ROLLBACK_TO.match(text):
+            self._realign(self._emptied)
+        else:
+            emptied = _DELETE_ALL.match(text)
+            if emptied and emptied.group(1).lower() in self._tables_with_id():
+                table = emptied.group(1).lower()
+                self._realign({table})
+                if self.in_transaction:
+                    self._emptied.add(table)
+
+    def _realign(self, tables: set[str]) -> None:
+        for table in sorted(tables):
+            self._run(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'),"
+                      f" COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)", ()).close()
+        if tables is self._emptied:
+            self._emptied = set()
 
     def executemany(self, sql: str, seq_of_params: Iterable[Iterable[Any]]) -> PgCursor:
         total = 0
@@ -310,10 +342,12 @@ class PgConnection:
     def commit(self) -> None:
         if self.in_transaction:
             self._run("COMMIT", ()).close()
+        self._emptied.clear()
 
     def rollback(self) -> None:
         if self.in_transaction:
             self._run("ROLLBACK", ()).close()
+            self._realign(self._emptied)
 
     def close(self) -> None:
         try:
