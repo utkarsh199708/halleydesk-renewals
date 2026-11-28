@@ -654,3 +654,7 @@ def render_findings(findings: list[Finding]) -> str:
 
 def deep(value: Any) -> Any:
     return copy.deepcopy(value)
+
+
+def timedelta_minutes(minutes: float) -> timedelta:
+    return timedelta(minutes=minutes)
