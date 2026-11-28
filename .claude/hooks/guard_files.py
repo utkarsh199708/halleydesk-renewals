@@ -141,7 +141,7 @@ def is_user_git_config(path: str, cwd: str) -> bool:
     if os.path.basename(resolved) == ".gitconfig" or resolved == "/etc/gitconfig" or resolved.endswith("/.config/git/config"):
         return True
     xdg = os.environ.get("XDG_CONFIG_HOME")
-    return bool(xdg) and resolved == h.resolve(os.path.join(os.path.expanduser(xdg), "git", "config"), cwd).replace(os.sep, "/")
+    return bool(xdg) and resolved == h.posix_path(h.resolve(os.path.join(os.path.expanduser(xdg), "git", "config"), cwd))
 
 
 def check_path(path: str, session: Path, inp: dict | None, cwd: str, warnings: list) -> None:
