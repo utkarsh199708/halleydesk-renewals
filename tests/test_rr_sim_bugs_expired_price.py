@@ -89,7 +89,8 @@ def test_a_price_question_while_the_link_is_still_open_is_not_called_expired(con
 def test_the_other_expired_turns_are_not_said_twice(conn, make_renewal) -> None:
     renewal = _pending(conn, make_renewal)
     clock.advance(days=7)
-    for words in ("send me the payment link again", "confirm", "show me the prices"):
+    for words in ("send me the payment link again", "confirm"):
         reply = ask(conn, renewal, words)
-        assert reply.text.count("expired") <= 1 and render.list_closed("en") in reply.text or "expired" in reply.text
-        assert reply.text.count("Talk to a person") <= 1
+        assert reply.text.count("has expired") == 1 and reply.text.count("Talk to a person") == 1, words
+    closed = ask(conn, renewal, "show me the prices")        # the card after this reply says what is open
+    assert closed.text == render.list_closed("en") and closed.show_options is True

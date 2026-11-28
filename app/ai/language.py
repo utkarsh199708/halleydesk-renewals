@@ -145,9 +145,10 @@ def detect(text: str | None) -> str:
 # A verb that goes the wrong way (RR-127): "NCB discount ₹3,548 se badhkar ₹0 ho gaya" says the discount rose to zero. For a pair
 # of amounts joined by "se" ("from"), the verb between them must go the way the amounts go. Only the verb stems that cannot mean
 # the other thing in a sentence about an amount are listed; a verb that is neither ("se ₹0 ho gaya") is not checked.
-_AMOUNT = r"(?:₹\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?%)"
-_RISE_WORDS = r"badh\w*|zyada\s*ho\w*|upar\s*ja\w*|chadh\w*|increas\w*|rose|ris\w+|raised"
-_FALL_WORDS = r"ghat\w*|kam\s*ho\w*|neeche\s*ja\w*|gir\w*|utar\w*|decreas\w*|fell|fallen|drop\w*|reduc\w*"
+_AMOUNT = r"(?:(?:₹|\brs\.?|\binr)\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?%)"
+# "badhiya" (good) and "ghatiya" (poor) are not the verbs: only the verb forms are listed
+_RISE_WORDS = r"badh(?:kar|ke|akar|a|ta|ti|te|i|na|ne)?|zyada\s*ho\w*|upar\s*ja\w*|chadh\w*|increas\w*|rose|ris\w+|raised"
+_FALL_WORDS = r"ghat(?:kar|ke|akar|a|ta|ti|te|i|na|ne)?|kam\s*ho\w*|neeche\s*ja\w*|gir\w*|utar\w*|decreas\w*|fell|fallen|drop\w*|reduc\w*"
 _RISES = rf"(?:{_RISE_WORDS}|(?:went|goes|go|came|come)\s+up)"
 _FALLS = rf"(?:{_FALL_WORDS}|(?:went|goes|go|came|come)\s+down)"
 _HI_FROM_TO = re.compile(rf"({_AMOUNT})\s+se\s+((?:\w+\s?){{1,3}}?)\s*({_AMOUNT})", re.I)

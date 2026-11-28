@@ -42,6 +42,8 @@ PURE_QUESTIONS = [
     "I don't want to change my address. I just want to know whether I can change it later.",
     "Can you tell me whether the bank's name can be removed after renewal?",
     "Let me know if a refund is possible when I cancel the policy.",
+    "Wanted to know if the bank's name can be removed.",           # the bare past tense too
+    "I wondered whether the bank's name can be removed after renewal.",
 ]
 
 # Plain requests for a change: handed over by code, with the reason that says what was asked for (RR-116).
@@ -53,7 +55,23 @@ BANK_REQUESTS = [
     "Could the team remove the bank's name, please?",
     "Bank name removal from policy.",
 ]
-ADDRESS_REQUESTS = ["I'd like my address updated on the policy."]
+ADDRESS_REQUESTS = [
+    "I'd like my address updated on the policy.",
+    "Get my address updated on the policy.",                       # gate finding 2
+    "Have my address changed on the policy.",
+]
+# A clear request stays one whatever "later", "after renewal", a trailing "?" or "wonder" says next to it (gate finding 1).
+BANK_REQUESTS += [
+    "Please remove the bank's name after renewal?",
+    "Please remove the bank's name later?",
+    "Remove the bank's name after renewal, please?",
+    "I wonder if you could remove the bank's name.",
+    "I need to know nothing more, just remove the bank's name.",
+    # gate finding 2: the forms next to the ticket's own examples
+    "Help me get the bank's name removed.",
+    "I don't want the bank's name on my policy anymore.",
+    "Don't forget to remove the bank's name.",
+]
 REQUESTS = [(words, simulated.HANDOFF_BANK) for words in BANK_REQUESTS] + [
     (words, simulated.HANDOFF_CHANGE) for words in ADDRESS_REQUESTS]
 
@@ -184,3 +202,17 @@ def test_in_claude_mode_code_hands_a_plain_request_over_whatever_the_model_wrote
     _claude_turn(renewal["id"], words, _message(_text("That is a change to the policy itself, which is outside renewal.")))
     after = _row(conn, renewal["id"])
     assert after["handled_by"] == "operator" and after["handoff_reason"] == reason
+
+
+@pytest.mark.parametrize(("words", "reason"), REQUESTS)
+def test_in_claude_mode_the_models_own_handoff_for_a_plain_request_stands(conn, make_renewal, words, reason) -> None:
+    """Gate finding 1: code must not withdraw the model's correct handoff because the sentence says "later" or ends in "?"."""
+    renewal = make_renewal(state="quotes_shown")
+    _claude_turn(
+        renewal["id"], words,
+        _message(_text("I've asked a person from the team to help with this."), _request_person(reason)),
+        _message(_text("I've asked a person from the team to help with this.")),
+    )
+    after = _row(conn, renewal["id"])
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == reason
+    assert simulated.only_asks_about_a_change(words) is False

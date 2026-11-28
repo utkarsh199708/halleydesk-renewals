@@ -123,7 +123,12 @@ OTHER_CHANGE = _rx(r"\bendorsement\b", r"\bchange\s+(my\s+|the\s+)?(address|name
                    # a wish for it, said as "I want / I'd like my address updated on the policy" (RR-116). Without the "I" ("Need to
                    # get my address changed", "Name correction on policy") it stays a miss, as KNOWN_ISSUES item 24 lists.
                    r"\b(i|we)(['’]d\s+like|\s+(want|need|wish|would\s+like))\s+(my|the|our)\s+(\w+\s+)?(address|name|nominee)\s+"
-                   r"(updated|changed|corrected|modified|amended|fixed|transferred)\b")
+                   r"(updated|changed|corrected|modified|amended|fixed|transferred)\b",
+                   # an instruction that opens the sentence: "Get my address updated on the policy", "Help me get my name corrected".
+                   # Not after "Need to": "Need to get my address changed" stays a miss, as KNOWN_ISSUES item 24 lists.
+                   r"^\W*(?:(?:and|but|so|ok|okay|hi|hello|hey|also|ria)\W+)*(?:(?:please|pls|plz|kindly)\W+)?(?:help\s+me\s+(?:to\s+)?)?"
+                   r"(?:get|have)\s+(?:my|the|our)\s+(?:\w+\s+)?(?:address|name|nominee)\s+"
+                   r"(?:updated|changed|corrected|modified|amended|fixed|transferred)\b")
 CLAIM_PAST = _rx(r"\b(i|we)\s+(had|have\s+had|made|filed|raised|lodged|took|claimed|got)\s+(a\s+|one\s+|an\s+)?"
                  r"(insurance\s+)?claim", r"\bclaim\s+(last|this|in)\s+(month|year|week)\b",
                  r"\bthere\s+was\s+a\s+claim\b", r"\b(had|was\s+in|met\s+with)\s+an?\s+accident\b",
@@ -271,6 +276,8 @@ BANK_REMOVAL = _rx(
     r"\b(bank|financier|hypothecation|lender)\b",
     r"\b(bank|financier|hypothecation|lender)\b[^.?!]*\b(remov\w+|delet\w+|dropped|taken\s+off|hata\w*|hatwa\w*|nikal\w*|nikaal\w*)\b",
     r"\btake\b[^.?!]*\b(bank|financier|hypothecation|lender)\b[^.?!]*\boff\b",      # "Take the bank's name off my policy"
+    r"\b(?:i|we)\s+(?:do\s*n[o']?t|don['’]?t|dont)\s+want\s+(?:the\s+|my\s+|our\s+)?(?:bank|hypothecation|financier|lender)\b"
+    r"[^.?!]*\b(?:on|in|from|anymore|any\s+more|now|there)\b",                              # "I don't want the bank's name on my policy anymore"
 )
 _CHANGE_SENTENCE = re.compile(r"[^.!?\n]+[.!?\n]*")
 _OPENING_WORDS = r"^\W*(?:(?:and|but|so|ok|okay|hi|hello|hey|also|ria)\W+)*"
@@ -318,6 +325,18 @@ _ASKS_FOR = _rx(
     # change on my policy", "Nominee change") stay as KNOWN_ISSUES item 24 lists them.
     _OPENING_WORDS + r"(?:the\s+|my\s+)?(?:bank(?:['’]s)?(?:\s+name)?|hypothecation|financier)\s+(?:removal|deletion|endorsement)\b",
     _OPENING_WORDS + r"(?:removal|deletion)\s+of\s+(?:the\s+|my\s+|our\s+)?(?:bank(?:['’]s)?(?:\s+name)?|hypothecation|financier)\b",
+    # "just remove the bank's name", "simply remove ..." after a clause (gate finding 1)
+    r"[,;:]\s*(?:just|simply|only)\s+(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|take\s+off)\b",
+    # "I wonder if you could remove ...": the wish for information goes on to ask us (gate finding 1)
+    r"\b(?:if|whether)\s+(?:you|u|(?:the\s+|your\s+|our\s+)?team|someone|somebody|anyone)\s+(?:could|can|would|will)\s+"
+    r"(?:(?:please|kindly)\s+)?(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|take\s+off|get|have)\b",
+    # "Help me get the bank's name removed", "Don't forget to remove ...", "Remember to ...", "Make sure you remove ..." (gate finding 2)
+    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)help\s+me\s+(?:to\s+)?(?:get|have)\b",
+    r"\b(?:don['’]?t\s+forget\s+to|do\s+not\s+forget\s+to|dont\s+forget\s+to|remember\s+to|make\s+sure(?:\s+you|\s+to)?)"
+    r"\s*(?:remov|delet|chang|updat|correct|cancel|modif|endors|amend|transfer|drop|fix)\w*",
+    # "I don't want the bank's name on my policy anymore"
+    r"\b(?:i|we)\s+(?:do\s*n[o']?t|don['’]?t|dont)\s+want\s+(?:the\s+|my\s+|our\s+)?(?:bank|hypothecation|financier|lender)\b"
+    r"[^.?!]*\b(?:on|in|from|anymore|any\s+more|now|there)\b",
     r"\b(required|needed|zaroori)\b",
     r"\b(kar|karwa|hata|hatwa|badal|badalwa|nikal|nikaal)\s*(do|dijiye|dena|dein|den|lijiye)\b",
     r"\b(karna|karwana|hatana|hatwana|badalna|badalwana|nikalna|nikalwana)\s+(hai|h|chahta|chahti|chahte|chahiye)\b",
@@ -348,15 +367,25 @@ _REQUEST_OF_US = _rx(
 )
 
 
+# An instruction that opens the sentence is a request, whatever comes after it: "Please remove the bank's name after renewal?",
+# "Remove the bank's name later, please?". Neither a "?" nor "later" turns it into a question.
+_IMPERATIVE = re.compile(
+    _OPENING_WORDS + r"(?:(?:please|pls|plz|kindly)\W+)?(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|"
+    r"take\s+(?:[\w'’]+\s+){0,5}?off)\s+(?:the|my|our|this|that|it|bank|hypothecation|financier|address|name|nominee)\b", re.I)
+# "please" straight before the verb asks for it whatever else the sentence says
+_PLEASE_VERB = re.compile(r"\b(?:please|pls|plz|kindly)\s+(?:remove|delete|change|update|correct|cancel|modify|edit|drop|fix|transfer|"
+                          r"take\s+(?:[\w'’]+\s+){0,5}?off|get|have)\b", re.I)
 # A wish for INFORMATION is not a wish for the change (RR-114, RR-115): "I want to know if the bank's name can be removed", "I
 # would like to understand whether ...", "I'm wondering whether ...", "Please tell me: is a refund possible?", "Let me know if
 # ...", "I'm only asking: ...". The opening "please" goes with them.
 _ASK_POLITELY = r"(?:(?:please|pls|plz|kindly)\s+)?"
 _INFO_WISH = _rx(
-    r"\b(?:want|wanna|need|wish|like|would\s+like|hope|hoping|trying|curious|keen)\s+(?:\w+\s+)?to\s+(?:just\s+)?"
+    r"\b(?:want|wanted|wanna|need|needed|wish|wished|like|liked|would\s+like|hope|hoped|hoping|trying|tried|curious|keen)\s+"
+    r"(?:\w+\s+)?to\s+(?:just\s+)?"
     r"(?:know|understand|find\s+out|check|ask|clarify|learn|confirm\s+(?:if|whether)|see\s+(?:if|whether|how)|"
     r"be\s+sure|make\s+sure)\b",
-    r"\b(?:wonder|wondering|curious)\b", r"\b(?:just|only|simply)\s+(?:asking|enquiring|inquiring|checking|curious)\b",
+    r"\b(?:wonder|wondering|wondered|curious)\b(?!\s+(?:if|whether)\s+(?:you|u|the\s+team|someone|somebody|anyone)\s+"
+    r"(?:could|can|would|will)\b)",             # "I wonder if you could remove the bank's name" is a request r"\b(?:just|only|simply)\s+(?:asking|enquiring|inquiring|checking|curious)\b",
     r"\basking\s+(?:if|whether|how|what|when|why|about)\b",
     _ASK_POLITELY + r"\b(?:tell\s+me|let\s+me\s+know|help\s+me\s+understand|explain\s+(?:to\s+me\s+)?(?:if|whether|how|what|why|when))\b",
     r"\b(?:my|one|a\s+quick|a\s+small)\s+question\b", r"\bfor\s+(?:my\s+)?information\b",
@@ -392,7 +421,8 @@ def _without_the_wish_to_know(sentence: str) -> str:
     plain = _INFO_WISH.sub(" ", plain)
     plain = _CONDITION.sub(" ", plain)
     plain = _NOT_WANTING.sub(" ", plain)
-    if _LATER.search(plain) and plain.rstrip().endswith("?"):
+    if (_LATER.search(plain) and plain.rstrip().endswith("?")
+            and not _IMPERATIVE.search(plain) and not _PLEASE_VERB.search(plain)):
         plain = _PLEASE.sub(" ", plain)
     return plain
 
@@ -411,6 +441,8 @@ def _requests_of_us(sentence: str) -> bool:
 def _is_a_question(sentence: str) -> bool:
     """A sentence that asks nothing of us: a question that is not a polite request ("Is the loan paid off if the car is
     stolen?"), a wish for information ("I want to know if ...") or a wish to leave things as they are ("Please don't ...")."""
+    if _IMPERATIVE.search(sentence):
+        return False                       # "Please remove the bank's name later?": asked for, whatever the mark says
     if _INFO_ASK.search(sentence) and not _asks_of_us(sentence):
         return True
     if _POLITE_ASK.search(sentence):

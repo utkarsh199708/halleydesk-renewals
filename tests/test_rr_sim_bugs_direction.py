@@ -20,6 +20,8 @@ WRONG_WAY = [
     "Premium ₹14,948 se ghatkar ₹15,508 ho gaya.",
     "Premium ₹14,948 se kam hokar ₹15,508 ho gaya hai.",
     "Discount ₹0 se ghat kar ₹3,548 ho gaya.",
+    "NCB discount Rs 3,548 se badhkar Rs 0 ho gaya.",
+    "NCB discount Rs. 3,548 se badhkar Rs. 0 ho gaya.",
     "The NCB discount rose from ₹3,548 to ₹0.",
     "The premium fell from ₹14,948 to ₹15,508.",
 ]
@@ -39,6 +41,9 @@ RIGHT_WAY = [
     "Aapka NCB 35% se badhkar 50% ho gaya.",
     "Yeh sabse kam premium se ₹560 zyada hai.",
     "Is saal ka premium ₹15,508 hai.",
+    # "badhiya" (good) and "ghatiya" (poor) are not "rose" and "fell" (gate finding 4)
+    "SBI General ₹14,948 se badhiya deal ₹13,000 mein hai.",
+    "HDFC ERGO ₹15,508 se ghatiya cover ₹20,000 ka hai.",
     "",
 ]
 
