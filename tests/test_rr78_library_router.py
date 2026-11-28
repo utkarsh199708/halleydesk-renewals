@@ -487,6 +487,19 @@ def test_a_fixed_topic_always_gets_the_library_answer(conn, make_renewal, switch
         assert any(ch.isdigit() for ch in reply["body"]["text"])
 
 
+def test_a_broken_router_still_gives_an_identity_question_the_library_answer(conn, make_renewal, switched_on,
+                                                                           monkeypatch) -> None:
+    fake_model(monkeypatch, message(text_block("I'm Ria, the automated renewal assistant.")))
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("router broke")
+
+    monkeypatch.setattr(router, "classify", broken)
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], "who are you?"))
+    assert reply["answered_by"] == "simulated" and reply["body"]["text"].startswith("I'm Ria, an automated assistant")
+
+
 # ------------------------------------------------------------------ what the library never touches
 
 
