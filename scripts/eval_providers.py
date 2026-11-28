@@ -11,6 +11,10 @@ data location. The app never imports this file: a test proves the app imports an
 The rubric and pairwise judges and the deterministic check are plain callables (``Judges``, ``check``): the judge and pairwise
 harnesses of RR-89 / RR-90 plug in behind them. This module does not import them.
 
+ADAPTER POINT (expected names, to be wired later): ``Judges.rubric`` wraps ``scripts/eval_judge.py`` (score one reply 0..1) and
+``Judges.pairwise`` wraps ``scripts/eval_pairwise.py`` (candidate versus baseline reply: "cand", "base" or "tie"); ``check`` wraps the
+deterministic checks of ``tests/eval/checks.py``. Until then the tests use plain lambdas.
+
 REAL RUN (OFF BY DEFAULT). ``real_client`` can build a LiteLLM-backed client, but only when BOTH ``RENEWALS_BAKEOFF_REAL`` and
 ``RENEWALS_BAKEOFF_FOUNDER_YES`` are set to ``1`` AND the provider's own key variable is set. A founder yes is required before any
 synthetic data is sent to a non-Anthropic provider: set the second variable only after that yes. Keys are read by variable NAME only
