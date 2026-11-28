@@ -16,7 +16,7 @@ import csv
 import hashlib
 import importlib.util
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -409,6 +409,7 @@ async def test_after_two_demo_resets_in_one_process_every_showing_has_its_decisi
     seed.reset()
     assert unmatched_showings(conn) == []
     before = len(ranking_rules.read_log())
+    clock.set_fixed(clock.now() + timedelta(minutes=7))  # a live server's clock moves on between resets
     seed.reset()  # same process, same quote-set ids, new created_at
     assert len(ranking_rules.read_log()) > before
     assert unmatched_showings(conn) == []

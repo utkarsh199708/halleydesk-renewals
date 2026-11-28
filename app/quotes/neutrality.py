@@ -93,15 +93,25 @@ def disclose_next_best(decision: Decision) -> Decision:
 
 
 def parse_month(text: str) -> tuple[date, date]:
-    """'2026-11' as (first day, first day of the next month). Raises ValueError."""
+    """'2026-11' as (first day, first day of the next month).
+
+    Raises ValueError for text that is not YYYY-MM, and for a month whose report cannot be worked out
+    (its year-before lookup or the next month falls outside the calendar), so callers can refuse it.
+    """
     parts = (text or "").strip().split("-")
     if len(parts) != 2 or len(parts[0]) != 4 or len(parts[1]) != 2 or not all(part.isdigit() for part in parts):
         raise ValueError(f"{text!r} is not a month; write it as YYYY-MM, for example 2026-11.")
     year, month = int(parts[0]), int(parts[1])
     if not 1 <= month <= 12:
         raise ValueError(f"{text!r} is not a month; write it as YYYY-MM, for example 2026-11.")
-    start = date(year, month, 1)
-    end = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    try:
+        start = date(year, month, 1)
+        end = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+        # Every report on the month looks a year back (rolling 12 months, the financial year): check now.
+        _a_year_before(start)
+        financial_year_start(start)
+    except ValueError as error:
+        raise ValueError(f"{text!r} is out of range; a report needs a month from 0002-01 to 9999-11.") from error
     return start, end
 
 
