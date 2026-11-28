@@ -3,7 +3,10 @@
 * One secret. It comes from RENEWALS_SECRET; if that is unset it is read from
   ``var/secret``; if that file does not exist it is generated once and saved
   there, so pay links and document links survive a restart (FR-64).
-* ``sign_token`` / ``verify_token`` make the signed, expiring links.
+* ``sign_token`` / ``verify_token`` make the signed, expiring links. A link is
+  also bound to the reset generation, so Reset demo ends every older link, and a
+  pay or document link to its row's stamp (``row_key``, ``verify_row_token``), so a
+  row made again under the same id is not opened by an older link (RR-101).
 * ``hmac_sign`` / ``hmac_verify`` sign raw bodies (payment events).
 * Three small middlewares: response headers, a 64 KB body cap, and the access
   code gate used when the app is reachable from other machines (FR-52, FR-56).
@@ -93,6 +96,54 @@ def derive_key(purpose: str) -> bytes:
 
 
 # --------------------------------------------------------------------------
+# The link generation (RR-101)
+# --------------------------------------------------------------------------
+#
+# Reset demo empties every table, so row ids start again and the next owner's payment or policy gets
+# the id an older link names. The secret survives a reset (FR-64), so the links are bound to a
+# "generation" instead: a random word saved in a file beside the database, replaced on every reset.
+# The key of a pay or document link is derived from the secret and that word, so a link made before a
+# reset no longer verifies after it. A restart reads the same file, so links still survive a restart.
+# No file (a database that was never reset) is the first generation and uses the plain link key.
+# The access cookie keeps the plain link key: a reset does not log the founder out.
+
+
+def _generation_path() -> Path:
+    db_path = get_settings().db_path
+    return db_path.with_name(db_path.name + ".link-generation")
+
+
+def link_generation() -> str:
+    """The current link generation: the saved word, or "" when no reset has made one yet."""
+    try:
+        return _generation_path().read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def new_link_generation() -> None:
+    """Start a new link generation: every pay and document link made before this stops verifying.
+
+    Called by Reset demo before the demo is built again. The word is written to a temporary file and
+    moved into place, so a reader sees the old word or the new one, never half a word.
+    """
+    path = _generation_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    temporary.write_text(secrets.token_urlsafe(16), encoding="ascii")
+    os.replace(temporary, path)
+
+
+def _link_key() -> bytes:
+    """The key of pay and document links: the plain link key bound to the current generation."""
+    generation = link_generation()
+    base = derive_key("link")
+    if not generation:
+        return base
+    return hmac.new(base, b"generation:" + generation.encode("ascii"), hashlib.sha256).digest()
+
+
+# --------------------------------------------------------------------------
 # Signed, expiring tokens
 # --------------------------------------------------------------------------
 
@@ -117,25 +168,28 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text.encode("ascii") + b"=" * (-len(text) % 4))
 
 
-def sign_token(payload: dict[str, Any], ttl_seconds: int) -> str:
+def sign_token(payload: dict[str, Any], ttl_seconds: int, *, key: bytes | None = None) -> str:
     """Sign ``payload`` with an expiry ``ttl_seconds`` from now.
 
     token = base64url(payload) + "." + base64url(HMAC-SHA256(key, payload)).
     The payload gets an ``exp`` field (seconds since 1970). It is readable by
     anyone who holds the token, so put ids in it, never personal details.
+    ``key`` defaults to the link key of the current generation (RR-101), so a
+    token made before a Reset demo does not verify after it.
     """
     body = dict(payload)
     body["exp"] = int(clock.now().timestamp()) + int(ttl_seconds)
     raw = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    signature = hmac.new(derive_key("link"), raw, hashlib.sha256).digest()
+    signature = hmac.new(key if key is not None else _link_key(), raw, hashlib.sha256).digest()
     return f"{_b64(raw)}.{_b64(signature)}"
 
 
-def verify_token(token: str) -> dict[str, Any]:
-    """Return the payload of a token made by ``sign_token``.
+def verify_token(token: str, *, key: bytes | None = None, ignore_expiry: bool = False) -> dict[str, Any]:
+    """Return the payload of a token made by ``sign_token`` with the same ``key``.
 
-    Raises TokenInvalid for a malformed or tampered token and TokenExpired for
-    one that is past its time. Both are TokenError.
+    Raises TokenInvalid for a malformed or tampered token, or one made before
+    the last Reset demo, and TokenExpired for one that is past its time. Both
+    are TokenError.
     """
     try:
         raw_part, signature_part = token.split(".")
@@ -143,7 +197,7 @@ def verify_token(token: str) -> dict[str, Any]:
         signature = _unb64(signature_part)
     except (AttributeError, ValueError, UnicodeError):
         raise TokenInvalid("This link is not valid.") from None
-    expected = hmac.new(derive_key("link"), raw, hashlib.sha256).digest()
+    expected = hmac.new(key if key is not None else _link_key(), raw, hashlib.sha256).digest()
     if not hmac.compare_digest(signature, expected):
         raise TokenInvalid("This link is not valid.")
     try:
@@ -151,9 +205,94 @@ def verify_token(token: str) -> dict[str, Any]:
         expires = int(payload["exp"])
     except (ValueError, KeyError, TypeError):
         raise TokenInvalid("This link is not valid.") from None
-    if clock.now().timestamp() > expires:
+    if clock.now().timestamp() > expires and not ignore_expiry:
         raise TokenExpired("This link has expired.")
     return payload
+
+
+# --------------------------------------------------------------------------
+# Links bound to their row (RR-101)
+# --------------------------------------------------------------------------
+#
+# A re-seeded book (a restart on Cloud Run loses the var directory, so also the saved generation, while the
+# secret comes from RENEWALS_SECRET) starts the row ids again under the same key. So a pay link is also
+# bound to its payment's ``created_at`` and a document link to its policy's ``issued_at``: the route reads
+# the row the link names and checks the link against that row's stamp. A row made later under the same id
+# has another stamp, and the old link does not open it.
+
+
+def row_key(stamp: str | None) -> bytes:
+    """The key of a link to one row: the link key of the current generation bound to the row's stamp."""
+    return hmac.new(_link_key(), b"row:" + str(stamp or "").encode("utf-8"), hashlib.sha256).digest()
+
+
+MAX_TOKEN_LENGTH = 512
+"""The longest token ``peek_token`` will read. A real pay or document link is about 140 characters."""
+
+
+def peek_token(token: str) -> dict[str, Any] | None:
+    """The payload of a token WITHOUT checking it, or None when it cannot be read.
+
+    Only for finding the row whose stamp the token must then be checked against (``verify_row_token``).
+    Nothing read here may be shown or acted on before that check. The input is anyone's, and it is read
+    before its signature is checked, so it is bounded first: a token longer than ``MAX_TOKEN_LENGTH`` is
+    not read at all, and a payload that cannot be decoded (a deeply nested one raises RecursionError) is
+    not valid. It never raises.
+    """
+    if not isinstance(token, str) or len(token) > MAX_TOKEN_LENGTH:
+        return None
+    try:
+        raw_part, _ = token.split(".")
+        payload = json.loads(_unb64(raw_part))
+    except (AttributeError, ValueError, UnicodeError, RecursionError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+MAX_ROW_ID = 2**63 - 1  # the largest id SQLite can hold
+
+
+def row_id(value: Any) -> int | None:
+    """An id read from an unverified token as a row id, or None when no row can have it (RR-101).
+
+    Checked before the lookup: SQLite cannot take an integer beyond 64 bits, and such a link is simply
+    not valid, never a server error.
+    """
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_ROW_ID:
+        return None
+    return value
+
+
+def verify_row_token(token: str, stamp: str | None, *, ignore_expiry: bool = False) -> dict[str, Any]:
+    """Verify a link against the row it names. Raises TokenInvalid or TokenExpired like ``verify_token``.
+
+    A token that is not bound to this row never opens it. A token that is not bound to any row but is
+    otherwise genuine (made before this rule) is only told apart when it has expired, so the owner reads
+    "expired" (410), never another owner's row.
+
+    ``ignore_expiry`` lets a genuine link to this row past its time through, for a reader that has a reason
+    to answer about a settled row (a paid payment: the "already paid" page). The signature and the row
+    binding are always checked; an unbound link never benefits.
+    """
+    try:
+        return verify_token(token, key=row_key(stamp), ignore_expiry=ignore_expiry)
+    except TokenInvalid:
+        verify_token(token)  # raises TokenExpired (or TokenInvalid) for an unbound link
+        raise TokenInvalid("This link is not valid.") from None
+
+
+def new_link_generation_if_the_book_is_empty() -> None:
+    """At start-up, before an empty book is seeded: a new link generation, so no link of an earlier book
+    verifies on the rows of the new one. A start-up that finds a book changes nothing (FR-64)."""
+    from app import db
+
+    conn = db.connect()
+    try:
+        empty = conn.execute("SELECT 1 FROM renewals LIMIT 1").fetchone() is None
+    finally:
+        conn.close()
+    if empty:
+        new_link_generation()
 
 
 def hmac_sign(raw_body: bytes, purpose: str = "event") -> str:
@@ -219,7 +358,7 @@ def note_failed_login() -> None:
 def make_access_cookie() -> str:
     """The value of the access cookie for someone who gave the right code."""
     code = get_settings().access_code or ""
-    return sign_token({"scope": "access", "mark": _code_mark(code)}, ACCESS_COOKIE_TTL)
+    return sign_token({"scope": "access", "mark": _code_mark(code)}, ACCESS_COOKIE_TTL, key=derive_key("link"))
 
 
 def access_cookie_ok(value: str | None) -> bool:
@@ -228,7 +367,7 @@ def access_cookie_ok(value: str | None) -> bool:
     if not code or not value:
         return False
     try:
-        payload = verify_token(value)
+        payload = verify_token(value, key=derive_key("link"))  # not bound to the reset generation
     except TokenError:
         return False
     return payload.get("scope") == "access" and hmac.compare_digest(str(payload.get("mark", "")), _code_mark(code))
