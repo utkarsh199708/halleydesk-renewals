@@ -119,6 +119,13 @@ def _figure_note(figure: dict[str, Any] | None, language: str) -> str:
     return f" ({label})"
 
 
+def _shown(figure: Any) -> Any:
+    """RR-12: the figure, or None when RENEWALS_TATA_FIT is on and it names no source (a sample is not shown)."""
+    from app.engine import cards_tata
+
+    return None if figure and cards_tata.enabled() and not cards_tata.is_sourced(figure) else figure
+
+
 def _option(facts: dict[str, Any], code: str | None = None, *, current: bool = False) -> dict[str, Any] | None:
     for option in facts.get("options", []):
         if (current and option.get("is_current_insurer")) or (code and option.get("insurer_code") == code):
@@ -265,9 +272,9 @@ def cheapest(facts: dict[str, Any], language: str) -> str:
 
 def _service_bits(option: dict[str, Any], language: str) -> list[str]:
     bits = []
-    if "claims_paid" in option:
+    if _shown(option.get("claims_paid")):
         bits.append(f"claims paid {pct(option['claims_paid']['value'])}")
-    if "garages" in option:
+    if _shown(option.get("garages")):
         bits.append(f"{count(option['garages']['value'])} garages")
     return bits
 
@@ -303,7 +310,7 @@ def _service_line(chosen: list[dict[str, Any]], language: str) -> str:
         bits = _service_bits(option, language)
         if bits:
             parts.append(f"{option['insurer_name']}: {', '.join(bits)}")
-            note = note or _figure_note(option.get("claims_paid") or option.get("garages"), language)
+            note = note or _figure_note(_shown(option.get("claims_paid")) or _shown(option.get("garages")), language)
     if not parts:
         return ""
     return " " + "; ".join(parts) + (f"{note.replace('figure', 'figures')}." if note else ".")
@@ -685,7 +692,7 @@ def help_choose(facts: dict[str, Any], partner: str, language: str) -> str:
             parts.append(_pick(language, f"None of the options shown is cashless at the workshop of {dealer}.",
                                f"Dikhaye gaye options mein se koi bhi {dealer} ke workshop par cashless nahi hai."))
     top = (facts.get("highest_claims_paid_overall") or [None])[0]
-    if top and top.get("claims_paid"):
+    if top and _shown(top.get("claims_paid")):
         share = f"{pct(top['claims_paid']['value'])}{_figure_note(top['claims_paid'], language)}"
         parts.append(_pick(language, f"Highest share of claims paid: {top['insurer_name']}, {share}.",
                            f"Claims paid ka sabse zyada share: {top['insurer_name']}, {share}."))

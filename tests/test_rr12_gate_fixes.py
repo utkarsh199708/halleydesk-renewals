@@ -122,6 +122,31 @@ def test_with_the_flag_on_a_draft_that_quotes_a_sample_figure_is_not_sent(conn, 
     assert "99.5" not in reply.text and "sample figure" not in reply.text
 
 
+class _TwoReplies(_OneReply):
+    """The first request gets ``first``; every later one gets ``second``."""
+
+    def __init__(self, first: str, second: str) -> None:
+        super().__init__(first)
+        self.later = _OneReply(second).reply
+        self.asked: list[Any] = []
+
+    async def create(self, **kwargs: Any) -> Any:
+        self.asked.append(kwargs)
+        return self.reply if len(self.asked) == 1 else self.later
+
+
+def test_with_the_flag_on_the_retry_is_told_to_leave_the_figure_out_and_no_person_is_asked(conn, make_renewal, monkeypatch) -> None:
+    from app.ai.agent import ClaudeAssistant
+
+    monkeypatch.setenv(FLAG, "on")
+    clean = "I can't pick for you. The cover is the same in all of them, and the choice is yours."
+    client = _TwoReplies(DRAFT, clean)
+    reply = ask(conn, make_renewal(state="engaged"), "which one should I take?", ClaudeAssistant(lambda: client))
+    assert reply.answered_by == "model" and reply.text == clean and reply.handoff_reason is None
+    told = str(client.asked[-1]["messages"]) + str(client.asked[-1].get("system", ""))
+    assert '"99.5%" is a claims-paid share with no named source (a sample figure): leave it out' in told
+
+
 def test_the_binding_rule_needs_the_flag_and_an_unsourced_figure(monkeypatch) -> None:
     def ledger(label: str) -> figures.Ledger:
         result = {"options": [{"insurer_name": "HDFC ERGO", "insurer_code": "HDFC_ERGO", "premium": 15508,

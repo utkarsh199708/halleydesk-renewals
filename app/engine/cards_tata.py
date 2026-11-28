@@ -155,11 +155,18 @@ def cis_link(insurer_code: str) -> str:
 
 
 def is_sourced(figure: Mapping[str, Any] | None) -> bool:
-    """True for a {value, label} figure whose label names a source (not 'sample figure')."""
+    """True for a {value, label} figure whose label names a source: 'Source: <name>, <year>' with a name that is
+    not blank. 'sample figure' in any case, a blank name and any other label are not sourced."""
     if not figure or figure.get("value") is None:
         return False
-    label = (figure.get("label") or "").strip()
-    return bool(label) and label != SAMPLE_LABEL
+    label = figure.get("label")
+    if not isinstance(label, str) or label.strip().lower() == SAMPLE_LABEL:
+        return False
+    head, colon, rest = label.strip().partition(":")
+    if not colon or head.strip().lower() != "source":
+        return False
+    name = rest.rsplit(",", 1)[0] if "," in rest else rest
+    return bool(name.strip())
 
 
 def sourced_only(options: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -184,10 +191,11 @@ def _text(key: str, **params: Any) -> str:
 
 
 def _years_on(day: date, years: int) -> date:
+    """The same day ``years`` later; 29 February becomes 1 March, so the day before is 28 February."""
     try:
         return day.replace(year=day.year + years)
     except ValueError:  # 29 February
-        return day.replace(year=day.year + years, day=28)
+        return date(day.year + years, 3, 1)
 
 
 def _as_date(value: Any) -> date | None:
@@ -202,14 +210,21 @@ def _as_date(value: Any) -> date | None:
 def tp_end_date(facts: cards.Facts) -> tuple[date | None, bool]:
     """(end date of the third-party cover, worked out?) for an own-damage policy.
 
-    The record's ``policy.tp_expiry_date`` (or ``third_party_expiry_date``) when it has one. Else three years from
-    the registration date for a car registered from September 2018, when that date is still to come. Else None.
+    The record's ``policy.tp_expiry_date`` (or ``third_party_expiry_date``) when it has one; when that value cannot
+    be read as a date, None (and a warning), never a worked-out date. Else three years from the registration date
+    for a car registered from September 2018, when that date is still to come. Else None.
     """
     extra = facts.record.policy.model_extra or {}
     for name in ("tp_expiry_date", "third_party_expiry_date"):
+        if extra.get(name) in (None, ""):
+            continue
         on_record = _as_date(extra.get(name))
-        if on_record is not None:
-            return on_record, False
+        if on_record is None:
+            # The record has a date we cannot read: never put a worked-out date in its place.
+            log.warning("policy.%s=%r on renewal %s is not a YYYY-MM-DD date; the card says the TP date is not on "
+                        "record.", name, extra.get(name), facts.record.renewal_id)
+            return None, False
+        return on_record, False
     registered = facts.record.vehicle.registration_date
     if registered < LONG_TERM_TP_FROM:
         return None, False

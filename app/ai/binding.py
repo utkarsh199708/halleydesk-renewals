@@ -1093,6 +1093,45 @@ def _strangers(text: str, ledger: Ledger) -> list[Problem]:
 # --------------------------------------------------------------------------
 
 
+_SERVICE_FIELD = re.compile(r"(?:^|\.)(claims_paid|garages)\.value$")
+
+
+def _sourced_service_figures(value: Any, found: set[tuple[str, float]]) -> set[tuple[str, float]]:
+    """Every (claims_paid or garages, value) in the tool results whose label names a source (RR-12)."""
+    from app.engine import cards_tata
+
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in ("claims_paid", "garages") and isinstance(item, dict) and cards_tata.is_sourced(item):
+                if isinstance(item.get("value"), (int, float)):
+                    found.add((key, float(item["value"])))
+            _sourced_service_figures(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _sourced_service_figures(item, found)
+    return found
+
+
+def _unsourced(pairs: list[tuple[Figure, dict[str, Any] | None]], ledger: Ledger) -> list[Problem]:
+    """RR-12: with RENEWALS_TATA_FIT on, a claims-paid share or a garage count is stated only when the tools gave
+    that figure with a named source; a sample figure is not shown to the owner."""
+    from app.engine import cards_tata
+
+    if not cards_tata.enabled():
+        return []
+    sourced: set[tuple[str, float]] = set()
+    for _, result in ledger.results:
+        _sourced_service_figures(result, sourced)
+    problems = []
+    for figure, source in pairs:
+        match = _SERVICE_FIELD.search(str((source or {}).get("field") or ""))
+        if match and (match.group(1), float(figure.value)) not in sourced:
+            what = "claims-paid share" if match.group(1) == "claims_paid" else "garage count"
+            problems.append(Problem(figure.text, f'"{figure.text}" is a {what} with no named source (a sample figure): '
+                                                 "leave it out, sample figures are not shown to the owner"))
+    return problems
+
+
 def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, Any] | None]] | None = None) -> Outcome:
     """Check what the figures and the claims of a draft are said to be. Never raises on odd text.
 
@@ -1141,5 +1180,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
             for problem in found:
                 report(problem)
     for problem in _strangers(text, ledger):
+        report(problem)
+    for problem in _unsourced(pairs, ledger):
         report(problem)
     return outcome
