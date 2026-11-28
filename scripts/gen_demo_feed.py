@@ -229,7 +229,21 @@ def cast() -> list[dict]:
              demo=cast_demo(10, "closed_sold", "closed", "closed", "Closed: sold the car. A closure that is not a failure.",
                             closed_reason="sold")),
     ]
-    return [build_item(i + 1, **row) for i, row in enumerate(rows)]
+    items = [build_item(i + 1, **row) for i, row in enumerate(rows)]
+    for item in items:
+        item["_demo"]["preissue"] = cast_preissue(item)
+    return items
+
+
+def cast_preissue(item: dict) -> dict:
+    """RR-73: the cast's synthetic pre-issue facts, all passing, in the mock-only _demo block. Day offsets, not dates,
+    so they hold on any day the demo is reset (read only by the mock adapter path of app/policy/checks.py)."""
+    return {
+        "kyc": {"status": "verified", "method": "ckyc"},
+        "ncb": {"declaration": "no_claim", "verification": "match", "verified_percent": item["policy"]["ncb_percent"],
+                "checked_days_ago": 1},
+        "puc": {"valid_for_days": 180},
+    }
 
 
 # -------------------------------------------------------------------------------------------------------- the background rows
