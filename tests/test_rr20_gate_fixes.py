@@ -287,3 +287,81 @@ def test_v2_saying_failed_for_a_payment_paid_here_is_audited_as_a_disagreement(c
     assert len(rows) == 1 and rows[0]["detail"] == {
         "call": "get_issuance_result", "payment_id": v2_link["id"], "here": "paid", "v2": "failed",
     }
+
+
+# ------------------------------------------------------------- review of PR #55: bad ports and huge payment numbers
+
+BAD_PORTS = ["http://127.0.0.1:99999/v2-stub/pay/x", "http://127.0.0.1:abc/v2-stub/pay/x", "http://127.0.0.1:-1/x"]
+
+
+@pytest.mark.parametrize("url", BAD_PORTS)
+def test_a_link_with_a_bad_port_is_refused_and_audited_not_a_crash(url, conn, make_renewal, renewal_record):
+    renewal = make_renewal(state="insurer_chosen")
+    priced = V2PricingClient(
+        transport=CannedTransport({"get_renewal_quotes": [fixture("pricing_get_renewal_quotes_response.json")]})
+    ).price_renewal(renewal_record(), conn=conn)
+    quote = next(q for q in store_quote_set(conn, renewal["id"], priced).quotes if q.insurer_code == "SBI_GENERAL")
+    payment = create_payment(conn, renewal["id"], quote, clock.now() + timedelta(hours=12))
+    answer = fixture("pricing_request_issuance_response.json")
+    answer["payment_url"] = url
+    client = V2PaymentLinkClient(transport=CannedTransport({"request_issuance": [answer]}), config=CONFIG)
+    with pytest.raises(V2ResponseRefused):
+        client.create_link(payment["id"], conn=conn)
+    rows = audit.list(conn, action="v2_response_refused")
+    assert len(rows) == 1 and "payment_url" in json.dumps(rows[0]["detail"])
+
+
+@pytest.mark.parametrize("url", BAD_PORTS)
+def test_a_signed_result_with_a_bad_document_port_is_rejected_not_a_crash(url, conn, v2_link, callback_secret):
+    body = fixture("pricing_issuance_result_paid.json")
+    body["policy_pdf_url"] = url
+    headers, raw = sign_v2_event(callback_secret, body)
+    with pytest.raises(CallbackRejected):
+        links().verify_callback(headers, raw, conn=conn)
+    assert get_payment(conn, v2_link["id"])["status"] == "pending"
+    outcome = V2IssuanceClient(transport=CannedTransport({}), config=CONFIG).record_confirmation(conn, headers, raw)
+    assert outcome["outcome"] == "rejected"
+
+
+@pytest.mark.parametrize("url", BAD_PORTS)
+def test_a_poll_answer_with_a_bad_document_port_is_refused_audited_and_not_issued(url, conn, v2_link, callback_secret):
+    headers, raw = sign_v2_event(callback_secret, fixture("pricing_issuance_result_paid.json"))
+    apply_event(conn, links().verify_callback(headers, raw, conn=conn))
+    answer = fixture("pricing_issuance_result_paid.json")
+    answer["policy_pdf_url"] = url
+    client = V2IssuanceClient(transport=CannedTransport({"get_issuance_result": [answer]}), config=CONFIG)
+    with pytest.raises(PolicyRefused, match="does not validate"):
+        client.issue_policy(conn, v2_link["id"])
+    assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
+    assert [r["detail"]["call"] for r in audit.list(conn, action="v2_response_refused")] == ["get_issuance_result"]
+
+
+def test_host_of_never_raises_on_a_bad_port():
+    for url in BAD_PORTS:
+        assert pricing_client.host_of(url) is None
+
+
+HUGE_KEYS = ["V2-RNW-000001-payment-99999999999999999999", "V2-RNW-000001-payment-" + "9" * 5000,
+             "V2-RNW-" + "0" * 400 + "-payment-1"]
+
+
+@pytest.mark.parametrize("key", HUGE_KEYS, ids=["beyond_sqlite", "beyond_int_digits", "long_renewal"])
+def test_a_huge_key_in_a_signed_result_is_rejected_not_a_crash(key, conn, v2_link, callback_secret):
+    from app.v2.payment_link_client import payment_id_from_key
+
+    assert payment_id_from_key(key) is None
+    body = fixture("pricing_issuance_result_paid.json")
+    body["idempotency_key"] = key
+    headers, raw = sign_v2_event(callback_secret, body)
+    with pytest.raises(CallbackRejected) as refused:
+        links().verify_callback(headers, raw, conn=conn)
+    assert refused.value.code == "malformed"
+    outcome = V2IssuanceClient(transport=CannedTransport({}), config=CONFIG).record_confirmation(conn, headers, raw)
+    assert outcome == {"outcome": "rejected", "reason": "malformed"}
+    assert get_payment(conn, v2_link["id"])["status"] == "pending"
+
+
+def test_the_largest_payment_number_sqlite_holds_is_still_read():
+    from app.v2.payment_link_client import payment_id_from_key
+
+    assert payment_id_from_key("V2-RNW-000001-payment-" + "9" * 18) == 10**18 - 1
