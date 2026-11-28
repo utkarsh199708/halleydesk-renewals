@@ -144,7 +144,7 @@ def test_a_pay_link_is_bound_to_its_row_even_without_a_new_generation(client, co
     assert client.get(_pay_path(ananyas["id"])).status_code == 200
 
 
-def test_a_document_link_is_bound_to_its_policy(client, conn) -> None:
+def test_a_document_link_is_bound_to_its_policy(client, conn, make_renewal) -> None:
     from app.api.policy import pdf_link
 
     def paid_policy(renewal_id: int, total: int) -> dict[str, Any]:
@@ -152,11 +152,10 @@ def test_a_document_link_is_bound_to_its_policy(client, conn) -> None:
         provider = get_provider()
         headers, raw = provider.build_event(payment, "paid")
         apply_event(conn, provider.verify_callback(headers, raw))
-        conn.execute("UPDATE renewals SET record = ? WHERE id = ?", (db.to_json({
-            "policy": {"expiry_date": (clock.today() + timedelta(days=30)).isoformat(), "policy_number": "OLD-1"},
-            "vehicle": {"make": "Tata", "model": "Nexon", "registration_number": "DL3CAB1234"},
-            "customer": {}, "dealer": {}}), renewal_id))
         return issue_policy(conn, payment["id"])
+
+    def _renewal(conn: Any, number: int = 1, name: str = "Rohan Mehta") -> int:  # Rohan's full record (RR-68)
+        return make_renewal(state="payment_pending", renewal_id=f"V2-RNW-{number:06d}")["id"]
 
     rohans = paid_policy(_renewal(conn), 14210)
     old = pdf_link(rohans["id"]).split("://", 1)[1].split("/", 1)[1]
