@@ -57,7 +57,7 @@ URL = re.compile(r"\bhttps?://([A-Za-z0-9.-]+)(?::\d+)?([^\s`'\")]*)")
 PATH_TOKEN = re.compile(r"(?<![\w/.:-])((?:\.venv/bin/)?(?:app|scripts|tests|docs|web|migrations)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
 TOP_FILES = {"run.py", "Dockerfile", "requirements.txt", "requirements-dev.txt", "pyproject.toml", "README.md"}
 ENV = re.compile(r"^RENEWALS_[A-Z_]+$")
-AUDIT = re.compile(r"^audit:([a-z_]+)$")
+AUDIT = re.compile(r"^audit:([a-z0-9_]+)$")
 METHOD = re.compile(r"^(?:GET|POST|HEAD|PUT|DELETE)\s+(/\S*)$")
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
@@ -119,7 +119,7 @@ def route_exists(cited: str, routes: set[str]) -> bool:
 def audit_actions() -> set[str]:
     text = (ROOT / "app" / "audit.py").read_text(encoding="utf-8")
     start, end = text.index("FUNNEL_ACTIONS = ("), text.index("ACTIONS = FUNNEL_ACTIONS")
-    return set(re.findall(r"^\s*\"([a-z_]+)\",", text[start:end], flags=re.M))
+    return set(re.findall(r"^\s*\"([a-z0-9_]+)\",", text[start:end], flags=re.M))
 
 
 def known_env_vars() -> set[str]:
@@ -185,9 +185,9 @@ def citation_problems(text: str, doc: Path, routes: set[str], actions: set[str],
     prose = FENCE.sub("", text)
     for cited in BACKTICK.findall(prose):
         cited = cited.strip()
-        if m := AUDIT.match(cited):
-            if m.group(1) not in actions:
-                problems.append(f"audit action not in app/audit.py: {m.group(1)}")
+        if cited.startswith("audit:"):
+            if not (m := AUDIT.match(cited)) or m.group(1) not in actions:
+                problems.append(f"audit action not in app/audit.py: {cited}")
         elif ENV.match(cited):
             if cited not in env:
                 problems.append(f"environment variable not read by app/config.py or run.py: {cited}")
@@ -355,7 +355,7 @@ def repo_facts():
 def test_the_repo_facts_are_read(repo_facts):
     routes, actions, env = repo_facts
     assert "/healthz" in routes and "/api/console/summary" in routes and "/api/payments/callback" in routes
-    assert {"reminder_sent", "assistant_fallback", "payment_event_rejected", "opted_out"} <= actions
+    assert {"reminder_sent", "assistant_fallback", "payment_event_rejected", "opted_out", "v2_push_failed"} <= actions
     assert {"RENEWALS_LLM", "RENEWALS_DB_PATH", "RENEWALS_ACCESS_CODE"} <= env
 
 
@@ -374,6 +374,8 @@ def test_citation_check_passes_real_citations(repo_facts):
     "See `app/scheduler/tick.py`.",
     "Call `GET /api/console/scheduler`.",
     "Look for `audit:scheduler_tick`.",
+    "Look for `audit:v2_made_up`.",
+    "Look for `audit:Bad-Name`.",
     "Set `RENEWALS_MADE_UP`.",
     "```bash\n.venv/bin/python scripts/not_here.py\n```\n",
     "```bash\ncurl -s https://status.vendor.test/api\n```\n",
