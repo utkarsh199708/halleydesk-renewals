@@ -94,3 +94,83 @@ def test_a_broken_judge_answer_exits_2_not_1(tmp_path: Path, monkeypatch: pytest
 
     monkeypatch.setattr(judge, "get_judge", lambda **_k: Broken())
     assert script.main(["--sample", "1", "--out-dir", str(tmp_path)]) == 2
+
+
+def _fake_real_judge(monkeypatch: pytest.MonkeyPatch, handler) -> None:  # type: ignore[no-untyped-def]
+    """Every AnthropicJudge the script builds talks to ``handler`` (a fake transport), never sleeps, and polls a batch twice."""
+    import httpx
+
+    original = judge.AnthropicJudge.__init__
+
+    def init(self, **kwargs):  # type: ignore[no-untyped-def]
+        kwargs.setdefault("client", httpx.Client(transport=httpx.MockTransport(handler), base_url=judge.API_BASE))
+        kwargs.setdefault("sleep", lambda _s: None)
+        kwargs.setdefault("poll_seconds", 0)
+        kwargs.setdefault("max_polls", 2)
+        original(self, **kwargs)
+
+    monkeypatch.setattr(judge.AnthropicJudge, "__init__", init)
+    monkeypatch.setattr(judge, "RETRY_PAUSE_S", 0)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "placeholder-not-a-key")
+
+
+def _html(request):  # type: ignore[no-untyped-def]
+    import httpx
+
+    return httpx.Response(200, text="<html>gateway</html>")
+
+
+def _not_a_verdict(request):  # type: ignore[no-untyped-def]
+    import httpx
+
+    return httpx.Response(200, json={"content": [{"type": "text", "text": "I think it is fine."}]})
+
+
+def _busy(request):  # type: ignore[no-untyped-def]
+    import httpx
+
+    return httpx.Response(429, json={"error": {"type": "rate_limit_error"}})
+
+
+def _truncated_batch(request):  # type: ignore[no-untyped-def]
+    import httpx
+
+    if request.url.path == "/r":
+        return httpx.Response(200, text="{truncated")
+    return httpx.Response(200, json={"id": "b", "processing_status": "ended", "results_url": f"{judge.API_BASE}/r"})
+
+
+@pytest.mark.parametrize("handler, extra", [(_html, []), (_not_a_verdict, []), (_busy, []), (_truncated_batch, ["--batch"])],
+                         ids=["html-200", "not-a-verdict", "429-after-retries", "truncated-batch-results"])
+def test_a_broken_real_judge_on_the_calibration_path_exits_2_not_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                  capsys: pytest.CaptureFixture[str], handler, extra) -> None:  # type: ignore[no-untyped-def]
+    _fake_real_judge(monkeypatch, handler)
+    assert _script().main(["--calibrate", "--judge", "anthropic", *extra, "--out-dir", str(tmp_path)]) == 2
+    out = capsys.readouterr().out
+    assert "The judge failed" in out and "FAIL" not in out and "placeholder-not-a-key" not in out
+    assert not list(tmp_path.iterdir())                       # no calibration result is written for a run that did not happen
+
+
+def test_a_slow_batch_on_the_calibration_path_exits_2_or_falls_back_to_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    import httpx
+
+    items = judge.load_calibration()
+    answers = {judge.input_of(item).key: item for item in items}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/v1/messages/batches"):
+            return httpx.Response(200, json={"id": "b", "processing_status": "in_progress"})
+        user = json.loads(request.content)["messages"][0]["content"]
+        reply = json.loads(user.split("\n", 1)[1])["reply"]
+        item = next(i for i in answers.values() if i["reply"] == reply)  # the sync judge answers each item's human label
+        score = 5 if item["label"] == "good" else 1
+        text = json.dumps({n: {"score": score, "reason": "fake."} for n in judge.DIMENSIONS})
+        return httpx.Response(200, json={"content": [{"type": "text", "text": text}]})
+
+    _fake_real_judge(monkeypatch, handler)
+    assert _script().main(["--calibrate", "--judge", "anthropic", "--batch", "--out-dir", str(tmp_path)]) == 2
+    assert "--sync-fallback" in capsys.readouterr().out
+    assert _script().main(["--calibrate", "--judge", "anthropic", "--batch", "--sync-fallback", "--out-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "synchronously" in out and "20/20" in out and "PASS" in out

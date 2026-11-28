@@ -185,3 +185,37 @@ def test_a_transient_overload_is_retried_a_bounded_number_of_times() -> None:
 
     with pytest.raises(judge.JudgeError, match="ConnectError"):
         _fake(broken_transport).judge_many(ITEMS[:1])
+
+
+def test_a_batch_create_is_not_resent_after_an_ambiguous_failure() -> None:
+    """A 5xx or a lost connection may mean the batch was made: sending it again would bill a second batch. 429/529 were not made."""
+    posts = {"n": 0}
+
+    def server_error(request: httpx.Request) -> httpx.Response:
+        posts["n"] += request.method == "POST"
+        return httpx.Response(500)
+
+    with pytest.raises(judge.JudgeError, match="500"):
+        _fake(server_error, batch=True).judge_many(ITEMS[:1])
+    assert posts["n"] == 1
+
+    posts["n"] = 0
+
+    def lost(request: httpx.Request) -> httpx.Response:
+        posts["n"] += request.method == "POST"
+        raise httpx.ReadTimeout("lost", request=request)
+
+    with pytest.raises(judge.JudgeError, match="ReadTimeout"):
+        _fake(lost, batch=True).judge_many(ITEMS[:1])
+    assert posts["n"] == 1
+
+    answers = iter([httpx.Response(529, json={"error": {"type": "overloaded_error"}}),
+                    httpx.Response(200, json={"id": "b", "processing_status": "ended", "results_url": f"{judge.API_BASE}/r"})])
+
+    def overloaded_once(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/r":
+            return httpx.Response(200, text=json.dumps({"custom_id": ITEMS[0].key,
+                                                        "result": {"type": "succeeded", "message": _message(_answer(4))}}))
+        return next(answers)
+
+    assert _fake(overloaded_once, batch=True).judge_many(ITEMS[:1])[0].scores["tone"] == 4
