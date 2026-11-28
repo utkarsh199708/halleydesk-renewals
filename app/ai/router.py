@@ -40,6 +40,11 @@ messages table and ``AssistantReply`` know no other value for it. It is never la
 counts its own turns as ``answered_by: rules`` (``rules_status()``) and logs each one with ``answered_by=rules`` and
 the intent (never the message text). The turn's outcome is recorded as ``ok`` (``app.ai.record_outcome``), and the
 turn is added to the model's stored history, so a later model turn knows what the owner was told.
+
+**Decisions (orchestrator, 28 Nov 2026).** The definitions are the existing notes in ``app/data/kb``, not a second
+copy: one text per term to review. When a rules reply fails a check after the simulated assistant ran, the tool calls
+it made stay in the audit trail as ``tool_called`` by ``simulated_assistant`` (they did happen; they read data and
+change nothing), and the model then answers the turn.
 """
 
 from __future__ import annotations
