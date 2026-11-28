@@ -347,8 +347,9 @@ def _rx(*patterns: str) -> re.Pattern[str]:
     return re.compile("|".join(f"(?:{p})" for p in patterns), re.I)
 
 
-_MORE = r"more|higher|costlier|extra|dearer|up|above|zyada|jyada|mehenga|mehnga|mehengi|badh\w*"
-_LESS = r"less|lower|cheaper|down|off|below|kam|sasta|sasti|ghat\w*"
+_MORE = (r"more\s+expensive|more\s+costly|more|higher|costlier|pricier|steeper|extra|dearer|up|above|zyada|jyada|mehenga|"
+         r"mehnga|mehengi|badh\w*")
+_LESS = r"less\s+expensive|less\s+costly|less|lower|cheaper|down|off|below|kam|sasta|sasti|ghat\w*"
 _AFTER_UP = re.compile(rf"\s*(?:{_MORE})\b", re.I)
 _AFTER_DOWN = re.compile(rf"\s*(?:{_LESS})\b", re.I)
 _BEFORE_UP = re.compile(
@@ -523,6 +524,7 @@ _RANKINGS: tuple[tuple[str, re.Pattern[str]], ...] = (
                    # RR-117: "number one on price", "comes first on price"
                    r"\b(?:number\s+one|no\.?\s*1|#\s?1|first|top)\s+(?:on|for|in\s+terms\s+of)\s+(?:the\s+)?(?:price|premium|cost)\b")),
     ("most expensive", _rx(r"\bmost\s+expensive\b", r"\bcostliest\b", r"\bpriciest\b", r"\bdearest\b",
+                           r"\b(?:last|bottom)\s+(?:on|for|in\s+terms\s+of)\s+(?:the\s+)?(?:price|premium|cost)\b",
                            r"\bhighest\s+(?:premium|price|priced|cost|quote)\b", r"\bsabse\s+meh(?:e)?ng[ai]\b",
                            r"\bsabse\s+zyada\s+(?:premium|price)\b")),
     ("highest share of claims paid", _rx(r"\bhighest\s+(?:share\s+of\s+)?claims?[\s-]paid(?:\s+share)?\b", r"\bhighest\s+share\b",
@@ -532,6 +534,7 @@ _RANKINGS: tuple[tuple[str, re.Pattern[str]], ...] = (
                                          r"\b(?:pays|paid|settles|settled)\s+the\s+most\s+claims\b",
                                          # RR-117: "fewest claims rejected", "number one for claims paid"
                                          r"\b(?:fewest|least)\s+(?:claims?\s+)?(?:rejected|rejections|denied|turned\s+down)\b",
+                                         r"\b(?:rejects|denies|turns\s+down)\s+the\s+(?:fewest|least)\s+claims\b",
                                          r"\b(?:number\s+one|no\.?\s*1|#\s?1|first|top)\s+(?:on|for|in)\s+(?:the\s+)?"
                                          r"(?:share\s+of\s+)?claims?(?:[\s-]paid|\s+settle\w*)?\b")),
     ("largest garage network", _rx(r"\b(?:largest|biggest|widest)\s+(?:garage\s+|cashless\s+|workshop\s+)?network\b",
@@ -607,6 +610,10 @@ _LIST_GAP = re.compile(
     r"[*_]*\s*(?:\([^()]{0,80}\)\s*|\[[^\[\]]{0,80}\]\s*)?[*_]*\s*(?:[:(–—]|-(?=\s))[^:();]{0,90}"
 )  # "SBI General (₹14,948): ...", "**SBI General**: ...", "SBI General [₹14,948]: ..."  # "SBI General (₹14,948): ..."
 _ITEM_BREAK = re.compile(r",|\b(?:and|but|lekin|yet)\b", re.I)
+_ALONGSIDE = re.compile(
+    r"\s*,\s*(?:just\s+|exactly\s+)?(?:(?P<unlike>unlike)|like|as\s+well\s+as|along\s+with|together\s+with|same\s+as|"
+    r"similar\s+to|as\s+with)\s+(?:the\s+)?", re.I,
+)
 _RELATIVE_GAP = re.compile(r"\s*,\s*(?:which|that|who)\b[^,;:()]{0,50}", re.I)
 _AND_GAP = re.compile(r"[^,;:()]{0,70}\b(?:and|aur|but|lekin|yet)\s+(?:(?:is|are|also|still|hai)\s+)*(?:not\s+|no\s+|non[\s-]?)?$", re.I)
 _SET_AGAINST_NAME = re.compile(
@@ -684,6 +691,15 @@ _AFTER_THE_CHOICE = re.compile(
 )
 _DONE = re.compile(r"\b(?:payment|premium)\s+(?:is|was|has\s+been)\s+(?:received|done|made|complete)\b"
                    r"|\bpolicy\s+(?:is|was|has\s+been)\s+issued\b", re.I)
+_IS_NOT_CURRENT = re.compile(
+    r"\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+(?:your|the)\s+(?:current|existing|present)\s+insurer\b", re.I,
+)
+_NOT_WITH = re.compile(
+    r"\byou(?:'re|’re|\s+are)\s+(?:not|no\s+longer)\s+(?:currently\s+|now\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I,
+)
+_HI_CURRENT_IS = re.compile(
+    r"\baapk[aei]\s+(?:abhi\s+k[aei]|abhi\s+wal[aei]|filhaal\s+k[aei]|maujooda|current|existing)\s+insurer\s+(?:hai\s+)?$", re.I,
+)
 _YOU_ARE_WITH = re.compile(r"\byou(?:'ve|’ve|\s+have)\s+(?P<been>been)\s+(?:insured\s+)?with\s+(?:the\s+)?$|\byou(?:'re|’re|\s+are)\s+(?:currently\s+|now\s+|already\s+|still\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I)
 _CURRENT_ALIAS = re.compile(r"\b(?:(?:your|the|aapk[aei])\s+)?(?:current|existing|present|maujooda)\s+(?:insurer|one|company)\b", re.I)
 _CURRENT_BEFORE = re.compile(r"(?:\s*,|\s*\(|\s+is|\s+hai|\s*[-–:])?\s*(?:your|the|aapk[aei])?\s*", re.I)
@@ -1337,22 +1353,35 @@ def _in_spoken_order(sentence: _Sentence, figure: Figure, reply: _Reply) -> bool
     if sentence.named:
         return None
     run, kind = _run(sentence, figure)
-    if kind != "versus" or len(run) < 2:
+    if kind not in ("versus", "moves") or len(run) < 2:
         return None
+    if kind == "moves" and not re.search(r"\b(?:instead\s+of|in\s+place\s+of|rather\s+than)\b", sentence.text, re.I):
+        return None  # "from ₹18,729 to ₹15,508" is one thing at two times; "97.1% instead of 99.5%" sets two side by side
     positions = {id(item): position for position, item, _ in sentence.items}
+    # The owner's own insurer is known without being named: "Switching to SBI General, you give up: 97.1% instead of
+    # 99.5%" sets SBI General's share against the current insurer's.
+    spoken = list(reply.spoken) + ([reply.panel.current] if reply.panel.current and reply.panel.current not in reply.spoken else [])
     codes: list[str] = []
     for item in run:
-        exact = reply.bound.get(positions.get(id(item), -1))
-        source = exact.source if exact is not None and not exact.how else None
-        code = _code(source.insurer) if source is not None else ""
+        position = positions.get(id(item), -1)
+        exact = reply.bound.get(position)
+        if exact is not None:
+            source = exact.source if not exact.how else None
+            code = _code(source.insurer) if source is not None else ""
+        else:
+            # gate round 5: a share of claims paid or a garage count written by hand that only one insurer holds
+            held = reply.ledger.sources_for(item.value) if item.kind in ("percent", "number") else []
+            owners = {_code(source.insurer) for source in held}
+            code = owners.pop() if held and len(owners) == 1 and all(
+                source.field in ("claims_paid", "garages") and not source.from_text for source in held) else ""
         if not code or code in codes:
-            return None  # not a run of one figure per insurer, each stated by reference
-        if code not in reply.spoken:
+            return None  # not a run of one figure per insurer
+        if code not in spoken:
             return False
         codes.append(code)
-    if not set(codes) & set(reply.context):
+    if not set(codes) & set(reply.context + reply.header):
         return None  # "Bajaj Allianz is cashless too. Claims paid: 97.1% against 99.5%": the run is not about the last named
-    order = [reply.spoken.index(code) for code in codes]
+    order = [spoken.index(code) for code in codes]
     return order == sorted(order)
 
 
@@ -1440,6 +1469,11 @@ def _service_figure(sentence: _Sentence, position: int, figure: Figure, reply: _
     figure with no name before it is left alone."""
     if position in reply.bound or figure.kind not in ("percent", "number"):
         return None
+    if not sentence.named and reply.spoken and _in_spoken_order(sentence, figure, reply) is False:
+        return Problem(
+            figure.text, f'"{figure.text}" and the figures beside it stand in another order than the insurers were named. '
+                         "Name each insurer beside its figure.",
+        )
     held = reply.ledger.sources_for(figure.value)
     if not held or any(item.from_text or item.field not in ("claims_paid", "garages") or not _code(item.insurer) for item in held):
         return None
@@ -1591,7 +1625,8 @@ def _saves_with(sentence: _Sentence, figure: Figure, named: list[str], reply: _R
     another insurer by, or what A's own premium falls by for another cover."""
     subject = sentence.last_before(figure.start - sentence.start)
     lower_alone = bool(_AFTER_DOWN.match(sentence.after(figure))) and not _SETS_AGAINST.search(sentence.after(figure, 60)) \
-        and subject is not None and bool(_LINK.fullmatch(sentence.text[subject[2]:figure.start - sentence.start]))
+        and subject is not None and bool(_LINK.fullmatch(sentence.text[subject[2]:figure.start - sentence.start])
+                                         or _ONE_SIDE_LEAD.fullmatch(sentence.text[subject[2]:figure.start - sentence.start]))
     if len(named) != 1 or not (_SAVING.search(sentence.before(figure, 60)) or lower_alone):
         return None  # "With A you save ₹x", "A works out ₹x lower": said of one insurer, against nobody named
     code, value = named[0], round(float(figure.value))
@@ -1613,7 +1648,10 @@ def _saves_with(sentence: _Sentence, figure: Figure, named: list[str], reply: _R
     )
 
 
-_ONE_SIDE_LEAD = re.compile(r"\s+(?:mein|me|par|pe|ke\s+saath)\s+(?:aapko\s+)?", re.I)
+_ONE_SIDE_LEAD = re.compile(
+    r"\s+(?:mein|me|par|pe|ke\s+saath)\s+(?:aapko\s+)?"
+    r"|\s+you(?:'d|’d|\s+would|'ll|’ll|\s+will)?\s+(?:spend|pay)\s+(?:about\s+|only\s+)?", re.I,   # "With A you'd spend ₹x more"
+)
 _DEARER_WITH = re.compile(rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE})(?:\s+expensive)?\s+(?:with|for|from|at|by)\s+(?:the\s+)?", re.I)
 
 
@@ -2678,6 +2716,24 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
         gap = text[before[2]:found.start()] if before is not None else ""
         plain = before is not None and _SUBJECT_GAP.fullmatch(gap) and not _JOINS.search(gap)
         hangs = None
+        alongside = None
+        if before is not None and not plain and re.fullmatch(r"\s*,\s*(?:(?:is|are|hai)\s+)?(?:also\s+|still\s+|too\s+)?(?:not\s+)?", gap):
+            earlier = sentence.last_before(before[1])
+            joined = _ALONGSIDE.fullmatch(text[earlier[2]:before[1]]) if earlier is not None else None
+            if joined:
+                # "SBI General, like HDFC ERGO, is cashless": said of SBI General (and, with "like", of HDFC ERGO too);
+                # "SBI General, unlike HDFC ERGO, is not cashless": of SBI General only
+                alongside = [earlier[0]] if joined.group("unlike") else [earlier[0], before[0]]
+        if alongside is not None:
+            plain, hangs = False, None
+            subjects = alongside
+            denied = bool(_DENIES.search(gap))
+            unknown = [code for code in subjects if code not in panel.cashless]
+            wrong = [code for code in subjects if code in panel.cashless and panel.cashless[code] == denied]
+            if not unknown and wrong:
+                fact = "is cashless" if denied else "is not cashless"
+                return [Problem("cashless", f"The tool results say that {_names(wrong)} {fact} at the dealer's workshop.")]
+            continue
         if before is not None and not plain:
             if _LIST_GAP.fullmatch(gap):
                 hangs = _ITEM_BREAK.split(gap)[-1]                       # the item that holds the claim
@@ -2851,6 +2907,14 @@ def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | Non
                     r"\b(?:right\s+now|at\s+the\s+moment|at\s+present|today)\b", before_claim + said.group() + text[end:end + 20], re.I)
                 if not explicit and (_AFTER_THE_CHOICE.search(before_claim) or _DONE.search(text)):
                     said = None
+        if said is None and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text):
+            said = _HI_CURRENT_IS.search(lead)
+        if said is None and code == panel.current and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text):
+            # "HDFC ERGO is not your current insurer", "You're not with HDFC ERGO right now", said of the insurer on the record
+            after_name, before_name = _IS_NOT_CURRENT.match(text[end:]), _NOT_WITH.search(lead)
+            if after_name or before_name:
+                words = text[start:end + after_name.end()] if after_name else text[before_name.start():end]
+                return [Problem(words.strip(), f"The current insurer on the record is {catalog.insurer_name(panel.current)}.")]
         if code != panel.current and said is not None:
             return [Problem(
                 text[said.start():end].strip(),
