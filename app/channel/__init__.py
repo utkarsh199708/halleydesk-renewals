@@ -17,11 +17,31 @@ from app.interfaces import Channel, ChannelLimitError, ChannelRefused
 
 __all__ = [
     "Channel", "ChannelLimitError", "ChannelRefused", "SimulatorChannel", "WhatsAppCloudChannel",
-    "get_channel", "simulated_only", "validate",
+    "get_channel", "opt_out_exception", "opt_out_exception_active", "simulated_only", "validate",
 ]
 
 _channel: SimulatorChannel | None = None
 _simulated_only: ContextVar[bool] = ContextVar("channel_simulated_only", default=False)
+_opt_out_exception: ContextVar[bool] = ContextVar("channel_opt_out_exception", default=False)
+
+
+@contextmanager
+def opt_out_exception(active: bool) -> Iterator[None]:
+    """Marks a ``send`` that the engine let through for an opted-out owner (PRD 4.8's exceptions).
+
+    A channel that sends later than it is asked to (the Cloud channel queues) keeps the mark, because
+    it must check consent again at send time and these few messages are the only ones that may pass.
+    """
+    token = _opt_out_exception.set(bool(active))
+    try:
+        yield
+    finally:
+        _opt_out_exception.reset(token)
+
+
+def opt_out_exception_active() -> bool:
+    """True inside ``opt_out_exception(True)``."""
+    return _opt_out_exception.get()
 
 
 @contextmanager

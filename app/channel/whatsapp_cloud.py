@@ -17,6 +17,7 @@ from urllib.parse import urljoin
 import httpx
 
 from app import audit, clock, db
+from app.channel import opt_out_exception_active
 from app.channel.limits import validate
 from app.channel.simulator import WINDOW_CLOSED_REASON, _window_open
 from app.config import ConfigError, Settings, get_settings
@@ -74,7 +75,9 @@ class WhatsAppCloudChannel:
                 to_json(meta.tool_calls),
                 to_json(meta.sources),
                 clock.iso(),
-                to_json(payload),
+                # The request, and whether the engine let this through for an opted-out owner: both are
+                # needed again when the message is sent, which can be after an opt-out.
+                to_json({"request": payload, "after_opt_out": opt_out_exception_active()}),
             ),
         )
         return int(cursor.lastrowid)
@@ -102,18 +105,36 @@ def deliver_pending() -> int:
         try:
             for _ in range(_MAX_PER_PASS):
                 row = conn.execute(
-                    "SELECT id, renewal_id, kind, category, template_name, cloud_payload FROM messages"
-                    " WHERE direction = 'out' AND status = 'queued' ORDER BY id LIMIT 1"
+                    "SELECT m.id, m.renewal_id, m.kind, m.category, m.template_name, m.cloud_payload,"
+                    " r.window_expires_at FROM messages m JOIN renewals r ON r.id = m.renewal_id"
+                    " WHERE m.direction = 'out' AND m.status = 'queued' ORDER BY m.id LIMIT 1"
                 ).fetchone()
                 if row is None:
                     break
+                try:
+                    queued = json.loads(row["cloud_payload"])
+                    request, after_opt_out = queued["request"], bool(queued.get("after_opt_out"))
+                except (TypeError, ValueError, KeyError):
+                    _fail(conn, row, "The queued request could not be read.")
+                    continue
+                if row["category"] == "session" and not _window_open(row["window_expires_at"]):
+                    _fail(conn, row, WINDOW_CLOSED_REASON)  # the window can close while a message waits
+                    continue
+                # Claim and consent check in one statement: an opt-out committed after the message was
+                # queued stops it, and one committed a moment later cannot slip between check and claim.
                 claimed = conn.execute(
-                    "UPDATE messages SET status = 'sending' WHERE id = ? AND status = 'queued'", (row["id"],)
+                    "UPDATE messages SET status = 'sending' WHERE id = ? AND status = 'queued' AND (? OR NOT EXISTS"
+                    " (SELECT 1 FROM renewals r WHERE r.id = messages.renewal_id AND r.opted_out_at IS NOT NULL))",
+                    (row["id"], 1 if after_opt_out else 0),
                 ).rowcount
                 if not claimed:
+                    if conn.execute("SELECT status FROM messages WHERE id = ?", (row["id"],)).fetchone()[0] == "queued":
+                        from app.engine.send import OPTED_OUT_REASON
+
+                        _fail(conn, row, OPTED_OUT_REASON)
                     continue
                 try:
-                    provider_id = _post_message(settings, json.loads(row["cloud_payload"]))
+                    provider_id = _post_message(settings, request)
                 except Exception as error:
                     log.warning("Cloud message %s was not sent (%s).", row["id"], type(error).__name__)
                     _fail(conn, row, f"The channel failed ({type(error).__name__}).")

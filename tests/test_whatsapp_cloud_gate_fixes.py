@@ -335,3 +335,82 @@ def test_over_long_inbound_text_is_audited(client, conn, make_renewal, mock_grap
     assert detail["rejected"] is True and detail["reason"] == "unreadable" and "xxxx" not in rows[0]["detail"]
     assert conn.execute("SELECT COUNT(*) FROM messages WHERE direction = 'in'").fetchone()[0] == 0
     assert mock_graph["captured"] == []
+
+
+# --------------------------------------------------------------------------
+# 8. Consent and the 24-hour window are re-checked when a queued message is sent
+# --------------------------------------------------------------------------
+
+
+def _graph_types(mock: dict[str, Any]) -> list[tuple[str, Any]]:
+    return [
+        (call["body"]["type"], call["body"].get("template", {}).get("name")) for call in mock["captured"]
+    ]
+
+
+def test_a_reminder_queued_before_an_opt_out_is_not_sent_after_it(conn, make_renewal, mock_graph) -> None:
+    from app.channel.whatsapp_cloud import deliver_pending
+    from app.engine import conversation, reminders
+    from app.engine.send import OPTED_OUT_REASON
+
+    # The owner's STOP has just opened the 24-hour window, so the confirmation can be sent.
+    renewal = make_renewal(mobile="+91 00000 00101", window_expires_at=clock.iso(clock.now() + timedelta(hours=1)))
+    assert reminders.send_reminder(renewal["id"]).sent
+    assert mock_graph["captured"] == []  # queued only
+    with db.transaction(conn):
+        assert conversation.opt_out(conn, renewal["id"], "STOP")
+
+    # The opt-out confirmation is the one message still owed to an opted-out owner; the reminder is not.
+    assert deliver_pending() == 1
+    assert _graph_types(mock_graph) == [("text", None)]
+    states = {
+        row["template_name"]: row["status"]
+        for row in conn.execute("SELECT template_name, status FROM messages WHERE direction = 'out'")
+    }
+    assert states["renewal_first"] == "failed"
+    refused = [
+        json.loads(row["detail"])
+        for row in conn.execute("SELECT detail FROM audit_log WHERE action = 'send_refused'")
+    ]
+    assert any(item["reason"] == OPTED_OUT_REASON and item.get("template_name") == "renewal_first" for item in refused)
+
+
+def test_a_stop_webhook_does_not_flush_an_earlier_reminder_to_the_opted_out_owner(
+    client, conn, make_renewal, mock_graph
+) -> None:
+    from app.engine import reminders
+
+    renewal = make_renewal(mobile="+91 00000 00101")
+    assert reminders.send_reminder(renewal["id"]).sent
+    response = _post(client, mock_graph, _text_in("STOP", wamid="wamid.stop-queued"))
+    assert response.status_code == 200 and response.json()["processed"] == 1
+
+    assert conn.execute("SELECT opted_out_at FROM renewals WHERE id = ?", (renewal["id"],)).fetchone()[0] is not None
+    assert _graph_types(mock_graph) == [("text", None)]  # only the fixed opt-out confirmation
+    assert conn.execute(
+        "SELECT status FROM messages WHERE template_name = 'renewal_first'"
+    ).fetchone()["status"] == "failed"
+
+
+def test_the_opt_out_confirmation_itself_still_goes_out(client, conn, make_renewal, mock_graph) -> None:
+    renewal = make_renewal(mobile="+91 00000 00101")
+    response = _post(client, mock_graph, _text_in("STOP", wamid="wamid.stop-plain"))
+    assert response.status_code == 200
+    assert _graph_types(mock_graph) == [("text", None)]
+    row = conn.execute(
+        "SELECT status, provider_message_id FROM messages WHERE renewal_id = ? AND direction = 'out'", (renewal["id"],)
+    ).fetchone()
+    assert row["status"] == "sent" and row["provider_message_id"]
+
+
+def test_a_session_message_whose_window_closed_while_queued_is_not_sent(conn, make_renewal, mock_graph) -> None:
+    from app.channel.whatsapp_cloud import deliver_pending
+
+
+    renewal = _open_window(make_renewal)
+    with db.transaction(conn):
+        message_id = get_channel().send(conn, renewal["id"], OutboundMessage(text="Sample update."))
+    clock.set_fixed(clock.now() + timedelta(hours=2))
+    assert deliver_pending() == 0
+    assert mock_graph["captured"] == []
+    assert conn.execute("SELECT status FROM messages WHERE id = ?", (message_id,)).fetchone()["status"] == "failed"
