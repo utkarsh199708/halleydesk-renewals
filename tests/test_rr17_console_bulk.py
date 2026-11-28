@@ -177,3 +177,33 @@ def test_money_tiles_come_from_payments_and_marks(conn, make_renewal) -> None:
 def test_summary_carries_the_money_tiles(client, book) -> None:
     money = client.get("/api/console/summary").json()["money"]
     assert {"renewed_amount", "pending_amount", "median_days_to_renew", "renewed_before_expiry", "label"} <= set(money)
+
+
+# ------------------------------------------------------------ the page (no browser)
+
+
+def test_tools_page_wiring_and_rules() -> None:
+    import re
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[1] / "web"
+    html = (web / "console.html").read_text(encoding="utf-8")
+    js = (web / "js" / "console-tools.js").read_text(encoding="utf-8")
+    css = (web / "css" / "console-tools.css").read_text(encoding="utf-8")
+    for name in ("money-tiles", "bulk-tools", "bulk-send"):
+        assert f'id="{name}"' in html
+    assert 'src="/js/console-tools.js"' in html and "/css/console-tools.css" in html
+    assert "Demo data: sample renewals and simulated payments" in html
+    assert "/api/console/renewals.csv" in html and "/api/console/audit.csv" in html
+    assert "/api/console/reminders/bulk" in js and "window.confirm(" in js
+    for text in (js, css, html):
+        assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", text)
+    for text in (js, css):
+        assert not re.search(r"https?://|<img|url\(", text)
+        assert not re.search(r"\b(best|recommended)\b", text.lower())
+
+
+def test_tools_files_are_served(client) -> None:
+    assert client.get("/js/console-tools.js").status_code == 200
+    assert client.get("/css/console-tools.css").status_code == 200
+    assert 'id="bulk-tools"' in client.get("/console").text
