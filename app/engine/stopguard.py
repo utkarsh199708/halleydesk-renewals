@@ -5,7 +5,7 @@ one says what a correct system never does; a row that shows it is a stop conditi
 pauses (``app.engine.pause``) until a reviewer resumes:
 
 * ``policy_without_payment``: a ``policies`` row whose payment is not ``paid`` (or belongs to
-  another renewal), or a ``policy_issued`` audit row with no ``payment_confirmed`` before it for
+  another renewal, or was paid only after the policy was issued), or a ``policy_issued`` audit row with no ``payment_confirmed`` before it for
   that renewal (the sample history of the demo book has both rows, in that order);
 * ``figure_mismatch``: a message the assistant sent (``answered_by`` model or simulated) with a
   rupee amount or a percentage that no tool result of that conversation supports. It is the same
@@ -17,7 +17,8 @@ pauses (``app.engine.pause``) until a reviewer resumes:
   line in answer to the owner writing again, and the receipt and policy templates of a paid
   payment). The time is the place of the message's ``message_out`` audit row among the
   ``opted_out`` and ``opted_in`` rows; a message with no ``message_out`` row did not go through
-  the send path, and is placed by its time.
+  the send path, and is placed by its time. An opt-out recorded only in ``renewals.opted_out_at``
+  (no audit row) starts at that time, and every message is placed by its time.
 
 The fourth condition, a data incident, is reported by a person on the console (``app.api.pause``).
 
@@ -99,6 +100,22 @@ def policies_without_payment(conn: sqlite3.Connection, renewal_id: int | None = 
         )
         for row in rows
     ]
+    where, params = _scope(renewal_id, "pol.renewal_id")
+    rows = conn.execute(
+        "SELECT pol.id, pol.renewal_id, pol.payment_id, pol.issued_at, pay.paid_at FROM policies pol"
+        " JOIN payments pay ON pay.id = pol.payment_id"
+        " WHERE pay.status = 'paid' AND pay.renewal_id = pol.renewal_id" + where + " ORDER BY pol.id",
+        params,
+    ).fetchall()
+    for row in rows:  # gate finding 4: paid, but only after the policy was issued
+        issued_at, paid_at = clock.parse(row["issued_at"]), clock.parse(row["paid_at"])
+        if issued_at is not None and paid_at is not None and issued_at < paid_at:
+            found.append(Finding(
+                "policy_without_payment",
+                f"Policy {row['id']} of renewal {row['renewal_id']} was issued at {row['issued_at']}, before "
+                f"payment {row['payment_id']} was paid ({row['paid_at']}).",
+                (_evidence("policies", row["id"], row["renewal_id"]),),
+            ))
     where, params = _scope(renewal_id, "issued.renewal_id")
     rows = conn.execute(
         "SELECT issued.id, issued.renewal_id FROM audit_log issued"
@@ -187,6 +204,14 @@ def _opted_out_renewals(conn: sqlite3.Connection, renewal_id: int | None) -> lis
     return sorted({int(row[0]) for row in rows})
 
 
+def _not_later(first: Any, second: Any) -> bool:
+    """Is the stored time ``first`` at or before ``second``? Read as times, not compared as text."""
+    one, two = clock.parse(str(first)), clock.parse(str(second))
+    if one is None or two is None:
+        return str(first) <= str(second)
+    return one <= two
+
+
 def _fixed_line(renewal: dict[str, Any], text: str, builder: Any) -> bool:
     from app.engine import cards
 
@@ -208,8 +233,14 @@ def messages_to_opted_out(conn: sqlite3.Connection, renewal_id: int | None = Non
             (owner,),
         ).fetchall()
         steps = [row for row in trail if row["action"] != "message_out"]
+        by_time = False
         if not steps:
-            continue  # never opted out: nothing to check
+            if not renewal["opted_out_at"]:
+                continue  # never opted out: nothing to check
+            # Opted out with no audit row (gate finding 2): the opt-out starts at ``opted_out_at``, and every
+            # message is placed by its time, audited or not.
+            steps = [{"id": 0, "at": renewal["opted_out_at"], "action": "opted_out"}]
+            by_time = True
         sent = {}
         for row in trail:
             if row["action"] == "message_out":
@@ -230,13 +261,13 @@ def messages_to_opted_out(conn: sqlite3.Connection, renewal_id: int | None = Non
             if message["direction"] != "out":
                 continue
             audited = sent.get(int(message["id"]))
-            if audited is not None:
+            if audited is not None and not by_time:
                 place = int(audited[0]["id"])
                 last = next((step for step in reversed(steps) if int(step["id"]) < place), None)
                 purpose = audited[1].get("purpose")
-            else:  # it did not go through the send path: place it by its time
-                last = next((step for step in reversed(steps) if str(step["at"]) <= str(message["at"])), None)
-                purpose = None
+            else:  # it did not go through the send path (or the opt-out has no audit row): place it by its time
+                last = next((step for step in reversed(steps) if _not_later(step["at"], message["at"])), None)
+                purpose = audited[1].get("purpose") if audited is not None else None
             if last is None or last["action"] != "opted_out":
                 continue
             text = _text(message)

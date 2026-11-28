@@ -20,7 +20,9 @@ The pause is kept in the ``settings`` table, so it survives a restart:
 * ``send_pause_reviewed``: the evidence a reviewer has seen (``table:id``), so the same rows do
   not pause sending again once the reviewer resumed. New rows still do.
 
-Only ``resume`` lifts a pause, and only with a reviewer's name and a note. Every step is also
+Only ``resume`` lifts a pause, and only with a reviewer's name and a note that a person can read
+(format and invisible characters, Unicode category Cf, do not count). A ``send_pause`` row that
+cannot be read is a pause too, never an open gate: a reviewer resumes it like any other. Every step is also
 written to the audit trail (``stop_condition_found``, ``sends_paused``, ``sends_resumed``). A
 pause stops messages only: it changes no payment, no policy and no message already stored.
 """
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unicodedata
 from datetime import datetime
 from typing import Any, Iterable
 
@@ -75,13 +78,43 @@ def _write(conn: sqlite3.Connection, key: str, value: Any) -> None:
 
 
 def _clean(text: Any, limit: int) -> str:
-    return " ".join(str(text or "").split())[:limit]
+    """Plain text as a person reads it: format and invisible characters (Unicode category Cf, such as
+    U+200B, U+2060, U+FEFF) removed, spaces folded, cut to ``limit``. An empty result means the field
+    was not filled in."""
+    visible = "".join(char for char in str(text or "") if unicodedata.category(char) != "Cf")
+    return " ".join(visible.split())[:limit]
+
+
+clean_text = _clean
+"""The same cleaning for the API's required fields, so both refuse the same blanks."""
+
+UNREADABLE = "The stored pause state could not be read, so sending stays paused until a reviewer resumes it."
+
+
+def _unreadable() -> dict[str, Any]:
+    """The pause that holds when the stored one cannot be read: closed, never open (gate finding 5)."""
+    return {
+        "paused_at": None, "paused_by": GUARD, "condition": "data_incident", "unreadable": True,
+        "conditions": [{
+            "condition": "data_incident", "label": "the pause state could not be read", "detail": UNREADABLE,
+            "evidence": [], "evidence_count": 0, "at": None, "by": GUARD,
+        }],
+    }
 
 
 def current(conn: sqlite3.Connection) -> dict[str, Any] | None:
     """The pause that holds now, or None when messages may go out."""
-    state = _read(conn, PAUSE_KEY, None)
-    return state if isinstance(state, dict) and state.get("conditions") else None
+    raw = runtime.get(conn, PAUSE_KEY)
+    if raw is None:
+        return None
+    try:
+        state = json.loads(raw)
+    except ValueError:
+        return _unreadable()
+    if isinstance(state, dict) and isinstance(state.get("conditions"), list) and state["conditions"] \
+            and all(isinstance(item, dict) for item in state["conditions"]):
+        return state
+    return _unreadable()  # a row is there but holds no pause anyone can read: it stays paused
 
 
 def history(conn: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -120,9 +153,20 @@ def conditions_of(state: dict[str, Any] | None) -> list[str]:
     return names
 
 
+def labels_of(state: dict[str, Any] | None) -> str:
+    """The plain words of every condition of a pause, each once, joined with "; "."""
+    words: list[str] = []
+    for condition in (state or {}).get("conditions", []):
+        name = condition.get("condition")
+        text = CONDITIONS.get(name, str(name)) if not (state or {}).get("unreadable") else condition.get("label")
+        if text not in words:
+            words.append(text)
+    return "; ".join(words)
+
+
 def refusal_reason(state: dict[str, Any]) -> str:
     """The reason a message is refused while ``state`` holds. It names the stop conditions."""
-    labels = "; ".join(CONDITIONS.get(name, name) for name in conditions_of(state))
+    labels = labels_of(state)
     return f"Sending is paused by a stop condition: {labels}. Nothing goes out until a reviewer resumes sending."
 
 

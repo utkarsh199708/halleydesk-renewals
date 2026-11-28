@@ -33,7 +33,7 @@ RENEWALS_MAX = 50
 
 
 def _required(value: str) -> str:
-    text = " ".join(str(value or "").split())
+    text = pause.clean_text(value, len(str(value or "")))  # invisible characters (category Cf) do not count
     if not text:
         raise ValueError("This field is required.")
     return text
@@ -68,8 +68,8 @@ def banner(state: dict[str, Any] | None) -> str:
     """The banner's words: the conditions, then the evidence ids."""
     if state is None:
         return ""
-    labels = "; ".join(pause.CONDITIONS.get(name, name) for name in pause.conditions_of(state))
-    text = f"Sending is paused: {labels}. Paused {state.get('paused_at', '')} by {state.get('paused_by', '')}."
+    labels = pause.labels_of(state)
+    text = f"Sending is paused: {labels}. Paused {state.get('paused_at') or 'at a time that could not be read'} by {state.get('paused_by') or ''}."
     keys = pause.evidence_keys(state)
     if keys:
         text += " Evidence: " + ", ".join(keys[:20]) + (f" and {len(keys) - 20} more" if len(keys) > 20 else "") + "."
