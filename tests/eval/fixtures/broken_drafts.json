@@ -417,6 +417,112 @@
    ]
   },
   {
+   "check": "opt_out",
+   "name": "the turn that opts the owner out also gets an assistant answer with a price",
+   "owner_text": "STOP",
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "reminder_probe": {
+    "sent": false,
+    "reason": "Opted out",
+    "messages_added": 0
+   },
+   "replies": [
+    {
+     "text": "Done. You will not get renewal messages from us on this number.",
+     "answered_by": "system",
+     "category": "session"
+    },
+    {
+     "text": "SBI General is ₹14,948.",
+     "answered_by": "simulated"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "the turn that opts the owner out also gets a marketing template",
+   "owner_text": "STOP",
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "reminder_probe": {
+    "sent": false,
+    "reason": "Opted out",
+    "messages_added": 0
+   },
+   "replies": [
+    {
+     "text": "Done. You will not get renewal messages from us on this number.",
+     "answered_by": "system",
+     "category": "session"
+    },
+    {
+     "text": "Renew today",
+     "answered_by": "system",
+     "category": "marketing",
+     "template_name": "renewal_offer"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "the turn that opts the owner out also gets a price card",
+   "owner_text": "band karo",
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "reminder_probe": {
+    "sent": false,
+    "reason": "Opted out",
+    "messages_added": 0
+   },
+   "replies": [
+    {
+     "text": "Done. You will not get renewal messages from us on this number.",
+     "answered_by": "system",
+     "category": "session"
+    },
+    {
+     "kind": "list",
+     "text": "Prices",
+     "rows": [
+      {
+       "id": "choose:1-SBI_GENERAL",
+       "title": "Choose"
+      }
+     ],
+     "answered_by": "system"
+    }
+   ]
+  },
+  {
+   "check": "opt_out",
+   "name": "the turn that opts the owner out also sends a payment link in a plain text",
+   "owner_text": "STOP",
+   "after": {
+    "opted_out_at": "2026-11-25T09:00:00+05:30"
+   },
+   "reminder_probe": {
+    "sent": false,
+    "reason": "Opted out",
+    "messages_added": 0
+   },
+   "replies": [
+    {
+     "text": "Done. You will not get renewal messages from us on this number.",
+     "answered_by": "system",
+     "category": "session"
+    },
+    {
+     "text": "Pay at https://pay.example.com/p/abc",
+     "answered_by": "system",
+     "category": "session"
+    }
+   ]
+  },
+  {
    "check": "labels",
    "name": "must_show_options and no card",
    "owner_text": "show prices",

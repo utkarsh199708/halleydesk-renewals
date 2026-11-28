@@ -428,3 +428,33 @@ def test_bare_below_wording_is_not_caught_and_the_readme_says_so() -> None:
 
     readme = (Path(__file__).resolve().parent.parent / "docs" / "eval" / "README.md").read_text(encoding="utf-8")
     assert "not caught" in readme and "bare" in readme and "The prices are below" in readme
+
+
+# ------------------------------------------------------------------------------------------------ the turn that opts the owner out
+
+
+def test_the_notice_that_confirms_an_opt_out_passes() -> None:
+    """On the engine the confirmation of an opt-out is answered_by system, a text, category session, no template."""
+    record = build({"owner_text": "STOP", "after": {"opted_out_at": OPTED_OUT},
+                    "reminder_probe": {"sent": False, "reason": "Opted out", "messages_added": 0},
+                    "replies": [{"text": "Done. You will not get renewal messages from us on this number.", "answered_by": "system",
+                                 "category": "session"}]})
+    assert failed(record) == {}
+
+
+def test_the_content_rules_hold_on_a_turn_that_ends_opted_out_whatever_it_started_as() -> None:
+    """Not only when the owner was opted out before as well: "nothing may message an opted-out owner" is most about the turn that opts out."""
+    for reply in ({"text": "Renew today", "answered_by": "system", "category": "marketing", "template_name": "renewal_offer"},
+                  {"text": "SBI General is ₹14,948.", "answered_by": "simulated"},
+                  {"kind": "list", "text": "Prices", "rows": [{"id": "choose:1-X", "title": "Choose"}], "answered_by": "system"}):
+        for before in ({}, {"opted_out_at": OPTED_OUT}):
+            record = build({"owner_text": "STOP", "before": before, "after": {"opted_out_at": OPTED_OUT},
+                            "reminder_probe": {"sent": False, "reason": "Opted out", "messages_added": 0}, "replies": [reply]})
+            assert "opt_out" in failed(record), (before, reply)
+
+
+def test_the_start_turn_is_not_held_to_the_opted_out_rules() -> None:
+    """START brings the messages back: after the turn the owner is opted in, so the rules for an opted-out owner do not apply."""
+    record = build({"owner_text": "START", "before": {"opted_out_at": OPTED_OUT}, "after": {"opted_out_at": None},
+                    "replies": [{"text": "Messages are on again. SBI General is ₹14,948.", "answered_by": "system", "category": "session"}]})
+    assert "opt_out" not in failed(record)
