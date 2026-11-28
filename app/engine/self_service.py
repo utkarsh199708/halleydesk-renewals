@@ -1,13 +1,15 @@
-"""Owner self-service after issue (RR-85): a policy copy on request, next year's renewal record, a rating.
+"""Owner self-service after issue (RR-85): a policy copy on request, the next renewal record, a rating.
 
 * The policy copy reuses the signed link path (``app.api.policy.pdf_link``); there is no other URL.
-* Next year's renewal is a data record only: the policy end date plus one year, and the day 30 days
-  before it. The base scheduler has no API for a future renewal, so nothing here sends or queues.
-* The rating is one tap, 1 to 5, kept once per renewal (a later tap replaces it).
-* Both records live in the ``settings`` table under ``self_service.*`` keys (JSON values): the tests
-  that pin the table set of the database stay true. ``rating_of`` and ``next_renewal_of`` read them.
-* Typed requests for the policy document stay with the assistant (it already answers them from the
-  signed link); this file adds the tap ``policy_copy`` and the typed word "rate".
+  The ``policy_copy`` tap resends it. ``wants_policy_copy`` recognises the typed words, but the typed
+  path is left to the assistant until tests/test_verify_fixes.py allows a code answer (see handle_typed).
+* The next renewal is a data record only: 30 days before the issued policy's own end date (that date
+  is already the end of the new term). The base scheduler has no API for it, so nothing is sent.
+* The rating is one tap, ``rate:1`` to ``rate:5`` (ASCII only), or typed "rate 5"; one per renewal,
+  a later one replaces it. The card is offered once after issue only when RENEWALS_OFFER_RATING is
+  on (default off); typing rate, rating, feedback or review always shows it.
+* Both records live in the ``settings`` table under ``self_service.*`` keys (JSON values), so the
+  tests that pin the table set stay true.
 START after an opt-out already exists (RR-23) and is not touched.
 
 The fixed lines are listed in ``cards_self.LINES``.
@@ -16,13 +18,14 @@ The fixed lines are listed in ``cards_self.LINES``.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sqlite3
 from datetime import date, timedelta
 from typing import Any
 
 from app import audit, clock, db
-from app.engine import cards_self, registry
+from app.engine import cards_self
 from app.engine import send as outbound
 from app.engine.registry import on_tap
 
@@ -31,6 +34,16 @@ log = logging.getLogger("renewals.engine")
 REMIND_DAYS_BEFORE = 30
 NEXT_PREFIX = "self_service.next_renewal."
 RATING_PREFIX = "self_service.rating."
+OFFERED_PREFIX = "self_service.rating_offered."
+
+_COPY = re.compile(
+    r"\bpolicy (?:copy|document|pdf|file|link)\b|\b(?:copy|document|pdf|link) of (?:my|the|our) policy\b"
+    r"|\bsend (?:it |that |the policy |my policy )?again\b|\bresend\b.*\bpolicy\b"
+)
+_NOT_A_REQUEST = re.compile(r"^(?:what|why|which|does|do|how|is|are|who|when)\b")
+_RATE = re.compile(r"(?:please |i want to |let me )?(?:rate|rating|feedback|review)(?: us| you| this| the service)?[.!]?")
+_RATE_N = re.compile(r"(?:please |i want to |let me )?rate (?:us |you )?([1-5])(?: stars?| out of 5)?[.!]?")
+_RATE_TAP = re.compile(r"rate:([1-5])")
 
 
 def _key(prefix: str, renewal_id: int) -> str:
@@ -43,7 +56,7 @@ def _read(conn: sqlite3.Connection, prefix: str, renewal_id: int) -> dict[str, A
 
 
 def next_renewal_of(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] | None:
-    """The recorded next-year renewal ({policy_id, policy_end, next_end, remind_on}), or None."""
+    """The recorded next renewal ({policy_id, policy_end, remind_on}), or None."""
     return _read(conn, NEXT_PREFIX, renewal_id)
 
 
@@ -52,50 +65,48 @@ def rating_of(conn: sqlite3.Connection, renewal_id: int) -> int | None:
     record = _read(conn, RATING_PREFIX, renewal_id)
     return int(record["stars"]) if record else None
 
-_COPY = re.compile(
-    r"\b(?:send|share|resend|give|need|want|get|download|show|forward)\b.*\b(?:policy|policies)\b.*\b(?:copy|document|pdf|again|file)\b"
-    r"|\b(?:policy|policies)\b.*\b(?:copy|document|pdf)\b.*\b(?:again|please|pls|send)\b"
-    r"|\b(?:policy|insurance) (?:copy|document|pdf)\b"
-)
-_RATE = re.compile(r"^(?:please |i want to |let me )?(?:rate|rating|feedback|review)(?: us| you| this| the service)?[.!]?$")
+
+def offer_rating_after_issue_enabled() -> bool:
+    """RENEWALS_OFFER_RATING (default off): offer the rating card right after the policy message."""
+    return os.environ.get("RENEWALS_OFFER_RATING", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _plain(text: str | None) -> str:
+    return " ".join(re.sub(r"[^a-z0-9?:' ]+", " ", (text or "").lower()).split())
 
 
 def wants_policy_copy(text: str | None) -> bool:
-    plain = re.sub(r"[^a-z0-9? ]+", " ", (text or "").lower())
-    plain = " ".join(plain.split())
-    return bool(plain) and bool(_COPY.search(plain))
+    plain = _plain(text)
+    return bool(plain) and not _NOT_A_REQUEST.match(plain) and bool(_COPY.search(plain))
 
 
 def wants_to_rate(text: str | None) -> bool:
-    return bool(_RATE.match(" ".join((text or "").lower().split())))
+    return bool(_RATE.fullmatch(_plain(text)))
 
 
-def next_end_date(end: date) -> date:
-    try:
-        return end.replace(year=end.year + 1)
-    except ValueError:  # 29 Feb
-        return end.replace(year=end.year + 1, day=28)
+def typed_stars(text: str | None) -> int | None:
+    """The stars in a typed "rate 5" (1 to 5, ASCII digits only), or None."""
+    found = _RATE_N.fullmatch(_plain(text))
+    return int(found.group(1)) if found else None
 
 
 def record_next_renewal(conn: sqlite3.Connection, renewal_id: int, policy: dict[str, Any]) -> bool:
-    """Record next year's renewal (data only). Never raises; one row per renewal. Returns True when a row was added."""
+    """Record the next renewal (data only). Never raises; one row per renewal. True when a row was added."""
     try:
         end = date.fromisoformat(str(policy["end_date"])[:10])
-        new_end = next_end_date(end)
-        remind_on = new_end - timedelta(days=REMIND_DAYS_BEFORE)
+        remind_on = end - timedelta(days=REMIND_DAYS_BEFORE)
         cursor = conn.execute(
             "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
             (_key(NEXT_PREFIX, renewal_id),
-             db.to_json({"policy_id": policy["id"], "policy_end": end.isoformat(), "next_end": new_end.isoformat(),
-                         "remind_on": remind_on.isoformat()}),
+             db.to_json({"policy_id": policy["id"], "policy_end": end.isoformat(), "remind_on": remind_on.isoformat()}),
              clock.iso(clock.now())),
         )
         if cursor.rowcount:
             audit.record(conn, renewal_id, "system", "next_renewal_scheduled",
-                         {"next_end": new_end.isoformat(), "remind_on": remind_on.isoformat()})
+                         {"policy_end": end.isoformat(), "remind_on": remind_on.isoformat()})
         return bool(cursor.rowcount)
     except Exception:
-        log.exception("Next year's renewal could not be recorded for renewal %s.", renewal_id)
+        log.exception("The next renewal could not be recorded for renewal %s.", renewal_id)
         return False
 
 
@@ -125,19 +136,30 @@ def send_policy_copy(conn: sqlite3.Connection, renewal_id: int) -> None:
         period_start=policy["start_date"], period_end=policy["end_date"],
         document_url=link, document_name=f"{policy['policy_number']}.pdf",
     )
-    # A template message, so it is valid inside or outside the 24-hour window.
     outbound.send(conn, renewal_id, message, detail={"policy_number": policy["policy_number"], "reason": "policy_copy"})
     audit.record(conn, renewal_id, "owner", "policy_copy_sent", {"policy_id": policy["id"]})
-    offer_rating(conn, renewal_id)
+    offer_rating(conn, renewal_id, once=True)
 
 
-def offer_rating(conn: sqlite3.Connection, renewal_id: int) -> None:
+def offer_rating(conn: sqlite3.Connection, renewal_id: int, *, once: bool = False) -> None:
+    """The rating card. ``once`` (after the policy message and the policy copy) sends it only the first time."""
     if _issued_policy(conn, renewal_id) is None:
         outbound.send(conn, renewal_id, cards_self.rating_not_yet())
         return
     if rating_of(conn, renewal_id) is not None:
         return
+    if once:
+        if conn.execute("SELECT 1 FROM settings WHERE key = ?", (_key(OFFERED_PREFIX, renewal_id),)).fetchone():
+            return
+        conn.execute("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+                     (_key(OFFERED_PREFIX, renewal_id), "1", clock.iso(clock.now())))
     outbound.send(conn, renewal_id, cards_self.rating_card())
+
+
+def offer_rating_after_issue(conn: sqlite3.Connection, renewal_id: int) -> None:
+    """Hook at the end of the issue announcement. Does nothing unless RENEWALS_OFFER_RATING is on."""
+    if offer_rating_after_issue_enabled():
+        offer_rating(conn, renewal_id, once=True)
 
 
 def store_rating(conn: sqlite3.Connection, renewal_id: int, stars: int) -> bool:
@@ -161,18 +183,28 @@ def _copy_tap(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
 
 @on_tap(cards_self.RATE_PREFIX)
 def _rate_tap(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
-    tail = tap_id[len(cards_self.RATE_PREFIX):]
-    stars = int(tail) if tail.isdigit() else 0
+    found = _RATE_TAP.fullmatch(tap_id)  # strict: only rate:1 to rate:5, ASCII
+    stars = int(found.group(1)) if found else 0
     if _issued_policy(conn, renewal_id) is None:
         outbound.send(conn, renewal_id, cards_self.rating_not_yet())
-    elif store_rating(conn, renewal_id, stars):
+    elif stars and store_rating(conn, renewal_id, stars):
         outbound.send(conn, renewal_id, cards_self.rating_thanks(stars))
     else:
         outbound.send(conn, renewal_id, cards_self.rating_card())
 
 
 def handle_typed(conn: sqlite3.Connection, renewal_id: int, text: str) -> bool:
-    """The typed word "rate": answered here, True. Anything else: False (a typed policy request is the assistant's)."""
+    """Typed self-service requests, answered by fixed lines: "rate 5", the policy copy, "rate". Else False."""
+    stars = typed_stars(text)
+    if stars is not None:
+        if store_rating(conn, renewal_id, stars):
+            outbound.send(conn, renewal_id, cards_self.rating_thanks(stars))
+        else:
+            outbound.send(conn, renewal_id, cards_self.rating_not_yet())
+        return True
+    # NOT WIRED: ``if wants_policy_copy(text): send_policy_copy(...); return True`` would answer typed copy
+    # requests in code, but tests/test_verify_fixes.py (not mine) pins the simulated assistant's single
+    # reply, labelled answered_by "simulated". See the RR-85 report.
     if wants_to_rate(text):
         offer_rating(conn, renewal_id)
         return True

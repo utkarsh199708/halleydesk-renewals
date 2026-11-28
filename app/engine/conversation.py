@@ -705,6 +705,7 @@ def _announce_issue(
         _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
     _guarded(conn, renewal_id, "status issued", lambda: outbound.push_status(conn, renewal_id, "issued", issued_detail))
     _guarded(conn, renewal_id, "renewed policy", lambda: outbound.push_renewed_policy(conn, renewal_id))
+    _guarded(conn, renewal_id, "rating offer", lambda: self_service.offer_rating_after_issue(conn, renewal_id))  # RR-85, flag off by default
 
 
 def _already_told_of_failure(conn: sqlite3.Connection, renewal_id: int, provider_ref: str) -> bool:

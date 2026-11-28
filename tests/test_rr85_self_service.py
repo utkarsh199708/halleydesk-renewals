@@ -38,17 +38,16 @@ def _policy(conn, rid):
     return dict(conn.execute("SELECT * FROM policies WHERE renewal_id = ?", (rid,)).fetchone())
 
 
-async def test_next_year_is_recorded_30_days_before_new_end(conn, make_renewal) -> None:
-    rid = await _issued(conn, make_renewal)
-    from app.engine import self_service
-    rec = self_service.next_renewal_of(conn, rid)
-    assert rec is not None
+async def test_next_renewal_is_30_days_before_the_issued_term_ends(conn, make_renewal) -> None:
     from datetime import date, timedelta
+    from app.engine import self_service
     from app.policy.issue import get_policy
-    end = date.fromisoformat(str(get_policy(conn, _policy(conn, rid)["id"])["end_date"])[:10])
-    assert date.fromisoformat(rec["policy_end"]) == end
-    assert date.fromisoformat(rec["next_end"]).year == end.year + 1
-    assert date.fromisoformat(rec["remind_on"]) == date.fromisoformat(rec["next_end"]) - timedelta(days=30)
+    rid = await _issued(conn, make_renewal)
+    pol = get_policy(conn, _policy(conn, rid)["id"])
+    end = date.fromisoformat(str(pol["end_date"])[:10])
+    rec = self_service.next_renewal_of(conn, rid)
+    assert rec["policy_end"] == end.isoformat()
+    assert date.fromisoformat(rec["remind_on"]) == end - timedelta(days=30)
 
 
 async def test_recording_twice_keeps_one_row(conn, make_renewal) -> None:
@@ -116,3 +115,62 @@ async def test_opted_out_owner_gets_no_copy(conn, make_renewal) -> None:
 def test_rating_ids_registered() -> None:
     import app.engine  # noqa: F401
     assert registry.is_registered("rate:3") and registry.is_registered("policy_copy")
+
+
+@pytest.mark.parametrize("bad", ["rate:\u00b2", "rate:05", "rate:\u0663", "rate:0", "rate:6", "rate:-1", "rate:abc", "rate:",
+                                 "rate:99999999999999999999", "rate:1 ", "rate:\uff13"])
+async def test_odd_rating_ids_store_nothing_and_never_crash(conn, make_renewal, bad) -> None:
+    rid = await _issued(conn, make_renewal)
+    await handle_inbound(rid, tap(bad), assistant=StubAssistant())
+    assert conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'self_service.rating.%'").fetchone()[0] == 0
+    assert out_messages(conn, rid)[-1]["kind"] == "list"  # the re-ask card
+
+
+@pytest.mark.parametrize("words", ["policy copy", "Please send the policy document again", "policy pdf", "send again",
+                                   "send my policy copy again"])
+def test_typed_copy_words_are_recognised(words) -> None:
+    from app.engine import self_service
+    assert self_service.wants_policy_copy(words)
+
+
+def test_a_question_about_the_policy_document_is_not_a_copy_request() -> None:
+    from app.engine import self_service
+    assert not self_service.wants_policy_copy("what does my policy document cover?")
+
+
+@pytest.mark.parametrize("words,stars", [("rate 5", 5), ("Rate 3 stars", 3), ("I want to rate you 4", 4)])
+async def test_typed_rate_n_stores_the_rating(conn, make_renewal, words, stars) -> None:
+    from app.engine import self_service
+    rid = await _issued(conn, make_renewal)
+    stub = StubAssistant()
+    await handle_inbound(rid, say(words), assistant=stub)
+    assert self_service.rating_of(conn, rid) == stars and stub.calls == []
+    assert row(conn, rid)["handled_by"] == "assistant"
+
+
+async def test_rate_6_is_not_stored(conn, make_renewal) -> None:
+    from app.engine import self_service
+    rid = await _issued(conn, make_renewal)
+    await handle_inbound(rid, say("rate 6"), assistant=StubAssistant())
+    assert self_service.rating_of(conn, rid) is None
+
+
+async def test_rating_card_is_offered_once_with_copies(conn, make_renewal) -> None:
+    rid = await _issued(conn, make_renewal)
+    for _ in range(3):
+        await handle_inbound(rid, tap("policy_copy"), assistant=StubAssistant())
+    cards_sent = [m for m in out_messages(conn, rid) if m["kind"] == "list"
+                  and any(r["id"].startswith("rate:") for r in m["body"].get("rows", []))]
+    assert len(cards_sent) == 1
+
+
+async def test_rating_offer_after_issue_follows_the_flag(conn, make_renewal, monkeypatch) -> None:
+    def rating_cards(rid):
+        return [m for m in out_messages(conn, rid) if m["kind"] == "list"
+                and any(r["id"].startswith("rate:") for r in m["body"].get("rows", []))]
+    rid = await _issued(conn, make_renewal)  # flag off
+    assert rating_cards(rid) == []
+    monkeypatch.setenv("RENEWALS_OFFER_RATING", "1")
+    rid2 = await _issued(conn, make_renewal)
+    assert len(rating_cards(rid2)) == 1
+    assert [m["template_name"] for m in out_messages(conn, rid2)[-3:-1]] == ["payment_received", "policy_issued"]
