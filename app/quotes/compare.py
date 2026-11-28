@@ -3,6 +3,10 @@
 These functions use only facts: premium, the owner's current insurer, the dealer's
 workshop list and the panel's service figures. No function here takes a commission,
 payout or sort-by input, and the labels are computed, never opinions.
+
+``order`` and ``shortlist`` apply the broker's approved ranking rule file (RR-71, see
+``app.quotes.ranking_rules``): it is the only thing that orders insurers besides price. Each
+call on a stored quote set logs the rule version and the reason each insurer was shown.
 """
 
 from __future__ import annotations
@@ -11,7 +15,7 @@ from typing import Any
 
 from app.config import get_settings
 from app.models import PremiumBreakdown, Quote, QuoteSet
-from app.quotes import catalog, pricing
+from app.quotes import catalog, neutrality, pricing, ranking_rules
 from app.quotes.rules import as_record
 
 LABEL_LOWEST = "lowest premium"
@@ -21,7 +25,7 @@ LABEL_CASHLESS = "cashless at your dealer's workshop"
 LABEL_CLAIMS = "highest share of claims paid"
 LABEL_GARAGES = "largest garage network"
 CLOSING_LINE = "The choice is yours."
-SHORTLIST_LOWEST_COUNT = 3
+SHORTLIST_LOWEST_COUNT = 3  # what version 1 of the ranking rule file says; the file decides
 
 
 def _total(quote: Quote) -> int:
@@ -34,27 +38,26 @@ def _by_price(quotes: list[Quote]) -> list[Quote]:
 
 
 def order(quote_set: QuoteSet, current_insurer_code: str | None) -> list[Quote]:
-    """The default order: the current insurer first, then premium from low to high."""
-    current = [q for q in quote_set.quotes if q.insurer_code == current_insurer_code]
-    rest = [q for q in quote_set.quotes if q.insurer_code != current_insurer_code]
-    return current + _by_price(rest)
+    """Every insurer that answered, in the order of the rule file in force.
+
+    Version 1 (and the built-in order) is the current insurer first, then premium from low to high.
+    """
+    decision = neutrality.disclose_next_best(ranking_rules.decide_order(quote_set, current_insurer_code))
+    ranking_rules.record_decision(decision)
+    return decision.quotes
 
 
 def shortlist(quote_set: QuoteSet, current_insurer_code: str | None, also: str | None = None) -> list[Quote]:
-    """The four shown first: the current insurer, then the three lowest premiums among the rest.
+    """The insurers shown first, by the rule file in force: in version 1 the current insurer, then the
+    three lowest premiums among the rest. When an insurer of the broker's group leads, the next-best
+    option from outside the group is shown too (RR-72, ``app.quotes.neutrality``).
 
     ``also`` (an insurer code, or a name the owner typed) appends that one insurer when
-    it answered and is not already there. The rule is fixed and has no other input.
+    it answered and is not already there. The rule file is the only other input.
     """
-    current = [q for q in quote_set.quotes if q.insurer_code == current_insurer_code]
-    rest = _by_price([q for q in quote_set.quotes if q.insurer_code != current_insurer_code])
-    chosen = current + rest[:SHORTLIST_LOWEST_COUNT]
-    if also:
-        code = also if catalog.insurer(also) else catalog.insurer_by_alias(also)
-        extra = next((q for q in quote_set.quotes if q.insurer_code == code), None)
-        if extra is not None and all(q.insurer_code != code for q in chosen):
-            chosen.append(extra)
-    return chosen
+    decision = neutrality.disclose_next_best(ranking_rules.decide_shortlist(quote_set, current_insurer_code, also))
+    ranking_rules.record_decision(decision)
+    return decision.quotes
 
 
 def _figure_view(figure: Any) -> dict[str, Any] | None:

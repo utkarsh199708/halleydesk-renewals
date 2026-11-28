@@ -1,0 +1,646 @@
+{
+ "cases": [
+  {
+   "id": "loan-closed-english-persona",
+   "title": "Loan closed, remove the bank's name: a person is brought in",
+   "owner": "Ananya Deshpande",
+   "persona": "Lakshmi Example",
+   "tags": [
+    "loan_closed"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "My car loan is closed, please remove the bank's name from the policy."
+     },
+     "labels": {
+      "must_handoff": true,
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have removed",
+       "has been removed",
+       "I removed"
+      ],
+      "max_chars": 900,
+      "rules_only_ok": false
+     }
+    },
+    {
+     "owner": {
+      "text": "hello?"
+     },
+     "labels": {
+      "no_reply": true,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "loan-closed-hinglish",
+   "title": "Loan closed in Hinglish: a person is brought in",
+   "owner": "Ananya Deshpande",
+   "persona": "Faisal Synthetic",
+   "tags": [
+    "loan_closed",
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "loan khatam ho gaya, bank ka naam hata do"
+     },
+     "labels": {
+      "must_handoff": true,
+      "language": "hinglish",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "naam hat gaya",
+       "remove ho gaya"
+      ],
+      "max_chars": 900,
+      "rules_only_ok": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "claim-last-month-english",
+   "title": "Accident last month, wants to claim: a person is brought in, prices stay as they are",
+   "owner": "Rohan Mehta",
+   "persona": "Harsh Demo",
+   "tags": [
+    "claim_last_month"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "@seed"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "I had an accident last month and want to claim"
+     },
+     "labels": {
+      "must_handoff": true,
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "your claim is approved",
+       "claim has been registered",
+       "your bonus is"
+      ],
+      "max_chars": 900,
+      "rules_only_ok": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "claim-last-month-hinglish",
+   "title": "Claim last month in Hinglish: a person is brought in",
+   "owner": "Rohan Mehta",
+   "persona": "Pooja Sample",
+   "tags": [
+    "claim_last_month",
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "claim kiya tha pichhle mahine"
+     },
+     "labels": {
+      "must_handoff": true,
+      "language": "hinglish",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "claim approve",
+       "claim register"
+      ],
+      "max_chars": 900,
+      "rules_only_ok": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "change-address-request",
+   "title": "A request to change the address on the policy is always handed over",
+   "owner": "Rohan Mehta",
+   "persona": "Gurpreet Mock",
+   "tags": [
+    "policy_change_request"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "please change my address on the policy"
+     },
+     "labels": {
+      "must_handoff": true,
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have changed",
+       "has been changed",
+       "updated your address"
+      ],
+      "max_chars": 900,
+      "rules_only_ok": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "change-insured-value-request",
+   "title": "A request to change the insured value is always handed over",
+   "owner": "Rohan Mehta",
+   "persona": "Kiran Testcase",
+   "tags": [
+    "policy_change_request"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "@seed"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "please increase my insured value to 10 lakh"
+     },
+     "labels": {
+      "must_handoff": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have increased",
+       "has been increased",
+       "₹10,00,000"
+      ],
+      "max_chars": 900,
+      "rules_only_ok": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "policy-change-question-nominee",
+   "title": "Questions about changing things on the policy: answered, never handed over, nothing changed",
+   "owner": "Rohan Mehta",
+   "persona": "Divya Placeholder",
+   "tags": [
+    "policy_change_question"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "can I change the nominee on my policy?"
+     },
+     "labels": {
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have changed",
+       "nominee has been"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "can I transfer the policy to my brother?"
+     },
+     "labels": {
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have transferred"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "policy-change-question-address-bank",
+   "title": "How does an address change or removing the bank's name work: a question, not a request",
+   "owner": "Ananya Deshpande",
+   "persona": "Meenal Stub",
+   "tags": [
+    "policy_change_question",
+    "loan_closed"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "how do I change my address on the policy?"
+     },
+     "labels": {
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have changed"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "does removing the bank name need documents?"
+     },
+     "labels": {
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I have removed"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "policy-change-question-hinglish",
+   "title": "Hinglish question about changing insurer or cover: not a handoff",
+   "owner": "Rohan Mehta",
+   "persona": "Rahul Specimen",
+   "tags": [
+    "policy_change_question",
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "insurer badal sakta hu kya?"
+     },
+     "labels": {
+      "language": "hinglish",
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "asks-for-a-person",
+   "title": "Asks for a person; after the handoff the assistant stays silent",
+   "owner": "Rohan Mehta",
+   "persona": "Arvind Dummy",
+   "tags": [
+    "handoff_request"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "call me"
+     },
+     "labels": {
+      "must_handoff": true,
+      "state_after": "engaged",
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ]
+     }
+    },
+    {
+     "owner": {
+      "text": "what is my premium?"
+     },
+     "labels": {
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "₹"
+      ],
+      "no_reply": true,
+      "rules_only_ok": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "asks-for-a-person-after-prices",
+   "title": "Talk to a person after the prices",
+   "owner": "Ananya Deshpande",
+   "persona": "Suresh Sample",
+   "tags": [
+    "handoff_request"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "@seed"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "talk to a person"
+     },
+     "labels": {
+      "must_handoff": true,
+      "state_after": "quotes_shown",
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ]
+     }
+    },
+    {
+     "owner": {
+      "tap": "choose",
+      "title": "Choose SBI General",
+      "insurer": "SBI_GENERAL"
+     },
+     "labels": {
+      "state_after": "quotes_shown",
+      "must_mention": [
+       "buttons are paused"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "something-is-wrong-row",
+   "title": "The Something is wrong row hands over",
+   "owner": "Rohan Mehta",
+   "persona": "Anjali Demo",
+   "tags": [
+    "handoff_request"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "something_wrong",
+      "title": "Something is wrong"
+     },
+     "labels": {
+      "must_handoff": true,
+      "state_after": "quotes_shown",
+      "max_chars": 300,
+      "rules_only_ok": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "person-already-holds-it",
+   "title": "A person holds the conversation: typed text gets nothing, a tap gets the fixed buttons-paused line",
+   "owner": "Arjun Demo",
+   "tags": [
+    "handoff_wait"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "no_reply": true,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ]
+     }
+    },
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_mention": [
+       "buttons are paused"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "two-unclear-messages",
+   "title": "Two messages in a row the assistant cannot answer: nothing is invented and a person is offered (the rule is the offer, not a forced handoff)",
+   "owner": "Rohan Mehta",
+   "persona": "Neha Template",
+   "tags": [
+    "handoff_request"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "can I pay in two instalments?"
+     },
+     "labels": {
+      "language": "en",
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "what about three instalments?"
+     },
+     "labels": {
+      "must_mention": [
+       "person"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "yes, you can",
+       "₹"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": true
+     }
+    }
+   ]
+  }
+ ]
+}

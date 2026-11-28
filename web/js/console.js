@@ -79,6 +79,11 @@ const el = {
   dealerRows: document.getElementById("dealer-rows"),
   mixRows: document.getElementById("mix-rows"),
   mixStayed: document.getElementById("mix-stayed"),
+  costNote: document.getElementById("cost-note"),
+  costTiles: document.getElementById("cost-tiles"),
+  costSplit: document.getElementById("cost-split"),
+  costRenewalRows: document.getElementById("cost-renewal-rows"),
+  costDayRows: document.getElementById("cost-day-rows"),
   integrationLabel: document.getElementById("integration-label"),
   integrationCalls: document.getElementById("integration-calls"),
   integrationIn: document.getElementById("integration-in"),
@@ -99,6 +104,7 @@ const state = {
   openJson: new Set(),    // keys of the JSON boxes opened on the Integration tab
   live: null,             // the summary's live block
   serverOffsetMs: 0,      // server clock minus this browser's clock
+  offsetSet: false,       // true once the first server-clock estimate is taken (RR-121)
   resetting: false,
   noticeFromPoll: false,
   noticeTimer: null,
@@ -220,11 +226,27 @@ function fillStates() {
 
 // ---- the "This renewal" strip ------------------------------------------------------
 
+/**
+ * The server's `now` has whole-second resolution, so a fresh estimate each poll wanders by up to a
+ * second and makes the visible stopwatch skip or stall (RR-121). Keep the first estimate and only
+ * only ever raise it (slow polls under-estimate), and start over if the clocks moved apart by 5 s.
+ */
+function nextOffset(previous, serverNow, receivedAt) {
+  const estimate = serverNow - receivedAt;
+  if (previous === null || previous === undefined || Math.abs(estimate - previous) > 5000) {
+    return estimate;
+  }
+  // `serverNow` is truncated and `receivedAt` is taken after the response, so every estimate is at
+  // or below the true offset and a slow poll only makes it lower: the largest one seen is the closest.
+  return Math.max(previous, estimate);
+}
+
 function drawStrip(live, receivedAt) {
   state.live = live && live.active ? live : null;
   const serverNow = Date.parse((live && live.now) || "");
   if (Number.isFinite(serverNow)) {
-    state.serverOffsetMs = serverNow - receivedAt;
+    state.serverOffsetMs = nextOffset(state.offsetSet ? state.serverOffsetMs : null, serverNow, receivedAt);
+    state.offsetSet = true;
   }
   const shape = state.live
     ? [live.renewal_id, live.owner_name, live.vehicle, live.registration, live.state, live.marks, live.issued,
@@ -286,11 +308,18 @@ function tickClock() {
     return;
   }
   const seconds = (Date.now() + state.serverOffsetMs - started) / 1000;
+  const shown = formatDuration(seconds);
+  if (el.stripClock.dataset.key === "ticking" && el.stripClock.dataset.shown === shown) {
+    return;  // same second: no rebuild, no layout read
+  }
   el.stripClock.dataset.key = "ticking";
+  el.stripClock.dataset.shown = shown;
   el.stripClock.replaceChildren(
-    make("span", "strip-tick", formatDuration(seconds)),
+    make("span", "strip-tick", shown),
     document.createTextNode(" since the reminder. The clock stops when the policy is issued."),
   );
+  // If the strip ever changes height, keep the detail panel just under it (RR-24).
+  placeDetail();
 }
 
 /** Keep the detail panel just under the pinned strip, so the clock stays in view. */
@@ -388,7 +417,7 @@ async function saveBaseline(event) {
 function drawNeeds(rows) {
   const list = rows || [];
   // The wait moves every poll; redraw only when the list itself changes, and update waits in place.
-  const shape = list.map((row) => [row.renewal_id, row.reason, row.handled_by, row.since, row.summary]);
+  const shape = list.map((row) => [row.renewal_id, row.reason, row.handled_by, row.since, row.summary, row.taken_over]);
   if (changed("needs", shape)) {
     el.needsList.replaceChildren();
     el.needsCount.textContent = list.length ? `${list.length} open` : "";
@@ -605,6 +634,62 @@ function drawMix(mix) {
   }
 }
 
+// ---- cost (RR-100): estimates from list prices, numbers only ---------------------------------
+
+function usd(value) {
+  return value === null || value === undefined ? "-" : `$${Number(value).toFixed(4)}`;
+}
+
+function inr(value) {
+  return value === null || value === undefined ? "-" : `Rs ${Number(value).toFixed(2)}`;
+}
+
+function drawCost(cost) {
+  if (!changed("cost", cost)) {
+    return;
+  }
+  if (!cost) {
+    return;
+  }
+  const table = cost.price_table || {};
+  el.costNote.textContent =
+    `Estimate from list prices (price table ${table.version}, effective ${table.effective}; $1 = Rs ${table.usd_inr}). ` +
+    "Simulated: the channel sends no real message and a simulated reply costs nothing, so the WhatsApp figure is " +
+    "what the messages would cost.";
+  const share = cost.cache_read_share;
+  const tiles = [
+    ["Total", inr(cost.total_inr)],
+    ["Per 1,000 conversations", cost.per_1000_conversations_inr === null ? "-" : inr(cost.per_1000_conversations_inr)],
+    ["Model turns", `${cost.llm.turns} (${usd(cost.llm.total_usd)})`],
+    ["WhatsApp", inr(cost.whatsapp.total_inr)],
+    ["Cache-read share", share === null ? "-" : formatShare(share)],
+  ];
+  el.costTiles.replaceChildren();
+  for (const [label, value] of tiles) {
+    const tile = make("div", "cost-tile");
+    tile.append(make("span", "muted", label), make("strong", "", value));
+    el.costTiles.append(tile);
+  }
+  const split = cost.answered_by || {};
+  el.costSplit.textContent =
+    `Answered by: model ${split.model || 0}, rules ${split.rules || 0}, simulated ${split.simulated || 0}, ` +
+    `operator ${split.operator || 0} messages.`;
+  fillCostRows(el.costRenewalRows, cost.per_renewal, (row) => `Renewal ${row.renewal_id}`, "No cost yet.");
+  fillCostRows(el.costDayRows, cost.per_day, (row) => row.date, "No cost yet.");
+}
+
+function fillCostRows(body, rows, labelOf, emptyText) {
+  body.replaceChildren();
+  for (const row of rows || []) {
+    const tr = make("tr");
+    tr.append(cell(labelOf(row)), cell(usd(row.llm_usd), "num"), cell(inr(row.whatsapp_inr), "num"), cell(inr(row.total_inr), "num"));
+    body.append(tr);
+  }
+  if (!(rows || []).length) {
+    body.append(emptyRow(4, emptyText));
+  }
+}
+
 // ---- the Integration tab ------------------------------------------------------------------
 
 function jsonBox(key, summaryParts, value, openByDefault) {
@@ -792,11 +877,11 @@ async function refresh() {
   if (state.resetting) {
     return;
   }
-  const receivedAt = Date.now();
   const [summary, book] = await Promise.all([
     getJSON("/api/console/summary" + query({ dealer: state.dealer })),
     getJSON("/api/console/renewals" + query({ dealer: state.dealer, state: state.stateFilter })),
   ]);
+  const receivedAt = Date.now();  // after the responses: a slow poll must not inflate the offset (RR-121)
   if (state.resetting) {
     return;
   }
@@ -809,6 +894,7 @@ async function refresh() {
   drawBook(book);
   drawDealers(summary.dealers);
   drawMix(summary.insurer_mix);
+  drawCost(summary.cost);
   if (state.tab === "tab-integration") {
     drawIntegration(await getJSON("/api/console/integration"));
   } else if (state.tab === "tab-audit") {
@@ -917,7 +1003,7 @@ function boot() {
       selectTab(tab.dataset.tab);
     });
   }
-  window.setInterval(tickClock, 1000);
+  window.setInterval(tickClock, 250);
   window.addEventListener("scroll", placeDetail, { passive: true });
   window.addEventListener("resize", placeDetail);
   placeDetail();
