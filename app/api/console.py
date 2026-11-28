@@ -7,6 +7,10 @@
 * ``POST /api/console/conversations/{id}/takeover``, ``/release``, ``/reply``: a person's actions.
 * ``GET  /api/console/messages/{id}``: one message with its tool calls and sources.
 * ``GET  /api/console/audit``: audit rows, newest first. Read only: no route changes or deletes a row.
+* ``POST /api/console/reminders/bulk``: remind up to 25 selected renewals, each through the same gate.
+* ``GET  /api/console/dealers``: the dealer table, sortable by an allow-listed key.
+* ``GET  /api/console/renewals.csv`` and ``/audit.csv``: CSV downloads (formula-safe, mobiles masked).
+  The audit export holds the newest 1000 rows at most. Each download adds an ``export_downloaded`` row.
 
 Mobile numbers are masked. Signed pay links and document links are cut down to their path, so no
 response carries a signing token. Funnel and turnaround figures come from ``app.metrics``.
@@ -14,11 +18,15 @@ response carries a signing token. Funnel and turnaround figures come from ``app.
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import re
 from datetime import date
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import ai, audit, clock, db, metrics, runtime
@@ -37,6 +45,17 @@ BOOK_SOURCE = "v2.0 adapter (mock file)"
 LIVE_HINT = "Send a reminder to start the clock."
 AUDIT_DEFAULT_LIMIT = 200
 AUDIT_MAX_LIMIT = 1000
+SQLITE_MAX_INT = 2**63 - 1  # a larger id would overflow SQLite: refuse it as 422
+RenewalId = Annotated[int, Path(ge=1, le=SQLITE_MAX_INT)]
+BULK_MAX = 25  # the most renewals one bulk reminder request may name
+BOOK_SORTS = ("id", "owner_name", "dealer_code", "expiry_date", "days_left", "state", "reminders_sent", "contactable")
+DEALER_SORTS = ("dealer_code", "dealer_name", "due", "sent", "issued", "completion_rate", "open_handoffs", "opt_outs")
+ORDERS = ("asc", "desc")
+BOOK_CSV_COLUMNS = (
+    "id", "v2_renewal_id", "owner_name", "mobile", "vehicle", "registration", "dealer_code", "dealer_name",
+    "expiry_date", "days_left", "state", "closed_reason", "handled_by", "reminders_sent", "contactable", "reason",
+)
+AUDIT_CSV_COLUMNS = ("id", "at", "renewal_id", "actor", "action", "detail")
 
 _PAY_LINK = re.compile(r"(/pay/)[A-Za-z0-9_\-.%]+")
 _PHONE = re.compile(r"\+\d{11,14}(?!\d)")
@@ -120,7 +139,7 @@ def _book_row(row: Any) -> dict[str, Any]:
     }
 
 
-def _require(conn: Any, renewal_id: int) -> Any:
+def _require(conn: Any, renewal_id: RenewalId) -> Any:
     row = conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="There is no such renewal.")
@@ -177,8 +196,10 @@ def summary(dealer: str | None = Query(None, max_length=40)) -> dict[str, Any]:
                 "funnel": metrics.funnel(conn, dealer or None),
                 "tat": tat,
                 "needs_person": metrics.needs_person(conn, dealer or None),
+                "money": metrics.money_timing(conn, dealer or None),
                 "dealers": metrics.dealer_table(conn),
                 "insurer_mix": metrics.insurer_mix(conn, dealer or None),
+                "cost": metrics.cost_summary(conn, dealer or None),
             }
         )
     finally:
@@ -214,9 +235,26 @@ def set_baseline(body: BaselineBody) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
-@router.get("/renewals")
-def book(dealer: str | None = Query(None, max_length=40), state: str | None = Query(None, max_length=40)) -> dict[str, Any]:
-    """Every renewal with consent and contactability, filtered by dealer and state."""
+def _check_sort(sort: str | None, order: str, allowed: tuple[str, ...]) -> None:
+    """Only names on the allow-list sort anything; nothing from the request reaches SQL."""
+    if sort is not None and sort not in allowed:
+        raise HTTPException(status_code=422, detail=f"Sort by one of: {', '.join(allowed)}.")
+    if order not in ORDERS:
+        raise HTTPException(status_code=422, detail="Order is asc or desc.")
+
+
+def _sorted(rows: list[dict[str, Any]], sort: str | None, order: str) -> list[dict[str, Any]]:
+    """Stable sort on one allow-listed key; empty values go last in either direction."""
+    if sort is None:
+        return rows
+    present = [row for row in rows if row.get(sort) is not None]
+    missing = [row for row in rows if row.get(sort) is None]
+    key = (lambda row: row[sort].lower()) if present and isinstance(present[0][sort], str) else (lambda row: row[sort])
+    return sorted(present, key=key, reverse=order == "desc") + missing
+
+
+def _book_rows(dealer: str | None, state: str | None, sort: str | None, order: str) -> list[dict[str, Any]]:
+    _check_sort(sort, order, BOOK_SORTS)
     sql, params = "SELECT * FROM renewals WHERE 1 = 1", []
     if dealer:
         sql += " AND dealer_code = ?"
@@ -229,6 +267,18 @@ def book(dealer: str | None = Query(None, max_length=40), state: str | None = Qu
         rows = [_book_row(row) for row in conn.execute(sql + " ORDER BY is_sample_history, id", params)]
     finally:
         conn.close()
+    return _sorted(rows, sort, order)
+
+
+@router.get("/renewals")
+def book(
+    dealer: str | None = Query(None, max_length=40),
+    state: str | None = Query(None, max_length=40),
+    sort: str | None = Query(None, max_length=30),
+    order: str = Query("asc", max_length=4),
+) -> dict[str, Any]:
+    """Every renewal with consent and contactability, filtered by dealer and state, sorted by an allow-listed key."""
+    rows = _book_rows(dealer, state, sort, order)
     return {"source": BOOK_SOURCE, "count": len(rows), "rows": rows}
 
 
@@ -270,7 +320,7 @@ def _owner_quote_set(conn: Any, row: Any) -> Any:
 
 
 @router.get("/renewals/{renewal_id}")
-def detail(renewal_id: int) -> dict[str, Any]:
+def detail(renewal_id: RenewalId) -> dict[str, Any]:
     """One renewal: record, timeline, conversation, quotes, payment, policy, audit and the next reminder."""
     conn = db.connect()
     try:
@@ -342,7 +392,7 @@ def rm_notifications() -> dict[str, Any]:
 
 
 @router.post("/renewals/{renewal_id}/remind")
-def remind(renewal_id: int) -> dict[str, Any]:
+def remind(renewal_id: RenewalId) -> dict[str, Any]:
     """Send the next reminder as the operator. A refusal is a normal answer: ``sent`` false with the reason."""
     conn = db.connect()
     try:
@@ -375,7 +425,7 @@ class ReplyBody(BaseModel):
     text: str = Field(default="", max_length=2000)
 
 
-def _require_conversation(renewal_id: int) -> None:
+def _require_conversation(renewal_id: RenewalId) -> None:
     conn = db.connect()
     try:
         _require(conn, renewal_id)
@@ -384,21 +434,21 @@ def _require_conversation(renewal_id: int) -> None:
 
 
 @router.post("/conversations/{renewal_id}/takeover")
-def takeover(renewal_id: int) -> dict[str, Any]:
+def takeover(renewal_id: RenewalId) -> dict[str, Any]:
     """A person takes the conversation; the assistant goes silent."""
     _require_conversation(renewal_id)
     return conversation.takeover(renewal_id, "operator")
 
 
 @router.post("/conversations/{renewal_id}/release")
-def release(renewal_id: int) -> dict[str, Any]:
+def release(renewal_id: RenewalId) -> dict[str, Any]:
     """Hand the conversation back to the assistant."""
     _require_conversation(renewal_id)
     return conversation.release(renewal_id)
 
 
 @router.post("/conversations/{renewal_id}/reply")
-def reply(renewal_id: int, body: ReplyBody) -> dict[str, Any]:
+def reply(renewal_id: RenewalId, body: ReplyBody) -> dict[str, Any]:
     """A person's message to the owner. Reports whether it was sent, or only the follow-up template."""
     _require_conversation(renewal_id)
     return _scrub(conversation.operator_reply(renewal_id, body.text))
@@ -410,7 +460,7 @@ def reply(renewal_id: int, body: ReplyBody) -> dict[str, Any]:
 
 
 @router.get("/messages/{message_id}")
-def message(message_id: int) -> dict[str, Any]:
+def message(message_id: Annotated[int, Path(ge=1, le=SQLITE_MAX_INT)]) -> dict[str, Any]:
     """One message with the tool calls (name, input, result) and sources behind it."""
     conn = db.connect()
     try:
@@ -424,13 +474,141 @@ def message(message_id: int) -> dict[str, Any]:
 
 @router.get("/audit")
 def audit_rows(
-    renewal_id: int | None = Query(None),
+    renewal_id: int | None = Query(None, ge=1, le=SQLITE_MAX_INT),
     limit: int = Query(AUDIT_DEFAULT_LIMIT, ge=1, le=AUDIT_MAX_LIMIT),
 ) -> dict[str, Any]:
-    """Audit rows, newest first. This is the only audit route and it only reads."""
+    """Audit rows, newest first. Nothing here changes or deletes a row (``/audit.csv`` is the CSV form of this)."""
     conn = db.connect()
     try:
         rows = audit.list(conn, renewal_id, limit=limit, newest_first=True)
     finally:
         conn.close()
     return _scrub({"count": len(rows), "rows": rows})
+
+
+# --------------------------------------------------------------------------
+# Bulk reminders, the dealer table and CSV exports
+# --------------------------------------------------------------------------
+
+
+class BulkRemindBody(BaseModel):
+    """What the bulk bar posts: ``{renewal_ids}``, at most ``BULK_MAX`` of them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    renewal_ids: list[Annotated[int, Field(strict=True, ge=1, le=SQLITE_MAX_INT)]] = Field(min_length=1, max_length=BULK_MAX)
+
+
+@router.post("/reminders/bulk")
+def remind_bulk(body: BulkRemindBody) -> dict[str, Any]:
+    """Send the next reminder to each selected renewal, one at a time, each through the same gate as a single send.
+
+    A refusal is a normal per-row answer (``sent`` false with the reason). Nothing here skips opt-out,
+    consent, stop rules or contactability: every row calls ``reminders.send_reminder``, which audits it.
+    """
+    ids = list(dict.fromkeys(body.renewal_ids))  # a repeated id is sent once
+    results: list[dict[str, Any]] = []
+    for renewal_id in ids:
+        conn = db.connect()
+        try:
+            found = conn.execute("SELECT owner_name FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
+        finally:
+            conn.close()
+        if found is None:
+            results.append({"renewal_id": renewal_id, "owner_name": None, "sent": False, "reason": "There is no such renewal."})
+            continue
+        outcome = reminders.send_reminder(renewal_id, "operator")
+        results.append(
+            {"renewal_id": renewal_id, "owner_name": found["owner_name"], "sent": bool(outcome.sent), "reason": outcome.reason}
+        )
+    sent = sum(1 for row in results if row["sent"])
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            audit.record(conn, None, "operator", "bulk_reminder_requested",
+                         {"renewal_ids": ids, "sent": sent, "refused": len(results) - sent})
+    finally:
+        conn.close()
+    if sent:
+        ai.request_warm_up()
+    return _scrub({"requested": len(ids), "sent": sent, "refused": len(results) - sent, "results": results})
+
+
+@router.get("/dealers")
+def dealers(sort: str | None = Query(None, max_length=30), order: str = Query("asc", max_length=4)) -> dict[str, Any]:
+    """The dealer table, sorted by an allow-listed key."""
+    _check_sort(sort, order, DEALER_SORTS)
+    conn = db.connect()
+    try:
+        rows = metrics.dealer_table(conn)
+    finally:
+        conn.close()
+    return {"count": len(rows), "rows": _sorted(rows, sort, order)}
+
+
+def csv_cell(value: Any) -> Any:
+    """One CSV cell. A text cell that a spreadsheet could read as a formula (= + - @, or a leading tab or
+    carriage return) gets a leading apostrophe. Real numbers are written as they are."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, (int, float)):
+        return value
+    text = str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _csv_response(name: str, header: tuple[str, ...], rows: list[list[Any]]) -> Response:
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(header)
+    for row in rows:
+        writer.writerow([csv_cell(cell) for cell in row])
+    return Response(
+        content=out.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+    )
+
+
+def _audit_export(what: str, count: int) -> None:
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            audit.record(conn, None, "operator", "export_downloaded", {"what": what, "rows": count})
+    finally:
+        conn.close()
+
+
+@router.get("/renewals.csv")
+def book_csv(
+    dealer: str | None = Query(None, max_length=40),
+    state: str | None = Query(None, max_length=40),
+    sort: str | None = Query(None, max_length=30),
+    order: str = Query("asc", max_length=4),
+) -> Response:
+    """The renewal book as CSV: the columns the console shows, mobile numbers masked as on the page."""
+    rows = _scrub(_book_rows(dealer, state, sort, order))
+    _audit_export("book", len(rows))
+    return _csv_response("renewal-book-demo.csv", BOOK_CSV_COLUMNS, [[row[name] for name in BOOK_CSV_COLUMNS] for row in rows])
+
+
+@router.get("/audit.csv")
+def audit_csv(limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT), renewal_id: int | None = Query(None, ge=1, le=SQLITE_MAX_INT)) -> Response:
+    """The audit trail as CSV, newest first. The detail is JSON text with phone numbers masked and links cut down."""
+    conn = db.connect()
+    try:
+        found = _scrub(audit.list(conn, renewal_id, limit=limit, newest_first=True))
+    finally:
+        conn.close()
+    _audit_export("audit", len(found))
+    table = [
+        [row["id"], row["at"], row["renewal_id"], row["actor"], row["action"], json.dumps(row["detail"], sort_keys=True)]
+        for row in found
+    ]
+    response = _csv_response("audit-trail-demo.csv", AUDIT_CSV_COLUMNS, table)
+    response.headers["X-Export-Note"] = f"Newest rows first, capped at the newest {AUDIT_MAX_LIMIT} rows; older rows are not in this file."
+    return response
