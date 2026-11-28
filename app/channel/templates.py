@@ -31,6 +31,7 @@ TEMPLATE_NAMES = (
     "policy_issued",
     "payment_failed",
     "person_followup",
+    "payment_received_no_policy",
 )
 
 REMINDER_BUTTONS = (
@@ -59,6 +60,7 @@ TEMPLATE_META: dict[str, dict[str, Any]] = {
         ("policy_issued", "utility"),
         ("payment_failed", "utility"),
         ("person_followup", "utility"),
+        ("payment_received_no_policy", "utility"),
     )
 }
 """Reminders are written as utility notices. With RENEWALS_REMINDER_STYLE=marketing they are
@@ -339,6 +341,19 @@ def _payment_received(facts: _Facts, **params: Any) -> OutboundMessage:
     return _message("payment_received", text)
 
 
+def _payment_received_no_policy(facts: _Facts, **params: Any) -> OutboundMessage:
+    """RR-104: the receipt for a payment confirmed after its renewal was closed. It says that no policy
+    follows, and it is a template, so it goes out whether or not the 24-hour window is open."""
+    amount = params.get("amount", facts.premium_total or 0)
+    reference = params.get("provider_ref", SAMPLE_PROVIDER_REF)
+    text = (
+        f"Payment of {rupees(amount)} received. Reference {reference}. "
+        "This renewal was closed before the payment was confirmed, so no policy has been issued. "
+        f"A member of the {facts.partner} team will contact you about the payment. (Demo: simulated payment.)"
+    )
+    return _message("payment_received_no_policy", text)
+
+
 def _policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
     insurer = params.get("insurer") or params.get("insurer_name") or facts.insurer_code
     insurer = _panel().get(insurer, insurer)
@@ -398,6 +413,7 @@ _REGISTRY: dict[str, Callable[..., OutboundMessage]] = {
     "policy_issued": _policy_issued,
     "payment_failed": _payment_failed,
     "person_followup": _person_followup,
+    "payment_received_no_policy": _payment_received_no_policy,
 }
 
 
@@ -407,7 +423,7 @@ def render(name: str, renewal_row: Mapping[str, Any], **params: Any) -> Outbound
     ``renewal_row`` is a ``renewals`` row (it needs ``owner_first_name`` and
     ``record``). Reminders work out the days left from the clock; pass
     ``days_left`` to override. Transactional templates take their figures as
-    parameters: ``amount`` and ``provider_ref`` (payment_received);
+    parameters: ``amount`` and ``provider_ref`` (payment_received, payment_received_no_policy);
     ``insurer``, ``policy_number``, ``period_start``, ``period_end``,
     ``document_url``, ``document_name`` (policy_issued); ``pay_url``
     (payment_failed).

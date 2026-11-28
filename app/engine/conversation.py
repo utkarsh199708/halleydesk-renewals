@@ -722,9 +722,12 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
         with db.transaction(conn):
             state.try_transition(conn, renewal_id, "paid", "payment_provider")
             renewal = _require(conn, renewal_id)
-            told = cards.paid_after_close(payment["amount"], cards.language_of(renewal))
+            # RR-104: one approved template, the receipt that says no policy follows, so it goes out with the
+            # 24-hour window closed too; the plain receipt would read like a normal purchase.
+            told = templates.render(
+                "payment_received_no_policy", renewal, amount=payment["amount"], provider_ref=payment["provider_ref"]
+            )
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED, message=told)
-        _send_receipt(conn, renewal_id, payment)
         return "needs a person"
     if paid_after_hold(payment):
         # RR-105: the money moved after the price hold ended. The payment stands, nothing is issued at the
