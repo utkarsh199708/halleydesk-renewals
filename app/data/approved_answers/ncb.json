@@ -1,7 +1,7 @@
 {
   "id": "AA-NCB",
   "topic": "ncb",
-  "version": 1,
+  "version": 2,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -60,7 +60,11 @@
       "\\bnever (?:lose|lost|reset|goes? down)\\b",
       "\\bkept (?:even )?(?:after|with|despite) a claim\\b",
       "\\bncb protect\\w*",
-      "\\b(?:poore|pure|poora|pura) premium\\b"
+      "\\b(?:poore|pure|poora|pura) premium\\b",
+      "\\b(?:will not|do not|does not|would not|cannot|never|not) (?:\\w+ ){0,2}(?:lose|lost|losing|reset|affect)\\w*\\b[^.]*\\bclaim",
+      "\\b(?:stays?|remains?|survives?|kept|keeps?|safe) (?:\\w+ ){0,3}even (?:if|after|when|with)\\b",
+      "\\beven (?:if|after|when|with) (?:you |a |one )?(?:make |file |have |had )?(?:a )?claim",
+      "\\bclaim (?:ke baad|hone par|hone pe) bhi\\b"
     ],
     "related_topics": [
       "lapse"

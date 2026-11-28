@@ -61,7 +61,20 @@ outside the bounds when it:
 * is empty or longer than 900 characters.
 
 Outside the bounds, the check **fails closed**: the library's answer for the topic goes out instead of the model's
-words. A check that cannot run fails closed too.
+words. A check that cannot run fails closed too. The reply is read with contractions written out ("we'll make sure"
+is read as "we will make sure", "won't" as "will not"), so a promise or claim cannot hide in a short form.
+
+**A best-effort deny-list, not a proof.** The bounds name the common ways a reply leaves its topic. A reply can word a
+promise or a claim in a way no pattern names, so the check is a filter in front of grounding (`app/ai/grounding.py`),
+which stays the check on figures, wording and language; it never replaces it, and passing it proves nothing. Known
+gaps (found by the RR-78 gate, 28 Nov 2026; the cheap cases are covered, these are not):
+
+* a promise or claim in words no pattern lists (a paraphrase of "you will be fine", a new way to say the bonus is
+  kept after a claim, a request for a secret that names neither a code, an OTP, a PIN nor a verification);
+* a cross-sell that names no add-on and no topic word (a description of an add-on in other words);
+* an email or web address spelled out in a form other than "name at domain dot com" or "domain dot com", and a phone
+  number spelled out partly in digits and partly in words, or in Hindi number words;
+* a figure written in words ("twenty five percent") is not compared with the allowed figures (grounding rejects it).
 
 **Not for opt-out.** The opt-out answer (`AA-OPT_OUT`) is in the library as a draft for review, but it never bounds
 a reply: a model reply to an opt-out question is never checked or replaced, so the consent and opt-out paths stay
@@ -71,9 +84,11 @@ opt-out together with another topic is not matched to any topic either.
 **The partner's grievance contact.** The grievance answer (`AA-GRIEVANCE`, version 2) first offers a person from the
 partner, then gives the partner's own grievance contact, then the insurer's grievance process, with the Insurance
 Ombudsman as the escalation after it. The contact is a configured partner field, never written in the data:
-`Settings.partner_grievance_contact`. `app/config.py` belongs to another branch, so until it has that field the
-library uses the synthetic stand-in `grievance@example.com` (`approved.DEMO_GRIEVANCE_CONTACT`), as the demo's
-partner name is a stand-in. An empty value leaves the sentence out; a value that fails `grounding.verify` on its own
+`Settings.partner_grievance_contact`. `app/config.py` belongs to another branch and has no such field yet (a
+follow-up for that branch). Until it has, a real deployment gets **no** contact sentence: the synthetic stand-in
+`grievance@example.com` (`approved.DEMO_GRIEVANCE_CONTACT`) is used only in a demo run, one whose partner is still the
+demo partner (`config.DEFAULT_PARTNER_NAME`, the name used when `RENEWALS_PARTNER_NAME` is not set). With another
+partner name the stand-in is neither sent nor treated as known. An empty value leaves the sentence out; a value that fails `grounding.verify` on its own
 (a phone number has no tool result behind it) is left out too, so the answer never carries an unchecked figure. The
 bounds treat the configured contact as a known fact: a free reply may give it, and any other email address, web
 address or phone number in a reply counts as made up.
@@ -89,7 +104,9 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
 `approved.bound`:
 
 1. The message is matched to a topic (`approved.topic_for`) only when every sentence of it asks about that one topic,
-   no insurer is named, no figure is typed, and nothing touches a person, consent, opt-out, a break, a change to the
+   no insurer is named, no figure is typed, the question is not about a quote, an option or a price change ("quote",
+   "cheapest", "which", "option", "compare", "best", "premium went up", "higher", "sasta", "kaunsa"; those are answered
+   from the quotes, never by a definition), and nothing touches a person, consent, opt-out, a break, a change to the
    policy, the bank or a past claim. Two topics in one message, or a topic plus anything else, is not matched.
    Precision comes first. The demo-script and live-smoke messages are not matched (a test checks this).
 2. A reply that asks for a person, a rule-written reply and a turn with a note from a person are never touched.
@@ -98,7 +115,10 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
    audited as `reply_blocked` with `reason` "outside the answer library's bounds", the answer's `id`, `version`,
    `status` and `approver`, and the kinds of problem found (never the text). The model's stored history gets a short
    note and the answer, so a later model turn knows what the owner was told.
-5. Nothing in the library ever ends a turn: an error before the check leaves the model's reply as it was.
+5. Once a reply is judged out of bounds it is never sent. If the library's wording cannot be built, the fixed safe
+   line (`render.safe_fallback`) goes out instead; a failed audit write or history note is logged and the answer still
+   goes out.
+6. Nothing in the library ever ends a turn: an error before the check leaves the model's reply as it was.
 
 `approved.library_status()` counts the replies checked, kept and replaced, by topic.
 

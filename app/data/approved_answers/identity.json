@@ -1,7 +1,7 @@
 {
   "id": "AA-IDENTITY",
   "topic": "identity",
-  "version": 1,
+  "version": 2,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -39,7 +39,11 @@
       "\\bmain (?:ek )?insaan hoon\\b",
       "\\b(?:from|of|by|for) (?:the )?(?:irdai|government|regulator|police|rbi)\\b",
       "\\b(?:send|share|tell|give|type) (?:me |us )?(?:your )?(?:otp|pin|cvv|card number|password)\\b",
-      "\\b(?:otp|pin|cvv) (?:bhej|bata|de|share)\\w*"
+      "\\b(?:otp|pin|cvv) (?:bhej|bata|de|share)\\w*",
+      "\\b(?:share|send|tell|give|type|forward|enter|read out|reply with) (?:me |us )?(?:the |your |that |this )?(?:\\w+ )?(?:code|otp|pin)\\b",
+      "\\b(?:code|number|otp|message|sms) (?:that )?(?:we|i) (?:just |have )?(?:sent|texted)\\b",
+      "\\bverif(?:y|ication) (?:you|your identity|it is you|code)\\b",
+      "\\bcode (?:bhej|bata|share|de)\\w*"
     ],
     "related_topics": []
   }

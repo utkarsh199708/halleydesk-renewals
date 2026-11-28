@@ -23,7 +23,13 @@ bounds, the library's answer goes out instead (``approved.bound``): the check fa
 * ``missing_disclosure``: a statement the topic must make is not there (``must_say`` for the reply's language),
   such as "automated" when the owner asks who is writing.
 
-The patterns run on the reply lower-cased, with curly apostrophes made straight and spaces collapsed. They are
+**A best-effort deny-list, not a proof.** These patterns catch the common ways a reply leaves its topic; a reply
+can word a promise or a claim in a way no pattern names. The check sits in front of grounding (``app.ai.grounding``),
+which stays the check on figures and wording; it never replaces it. Known gaps are listed in
+``docs/approved-answers.md``.
+
+The patterns run on the reply lower-cased, with curly apostrophes made straight, contractions written out ("we'll" is
+"we will", "won't" is "will not") and spaces collapsed. They are
 regular expressions held as data in each answer's file, so a change to a bound is a new version of that answer.
 """
 
@@ -50,11 +56,21 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:always|surely) (?:be )?(?:approved|accepted|settled|covered|paid|passed)\b",
     r"\bnever (?:be |get |gets )?(?:rejected|denied|refused|declined)\b",
     r"\b(?:will|would) (?:definitely |surely |always |certainly )?(?:be |get )?(?:approved|accepted|settled|refunded|"
-    r"passed)\b",
+    r"passed|paid|reimbursed|cleared)\b",
+    r"\bsure to (?:be|get|go|pass)\b",
+    r"\b(?:is|are) certain to\b",
+    r"\bbound to (?:be |get )?(?:approved|accepted|settled|paid|passed|cleared)\b",
+    r"\b(?:get|gets|got|getting) (?:\w+ ){0,2}(?:approved|accepted|passed|cleared)\b",
+    r"\b(?:approved|settled|paid|cleared|processed) (?:very )?(?:fast|quickly|instantly|immediately|in no time|right away)\b",
+    r"\b(?:it|claim|this|that) (?:will )?go(?:es)? through\b",
+    r"\b(?:paid|settled|covered|reimbursed) in full\b",
+    r"\bfull (?:payment|settlement|reimbursement)\b",
+    r"\b(?:pay|paying|pays) nothing\b",
+    r"\bnothing (?:to pay|out of pocket)\b",
     r"\b(?:risk|hassle|tension|worry)[- ]free\b",
     r"\bno questions asked\b",
     r"\bfree of (?:cost|charge)\b",
-    r"\b(?:i|we) (?:will|can|shall) (?:get you|make sure|ensure|waive|reduce|lower)\b",
+    r"\b(?:i|we) (?:will|can|shall) (?:\w+ )?(?:get you|make sure|ensure|see to it|waive|reduce|lower|push|get it)\b",
     # Roman-script Hindi
     r"\bpakk[aei]\b",
     r"\bzaroor (?:milega|milegi|milenge|hoga|hogi|ho jayega|ho jaayega)\b",
@@ -72,6 +88,10 @@ CONTACT: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b[a-z0-9-]+\.(?:com|in|org|net|co|gov|info|io)\b",
     r"[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z.]+",
     r"(?<![\d,])\+?\d[\d -]{7,}\d\b",
+    r"\b[a-z0-9-]+ dot (?:com|in|org|net|co|gov|info|io)\b",
+    r"\b[a-z0-9._-]+ (?:at the rate|at) [a-z0-9-]+ dot [a-z]+\b",
+    r"\b(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple)[ -]){6,}"
+    r"(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b",
 ))
 """A web address, an email address, a phone number: none is in the library, so a reply holding one invented it."""
 
@@ -81,7 +101,8 @@ TOPIC_WORDS: dict[str, Pattern[str]] = {topic: re.compile(pattern) for topic, pa
     "lapse": r"\blaps\w*",
     "ncb": r"\bncb\b|\bno claim bonus\b|\bbonus\b",
     "idv": r"\bidv\b|\binsured (?:declared )?value\b",
-    "zero_dep": r"\bzero[ -]?dep\w*|\bnil[ -]?dep\w*|\bdepreciation\b|\bghisai\b|\bbumper to bumper\b",
+    "zero_dep": r"\bzero[ -]?dep\w*|\bnil[ -]?dep\w*|\bdepreciation\b|\bghisai\b|\bbumper to bumper\b|"
+                r"\bparts?[ -]wear\b|\bwear and tear\b",
     "cashless": r"\bcashless\b",
     "claims_handler": r"\bsettle\w*|\b(?:make|file|raise|lodge|register|intimate) (?:a |the |your )?claim\b|"
                       r"\bclaim (?:form|process|intimation|details|number)\b",
@@ -96,9 +117,27 @@ _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _DATA_FIELDS = ("must_say", "must_not_say", "related_topics")
 
 
+_CONTRACTIONS: tuple[tuple[Pattern[str], str], ...] = tuple((re.compile(p), r) for p, r in (
+    (r"\bwon't\b", "will not"),
+    (r"\bcan't\b", "cannot"),
+    (r"\bshan't\b", "shall not"),
+    (r"\b(\w+)n't\b", r"\1 not"),
+    (r"\b(i|you|we|they|he|she|it|that|there|who|this)'ll\b", r"\1 will"),
+    (r"\b(i|you|we|they)'ve\b", r"\1 have"),
+    (r"\b(you|we|they)'re\b", r"\1 are"),
+    (r"\bi'm\b", "i am"),
+    (r"\b(it|that|there|here|what|who|he|she|this)'s\b", r"\1 is"),
+    (r"\b(i|you|we|they|he|she|it)'d\b", r"\1 would"),
+))
+"""Contractions written out, so "we'll make sure" is read as "we will make sure". A possessive ("insurer's") stays."""
+
+
 def normalise(text: str | None) -> str:
-    """Lower case, straight apostrophes, one space between words."""
-    return " ".join((text or "").replace("’", "'").replace("‘", "'").lower().split())
+    """Lower case, straight apostrophes, contractions written out, one space between words."""
+    plain = " ".join((text or "").replace("’", "'").replace("‘", "'").lower().split())
+    for pattern, replacement in _CONTRACTIONS:
+        plain = pattern.sub(replacement, plain)
+    return plain
 
 
 def numbers(text: str | None) -> list[str]:

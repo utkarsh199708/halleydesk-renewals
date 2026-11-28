@@ -34,7 +34,9 @@ instead (``answer_text``: the wording plus the owner's own figure when this turn
 model's), audited as ``reply_blocked`` with the answer's id, version, status and the kinds of problem found (never the
 text), and added to the model's stored history after a short note, so a later model turn knows what the owner was
 told. A reply that asks for a person, a rule-written reply, and a turn with a note from a person are never touched.
-Nothing in the library ever ends a turn: an error before the check leaves the model's reply as it was.
+Nothing in the library ever ends a turn: an error before the check leaves the model's reply as it was, and once a
+reply is judged out of bounds it is never sent: a failure while building the answer sends the fixed safe line
+(``render.safe_fallback``), and a failed audit write or history note is logged and the answer still goes out.
 """
 
 from __future__ import annotations
@@ -51,8 +53,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-from app import audit, db
-from app.ai import bounds, claims, grounding, kb, simulated
+from app import audit, config, db
+from app.ai import bounds, claims, grounding, kb, render, simulated
 from app.ai.tools import find_insurers
 from app.config import get_settings
 from app.engine import consent
@@ -82,6 +84,12 @@ AUDIT_ACTOR = "assistant"
 AUDIT_REASON = "outside the answer library's bounds"
 HISTORY_NOTE = ("(Automatic check: the reply above was not sent to the owner. It went outside the bounds of the answer "
                 "library for this question, so the owner was sent the library's answer that follows instead.)")
+
+_ABOUT_A_QUOTE = re.compile(
+    r"\b(?:quotes?|quoted|cheapest|cheaper|cheap|lowest|which|options?|compare\w*|comparison|best|plans?|"
+    r"costlier|expensive|higher|increase\w*|sast\w*|mehng\w*|kaun ?(?:sa|si|se))\b|"
+    r"\b(?:premium|price|prices|cost|rate)s? (?:\w+ ){0,3}(?:up|more)\b|\b(?:went|gone|go|goes|going) up\b")
+"""A question about a quote, an option or a price change: answered from the quotes, never by a definition."""
 
 MAX_CHARS = 300
 MAX_SENTENCES = 3
@@ -299,7 +307,7 @@ def read_topic(text: str | None, *, operator_note: str | None = None) -> str | N
     text = text or ""
     if operator_note or not text.strip() or len(text) > MAX_CHARS or re.search(r"\d", text):
         return None
-    if _near_a_person_consent_or_change(text) or find_insurers(text):
+    if _near_a_person_consent_or_change(text) or find_insurers(text) or _ABOUT_A_QUOTE.search(consent.normalise(text)):
         return None
     sentences = []
     for raw in _SENTENCE.findall(text.replace("’", "'")):
@@ -328,11 +336,19 @@ def _language(language: str | None) -> str:
 
 
 def grievance_contact() -> str | None:
-    """The partner's own grievance contact: a configured partner field, or None when it is empty.
+    """The partner's own grievance contact, or None when no real one is configured (the sentence is then left out).
 
-    Read from ``Settings.partner_grievance_contact``. Until ``app/config.py`` has that field (a follow-up for the
-    branch that owns it), the synthetic stand-in ``DEMO_GRIEVANCE_CONTACT`` is used, as the demo's partner name is."""
-    value = getattr(get_settings(), "partner_grievance_contact", DEMO_GRIEVANCE_CONTACT)
+    Read from ``Settings.partner_grievance_contact`` when that field exists (a follow-up for the branch that owns
+    ``app/config.py``). Without it, the synthetic stand-in ``DEMO_GRIEVANCE_CONTACT`` is used only in a demo run, one
+    whose partner is still the demo partner (``config.DEFAULT_PARTNER_NAME``); any other deployment gets None, so no
+    owner is ever sent a placeholder address."""
+    settings = get_settings()
+    if hasattr(settings, "partner_grievance_contact"):
+        value = settings.partner_grievance_contact
+    elif getattr(settings, "partner_name", None) == config.DEFAULT_PARTNER_NAME:
+        value = DEMO_GRIEVANCE_CONTACT
+    else:
+        value = None
     return " ".join(str(value or "").split()) or None
 
 
@@ -433,26 +449,43 @@ def bound(ctx: TurnContext, reply: AssistantReply) -> AssistantReply:
              answer.id, answer.version, verdict.ok, ",".join(kinds) or "-")
     if verdict.ok:
         return reply
+    # From here on the model's reply is never sent: it was judged out of bounds.
     try:
         return _replace(ctx, reply, answer, language, kinds)
     except Exception as error:
-        log.warning("answer library could not send its answer: renewal=%s answer=%s error=%s", ctx.renewal_id,
-                    answer.id, type(error).__name__)
-        return reply
+        log.warning("answer library sent the safe line: renewal=%s answer=%s error=%s", ctx.renewal_id, answer.id,
+                    type(error).__name__)
+        return AssistantReply(text=render.safe_fallback(language), language=language, answered_by="simulated")
 
 
 def _replace(ctx: TurnContext, reply: AssistantReply, answer: Answer, language: str,
              kinds: list[str]) -> AssistantReply:
-    text, sources = answer_text(answer, language, reply.tool_calls, ctx.now)
+    """The library's answer in place of ``reply`` (the fixed safe line when the wording cannot be built), then the
+    audit row and the history note. Neither of those can stop the replacement: a failure is logged."""
+    try:
+        text, sources = answer_text(answer, language, reply.tool_calls, ctx.now)
+    except Exception as error:
+        log.warning("answer library wording failed, safe line sent: renewal=%s answer=%s error=%s", ctx.renewal_id,
+                    answer.id, type(error).__name__)
+        text, sources = render.safe_fallback(language), []
     replacement = AssistantReply(text=text, language=language, answered_by="simulated", tool_calls=reply.tool_calls,
                                  sources=sources, show_options=reply.show_options, handoff_reason=None)
     detail = {"reason": AUDIT_REASON, "topic": answer.topic, "answer_id": answer.id, "version": answer.version,
               "status": answer.status, "approver": answer.approver, "problems": kinds}
     own = ctx.conn is None
-    conn = db.connect() if own else ctx.conn
     try:
-        with db.transaction(conn):
-            audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "reply_blocked", detail)
+        conn = db.connect() if own else ctx.conn
+    except Exception as error:
+        log.warning("answer library replacement not audited: renewal=%s answer=%s error=%s", ctx.renewal_id,
+                    answer.id, type(error).__name__)
+        return replacement
+    try:
+        try:
+            with db.transaction(conn):
+                audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "reply_blocked", detail)
+        except Exception as error:
+            log.warning("answer library replacement not audited: renewal=%s answer=%s error=%s", ctx.renewal_id,
+                        answer.id, type(error).__name__)
         _note_in_history(conn, int(ctx.renewal_id), text)
     finally:
         if own:
