@@ -15,9 +15,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from app import audit, clock, db
-from app.config import get_settings
+from app.config import ROOT, get_settings
 from app.models import Ack, RenewalDue, RenewedPolicy, StatusUpdate
 
+FEED_PATH = ROOT / "app" / "data" / "v2_renewals_due.json"
+"""The demo tenant's feed file. ``load_feed`` reads the active tenant's feed, not this."""
 MOCK_LABEL = "Mock v2.0 adapter. No real system called."
 MAX_PAGE = 500
 
