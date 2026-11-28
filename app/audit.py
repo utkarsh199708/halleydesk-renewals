@@ -81,6 +81,9 @@ OTHER_ACTIONS = (
     # The owner typed START after an opt-out. Detail {source, opted_out_at, earlier_consent_at,
     # earlier_consent_source}: the consent record that the restoration replaced.
     "opted_in",
+    # One assistant turn's cost (RR-100). Numbers only, never text. Detail {model, outcome, requests,
+    # input_tokens, output_tokens, cache_read_tokens, cache_write_tokens}.
+    "assistant_turn_cost",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS
