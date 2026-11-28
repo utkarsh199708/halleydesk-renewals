@@ -70,6 +70,10 @@ BANK_REQUESTS = [
     "Bank name removal from policy.",
 ]
 ADDRESS_REQUESTS = [
+    # review of PR 38, finding 1: the owner refuses one change and asks for another in the same sentence
+    "Don't remove the bank's name, but update my address.",
+    "Don't remove the bank's name, just update my address.",
+    "Please don't remove the bank's name, but update my address.",
     "I don't want my old address so have it changed please.",
     "I don't want the old address there so get it updated.",
     "I don't want this address on it so get it changed.",

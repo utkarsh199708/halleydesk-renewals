@@ -1,8 +1,8 @@
 """RR-127: a Hinglish verb that goes the wrong way ("₹3,548 se badhkar ₹0 ho gaya": the discount "rose" to zero).
 
 The figures were right, the verb was not. ``language.direction_slips`` is the deterministic check: for "<amount> se <verb> <amount>"
-the direction of the verb must be the direction of the two amounts. Wiring it into the reply check is outside this file (see the
-report); here the check itself and its golden examples are pinned.
+the direction of the verb must be the direction of the two amounts. It is not called by the reply check (``app.ai.grounding`` is another branch's file): the report names the one-line
+hook. Here the check itself and its golden examples are pinned.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ WRONG_WAY = [
     "NCB discount Rs 3,548 se badhkar Rs 0 ho gaya.",
     "NCB discount Rs. 3,548 se badhkar Rs. 0 ho gaya.",
     "The NCB discount rose from ₹3,548 to ₹0.",
+    "Premium Rs. 10,000 se badhkar Rs. 9,000 ho gaya.",           # a fall said as a rise: Rs. is not a decimal point
+    "The premium rose from Rs. 10,000 to Rs. 9,000.",
     "The premium fell from ₹14,948 to ₹15,508.",
 ]
 RIGHT_WAY = [
@@ -34,6 +36,11 @@ RIGHT_WAY = [
     "Discount ₹0 se badhkar ₹3,548 ho gaya.",
     "The NCB discount fell from ₹3,548 to ₹0.",
     "The premium rose from ₹14,948 to ₹15,508.",
+    "Premium Rs. 9,000 se badhkar Rs. 10,000 ho gaya.",           # review of PR 38: "Rs. 9,000" is 9000, not 0.9
+    "Premium Rs. 10,000 se ghatkar Rs. 9,000 ho gaya.",
+    "Premium INR 9,000 se badhkar INR 10,000 ho gaya.",
+    "The premium rose from Rs. 9,000 to Rs. 10,000.",
+    "The premium fell from Rs. 10,000 to Rs. 9,000.",
     "The premium went up from ₹14,948 to ₹15,508.",
     # no verb of direction, or no pair of amounts: nothing to check
     "NCB discount ₹3,548 se ₹0 ho gaya.",
@@ -70,15 +77,3 @@ def test_two_slips_in_one_reply_are_both_found() -> None:
 
 def test_the_hinglish_verbs_are_still_hinglish_evidence() -> None:
     assert language.detect("NCB discount ₹3,548 se badhkar ₹0 ho gaya.") == "hinglish"
-
-
-def test_the_reply_check_sends_a_draft_back_that_has_the_verb_going_the_wrong_way() -> None:
-    """RR-127 at run time: ``grounding.verify`` is the check every draft goes through, the model's and the rules'."""
-    from app.ai import grounding
-
-    ledger = grounding.build_ledger([])
-    wrong = grounding.verify("NCB discount ₹3,548 se badhkar ₹0 ho gaya.", ledger, language="hinglish")
-    assert not wrong.ok and any("badhkar" in item for item in wrong.misused)
-    assert any("ghatkar" in note or "kam hokar" in note for note in wrong.notes)
-    right = grounding.verify("NCB discount ₹3,548 se ghatkar ₹0 ho gaya.", ledger, language="hinglish")
-    assert not any("badh" in item or "ghat" in item for item in right.misused)

@@ -21,7 +21,8 @@ do-question such as "What does Bata do?" is not one), and a verb ending (-ao, -e
 not a known English word or name (mega, Omega, Vega, Rao).
 
 ``direction_slips`` is a separate check on a Hinglish (or English) reply, not part of ``detect``: a verb that goes against the two
-amounts it joins ("₹3,548 se badhkar ₹0", RR-127).
+amounts it joins ("₹3,548 se badhkar ₹0", RR-127). Nothing in ``app/`` calls it yet: the reply check (``app.ai.grounding``) belongs
+to another branch, and the one-line hook is described in the RR-127 report.
 """
 from __future__ import annotations
 
@@ -157,7 +158,9 @@ _VERB = {"rise": re.compile(rf"^(?:\w+\s+)?{_RISES}\b", re.I), "fall": re.compil
 
 
 def _value(amount: str) -> float:
-    return float(re.sub(r"[^\d.]", "", amount))
+    """The number in an amount: "₹3,548" and "Rs. 9,000" are 3548 and 9000 (the point of "Rs." is not a decimal point)."""
+    number = re.sub(r"^\s*(?:₹|rs\.?|inr)\s*", "", amount, flags=re.I)
+    return float(re.sub(r"[^\d.]", "", number))
 
 
 def direction_slips(text: str | None) -> list[str]:

@@ -461,6 +461,18 @@ def _is_a_refusal(sentence: str) -> bool:
     return bool(_REFUSAL.search(sentence)) and not _CHANGE_VERB.search(_REFUSAL.sub(" ", sentence))
 
 
+# "Don't remove the bank's name, but update my address.": the owner refuses one change and asks for another. What a handoff names is
+# what is asked for, so the refused clause is taken out first (review of PR 38).
+_CLAUSE_SPLIT = re.compile(r"\s*(?:[,;]|\b(?:but|and|just|instead|however)\b)\s*", re.I)
+
+
+def _live_part(sentence: str) -> str:
+    """The sentence without the clauses that refuse a change ("Don't remove the bank's name"); the sentence itself when none does."""
+    if not _REFUSAL.search(sentence):
+        return sentence
+    return " ".join(clause for clause in _CLAUSE_SPLIT.split(sentence) if clause and clause.strip() and not _is_a_refusal(clause))
+
+
 def _without_the_wish_to_know(sentence: str) -> str:
     """The sentence without the words that make it a wish to know, a condition or a refusal: what is left is what it asks of us."""
     plain = _INFO_ASK.sub(" ", sentence)
@@ -524,17 +536,19 @@ def policy_change_reason(text: str | None) -> str | None:
         return None  # "Will opting out cancel my policy?" asks about the messages
     sentences = [sentence for sentence in _CHANGE_SENTENCE.findall(text or "") if sentence.strip()]
     stated = [sentence for sentence in sentences if not _is_a_question(sentence)]
-    about_bank = [sentence for sentence in stated if BANK.search(sentence)]
-    about_other = [sentence for sentence in stated if OTHER_CHANGE.search(sentence)]
+    live = {sentence: _live_part(sentence) for sentence in stated}      # what each sentence asks for, refused clauses out
+    about_bank = [sentence for sentence in stated if BANK.search(live[sentence])]
+    about_other = [sentence for sentence in stated if OTHER_CHANGE.search(live[sentence])]
     asking = [
         sentence for sentence in stated
-        if (_POLITE_ASK.search(sentence) or _ASKS_FOR.search(sentence))
-        and (sentence in about_bank or sentence in about_other or _CHANGE_VERB.search(sentence))
+        if (_POLITE_ASK.search(live[sentence]) or _ASKS_FOR.search(live[sentence]))
+        and (sentence in about_bank or sentence in about_other or _CHANGE_VERB.search(live[sentence]))
     ]
     if not asking:
         return None
     if about_bank:
-        return HANDOFF_BANK if BANK_REMOVAL.search(words) else HANDOFF_LOAN
+        asked_for = " ".join(_live_part(sentence) for sentence in sentences)
+        return HANDOFF_BANK if BANK_REMOVAL.search(asked_for) else HANDOFF_LOAN
     if about_other:
         return HANDOFF_CHANGE
     # "I want to know if the bank's name can be removed. Please remove it.": the instruction names nothing, so it is about what
@@ -701,7 +715,9 @@ class SimulatedAssistant:
         if ABOUT_STOPPING.search(text) or ABOUT_THE_WORD_STOP.search(text):
             # "Will opting out cancel my policy?" is about the messages, not a change to the policy.
             return understood(render.about_stopping(renewal, language, can_snooze=can_snooze))
-        if BANK.search(text):
+        live_text = " ".join(_live_part(sentence) for sentence in _CHANGE_SENTENCE.findall(text))
+        # "Don't remove the bank's name, but update my address.": the bank is refused, so the bank is not what is handed over
+        if BANK.search(text) and (BANK.search(live_text) or not live_text.strip()):
             if only_mentions_a_change(ctx.text, BANK):
                 if only_a_question(ctx.text, BANK) and not CLAIM_PAST.search(text):
                     # "Is the loan paid off if the car is stolen?": asked about, not asked for. Nothing is handed over.
