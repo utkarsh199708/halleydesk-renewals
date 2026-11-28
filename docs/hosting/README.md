@@ -39,3 +39,13 @@ These files belong to other branches; this branch does not edit them. Each chang
 
 Relation to RR-98: `scripts/healthz_check.py` is the uptime check the ADR names; `deploy/monitoring/probe.py` does the
 same probe but prints metric lines for the alert rules and the dashboard.
+
+## Decisions taken (PM delegation, more conservative option each time)
+
+- Hosting basis is the settled one: a single Mumbai VM, Docker, SQLite and Litestream, as spec and config only
+  (`docs/adr/hosting.md`). This work provisions nothing.
+- Two probes stay: `scripts/healthz_check.py` (RR-98, the uptime check) and `deploy/monitoring/probe.py` (metric lines for
+  the alert rules). Merging them would mean editing RR-98's files; that is left for later, if wanted.
+- The model endpoint stays a config option (`RENEWALS_MODEL_BASE_URL`). No code in `app/ai/` is changed here; the hook
+  above is for that file's owner.
+- JSON logs stay off by default. Turning them on needs the `app/__main__.py` hook; until then the app logs as before.
