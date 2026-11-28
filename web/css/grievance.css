@@ -1,0 +1,8 @@
+.grievances { margin: 16px; }
+.grievances h2 { margin: 0 0 8px; font-size: 1rem; }
+.grievances .gv-officer { font-size: 0.85rem; opacity: 0.8; margin: 0 0 8px; }
+.grievances .gv-empty { opacity: 0.7; }
+.grievances .gv-days { font-weight: 600; }
+.grievances .gv-overdue { color: #b00020; }
+.grievances .gv-soon { color: #a15c00; }
+.grievances .gv-text { max-width: 28em; overflow-wrap: anywhere; }
