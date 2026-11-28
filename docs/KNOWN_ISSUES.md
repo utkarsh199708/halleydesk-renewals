@@ -43,6 +43,8 @@ The rehearsal ran on one Windows 11 machine with Python 3.11, Chrome 158 and the
 | 14 | Times move with the clock. Every reset gives the same book, numbers and chats, but the dates are counted from the day of the reset, so a screenshot from yesterday shows other dates than today's screen. | None. | Reset on the day of the call. |
 | 15 | A payment made on the live pay page gets a random reference (`DEMO-PAY-` and six letters or digits), so Rohan's receipt differs from one run to the next. The seeded receipts are fixed. | None. | None needed. |
 
+Rules-first replies (RR-93, RENEWALS_RULES_FIRST) are off by default. When on, routed turns are labelled 'Simulated assistant' on the phone and in the console (no 'rules' value yet), and llm_smoke only exercises the router when the switch is on. Keep it unset for the demo.
+
 ## Functional requirements (PRD section 9, priority P0)
 
 Every P0 requirement is met on Windows. Three have a part that could not be checked because of item 1.
