@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from app import clock
+from app import audit, clock
 from app.engine import registry
 from app.engine.conversation import handle_inbound, handle_payment_event
 from app.models import AssistantReply, InboundMessage
@@ -60,6 +60,9 @@ async def test_recording_twice_keeps_one_row(conn, make_renewal) -> None:
 
 async def test_policy_copy_on_request_uses_the_signed_link(conn, make_renewal) -> None:
     rid = await _issued(conn, make_renewal)
+    from tests.test_rr_engine_bugs_optout import offer_card
+
+    offer_card(rid, "policy_copy", kind="buttons")  # RR-102: no card offers the tap yet; a card that does
     before = len(out_messages(conn, rid))
     stub = StubAssistant()
     await handle_inbound(rid, tap("policy_copy"), assistant=stub)
@@ -102,7 +105,9 @@ async def test_rating_refused_before_issue_and_out_of_range(conn, make_renewal) 
 async def test_issue_messages_stay_the_same_and_one_rating_card_follows(conn, make_renewal) -> None:
     rid = await _issued(conn, make_renewal)
     msgs = out_messages(conn, rid)
-    assert [m["template_name"] for m in msgs[-3:-1]] == ["payment_received", "policy_issued"]
+    # RR-96: the policy was issued in the same minute as the payment, so receipt and policy are one message.
+    assert [m["template_name"] for m in msgs[-2:-1]] == ["payment_received_policy_issued"]
+    assert not [m for m in msgs if m["template_name"] in ("payment_received", "policy_issued")]
     assert msgs[-1]["kind"] == "list" and msgs[-1]["body"]["rows"][0]["id"] == "rate:1"
 
 
@@ -125,7 +130,9 @@ async def test_odd_rating_ids_store_nothing_and_never_crash(conn, make_renewal, 
     rid = await _issued(conn, make_renewal)
     await handle_inbound(rid, tap(bad), assistant=StubAssistant())
     assert conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'self_service.rating.%'").fetchone()[0] == 0
-    assert out_messages(conn, rid)[-1]["kind"] == "list"  # the re-ask card
+    # RR-102: an id that was not on the last card (the rating list offers rate:1 to rate:5) is refused before
+    # the handler, audited as unknown_tap, and answered with the fixed line
+    assert audit.list(conn, rid, action="unknown_tap")[-1]["detail"]["tap_id"] == bad[:120]
 
 
 @pytest.mark.parametrize("words", ["policy copy", "Please send the policy document again", "policy pdf", "send again",
@@ -175,7 +182,7 @@ async def test_rating_offer_after_issue_follows_the_flag(conn, make_renewal, mon
     monkeypatch.setenv("RENEWALS_OFFER_RATING", "0")
     rid2 = await _issued(conn, make_renewal)
     assert rating_cards(rid2) == []
-    assert [m["template_name"] for m in out_messages(conn, rid2)[-2:]] == ["payment_received", "policy_issued"]
+    assert [m["template_name"] for m in out_messages(conn, rid2)[-1:]] == ["payment_received_policy_issued"]  # RR-96
 
 
 @pytest.mark.parametrize("words", ["send my policy copy again", "Please send the policy document again", "policy pdf"])

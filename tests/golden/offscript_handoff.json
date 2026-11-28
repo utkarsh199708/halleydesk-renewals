@@ -99,6 +99,9 @@
    "demo_steps": [],
    "turns": [
     {
+     "action": "remind"
+    },
+    {
      "owner": {
       "tap": "see_options",
       "title": "View policy details"
@@ -217,6 +220,9 @@
    ],
    "demo_steps": [],
    "turns": [
+    {
+     "action": "remind"
+    },
     {
      "owner": {
       "tap": "see_options",
@@ -520,6 +526,9 @@
    ],
    "demo_steps": [],
    "turns": [
+    {
+     "action": "remind"
+    },
     {
      "owner": {
       "tap": "see_options",

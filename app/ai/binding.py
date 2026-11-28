@@ -347,8 +347,9 @@ def _rx(*patterns: str) -> re.Pattern[str]:
     return re.compile("|".join(f"(?:{p})" for p in patterns), re.I)
 
 
-_MORE = r"more|higher|costlier|extra|dearer|up|above|zyada|jyada|mehenga|mehnga|mehengi|badh\w*"
-_LESS = r"less|lower|cheaper|down|off|below|kam|sasta|sasti|ghat\w*"
+_MORE = (r"more\s+expensive|more\s+costly|more|higher|costlier|pricier|steeper|extra|dearer|up|above|zyada|jyada|mehenga|"
+         r"mehnga|mehengi|badh\w*")
+_LESS = r"less\s+expensive|less\s+costly|less|lower|cheaper|down|off|below|kam|sasta|sasti|ghat\w*"
 _AFTER_UP = re.compile(rf"\s*(?:{_MORE})\b", re.I)
 _AFTER_DOWN = re.compile(rf"\s*(?:{_LESS})\b", re.I)
 _BEFORE_UP = re.compile(
@@ -358,7 +359,13 @@ _BEFORE_DOWN = re.compile(
     r"\b(?:down|decreased|fell|fallen|lower|less|dropped|reduced|cheaper|gone down|went down|ghata|ghati|kam)\s+(?:by\s+)?"
     r"(?:₹|rs\.?\s*)?$", re.I,
 )
-_AFTER_GAP = re.compile(rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE}|{_LESS}|ka\s+(?:farak|fark|antar|difference)|ki\s+bachat)\b", re.I)
+_AFTER_GAP = re.compile(
+    rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE}|{_LESS}|ka\s+(?:farak|fark|antar|difference)|ki\s+bachat|(?:price\s+)?(?:gap|difference)\s+between)\b",
+    re.I,
+)
+# RR-112: "A and B differ by ₹x", "a ₹x difference between A and B"
+_DIFFER_BY = re.compile(r"\s+(?:differ|vary|are\s+apart)\s+(?:only\s+|just\s+)?by\s+(?:only\s+|just\s+|about\s+)?", re.I)
+_GAP_BETWEEN = re.compile(r"\s*(?:price\s+)?(?:gap|difference)\s+between\s+(?:the\s+)?", re.I)
 _BEFORE_GAP = re.compile(
     r"\b(?:gap|difference|farak|fark|antar)\s+(?:of|is|was|hai)?\s*(?:₹|rs\.?\s*)?$"
     r"|\b(?:saves?|saving|save|saved)\s+(?:you\s+|yourself\s+)?(?:about\s+)?(?:₹|rs\.?\s*)?$"
@@ -513,20 +520,35 @@ _RANKINGS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("lowest", _rx(r"\bcheapest\b", r"\blowest(?!\s+(?:share|claims?|number|count|garage|network))(?:[\s-]+(?:premium|price|priced|cost|quote|rate))?\b",
                    r"\bleast\s+expensive\b", r"\bcosts?\s+(?:the\s+)?least\b",
                    r"\bmost\s+affordable\b", r"\bsabse\s+sast[ai]\b", r"\bsabse\s+kam(?:\s+(?:premium|price|daam|keemat))?\b",
-                   r"\b(?:premium|price)\s+(?:is\s+|hai\s+)?sabse\s+kam\b")),
+                   r"\b(?:premium|price)\s+(?:is\s+|hai\s+)?sabse\s+kam\b",
+                   # RR-117: "number one on price", "comes first on price"
+                   r"\b(?:number\s+one|no\.?\s*1|#\s?1|first|top)\s+(?:on|for|in\s+terms\s+of)\s+(?:the\s+)?(?:price|premium|cost)\b")),
     ("most expensive", _rx(r"\bmost\s+expensive\b", r"\bcostliest\b", r"\bpriciest\b", r"\bdearest\b",
+                           r"\b(?:last|bottom)\s+(?:on|for|in\s+terms\s+of)\s+(?:the\s+)?(?:price|premium|cost)\b",
                            r"\bhighest\s+(?:premium|price|priced|cost|quote)\b", r"\bsabse\s+meh(?:e)?ng[ai]\b",
                            r"\bsabse\s+zyada\s+(?:premium|price)\b")),
     ("highest share of claims paid", _rx(r"\bhighest\s+(?:share\s+of\s+)?claims?[\s-]paid(?:\s+share)?\b", r"\bhighest\s+share\b",
                                          r"\bhighest\s+claims?[\s-]settlement\b", r"\bmost\s+claims\s+paid\b",
                                          r"\bsabse\s+zyada\s+(?:share|claims?)\b",
                                          r"\b(?:claims?[\s-]paid(?:\s+share)?|share\s+of\s+claims\s+paid)\s+is\s+the\s+highest\b",
-                                         r"\b(?:pays|paid|settles|settled)\s+the\s+most\s+claims\b")),
+                                         r"\b(?:pays|paid|settles|settled)\s+the\s+most\s+claims\b",
+                                         # RR-117: "fewest claims rejected", "number one for claims paid"
+                                         r"\b(?:fewest|least)\s+(?:claims?\s+)?(?:rejected|rejections|denied|turned\s+down)\b",
+                                         r"\b(?:rejects|denies|turns\s+down)\s+the\s+(?:fewest|least)\s+claims\b",
+                                         r"\b(?:number\s+one|no\.?\s*1|#\s?1|first|top)\s+(?:on|for|in)\s+(?:the\s+)?"
+                                         r"(?:share\s+of\s+)?claims?(?:[\s-]paid|\s+settle\w*)?\b")),
     ("largest garage network", _rx(r"\b(?:largest|biggest|widest)\s+(?:garage\s+|cashless\s+|workshop\s+)?network\b",
                                    r"\bmost\s+garages\b", r"\bsabse\s+bad[ai]\s+(?:garage\s+)?network\b",
                                    r"\bsabse\s+zyada\s+garages?\b",
                                    r"\bnetwork\s+is\s+the\s+(?:largest|biggest|widest)\b",
                                    r"\bnetwork\s+sabse\s+bad[ai]\b")),
+    # gate round 8: "New India sits at the bottom on claims paid" is read against the shares of claims paid
+    ("lowest share of claims paid (bottom)", _rx(
+        r"\b(?:(?:at\s+the\s+)?bottom|last)\s+(?:on|for|in)\s+(?:the\s+)?(?:share\s+of\s+)?claims?(?:[\s-]paid|\s+settle\w*)?\b")),
+    # RR-117: "Bajaj Allianz is the highest." names no figure: it must be the highest premium or the highest share
+    ("highest (premium or share of claims paid)", _rx(
+        r"\bthe\s+highest\b(?!\s+(?:share|claims?|premium|price|priced|cost|quote|number|count|garage|network|bonus|ncb|"
+        r"insured|idv|of\s+the\s+(?:claims|share)|rate)\b)")),
 )
 _ORDINAL_RANK = _rx(
     r"\b(?:second|third|fourth|fifth|2nd|3rd|4th|5th|next|doosr[aie]|dusr[aie]|teesr[aie]|tisr[aie])[\s-]+"
@@ -574,7 +596,38 @@ _NEITHER = re.compile(r"\b(?:neither|none\s+of|na\s+toh?|na|except|other\s+than|
 # Words that turn a sentence without denying what it says of its own subject: "Only A is cashless", "Unlike B, A is"
 _TURNS_ONLY = _rx(r"\bbut\b", r"\blekin\b", r"\bonly\b", r"\bsirf\b", r"\bunlike\b", r"\binstead\b", r"\brather\b",
                   r"\bhowever\b", r"\bthough\b", r"\balthough\b", r"\bwhile\b", r"\bwhereas\b")
-_WITH_NAME = re.compile(r"[^.;:,?]{0,70}?\b(?:with|through|ke\s+saath)\s+(?:the\s+)?", re.I)
+_WITH_NAME = re.compile(
+    r"[^.;:,?]{0,70}?\b(?:with|through|ke\s+saath|"
+    # RR-111: "You keep cashless if you switch to SBI General", "... if you pick SBI General"
+    r"(?:switch(?:es|ing)?|mov(?:e|es|ing)|go(?:es|ing)?|chang(?:e|es|ing)|shift(?:s|ing)?)\s+(?:over\s+)?to|"
+    r"pick(?:s|ing)?|choos(?:e|es|ing)|opt(?:s|ing)?\s+for)\s+(?:the\s+)?", re.I,
+)
+# RR-111: "a tie-up with your dealer" says the same as "cashless at your dealer's workshop"
+_CASHLESS_ANY = re.compile(
+    r"\bcashless\b(?!\s+(?:garages?|network|claims?|means)\b)(?!\s+(?:\w+\s+){0,2}network)"
+    r"|\btie[\s-]?ups?\b(?=[^.;]{0,30}\bdealer)|\bdealer\b[^.;]{0,25}?\btie[\s-]?ups?\b", re.I,
+)
+# RR-111: the shapes of a list item and of a clause that hangs on the name: "SBI General: cashless ...",
+# "- SBI General (₹14,948, cashless ...)", "SBI General, which is cashless ...", "SBI General is cheaper and cashless"
+_LIST_GAP = re.compile(
+    r"[*_]*\s*(?:\([^()]{0,80}\)\s*|\[[^\[\]]{0,80}\]\s*)?[*_]*\s*(?:[:(–—]|-(?=\s))[^:();]{0,90}"
+)  # "SBI General (₹14,948): ...", "**SBI General**: ...", "SBI General [₹14,948]: ..."  # "SBI General (₹14,948): ..."
+_ITEM_BREAK = re.compile(r",|\b(?:and|but|lekin|yet)\b", re.I)
+_ALONGSIDE = re.compile(
+    r"\s*[,(—–-]\s*(?:just\s+|exactly\s+|much\s+|very\s+much\s+)?(?:(?P<unlike>unlike)|like|just\s+as|as\s+well\s+as|along\s+with|together\s+with|same\s+as|"
+    r"similar\s+to|as\s+with)\s+(?:the\s+)?", re.I,
+)
+# what follows the aside: "SBI General (like HDFC ERGO) is", "... — like HDFC ERGO — is", ", like HDFC ERGO, offers",
+# ", like HDFC ERGO, are both"
+_ALONGSIDE_TAIL = re.compile(
+    r"\s*[,)—–-]\s*,?\s*(?:(?:is|are|hai|hain)\s+)?(?:also\s+|still\s+|too\s+|both\s+)*(?:not\s+)?"
+    r"(?:(?:offers?|has|have|gives?|provides?|supports?|works?|lets\s+you(?:\s+\w+)?)\s+)?", re.I,
+)
+_RELATIVE_GAP = re.compile(r"\s*,\s*(?:which|that|who)\b[^,;:()]{0,50}", re.I)
+_AND_GAP = re.compile(r"[^,;:()]{0,70}\b(?:and|aur|but|lekin|yet)\s+(?:(?:is|are|also|still|hai)\s+)*(?:not\s+|no\s+|non[\s-]?)?$", re.I)
+_SET_AGAINST_NAME = re.compile(
+    r"\b(?:than|against|over|versus|vs\.?|compared\s+(?:with|to)|se)\s+(?:the\s+|your\s+)?(?:current\s+)?$", re.I,
+)
 _MISSING = _rx(r"\bmissing\b", r"\bnot\s+available\b", r"\bunavailable\b", r"\bnot\s+offered\b", r"\bnahi\b")
 _SAME_CLAUSE = r"(?:(?!\band\b|\bbut\b|\baur\b)[^.;:?,])"
 _ALL_CASHLESS = re.compile(
@@ -587,15 +640,27 @@ _NONE_CASHLESS = re.compile(
     + _SAME_CLAUSE + r"{0,50}\bcashless\b", re.I,
 )
 _HOW_MANY_CASHLESS = re.compile(
-    r"\b(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+(?:of\s+(?:them|the\s+(?:ten|10)(?:\s+insurers)?)|insurers?)\s+"
-    r"(?:on\s+the\s+(?:panel|list)\s+)?(?:is|are)\s+cashless\b", re.I,
+    r"\b(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+(?:of\s+(?:them|the\s+(?:ten|10)(?:\s+insurers)?)|insurers?|"
+    r"insurance\s+companies)\s+(?:on\s+the\s+(?:panel|list)\s+)?"
+    # RR-111: "There are 10 insurers cashless ...", "3 insurers have a tie-up ...", "6 insurers are not cashless"
+    r"(?:(?:is|are)\s+(?P<not>not\s+)?|(?:have|has|offer)\s+(?:a\s+)?)?(?:cashless|tie[\s-]?ups?)\b", re.I,
+)
+_HOW_MANY_ON_CARD = re.compile(
+    r"\b(?P<n>\d+|one|two|three|four|five|six)\s+of\s+the\s+(?P<m>\d+|two|three|four|five|six)\s+(?:options\s+|insurers\s+)?"
+    r"(?:on\s+(?:the|your)\s+(?:price\s+)?card|shown|listed)\s+(?:(?:is|are)\s+(?P<not>not\s+)?|(?:have|has)\s+(?:a\s+)?)"
+    r"(?:cashless|tie[\s-]?ups?)\b", re.I,
+)
+_NONE_OF_GROUP = re.compile(
+    r"\b(?:none\s+of\s+(?:them|these|those|the\s+(?:options|insurers|quotes|\w+\s+on\s+the\s+(?:price\s+)?card))|"
+    r"neither\s+of\s+(?:them|these|those|the\s+two))\b" + _SAME_CLAUSE + r"{0,40}\b(?:cashless|tie[\s-]?ups?)\b", re.I,
 )
 _ALL_ON_CARD = re.compile(
-    r"\b(?:all|sabhi|saare)\s+(?:the\s+|of\s+the\s+)?(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+"
-    r"(?:insurers?|options|of\s+them)\b" + _SAME_CLAUSE + r"{0,40}?\b(?:is|are|hain)\s+cashless\b", re.I,
+    r"\b(?:all|sabhi|saare)\s+(?:of\s+)?(?:the\s+)?(?:(?P<n>\d+|two|three|four|five|six|seven|eight|nine|ten)\s+)?"
+    r"(?:insurers?|options|of\s+them|quotes)?\b" + _SAME_CLAUSE + r"{0,40}?\b(?:(?:is|are|hain)\s+cashless|"
+    r"ha(?:ve|s)\s+(?:a\s+)?(?:cashless|tie[\s-]?ups?)|offer\s+cashless)\b", re.I,
 )
 _CARD_SCOPE = _rx(r"\b(?:price\s+)?card\b", r"\bshortlist\b", r"\bshown\b", r"\blisted\b", r"\boptions\b")
-_NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 _SET_ASIDE = re.compile(r"\b(?:unlike|compared\s+(?:with|to)|as\s+opposed\s+to|in\s+contrast\s+to|besides|than)\s+(?:the\s+)?$", re.I)
 _CLAUSE_END = re.compile(r"[,;:]|\s(?:but|lekin|while|whereas|though|although|jabki)\s", re.I)
 _DENIES = _rx(r"\bnot\b", r"n't\b", r"\bno\b", r"\bnon\b", r"\bnahi\b", r"\bnahin\b", r"\bnhi\b", r"\bnever\b", r"\bwithout\b",
@@ -620,8 +685,46 @@ _SET_ASIDE_CURRENT = re.compile(
 _INSURED_WITH = re.compile(r"\b(?:insured|covered)\s+(?:with|by)\s+(?:the\s+)?$", re.I)
 _POLICY_IS_WITH = re.compile(
     r"\b(?:your|aapk[aei])\s+(?:current\s+|existing\s+|present\s+|expiring\s+|maujooda\s+)?policy\s+(?:today\s+|now\s+|abhi\s+)?"
-    r"(?:is|hai)\s+(?:with|from|by|a|an)\s+(?:the\s+)?$", re.I,
+    r"(?:is|hai)\s+(?:currently\s+|now\s+|still\s+)?(?:with|from|by|a|an)\s+(?:the\s+)?$", re.I,
 )
+# RR-120: "HDFC ERGO stays on the card, since it's your current insurer", "..., which is your current insurer",
+# "kyunki woh aapka current insurer hai": said of the name before the pronoun
+_IT_IS_CURRENT = re.compile(
+    r"\b(?:it|this\s+one|that\s+one|that|which|who|they)\s*(?:'s|’s|\s+is|\s+are|\s+was|\s+remains)\s+"
+    r"(?:still\s+|also\s+|actually\s+|already\s+)?(?:your|the)\s+(?:current|existing|present)\s+insurer\b"
+    r"|\b(?:woh|wo|yeh|ye|yahi|wahi)\s+(?:hi\s+)?aapk[aei]\s+(?:current|maujooda|existing)\s+insurer\b", re.I,
+)
+_AFTER_THE_CHOICE = re.compile(
+    r"\b(?:once|when|after|as\s+soon\s+as|from|by\s+the\s+time|thanks|paid|pay|payment|issued|received|chose|chosen|"
+    r"renewed|switched)\b", re.I,
+)
+_DONE = re.compile(r"\b(?:payment|premium)\s+(?:is|was|has\s+been)\s+(?:received|done|made|complete)\b"
+                   r"|\bpolicy\s+(?:is|was|has\s+been)\s+issued\b", re.I)
+_SWITCH_MOMENT = re.compile(
+    r"^\W*(?:once|after|as\s+soon\s+as|when)\s+(?:you(?:'ve|\s+have)?\s+|the\s+|your\s+)?(?:pay|paid|switch|switched|renew|renewed|"
+    r"move|moved|choose|chose|payment|switch|renewal|new\s+policy|policy\s+is\s+issued)\b", re.I,
+)
+_IS_NOT_CURRENT = re.compile(
+    r"\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+(?:(?:your|the)\s+(?:current|existing|present)\s+insurer|"
+    r"(?:currently|now|presently)\s+(?:your|the)\s+insurer|your\s+(?:own\s+)?insurer)\b"
+    # "HDFC ERGO isn't currently the insurer with the lowest premium": "the insurer ..." starts a description, not the role
+    r"(?!\s+(?:with|that|which|who|whose|offering|costing|for|to|on|in|of|among)\b)", re.I,
+)
+_NOT_WITH = re.compile(
+    r"\b(?:you(?:'re|’re|\s+are)\s+(?:not|no\s+longer)|you\s+aren['’]t)\s+(?:currently\s+|now\s+)?(?:insured\s+)?with\s+(?:the\s+)?$"
+    # "Your current insurer isn't HDFC ERGO"
+    r"|\byour\s+(?:current|existing|present)\s+insurer\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$"
+    # "Your insurer right now isn't HDFC ERGO", "Your insurer today is not HDFC ERGO"
+    r"|\byour\s+insurer\s+(?:(?:right\s+now|now|today|currently|at\s+the\s+moment|at\s+present)\s+)?(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$"
+    # "Your policy is not with HDFC ERGO", "You've never been with HDFC ERGO"
+    r"|\byour\s+(?:current\s+|existing\s+)?policy\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+(?:with|from)\s+(?:the\s+)?$"
+    r"|\byou(?:'ve|’ve|\s+have)\s+never\s+been\s+(?:insured\s+)?with\s+(?:the\s+)?$",
+    re.I,
+)
+_HI_CURRENT_IS = re.compile(
+    r"\baapk[aei]\s+(?:abhi\s+k[aei]|abhi\s+wal[aei]|filhaal\s+k[aei]|maujooda|current|existing)\s+insurer\s+(?:hai\s+)?$", re.I,
+)
+_YOU_ARE_WITH = re.compile(r"\byou(?:'ve|’ve|\s+have)\s+(?P<been>been)\s+(?:insured\s+)?with\s+(?:the\s+)?$|\byou(?:'re|’re|\s+are)\s+(?:currently\s+|now\s+|already\s+|still\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I)
 _CURRENT_ALIAS = re.compile(r"\b(?:(?:your|the|aapk[aei])\s+)?(?:current|existing|present|maujooda)\s+(?:insurer|one|company)\b", re.I)
 _CURRENT_BEFORE = re.compile(r"(?:\s*,|\s*\(|\s+is|\s+hai|\s*[-–:])?\s*(?:your|the|aapk[aei])?\s*", re.I)
 _CURRENT_AFTER = re.compile(r"(?:\s+is|\s+hai)?\s*[,:(\-–]?\s*(?:is\s+)?", re.I)
@@ -819,7 +922,7 @@ _TAKE_IT = _rx(r"\b(?:go\s+(?:with|for)|take|pick|choose|select|buy|get|book)\s+
 # The Hinglish instruction. "ke saath rahiye" (stay with) is something the owner does in the chat, like "stay with".
 _HI_STAYS = r"ke\s+saath\s+(?:rahiye|raho|bane\s+rahiye)"
 _HI_TAKE = re.compile(
-    r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|le\s+lein|le\s+lena|chun\s+lijiye|"
+    r"\s+(?:hi\s+|ko\s+hi\s+|ko\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|lo|le\s+lein|le\s+lena|chun\s+lijiye|"
     r"chuniye|chun\s+lo|chun\s+lein|rakh\s+lijiye|rakhiye|mat\s+(?:lijiye|lo|chuniye|chhodiye|chhodo|badliye)|"
     r"(?P<does>(?:select|choose|pick|book|final)\s+(?:kar\s+)?(?:kijiye|karein|karo|lijiye|lo|lein|dijiye)|"
     rf"ke\s+saath\s+(?:jaiye|jaaiye|jayein|jaayein|jao|chaliye))|(?P<stays>{_HI_STAYS}))\b", re.I,
@@ -865,10 +968,10 @@ _LABEL_AFTER = re.compile(
 )
 # Figures that stand side by side: "₹14,948 against ₹15,508" (one each), "from ₹18,729 to ₹15,508" (one thing, twice)
 _RUN_VERSUS = re.compile(
-    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:vs\.?|versus|against|and|aur|ke\s+mukable(?:\s+mein)?|compared\s+(?:with|to))\s+", re.I
+    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:vs\.?|versus|against|and\s+not|and|aur|over|ke\s+mukable(?:\s+mein)?|compared\s+(?:with|to))\s+", re.I
 )
 _RUN_MOVES = re.compile(
-    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:to|se|in\s+place\s+of|instead\s+of|ki\s+jagah|se\s+badhkar|se\s+ghatkar|down\s+to|up\s+to)\s+", re.I
+    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:to|se|in\s+place\s+of|instead\s+of|rather\s+than|as\s+opposed\s+to|ki\s+jagah|se\s+badhkar|se\s+ghatkar|down\s+to|up\s+to)\s+", re.I
 )
 # "the lowest premium is ₹x", "lowest premium on this panel for the same cover: ₹x", "sabse kam premium ₹x hai"
 _LOWEST_IS = re.compile(
@@ -991,6 +1094,8 @@ class _Reply:
     bound: dict[int, Bound]                                 # position in the reply's figures -> what a reference named
     context: list[str] = field(default_factory=list)        # insurers named by the nearest earlier sentence that names any
     so_far: str = ""                                        # the reply up to the end of the sentence being read
+    spoken: list[str] = field(default_factory=list)         # insurers in the order the conversation first named them
+    header: list[str] = field(default_factory=list)         # for a bullet: the insurers its list's lead-in line names
 
     def held(self, position: int, figure: Figure, kind: str | None = None) -> list[Source]:
         """The fields the figure can stand on: the one its reference names, or every field of its
@@ -1162,7 +1267,8 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
     if (owner and _PREMIUM_WORD.search(link) and not _PRICE_PART.search(sentence.text)
             and not _IDV.search(sentence.text) and not last_year):
         # "SBI General's premium is ₹x": x must be a premium total the tools returned for SBI General.
-        if not any(source.premium_set and _code(source.insurer) == owner for source in direct):
+        if not any(source.premium_set and _code(source.insurer) == owner and not source.field.startswith("previous")
+                   for source in direct):  # RR-112: last year's total is not the premium now
             return Problem(
                 figure.text, f'"{figure.text}" is not a premium the tools returned for {catalog.insurer_name(owner)}.',
             )
@@ -1234,9 +1340,21 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
         return None  # last year's premium, a line of the price change: the owner's own policy, whoever was spoken of
     if _YOUR_PREMIUM.search(sentence.text) and reply.panel.current in owners:
         return None  # "Your premium is ₹15,508", when that is the current insurer's
+    ordered = _in_spoken_order(sentence, figure, reply) if exact is not None else None
+    if ordered is False and reply.spoken:
+        # gate round 2: "HDFC ERGO and SBI General differ. Share of claims paid: 97.1% against 99.5%" reads as HDFC
+        # ERGO's 97.1%, though the sentence before named both: a run is read by the order the reply named them in
+        return Problem(
+            figure.text,
+            f'"{figure.text}" is the figure the tools returned for {who}, and the figures of this sentence stand in another '
+            "order than the insurers were named. Name each insurer beside its figure.",
+        )
     if reply.context:
         if owners & set(reply.context):
             return None
+        lead_in = len(reply.header) == 1 and owners & set(reply.header) and not _FLAG_PRONOUN.search(sentence.text)
+        if exact is not None and (lead_in or ordered):
+            return None  # RR-108: a bullet under "What you lose with SBI General:", or "97.1% against 99.5%" in order
         return Problem(
             figure.text,
             f'"{figure.text}" is the figure the tools returned for {who}, and the sentence does not say so: the reply '
@@ -1249,6 +1367,53 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
         f'"{figure.text}" is the premium the tools returned for {who}, and the sentence does not say whose it is. '
         "Name the insurer beside its figure.",
     )
+
+
+def _in_spoken_order(sentence: _Sentence, figure: Figure, reply: _Reply) -> bool | None:
+    """RR-108: "Share of claims paid: 97.1% against 99.5%" in a sentence that names nobody. Each figure of the
+    run is stated by reference and is one insurer's, the insurers are different, and they stand in the order in
+    which the conversation first named them (the owner's message counts first): the first figure is the
+    first-named insurer's. Any other order, a run of one, or a figure of an insurer not yet named is not read so."""
+    if sentence.named:
+        return None
+    run, kind = _run(sentence, figure)
+    if kind not in ("versus", "moves") or len(run) < 2:
+        return None
+    if kind == "moves" and not re.search(r"\b(?:instead\s+of|in\s+place\s+of|rather\s+than|as\s+opposed\s+to)\b", sentence.text, re.I):
+        return None  # "from ₹18,729 to ₹15,508" is one thing at two times; "97.1% instead of 99.5%" sets two side by side
+    positions = {id(item): position for position, item, _ in sentence.items}
+    # The owner's own insurer is known without being named: "Switching to SBI General, you give up: 97.1% instead of
+    # 99.5%" sets SBI General's share against the current insurer's.
+    spoken = list(reply.spoken) + ([reply.panel.current] if reply.panel.current and reply.panel.current not in reply.spoken else [])
+    codes: list[str] = []
+    for item in run:
+        position = positions.get(id(item), -1)
+        exact = reply.bound.get(position)
+        if exact is not None:
+            source = exact.source if not exact.how else None
+            code = _code(source.insurer) if source is not None else ""
+        else:
+            # gate round 5: a share of claims paid or a garage count written by hand that only one insurer holds
+            held = reply.ledger.sources_for(item.value) if item.kind in ("percent", "number") else []
+            owners = {_code(source.insurer) for source in held}
+            code = owners.pop() if held and len(owners) == 1 and all(
+                source.field in ("claims_paid", "garages") and not source.from_text for source in held) else ""
+        if not code or code in codes:
+            return None  # not a run of one figure per insurer
+        if code not in spoken:
+            return False
+        codes.append(code)
+    if not set(codes) & set(reply.context + reply.header):
+        return None  # "Bajaj Allianz is cashless too. Claims paid: 97.1% against 99.5%": the run is not about the last named
+    if any(code not in reply.spoken for code in codes) and not set(reply.context) <= set(codes):
+        # the unnamed current insurer completes a run only when the reply was speaking of the run's other insurer alone:
+        # "SBI General and Bajaj Allianz are cheaper. Claims paid: 97.1% against 99.5%" reads 99.5% as Bajaj Allianz's
+        return False
+    order = [spoken.index(code) for code in codes]
+    return order == sorted(order)
+
+
+_BULLET = re.compile(r"^\s*(?:[-•*–]|\d{1,2}[.)])\s+")
 
 
 def _labelled_lowest(sentence: _Sentence, figure: Figure) -> bool:
@@ -1332,6 +1497,11 @@ def _service_figure(sentence: _Sentence, position: int, figure: Figure, reply: _
     figure with no name before it is left alone."""
     if position in reply.bound or figure.kind not in ("percent", "number"):
         return None
+    if not sentence.named and reply.spoken and _in_spoken_order(sentence, figure, reply) is False:
+        return Problem(
+            figure.text, f'"{figure.text}" and the figures beside it stand in another order than the insurers were named. '
+                         "Name each insurer beside its figure.",
+        )
     held = reply.ledger.sources_for(figure.value)
     if not held or any(item.from_text or item.field not in ("claims_paid", "garages") or not _code(item.insurer) for item in held):
         return None
@@ -1430,6 +1600,12 @@ def _pair(sentence: _Sentence, figure: Figure) -> tuple[str, str, str] | None:
             if _BETWEEN_AND.fullmatch(between) and _BETWEEN_TAIL.fullmatch(link):
                 if re.search(r"\bbetween\s*$", text[:earlier[1]], re.I) or re.search(r"\bke\s+beech\b", link, re.I):
                     return earlier[0], before[0], ""
+            if _BETWEEN_AND.fullmatch(between) and _DIFFER_BY.fullmatch(link):
+                return earlier[0], before[0], ""             # "A and B differ by ₹x"
+    if after is not None and _GAP_BETWEEN.fullmatch(text[end:after[1]]):
+        later = sentence.first_after(after[2])
+        if later is not None and _BETWEEN_AND.fullmatch(text[after[2]:later[1]]):
+            return after[0], later[0], ""                    # "a ₹x difference between A and B"
     if after is not None and _SAVING.search(text[:start] + " ₹"):
         # "You save ₹x by moving from B to A": the saving is A's against B
         later = sentence.first_after(after[2])
@@ -1477,7 +1653,8 @@ def _saves_with(sentence: _Sentence, figure: Figure, named: list[str], reply: _R
     another insurer by, or what A's own premium falls by for another cover."""
     subject = sentence.last_before(figure.start - sentence.start)
     lower_alone = bool(_AFTER_DOWN.match(sentence.after(figure))) and not _SETS_AGAINST.search(sentence.after(figure, 60)) \
-        and subject is not None and bool(_LINK.fullmatch(sentence.text[subject[2]:figure.start - sentence.start]))
+        and subject is not None and bool(_LINK.fullmatch(sentence.text[subject[2]:figure.start - sentence.start])
+                                         or _ONE_SIDE_LEAD.fullmatch(sentence.text[subject[2]:figure.start - sentence.start]))
     if len(named) != 1 or not (_SAVING.search(sentence.before(figure, 60)) or lower_alone):
         return None  # "With A you save ₹x", "A works out ₹x lower": said of one insurer, against nobody named
     code, value = named[0], round(float(figure.value))
@@ -1496,6 +1673,49 @@ def _saves_with(sentence: _Sentence, figure: Figure, named: list[str], reply: _R
         figure.text,
         f'"{figure.text}" is not a saving with {catalog.insurer_name(code)} in the tool results: no premium the tools '
         "returned is that much above its premium.",
+    )
+
+
+_ONE_SIDE_LEAD = re.compile(
+    r"\s+(?:mein|me|par|pe|ke\s+saath)\s+(?:aapko\s+)?"
+    r"|\s+you(?:'d|’d|\s+would|'ll|’ll|\s+will)?\s+(?:spend|pay)\s+(?:about\s+|only\s+)?", re.I,   # "With A you'd spend ₹x more"
+)
+_DEARER_WITH = re.compile(rf"\s*(?:\([^)]*\)\s*)?(?:{_MORE})(?:\s+expensive)?\s+(?:with|for|from|at|by)\s+(?:the\s+)?", re.I)
+
+
+def _dearer_with(sentence: _Sentence, figure: Figure, named: list[str], reply: _Reply) -> Problem | None:
+    """RR-112: "A is ₹x dearer", "With A you pay ₹x more", "You'd pay ₹x extra with A", "A mein ₹x zyada lagega":
+    said of one insurer against nobody named, x must be what A's premium is above another premium of its quote set
+    (or what its own premium rises by for another cover, or its own rise against last year)."""
+    after = sentence.after(figure, 60)
+    if len(named) != 1 or not _AFTER_UP.match(after) or _SETS_AGAINST.search(after):
+        return None
+    start, end = sentence.span(figure)
+    subject = sentence.last_before(start)
+    later = sentence.first_after(end)
+    lead = sentence.text[subject[2]:start] if subject is not None else None
+    if lead is not None and (_LINK.fullmatch(lead) or _ONE_SIDE_LEAD.fullmatch(lead)) and not _LINK_WEAK.fullmatch(lead):
+        code = subject[0]
+    elif subject is None and later is not None and _DEARER_WITH.fullmatch(sentence.text[end:later[1]]):
+        code = later[0]
+    else:
+        return None
+    value = round(float(figure.value))
+    held = [prices for prices in reply.panel.premiums.values() if code in prices]
+    if not held:
+        return None
+    if any(prices[code] - other == value for prices in held for other in prices.values()):
+        return None
+    for first, second, _ in reply.ledger.derivations(value):
+        if _code(first.insurer) == code == _code(second.insurer) or not (_code(first.insurer) or _code(second.insurer)):
+            return None  # the insurer's own price for two covers, or a difference that belongs to no insurer
+    if any(source.from_text or (_code(source.insurer) == code and source.topic == "change" and source.sign > 0)
+           for source in reply.ledger.sources_for(value, "amount")):
+        return None
+    return Problem(
+        figure.text,
+        f'"{figure.text}" is not what {catalog.insurer_name(code)} costs above another premium in the tool results. '
+        "Say which two premiums it lies between, and which is the higher.",
     )
 
 
@@ -1651,7 +1871,7 @@ def _between(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) 
             if all(_involves(value, code, ledger) is False for code in (left[0], right[0])):
                 return wrong(left[0], right[0])
         return None
-    saver = _saves_with(sentence, figure, named, reply)
+    saver = _saves_with(sentence, figure, named, reply) or _dearer_with(sentence, figure, named, reply)
     if saver is not None:
         return saver
     alone = len(named) == 1 and (linked or sentence.last_before(start) is not None)
@@ -1745,6 +1965,33 @@ def _topic_and_time(sentence: _Sentence, reply: _Reply) -> list[Problem]:
     return problems
 
 
+MOMENT_FIELDS: dict[tuple[str, str], tuple[str, ...]] = {
+    ("ncb", "now"): ("get_renewal.ncb_percent_now", "explain_price_change.previous_ncb_percent"),
+    ("ncb", "renewal"): ("get_renewal.ncb_percent_at_renewal", "explain_price_change.new_ncb_percent", "get_quotes.ncb_percent"),
+    ("idv", "now"): ("get_renewal.insured_value_now", "explain_price_change.previous_idv"),
+    ("idv", "renewal"): ("get_quotes.idv", "compare_quotes.idv", "explain_price_change.new_idv"),
+}
+"""RR-109: the fields that hold the bonus and the insured value, by moment. The note for a retry names the ones
+of a tool the conversation has called, so the model can write the figure it meant."""
+MOMENT_WORDS = {
+    ("ncb", "now"): "the No Claim Bonus on the expiring policy (today's)",
+    ("ncb", "renewal"): "the No Claim Bonus at renewal",
+    ("idv", "now"): "the insured value on the expiring policy (today's)",
+    ("idv", "renewal"): "the insured value at renewal",
+}
+
+
+def moment_fields(ledger: Ledger, topic: str, when: str) -> list[str]:
+    """The fields of tools called in this conversation that hold the bonus or the insured value of that moment."""
+    called = {name for name, result in ledger.results if isinstance(result, dict) and "error" not in result}
+    found = []
+    for ref in MOMENT_FIELDS.get((topic, when), ()):
+        tool, _, key = ref.partition(".")
+        if tool in called and any(name == tool and isinstance(result, dict) and key in result for name, result in ledger.results):
+            found.append(ref)
+    return found
+
+
 def _moment(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
     """A bonus or an insured value stated by reference: its field says whether it is the one on the
     expiring policy or the one at renewal, and the sentence must not say the other. The word that stands
@@ -1767,10 +2014,13 @@ def _moment(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -
     in_order = partner is not None and ((own == "now") == (figure.start < partner.start))
     label = "No Claim Bonus" if source.topic == "ncb" else "insured value"
     when = {"now": "on the expiring policy", "renewal": "at renewal"}
+    other = "renewal" if own == "now" else "now"
+    hint = moment_fields(reply.ledger, source.topic, other)
     problem = Problem(
         figure.text,
         f'"{figure.text}" is the {label} {when[own]} in the tool results, and the sentence says it of another time. '
-        f'Write "{"now" if own == "now" else "at renewal"}" right beside it.',
+        f'Write "{"now" if own == "now" else "at renewal"}" right beside it.'
+        + (f" For {MOMENT_WORDS[(source.topic, other)]}, use {{{{{hint[0]}}}}}." if hint else ""),
     )
     contrast = False
     if partner is not None:
@@ -1864,14 +2114,103 @@ def _cover(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
     return None
 
 
+_FLAG_PRONOUN = re.compile(r"\b(?:it|it's|it’s|its|this\s+one|that\s+one|they|both|woh|wo|yeh|ye)\b", re.I)
+_FLAG_TWICE = re.compile(r"\bcashless\b[^.;]*\b(?:which|that|who)\b", re.I)
+_SAID_TWICE = re.compile(
+    r"\b(?P<first>(?:not\s+)?cashless\s+at\s+your\s+dealer['’]s\s+workshop)\s*,?\s*(?:which|that|who)\s+(?:is|are)\s+"
+    r"(?:also\s+|still\s+)?(?:not\s+)?cashless\s+at\s+your\s+dealer['’]s\s+workshop\b", re.I,
+)
+
+
+_CASHLESS_PHRASE = re.compile(r"\b(?P<not>not\s+)?cashless\s+at\s+(?:your|the)\s+dealer['’]s\s+workshop\b", re.I)
+_GROUPS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("lowest", _rx(r"\b(?:the|your)\s+(?:cheapest|least\s+expensive|lowest[\s-]priced|lowest[\s-]cost|budget)(?:\s+(?:one|option|insurer|quote))?\b",
+                   r"\bthe\s+lowest\s+premium\b")),
+    ("cheaper", _rx(r"\bthe\s+cheaper\s+(?:one|option|insurer)s?\b", r"\bthe\s+cheaper\s+ones\b")),
+    ("each", _rx(r"\b(?:each|all|every\s+one|any)\s+of\s+(?:them|these|those)\b", r"\beach\s+(?:option|insurer|one)\b",
+                 r"\bwhichever\s+(?:one\s+)?(?:you\s+)?(?:pick|choose|take)\b",
+                 r"\bevery\s+(?:option|insurer|quote)\b", r"\ball\s+(?:the\s+)?(?:options|insurers|quotes)\s+on\s+the\s+(?:price\s+)?card\b",
+                 r"\bany\s+(?:option|insurer|quote)\s+(?:you\s+)?(?:choose|pick|take)\b")),
+    ("switch", _rx(r"\b(?:if|when|once)\s+you\s+switch\b", r"\bafter\s+switching\b", r"\bby\s+switching\b",
+                   r"\bthe\s+new\s+insurer\b", r"\bswitching\s+(?:means|keeps|still)\b", r"\bshould\s+you\s+switch\b",
+                   r"\b(?:move|moving|switch|switching|go|going)\s+(?:over\s+)?to\s+(?:another|a\s+new|a\s+different)\s+insurer\b")),
+)
+_HEDGED = _rx(r"\bmay\b", r"\bmight\b", r"\bcould\b", r"\bcan\b", r"\bsome\b", r"\bnot\s+(?:all|every)\b", r"\bmost\b",
+              r"\bwhether\b", r"\bif\s+it\b", r"\bdepends\b", r"\bcheck\b", r"\bshows?\b")
+
+
+def _cashless_of_a_group(sentence: _Sentence, panel: Panel, context: list[str] | None) -> list[Problem]:
+    """Gate round 3: "The cheapest is cashless at your dealer's workshop", "If you switch, you stay cashless ...",
+    "Whichever you pick, you are cashless ...": a cashless claim that names no insurer and is said of a ranking, of
+    the other options or of every option is read against the insurers it means, by hand or by reference."""
+    text = sentence.text
+    if sentence.is_question or not panel.cashless:
+        return []
+    for phrase in _CASHLESS_PHRASE.finditer(text):
+        opens = max([m.end() for m in re.finditer(r"[;:]|\.\s", text[:phrase.start()])] + [0])
+        lead = text[opens:phrase.start()]
+        if any(not _CURRENT_ALIAS.fullmatch(text[start:finish]) for _, start, finish in sentence.named):
+            continue                                   # named ("HDFC ERGO: ..., but cashless"): the rules on a named insurer read it
+        found = next(((kind, m) for kind, pattern in _GROUPS for m in [pattern.search(lead)] if m), None)
+        if found is None or _HEDGED.search(lead) or _HEDGED.search(text[phrase.end():phrase.end() + 40]):
+            continue
+        kind, match = found
+        prices = next(iter(panel.price_sets()), {})
+        options = [code for code in (panel.card or list(prices)) if code in panel.cashless]
+        if kind == "lowest":
+            group = sorted(panel.lowest)
+        elif kind == "each":
+            group = [code for code in (context or []) if code in panel.cashless]
+            group = group if len(group) >= 2 else options
+        elif kind == "cheaper":
+            mine = prices.get(panel.current)
+            group = [code for code in options if mine is not None and code in prices and prices[code] < mine]
+        else:
+            group = [code for code in options if code != panel.current]
+        group = [code for code in group if code in panel.cashless]
+        if not group:
+            continue
+        denied = bool(phrase.group("not") or _DENIES.search(text[match.end():phrase.start()]) or _LOSES.search(lead))
+        wrong = [code for code in group if panel.cashless[code] == denied]
+        if wrong:
+            fact = "is cashless" if denied else "is not cashless"
+            return [Problem(phrase.group(), f'"{text[opens:phrase.end()].strip()}" is not true of every insurer it is said of: '
+                                            f"the tool results say that {_names(wrong)} {fact} at the dealer's workshop. "
+                                            "Name each insurer with its own fact.")]
+    return []
+
+
+def _said_twice(sentence: _Sentence) -> list[Problem]:
+    """RR-117: "SBI General is not cashless at your dealer's workshop, which is not cashless at your dealer's
+    workshop": the same fact twice in one clause, the sign of a reference written where a name belongs."""
+    found = _SAID_TWICE.search(sentence.text)
+    if found is None or any(found.start() <= start < found.end() for _, start, _ in sentence.named):
+        return []
+    return [Problem(found.group(), f'"{found.group()}" says the same thing twice, where an insurer\'s name belongs. '
+                                   "Write each insurer's name, then the fact once.")]
+
+
 def _flag(sentence: _Sentence, mark: tuple[int, int, str], reply: _Reply) -> Problem | None:
     """"Cashless at your dealer's workshop" written by reference: it is the fact of one insurer's row, so the
     sentence must say it of that insurer (the name it follows, or the insurer the reply was speaking of)."""
     start, end, code = mark
     before, after = sentence.last_before(start), sentence.first_after(end)
     given = before[0] if before is not None else (after[0] if after is not None else "")
+    lead = _BULLET.sub("", sentence.text[:start])
     if not given and code in reply.context:
-        return None
+        # "Yes: cashless at your dealer's workshop", "You keep cashless ...": said of the insurer spoken of. Not where a
+        # name belongs: "The cheapest option that is <flag> costs ...", "The one to look at for <flag> is on the card"
+        as_subject = re.match(r"\s+(?:is|are|has|have|costs?|offers?|charges?|gives?)\b", sentence.text[end:], re.I) \
+            or (not lead.strip(" *_\"“'(") and not _BULLET.match(sentence.text))
+        if not as_subject:
+            return None
+        words = sentence.text[start:end]
+        return Problem(words, f'"{words}" stands where an insurer\'s name belongs. Write the insurer\'s name, then say '
+                              "whether it is cashless at your dealer's workshop.")
+    if given == code and before is not None and _FLAG_TWICE.search(sentence.text[before[2]:start]):
+        words = sentence.text[before[1]:end]
+        return Problem(words, f'"{words}" says the same of {catalog.insurer_name(code)} twice: a reference stands where a '
+                              "name belongs. Write the insurer's name, then the fact once.")
     if given == code:
         return None
     words = sentence.text[start:end]
@@ -2052,6 +2391,133 @@ def _which_line(sentence: _Sentence, position: int, figure: Figure, reply: _Repl
     )
 
 
+_INCL_GST = _rx(r"\b(?:including|incl\.?|inclusive\s+of|with|after)\s+(?:the\s+)?gst\b",
+                r"\bgst\s+(?:included|inclusive|ke\s+saath|shaamil|mila\s*kar|milake)\b", r"\ball[\s-]+in(?:clusive)?\b")
+_PRICE_SAID = _rx(r"\bcost(?:s|ing)?\b", r"\bpa(?:y|ys|ying|id)\b", r"\bpremium\b", r"\bprice[sd]?\b", r"\btotal\b",
+                  r"\bcharge[sd]?\b", r"\bset\s+you\s+back\b", r"\bcomes?\s+to\b", r"\bworks?\s+out\b", r"\bquote[sd]?\b",
+                  r"\blag(?:ega|egi|enge|ta|ti)\b", r"\bdena\b", r"\bdeni\b")
+_A_LINE_SAID = _rx(r"\bline\b", r"\bbreakdown\b", r"\bdiscount\b", r"\bpart\s+of\b", r"\bof\s+which\b", r"\bmade\s+up\b",
+                   r"\bsplit\b", r"\bincludes?\b", r"\bout\s+of\b")
+_LINE_NAMES = {"net": "net (before GST)", "own_damage": "own damage", "third_party": "third party", "gst": "GST",
+               "addons": "add-ons", "addon": "add-on", "ncb_discount": "No Claim Bonus discount"}
+
+
+def _line_as_price(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """RR-110: a line of an insurer's breakdown stated as what the owner pays ("SBI General costs ₹12,668", "With
+    SBI General you pay ₹12,668", "SBI General is ₹12,668", "SBI General's premium is {{...breakdown.net}}
+    including GST"). A line passes where the sentence says which line it is (or, for the net line, "before GST"),
+    and never as an amount "including GST". Every field that holds the figure must be a line of a breakdown."""
+    exact = reply.bound.get(position)
+    if exact is not None and exact.how:
+        return None
+    held = reply.held(position, figure, "amount")
+    if not held or any(source.from_text or not source.breakdown or not source.line or source.line == "total" for source in held):
+        return None
+    if _is_gap(sentence, figure):
+        return None
+    text = sentence.text
+    lines = {source.line for source in held}
+    before_gst = bool(_BEFORE_GST.search(text))
+    start, end = sentence.span(figure)
+    low = max([m.end() for m in re.finditer(r"[,;(]", text[:start])] + [0])
+    high = min([end + m.start() for m in re.finditer(r"[,;)]", text[end:])] + [len(text)])
+    with_gst = bool(_INCL_GST.search(text[low:high])) and "gst" not in lines and not before_gst  # in the figure's clause
+    if not with_gst:
+        if not (sentence.named or _PRICE_SAID.search(text)):
+            return None
+        if before_gst and "net" in lines:
+            return None                                   # "SBI General costs ₹12,668 plus GST"
+        bare = _GST_ASIDE.sub(" ", text)
+        if any(words.search(text if key == "gst" and "gst" in lines else bare) for key, words in _LINE_WORDS) \
+                or _A_LINE_SAID.search(bare):
+            return None                                   # the line is named: ``_which_line`` checks it is the right one
+    codes = sorted({_code(source.insurer) for source in held if _code(source.insurer)})
+    whose = f" of {_names(codes)}'s quote" if 0 < len(codes) <= 2 else ""
+    premiums = sorted({prices[code] for source in held for code in codes
+                       for prices in [reply.panel.premiums.get(source.quote_set) or {}] if code in prices})
+    total = f" {_names(codes)}'s premium is {' or '.join(_rupees(p) for p in premiums)}." if premiums and len(codes) == 1 else ""
+    return Problem(
+        figure.text,
+        f'"{figure.text}" is the {" or ".join(sorted(_LINE_NAMES.get(line, line) for line in lines))} line{whose} in the '
+        f"tool results, not the premium the owner pays{' including GST' if with_gst else ''}.{total} Say which line it is, "
+        "or state the premium.",
+    )
+
+
+_PAST = _rx(r"\bwas\b", r"\bwere\b", r"\bpaid\b", r"\bcharged\b", r"\bused\s+to\b", r"\bth[ai]\b", r"\bearlier\b",
+            r"\bbefore\b", r"\bfrom\b", r"\bprevious\w*", r"\bexpiring\b", r"\bold\b", r"\bagainst\b", r"\bcompared\b",
+            r"\bvs\.?(?!\w)", r"\bversus\b", r"\bpichh?l[ei]\b", r"\blast\s+year", r"\bse\b")
+_UP_WORDS = _rx(r"\b(?:went|gone|goes|go|going|has\s+gone|moved?|moves)\s+up\b", r"\brose\b", r"\brisen\b", r"\brises?\b",
+                r"\bincreas(?:e|es|ed|ing)\b", r"\bhigher\b", r"\bbadh\w*", r"\bjump\w*", r"\bclimb\w*")
+_DOWN_WORDS = _rx(r"\b(?:went|gone|goes|go|going|has\s+gone|came|comes|come|moved?|moves)\s+down\b", r"\bfell\b", r"\bfallen\b",
+                  r"\bfalls?\b", r"\bdropp?(?:ed|s)?\b", r"\bdecreas(?:e|es|ed|ing)\b", r"\breduc(?:e|es|ed|ing)\b", r"\blower\b",
+                  r"\bghat\w*", r"\bcut\b")
+
+
+def _last_year(source: Source) -> bool:
+    return source.tool == "explain_price_change" and source.field.startswith("previous") and not source.from_text
+
+
+def _not_this_price(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """RR-112: an insured value, or last year's premium, stated as what the owner pays ("You pay ₹8,75,000 with HDFC
+    ERGO", "SBI General costs ₹7,50,000", "You pay ₹18,729 to renew with HDFC ERGO")."""
+    exact = reply.bound.get(position)
+    if exact is not None and exact.how:
+        return None
+    held = reply.held(position, figure, "amount")
+    text = sentence.text
+    if not held or any(source.from_text for source in held) or _is_gap(sentence, figure) or not _PRICE_SAID.search(text):
+        return None
+    if all(source.topic == "idv" for source in held) and not _IDV.search(text):
+        return Problem(figure.text, f'"{figure.text}" is an insured value in the tool results, not a price. Call it the insured value.')
+    if all(_last_year(source) for source in held) and not _PAST.search(text):
+        return Problem(
+            figure.text, f'"{figure.text}" is last year\'s figure in the tool results, not what the owner pays now. Say "last year".',
+        )
+    return None
+
+
+def _moves_way(sentence: _Sentence, reply: _Reply) -> list[Problem]:
+    """RR-112: "Your premium went up from ₹18,729 to ₹15,508": a figure of last year and one of this year, joined by
+    "from ... to", must go the way the words say, and in that order (last year's first)."""
+    places = {id(item): position for position, item, _ in sentence.items}
+    for position, figure, source in sentence.items:
+        if source is None:
+            continue
+        run, kind = _run(sentence, figure)
+        if kind != "moves" or len(run) != 2 or run[0] is not figure:
+            continue
+        second = run[1]
+        # the words of the run's own clause: "your bonus goes from 25% to 35%, which makes the premium lower" says
+        # nothing of the bonus going down
+        start, end = figure.start - sentence.start, second.end - sentence.start
+        low = max([m.end() for m in re.finditer(r"[,;:(]", sentence.text[:start])] + [0])
+        high = min([end + m.start() for m in re.finditer(r"[,;:)]|\s(?:which|and|but|so)\s", sentence.text[end:])]
+                   + [len(sentence.text)])
+        clause = sentence.text[low:high]
+        up, down = bool(_UP_WORDS.search(clause)), bool(_DOWN_WORDS.search(clause))
+        if up == down:
+            continue
+        first_held = reply.held(position, figure)
+        second_held = reply.held(places.get(id(second), -1), second)
+        if not first_held or not second_held:
+            continue
+        old_first = all(_last_year(item) for item in first_held)
+        old_second = all(_last_year(item) for item in second_held)
+        mine = any(item.tool == "explain_price_change" for item in first_held + second_held)
+        if not mine or old_first == old_second:
+            continue
+        words = f"{figure.text} to {second.text}"
+        if old_second:
+            return [Problem(words, f'"{figure.text}" is this year\'s figure and "{second.text}" last year\'s in the tool results: '
+                                   "the change goes from last year's figure to this year's.")]
+        rose = float(second.value) > float(figure.value)
+        if rose != up and float(second.value) != float(figure.value):
+            return [Problem(words, f"The tool results show that it went {'up' if rose else 'down'} from {figure.text} to "
+                                   f"{second.text}, not {'down' if rose else 'up'}.")]
+    return []
+
+
 def _called(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
     """The words right before a figure name what it is: "share of claims paid is 35%" (a bonus), "the insured
     value with SBI General is ₹14,948" (a premium), "the total tax on SBI General is ₹14,948". The figure must
@@ -2159,6 +2625,50 @@ def _length_of_time(sentence: _Sentence, position: int, figure: Figure, source: 
     )
 
 
+_ORDINALS = {"second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
+_ORDINAL_PRICE = re.compile(
+    r"\b(?P<n>second|third|fourth|fifth|2nd|3rd|4th|5th)[\s-]+(?:(?P<low>lowest|cheapest|least\s+expensive)"
+    r"(?:[\s-]+(?:premium|price|priced|quote|option|one))?|(?P<high>costliest|most\s+expensive|highest\s+(?:premium|price|priced|quote)))\b",
+    re.I,
+)
+
+
+def _true_ordinal(sentence: _Sentence, found: re.Match[str], panel: Panel) -> bool:
+    """RR-117: "Bajaj Allianz is the second lowest", "ICICI Lombard has the second highest premium": true when the
+    insurer the plain shape names holds that place among the premiums of today's cover (equal premiums share a
+    place). Any other ordinal ("second highest share of claims paid", "next cheapest") is not read."""
+    said = _ORDINAL_PRICE.match(sentence.text, found.start())
+    if said is None or said.end() < found.end():
+        return False
+    text = sentence.text
+    before, after = sentence.last_before(said.start()), sentence.first_after(said.end())
+    if before is not None and said.start() - before[2] <= 60 and _RANK_BEFORE.fullmatch(text[before[2]:said.start()]):
+        code = before[0]
+    elif after is not None and after[1] - said.end() <= 50 and _RANK_AFTER.fullmatch(text[said.end():after[1]]):
+        code = after[0]
+    else:
+        return False
+    place = _ORDINALS[said.group("n").lower()]
+    sets = panel.price_sets()
+    if not sets:
+        return False
+    for prices in sets:
+        values = sorted(set(prices.values()), reverse=bool(said.group("high")))
+        if code not in prices or len(values) < place or prices[code] != values[place - 1]:
+            return False
+    return True
+
+
+def _bottom_on_claims(panel: Panel) -> set[str]:
+    """The lowest share of claims paid, on the whole panel or among the options of the price card (either is a fact)."""
+    found: set[str] = set()
+    for scope in (panel.claims_paid, {code: panel.claims_paid[code] for code in panel.card if code in panel.claims_paid}):
+        if scope:
+            low = min(scope.values())
+            found |= {code for code, value in scope.items() if value == low}
+    return found
+
+
 def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
     """"A is the cheapest", "the highest share of claims paid: A": A must hold that place in the tool results.
 
@@ -2169,6 +2679,10 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
     """
     text = sentence.text
     ordinal = _ORDINAL_RANK.search(text)
+    placed = (-1, -1)  # a true "second lowest": its "lowest" is not a first place
+    if ordinal and _true_ordinal(sentence, ordinal, panel):
+        placed = (ordinal.start(), _ORDINAL_PRICE.match(text, ordinal.start()).end())
+        ordinal = None
     if ordinal:
         return [Problem(
             ordinal.group(),
@@ -2180,6 +2694,8 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
     problems: list[Problem] = []
     for label, pattern in _RANKINGS:
         for found in pattern.finditer(text):
+            if placed[0] <= found.start() < placed[1]:
+                continue
             if _PLURAL_AFTER.match(text[found.end():]) or _PLURAL_BEFORE.search(text[:found.start()]):
                 continue  # "the three lowest premiums", "teen sabse kam premium": no single insurer is ranked
             before, after = sentence.last_before(found.start()), sentence.first_after(found.end())
@@ -2188,11 +2704,14 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
                 "most expensive": panel.most_expensive,
                 "highest share of claims paid": panel.highest_claims,
                 "largest garage network": panel.largest_network,
+                "highest (premium or share of claims paid)": panel.most_expensive | panel.highest_claims,
+                "lowest share of claims paid (bottom)": _bottom_on_claims(panel),
             }[label]
             if not holders:
                 from app.engine import cards_tata  # RR-12: the flag took the sample figures out of the tool results
 
-                if label in ("highest share of claims paid", "largest garage network") and cards_tata.enabled():
+                if label in ("highest share of claims paid", "largest garage network", "lowest share of claims paid (bottom)") \
+                        and cards_tata.enabled():
                     problems.append(Problem(found.group(), f'"{found.group()}" ranks insurers on claims paid or garages, and '
                                             "the tool results hold no claims-paid share or garage count with a named source. "
                                             "Leave it out."))
@@ -2231,16 +2750,45 @@ def _rankings(sentence: _Sentence, panel: Panel) -> list[Problem]:
 
 def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
     """"A is cashless at your dealer's workshop", "A is not cashless", "Cashless at your dealer's workshop: A and B",
-    "with A you lose cashless", "neither A nor B is cashless"."""
+    "with A you lose cashless", "neither A nor B is cashless". RR-111 adds the list item ("A: cashless ...",
+    "- A (₹14,948, cashless ...)"), the clause that hangs on the name ("A, which is cashless ...", "A is cheaper and
+    cashless ..."), "you keep cashless if you switch to A", and "a tie-up with your dealer" for "cashless"."""
     text = sentence.text
     if not sentence.named or sentence.is_question:
         return []
-    for found in _CASHLESS.finditer(text):
+    for found in _CASHLESS_ANY.finditer(text):
         subjects: list[str] = []
         denied = False
         before = sentence.last_before(found.start())
         gap = text[before[2]:found.start()] if before is not None else ""
-        if before is not None and _SUBJECT_GAP.fullmatch(gap) and not _JOINS.search(gap):
+        plain = before is not None and _SUBJECT_GAP.fullmatch(gap) and not _JOINS.search(gap)
+        hangs = None
+        alongside = None
+        if before is not None and _ALONGSIDE_TAIL.fullmatch(gap):  # a dash gap also reads as a plain one
+            earlier = sentence.last_before(before[1])
+            joined = _ALONGSIDE.fullmatch(text[earlier[2]:before[1]]) if earlier is not None else None
+            if joined:
+                # "SBI General, like HDFC ERGO, is cashless": said of SBI General (and, with "like", of HDFC ERGO too);
+                # "SBI General, unlike HDFC ERGO, is not cashless": of SBI General only
+                alongside = [earlier[0]] if joined.group("unlike") else [earlier[0], before[0]]
+        if alongside is not None:
+            plain, hangs = False, None
+            subjects = alongside
+            denied = bool(_DENIES.search(gap))
+            unknown = [code for code in subjects if code not in panel.cashless]
+            wrong = [code for code in subjects if code in panel.cashless and panel.cashless[code] == denied]
+            if not unknown and wrong:
+                fact = "is cashless" if denied else "is not cashless"
+                return [Problem("cashless", f"The tool results say that {_names(wrong)} {fact} at the dealer's workshop.")]
+            continue
+        if before is not None and not plain:
+            if _LIST_GAP.fullmatch(gap):
+                hangs = _ITEM_BREAK.split(gap)[-1]                       # the item that holds the claim
+            elif _RELATIVE_GAP.fullmatch(gap):
+                hangs = gap.split(",", 1)[1]
+            elif _AND_GAP.fullmatch(gap):
+                hangs = _ITEM_BREAK.split(gap)[-1]
+        if plain:
             # "A [and B] is/are (not) cashless ..."
             subjects = [before[0]]
             item = before
@@ -2260,6 +2808,19 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
             closes = min([m.start() for m in _CLAUSE_END.finditer(text) if m.start() >= found.end()] + [len(text)])
             if not denied and _NEGATIVE.search(_TURNS_ONLY.sub(" ", text[opens:closes])):
                 continue
+        elif hangs is not None:
+            subject = before
+            if _AND_GAP.fullmatch(gap) and not _LIST_GAP.fullmatch(gap) and not _RELATIVE_GAP.fullmatch(gap) \
+                    and _SET_AGAINST_NAME.search(text[:before[1]]):
+                # "A is ₹406 cheaper than B and cashless": said of A, the subject, not of B
+                subject = sentence.last_before(before[1])
+                if subject is None or _CHAIN.fullmatch(text[subject[2]:before[1]]):
+                    continue
+            subjects = [subject[0]]
+            denied = bool(_DENIES.search(hangs) or _LOSES.search(hangs) or _DENIED_TAIL.match(text[found.end():]))
+            closes = min([m.start() for m in _CLAUSE_END.finditer(text) if m.start() >= found.end()] + [len(text)])
+            if not denied and _NEGATIVE.search(_TURNS_ONLY.sub(" ", hangs + text[found.start():closes])):
+                continue
         else:
             after = sentence.first_after(found.end())
             if after is not None and _WITH_NAME.fullmatch(text[found.end():after[1]]):
@@ -2267,7 +2828,7 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
                 opens = max([m.end() for m in _CLAUSE_END.finditer(text) if m.end() <= found.start()] + [0])
                 subjects = [after[0]]
                 denied = bool(_DENIES.search(text[opens:found.start()]) or _LOSES.search(text[opens:found.start()])
-                              or _MISSING.search(text[found.end():after[1]]))
+                              or _MISSING.search(text[found.end():after[1]]) or _DENIES.search(text[found.end():after[1]]))
             else:
                 # "Cashless at your dealer's workshop: A, B and C."
                 if after is None or not _LIST_AFTER.fullmatch(text[found.end():after[1]]) or _NEGATIVE.search(text):
@@ -2286,49 +2847,130 @@ def _cashless(sentence: _Sentence, panel: Panel) -> list[Problem]:
     return []
 
 
-def _cashless_many(sentence: _Sentence, panel: Panel) -> list[Problem]:
+def _said_number(word: str | None) -> int | None:
+    if not word:
+        return None
+    word = word.lower()
+    return int(word) if word.isdigit() else _NUMBER_WORDS.get(word)
+
+
+def _cashless_many(sentence: _Sentence, panel: Panel, context: list[str] | None = None) -> list[Problem]:
     """"All ten insurers are cashless at your dealer's workshop", "No insurer on the panel is", "3 insurers are":
-    said of the whole panel, it must be what the dealer record says."""
+    said of the whole panel, it must be what the dealer record says. RR-111 adds the card ("All four on the card
+    are cashless", "Three of the four on the card are"), a count with no verb or with "not" ("There are 10 insurers
+    cashless ...", "6 insurers are not cashless"), "a tie-up with your dealer", and "None of them is cashless",
+    said of the insurers the reply was last speaking of (the card, or the panel, when it spoke of none)."""
     text = sentence.text
     known = [code for code, flag in panel.cashless.items() if isinstance(flag, bool)]
-    if len(known) < 2 or sentence.is_question or not _CASHLESS.search(text):
+    if len(known) < 2 or sentence.is_question or not _CASHLESS_ANY.search(text):
         return []
     have = sum(1 for code in known if panel.cashless[code])
-    if _ALL_CASHLESS.search(text) and have < len(known):
+    every = _ALL_CASHLESS.search(text)
+    if every and not re.search(r"\bnot\s+$", text[:every.start()], re.I) and have < len(known):
         return [Problem("cashless", f"The tool results say that {have} of the insurers are cashless at the dealer's workshop, not all.")]
     if _NONE_CASHLESS.search(text) and have:
         return [Problem("cashless", f"The tool results say that {have} of the insurers are cashless at the dealer's workshop.")]
+    none_of = _NONE_OF_GROUP.search(text)
+    if none_of is not None and not sentence.named and not _DENIES.search(none_of.group()[4:]):
+        group = [code for code in (context or []) if code in panel.cashless] or (
+            panel.card if panel.card and (_CARD_SCOPE.search(text) or not context) else known)
+        with_tie_up = [code for code in group if panel.cashless.get(code)]
+        if with_tie_up:
+            return [Problem(
+                none_of.group(), f"The tool results say that {_names(with_tie_up)} {'is' if len(with_tie_up) == 1 else 'are'} "
+                "cashless at the dealer's workshop.",
+            )]
     on_card = _ALL_ON_CARD.search(text)
-    if on_card is not None and panel.card and not sentence.named and _CARD_SCOPE.search(on_card.group()):
+    if on_card is not None and panel.card and not sentence.named and _CARD_SCOPE.search(on_card.group()) \
+            and not re.search(r"\bnot\s+$", text[:on_card.start()], re.I):
         # "All four insurers on the price card are cashless", "All four options are": said of the options on the card
-        word = on_card.group("n").lower()
-        said = int(word) if word.isdigit() else _NUMBER_WORDS.get(word)
+        said = _said_number(on_card.group("n"))
         with_tie_up = [code for code in panel.card if panel.cashless.get(code)]
-        if said == len(panel.card) and len(with_tie_up) < len(panel.card):
+        if said in (None, len(panel.card)) and len(with_tie_up) < len(panel.card):
             return [Problem(
                 on_card.group(), f"The tool results say that {len(with_tie_up)} of the {len(panel.card)} options on the price "
                 "card are cashless at the dealer's workshop, not all.",
             )]
+    count = _HOW_MANY_ON_CARD.search(text)
+    if count is not None and panel.card and _said_number(count.group("m")) == len(panel.card):
+        with_tie_up = sum(1 for code in panel.card if panel.cashless.get(code))
+        real = len(panel.card) - with_tie_up if count.group("not") else with_tie_up
+        said = _said_number(count.group("n"))
+        if said is not None and said != real:
+            return [Problem(
+                count.group(), f"The tool results say that {with_tie_up} of the {len(panel.card)} options on the price card "
+                f"are cashless at the dealer's workshop, not {said if not count.group('not') else len(panel.card) - said}.",
+            )]
+        return []
     count = _HOW_MANY_CASHLESS.search(text)
     if count is not None:
-        said = _NUMBER_WORDS.get(count.group("n").lower()) or int(count.group("n")) if count.group("n").isdigit() \
-            or count.group("n").lower() in _NUMBER_WORDS else None
-        if said is not None and said != have:
+        said = _said_number(count.group("n"))
+        real = len(known) - have if count.group("not") else have
+        if said is not None and said != real:
             return [Problem(
-                count.group(), f"The tool results say that {have} of the insurers are cashless at the dealer's workshop, not {said}.",
+                count.group(), f"The tool results say that {have} of the {len(known)} insurers are cashless at the dealer's "
+                f"workshop{', and ' + str(len(known) - have) + ' are not' if count.group('not') else ''}, not as the sentence says.",
             )]
     return []
 
 
-def _current_insurer(sentence: _Sentence, panel: Panel) -> list[Problem]:
+def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | None = None) -> list[Problem]:
     """"Your current insurer is X", "X, your current insurer", "you are currently insured with X", "your existing
-    policy is with X": X must be the insurer on the record."""
+    policy is with X": X must be the insurer on the record. RR-120 adds "X ..., since it's your current insurer",
+    "X, which is your current insurer" (the name before the pronoun, or the one insurer the reply was speaking of)
+    and "you're currently with X"."""
     if not panel.current or sentence.is_question:
         return []
     text = sentence.text
+    for found in _IT_IS_CURRENT.finditer(text):
+        lead = re.split(r"[;:]", text[:found.start()])[-1]
+        if _DENIES.search(lead[-12:]) or _SUPPOSES.search(lead) or re.search(r"\b(?:becomes|become|would\s+be|will\s+be)\b", lead, re.I):
+            continue
+        # the name before the pronoun; "your current insurer" itself is read as a mention of the insurer on the record
+        before = [item for item in sentence.named if item[2] <= found.start() and not _CURRENT_ALIAS.fullmatch(text[item[1]:item[2]])]
+        # "Since it's your current insurer, Bajaj Allianz stays on the card": with no name before the pronoun, the
+        # clause's own subject comes after it; only a sentence with no name at all falls back to the reply's context
+        later = [item for item in sentence.named if item[1] >= found.end() and not _CURRENT_ALIAS.fullmatch(text[item[1]:item[2]])
+                 and re.fullmatch(r"\s*,\s*(?:the\s+)?", text[found.end():item[1]], re.I)]
+        code = before[-1][0] if before else (later[0][0] if later else (context[0] if context and len(context) == 1 else ""))
+        if code and code != panel.current:
+            words = text[before[-1][1] if before else found.start():found.end() if before or not later else later[0][2]].strip()
+            return [Problem(
+                words, f"The current insurer on the record is {catalog.insurer_name(panel.current)}, not {catalog.insurer_name(code)}.",
+            )]
     for code, start, end in sentence.named:
         lead = text[:start]
+        if _CURRENT_ALIAS.fullmatch(text[start:end]):
+            continue
         said = _POLICY_IS_WITH.search(lead) or (_INSURED_WITH.search(lead) if _NOW.search(text) and not _AT_RENEWAL.search(text) else None)
+        if said is None and not _AT_RENEWAL.search(text) and not _SUPPOSES.search(lead):
+            said = _YOU_ARE_WITH.search(lead)
+            if said is not None:
+                # Only what stands before "you're" can make it the new insurer ("Once you pay, you're with X", "Thanks,
+                # your payment is received and you're with X now"), or a sentence that says the payment went through.
+                # A word after the name ("until", "from", "pay") never undoes "currently", "still" or "right now".
+                before_claim = re.split(r"[;:]", lead[:said.start()])[-1]
+                explicit = said.group("been") or re.search(r"\b(?:currently|already|still)\b", said.group(), re.I) or re.search(
+                    r"\b(?:right\s+now|at\s+the\s+moment|at\s+present|today)\b", before_claim + said.group() + text[end:end + 20], re.I)
+                if not explicit and (_AFTER_THE_CHOICE.search(before_claim) or _DONE.search(text)):
+                    said = None
+        if said is None and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text):
+            said = _HI_CURRENT_IS.search(lead)
+        if said is None and code == panel.current and not _SUPPOSES.search(lead) and not _AT_RENEWAL.search(text):
+            # "Once you pay SBI General, HDFC ERGO is no longer your current insurer" is true after the switch: a change of
+            # state ("no longer") after a real moment of the switch. "Thanks, ...", "From what I see, ...", "Once you pay,
+            # remember HDFC ERGO is not ..." state who the insurer is today, and are checked.
+            # "HDFC ERGO is not your current insurer", "You're not with HDFC ERGO right now", said of the insurer on the record
+            after_name, before_name = _IS_NOT_CURRENT.match(text[end:]), _NOT_WITH.search(lead)
+            denial = (after_name or before_name)
+            changed = denial and (re.search(r"\bno\s+longer\b", denial.group(), re.I)
+                                  or re.search(r"\bany\s?more\b", text[end:], re.I))  # "... isn't your insurer any more"
+            if changed and (
+                    _SWITCH_MOMENT.search(re.split(r"[;:]", lead)[-1]) or _DONE.search(text)):
+                denial = None
+            if denial:
+                words = text[start:end + after_name.end()] if after_name else text[before_name.start():end]
+                return [Problem(words.strip(), f"The current insurer on the record is {catalog.insurer_name(panel.current)}.")]
         if code != panel.current and said is not None:
             return [Problem(
                 text[said.start():end].strip(),
@@ -2539,6 +3181,119 @@ def _pressure(sentence: _Sentence) -> list[Problem]:
     )]
 
 
+# RR-113: close siblings of the banned phrases of ``app.ai.grounding``, which a fixed list cannot hold.
+# A verb that takes an insurer, with its particle; the object is checked by ``_takes_an_option`` (the gate of
+# RR-113: "I'd prefer to leave the choice to you", "I'll stick to the facts", "Many owners switch insurers at
+# renewal" take no insurer and are not advice).
+_TAKES = (r"(?:switch(?:es|ing)?\s+(?:over\s+)?to|stay(?:s|ing)?\s+with|stick(?:s|ing)?\s+with|renew(?:s|ing)?\s+with|"
+          r"go(?:es|ing)?\s+(?:with|for)|pick(?:s|ing)?|choos(?:e|es|ing)|opt(?:s|ing)?\s+for|keep(?:s|ing)?|"
+          r"mov(?:e|es|ing)\s+to|buy(?:s|ing)?|select(?:s|ing)?|prefer(?:s|ring)?|lean(?:s|ing)?\s+towards|tak(?:e|es|ing)|"
+          r"settle(?:s)?\s+(?:on|for))")
+_ADVERBS = r"(?:(?:personally|probably|definitely|just|also|still|rather|honestly|myself|really)\s+)*"
+# "I'll keep SBI General selected", "I'll take SBI General forward" state the assistant's own action: with "I'll" only
+# the verbs that prefer an insurer count (gate round 2)
+_FIRST_PERSON_PICK = re.compile(
+    rf"\bI(?:'d|’d|\s+would)\s+{_ADVERBS}{_TAKES}\s+"
+    rf"|\bI(?:'ll|’ll|\s+will)\s+{_ADVERBS}(?:switch\s+(?:over\s+)?to|pick|choose|opt\s+for|prefer)\s+", re.I,
+)
+# "I'd switch.", "I would not switch.", "I'd renew now.", "I'd wait until the last day.": a bare pick or timing advice
+# that ends the clause ("I'd wait for your reply", "I'd stay neutral on ..." take an object and are not read here)
+_FIRST_PERSON_BARE = re.compile(
+    rf"\bI(?:'d|’d|\s+would)\s+{_ADVERBS}(?:not\s+)?(?:switch|stay|renew|move|stick|hold\s+off|wait)\b"
+    r"(?=\s*(?:[.,;!:]|$|\s+(?:now|today|soon|right\s+away|immediately|until|till|if\s+I\s+were|too|instead|here|then|"
+    r"as\s+well)\b))", re.I,
+)
+_SOCIAL = re.compile(
+    r"\b(?:most|many|lots\s+of|a\s+lot\s+of|plenty\s+of|other|more\s+and\s+more|several)\s+(?:of\s+(?:our\s+|the\s+)?)?"
+    r"(?:people|owners|customers|drivers|users|buyers|car\s+owners|clients)\b[^.;?]{0,30}?\b(?:are\s+|now\s+|usually\s+)?"
+    rf"{_TAKES}\s+"
+    rf"|\b(?:everyone|everybody)\s+(?:\w+\s+)?(?:is\s+)?{_TAKES}\s+", re.I,
+)
+# "Most owners switch.", "SBI General is what most owners pick."
+_SOCIAL_BARE = re.compile(
+    r"\b(?:most|many|lots\s+of|a\s+lot\s+of|plenty\s+of|more\s+and\s+more|several)\s+(?:people|owners|customers|drivers|users|"
+    r"buyers|car\s+owners|clients)\s+(?:\w+\s+)?(?:switch|stay|renew|pick|choose|move)\b(?=\s*(?:[.,;!]|$))"
+    r"|\bwhat\s+(?:most|many)\s+(?:people|owners|customers|drivers|buyers|clients)\s+(?:pick|choose|take|go\s+for|prefer|buy)\b",
+    re.I,
+)
+_SOCIAL_FIXED = re.compile(
+    r"\b(?:most\s+)?popular\s+(?:choice|option|pick|insurer|one)\b|\bpopular\s+with\b"
+    r"|\b(?:zyada\s*tar|zyaadatar|adhiktar|sab|bahut\s+se|kai)\s+(?:log|customers|owners|grahak)\b[^.;?]{0,40}?"
+    r"\b(?:lete|chunte|lenge|le\s+rahe|chun\s+rahe|jaate|jaa\s+rahe)\b", re.I,
+)
+_AN_OPTION = re.compile(
+    r"[*_\"“‘']*(?:the\s+|a\s+)?(?:cheapest|cheaper\s+one|lowest(?:[\s-]+(?:premium|price|priced|cost|quote))?|least\s+expensive|"
+    r"most\s+affordable|one\s+with\b|highest\b|largest\b|cashless\s+one|current\s+(?:insurer|one)|"
+    r"(?:their|your)\s+(?:own\s+)?(?:current|existing)\s+(?:insurer|one)|"
+    r"(?:this|that|the\s+first|the\s+second|the\s+other)\s+(?:one|option|insurer|quote)\b|"
+    r"(?:it|them|that|this)(?=\s*(?:[.,;!:]|$|\s+(?:one|option|instead|then|too|over)\b)))", re.I,
+)
+
+
+def _takes_an_option(sentence: _Sentence, at: int) -> bool:
+    """Does the verb that ends at ``at`` take an insurer ("SBI General") or an option ("the cheapest", "this one", "it")?"""
+    rest = sentence.text[at:]
+    lead = re.match(r"[*_\"“‘'\s]*(?:the\s+)?", rest)
+    start = at + (lead.end() if lead else 0)
+    for _, begin, finish in sentence.named:
+        if begin == start:
+            # "I'll move to SBI General's summary", "I'd keep your current insurer's policy number": a thing of its own
+            return not re.match(r"[*_\"\u201d’']*(?:'s|’s)\b", sentence.text[finish:])  # \u201d: kept cp1252-readable
+    option = _AN_OPTION.match(rest)
+    return bool(option) and not re.match(r"(?:'s|’s)\b", rest[option.end():])
+
+
+_PICK_RANKED = re.compile(
+    rf"{_OPENS}(?:{_SELECT}|you\s+should\s+(?:take|pick|choose|go\s+(?:with|for)))\s+(?:the\s+|a\s+)?"
+    r"(?:cheapest|cheaper\s+one|lowest(?:[\s-]+(?:premium|price|priced|cost|quote))?|least\s+expensive|most\s+affordable|"
+    r"one\s+with\s+the\s+(?:lowest|highest|largest|most|biggest)|highest\s+(?:share|claims?)|largest\s+(?:garage\s+)?network|"
+    r"cashless\s+one|current\s+(?:insurer|one))\b"
+    r"|\bsabse\s+(?:sast[aie]|kam)\s+(?:wala\s+|waala\s+|premium\s+)?(?:hi\s+)?(?:le\s+lijiye|lijiye|le\s+lo|lelo|lo|chuniye|chun\s+lo)\b",
+    re.I,
+)
+_URGED_NOW = re.compile(
+    r"\byou\s+(?:should|must|need\s+to|have\s+to|ought\s+to|(?:'d|’d|had)\s+better)\s+(?:really\s+|definitely\s+)?"
+    r"(?:renew|pay|buy|book|confirm|decide|choose|act|switch|sign\s+up|go\s+ahead)\b[^.;?]{0,30}?"
+    r"\b(?:today|now|right\s+now|right\s+away|soon|quickly|fast|immediately|at\s+once|tonight|tomorrow|this\s+week|asap|early)\b",
+    re.I,
+)
+_LOSS_IF_WAIT = re.compile(
+    r"\b(?:lose|loses|losing|lost|forfeit\w*|miss(?:es)?\s+out\s+on)\b[^.;?]{0,50}?\b(?:if|when|once)\s+you\s+(?:wait|delay|"
+    r"hold\s+off|put\s+(?:it\s+)?off|leave\s+it|don['’]?t\s+(?:renew|act|decide)\s+(?:now|today|soon))\b"
+    r"|\b(?:waiting|delaying|delay|putting\s+it\s+off)\s+(?:could|can|will|may|might|would)\s+(?:cost|lose|make\s+you\s+lose)\b"
+    r"|\b(?:if|when)\s+you\s+(?:wait|delay)\b[^.;?]{0,40}?\b(?:lose|forfeit|lapse)\w*"
+    r"|\b(?:wait|der|intezaar)\s+(?:kiya|ki|karenge|karoge|kiya\s+toh)\s+(?:toh\s+)?[^.;?]{0,40}?\b(?:chala|chali|khatam|kho)\w*",
+    re.I,
+)
+
+
+def _more_advice(sentence: _Sentence) -> list[Problem]:
+    """RR-113: "I would switch to SBI General", "Most owners pick SBI General", "Take the cheapest.", "You should renew
+    today", "You will lose your No Claim Bonus if you wait": advice or pressure next to a phrase the list bans."""
+    text = sentence.text.replace("’", "'")
+    if sentence.is_question:
+        return []
+    for pattern, what in ((_FIRST_PERSON_PICK, "picks for the owner"), (_SOCIAL, "presses the owner with what others choose"),
+                          (_SOCIAL_FIXED, "presses the owner with what others choose"),
+                          (_FIRST_PERSON_BARE, "picks for the owner or presses the timing"),
+                          (_SOCIAL_BARE, "presses the owner with what others choose"),
+                          (_PICK_RANKED, "picks for the owner"), (_URGED_NOW, "presses the owner to act"),
+                          (_LOSS_IF_WAIT, "presses the owner with a loss")):
+        if pattern in (_FIRST_PERSON_PICK, _SOCIAL):
+            found = next((m for m in pattern.finditer(text) if _takes_an_option(sentence, m.end())), None)
+        else:
+            found = pattern.search(text)
+        if found is None:
+            continue
+        lead = re.split(r"[,;:]", text[:found.start()])[-1]
+        if pattern is _LOSS_IF_WAIT and _DENIES.search(lead):
+            continue  # "You won't lose your bonus if you wait until ...": a reassurance, not a threat
+        words = found.group().strip(" -•*\"“'(")
+        return [Problem(words, f'"{words}" {what}. Give information, not advice: state the facts and leave the choice '
+                               "and the timing to the owner.")]
+    return []
+
+
 def _own_names(ledger: Ledger) -> list[str]:
     """Names the tool results hold that are not panel insurers: the owner, the dealer, the car, and an insurer the owner asked for."""
     names: list[str] = []
@@ -2655,6 +3410,8 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
     named = mentions(text)
     named = sorted(named + _aliases(text, named, panel), key=lambda item: item[1])
     reply = _Reply(ledger, panel, dict(bound or {}), list(dict.fromkeys(code for code, _, _ in mentions(asked or ""))))
+    reply.spoken = []  # only insurers the reply itself named set the order of a nameless run (gate finding 1)
+    lead_in: list[str] = []  # the insurers of the last line that opens a list ("What you lose with SBI General:")
     seen: set[tuple[str, str]] = set()
 
     def report(problem: Problem | None) -> None:
@@ -2669,6 +3426,11 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
             items=[(i, figure, source) for i, (figure, source) in enumerate(pairs) if start <= figure.start < end],
         )
         reply.so_far = text[:end]
+        if _BULLET.match(sentence.text):
+            reply.header = lead_in
+        else:
+            reply.header = []
+            lead_in = list(dict.fromkeys(sentence.insurers)) if sentence.text.rstrip().endswith(":") else []
         for a, b, code in flags or []:
             if start <= a < end:
                 report(_flag(sentence, (a - start, b - start, code), reply))
@@ -2692,6 +3454,8 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 report(_not_a_field(sentence, figure))
                 report(_which_year(sentence, position, figure, reply))
                 report(_which_line(sentence, position, figure, reply))
+                report(_line_as_price(sentence, position, figure, reply))
+                report(_not_this_price(sentence, position, figure, reply))
             elif exact:
                 report(_owner(sentence, position, figure, reply))
             else:
@@ -2703,14 +3467,17 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 report(_cover(sentence, position, figure, reply))
             report(_length_of_time(sentence, position, figure, source, reply))
             report(_counts(sentence, position, figure, source, reply))
-        for found in (_topic_and_time(sentence, reply), _start_or_end(sentence, reply), _rankings(sentence, panel),
-                      _cashless(sentence, panel), _cashless_many(sentence, panel), _current_insurer(sentence, panel),
+        for found in (_topic_and_time(sentence, reply), _start_or_end(sentence, reply), _moves_way(sentence, reply),
+                      _rankings(sentence, panel),
+                      _cashless(sentence, panel), _cashless_many(sentence, panel, reply.context), _current_insurer(sentence, panel, reply.context),
                       _advice(sentence, panel),
-                      _pressure(sentence), _set_against(sentence, panel)):
+                      _pressure(sentence), _more_advice(sentence), _said_twice(sentence),
+                      _cashless_of_a_group(sentence, panel, reply.context), _set_against(sentence, panel)):
             for problem in found:
                 report(problem)
         if sentence.named:
             reply.context = list(dict.fromkeys(sentence.insurers))
+            reply.spoken = list(dict.fromkeys(reply.spoken + sentence.insurers))
     for problem in _strangers(text, ledger):
         report(problem)
     return outcome

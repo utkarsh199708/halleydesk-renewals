@@ -9,6 +9,8 @@
 * refuses every message while a stop condition holds (RR-25, ``app.engine.stopguard``), except
   the opt-out confirmation and the "messages are stopped" line;
 * audits ``message_out`` for a stored message;
+* sends the receipt and the policy message as one combined utility message when the policy was issued
+  in the same minute as the payment was confirmed (RR-96);
 * turns a channel refusal (the 24-hour window, a size limit, or any other failure) into a
   result with ``ok=False`` and a ``send_refused`` audit row. It never raises for one, so a
   refused message can never undo the step that came before it.
@@ -25,7 +27,9 @@ from contextlib import contextmanager
 from typing import Any, Iterator
 
 from app import audit
-from app.channel import get_channel
+from app import clock
+from app.channel import get_channel, templates
+from app.channel.limits import validate
 from app.db import from_json, transaction
 from app.engine import cards, stopguard
 from app.interfaces import ChannelLimitError, ChannelRefused
@@ -35,8 +39,14 @@ log = logging.getLogger("renewals.engine")
 
 OPT_OUT_CONFIRMATION = "opt_out_confirmation"
 MESSAGES_STOPPED = "messages_stopped"
-PAYMENT_TEMPLATES = ("payment_received", "policy_issued", "payment_received_no_policy", "payment_received_hold_ended")
+COMBINED_TEMPLATE = "payment_received_policy_issued"
+PAYMENT_TEMPLATES = (
+    "payment_received", "policy_issued", COMBINED_TEMPLATE, "payment_received_no_policy", "payment_received_hold_ended",
+)
 """Templates that still go to an opted-out owner, and only for a confirmed payment."""
+
+INSTANT_ISSUE_SECONDS = 60
+"""A policy issued within this many seconds of the payment confirmation counts as issued at once."""
 
 OPTED_OUT_REASON = "The owner has opted out, so no message is sent."
 
@@ -169,6 +179,95 @@ def _refuse(
     return SendOutcome(ok=False, reason=reason)
 
 
+# --------------------------------------------------------------------------
+# Fewer messages for the same words (RR-96)
+# --------------------------------------------------------------------------
+
+
+def _signed_document_link(make_link: Any, policy_id: int) -> str | None:
+    """A signed link to the policy PDF, or None when none can be made (the message then goes without the document)."""
+    try:
+        return str(make_link(policy_id))
+    except Exception:
+        log.exception("No document link could be made for policy %s.", policy_id)
+        return None
+
+
+def _seconds_apart(first: str | None, second: str | None) -> float | None:
+    a, b = clock.parse(first), clock.parse(second)
+    return abs((b - a).total_seconds()) if a is not None and b is not None else None
+
+
+def _combined_receipt(
+    conn: sqlite3.Connection, renewal: dict[str, Any], message: OutboundMessage, detail: dict[str, Any] | None
+) -> tuple[OutboundMessage, dict[str, Any]] | None:
+    """The receipt and the policy message as one, when the policy of this payment was issued at once.
+
+    ``message`` is the receipt of a confirmed payment (the engine passes its ``provider_ref``). When the
+    policy exists and was issued within ``INSTANT_ISSUE_SECONDS`` of the payment, the combined template
+    replaces it, and the policy message that follows is skipped (``_already_sent_combined``). A delayed
+    issue, a payment held for a person and a payment with no policy keep the two messages. Returns None
+    to send the receipt as it is; never raises.
+    """
+    reference = (detail or {}).get("provider_ref")
+    if message.meta.template_name != "payment_received" or message.category != "template" or not reference:
+        return None
+    try:
+        payment = conn.execute(
+            "SELECT * FROM payments WHERE renewal_id = ? AND provider_ref = ? AND status = 'paid'",
+            (renewal["id"], reference),
+        ).fetchone()
+        found = conn.execute("SELECT id FROM policies WHERE payment_id = ?", (payment["id"],)).fetchone() if payment else None
+        if payment is None or found is None:
+            return None
+        from app.api.policy import pdf_link  # the public maker of the signed document link
+        from app.policy.issue import get_policy
+
+        policy = get_policy(conn, found["id"])
+        apart = _seconds_apart(payment["paid_at"], policy["issued_at"] if policy else None)
+        if policy is None or apart is None or apart > INSTANT_ISSUE_SECONDS:
+            return None
+        combined = templates.render(
+            COMBINED_TEMPLATE, renewal, amount=payment["amount"], provider_ref=reference,
+            insurer=policy["insurer_code"], policy_number=policy["policy_number"],
+            period_start=policy["start_date"], period_end=policy["end_date"],
+            document_url=_signed_document_link(pdf_link, policy["id"]), document_name=f"{policy['policy_number']}.pdf",
+        )
+        if not combined.text.startswith(message.text):  # the receipt must be there word for word
+            return None
+        validate(combined)
+    except Exception:
+        log.exception("The receipt and the policy message could not be combined for renewal %s.", renewal["id"])
+        return None
+    merged = {**(detail or {}), "policy_number": policy["policy_number"], "merged": ["payment_received", "policy_issued"]}
+    return combined, merged
+
+
+def _already_sent_combined(
+    conn: sqlite3.Connection, renewal_id: int, message: OutboundMessage, detail: dict[str, Any] | None
+) -> SendOutcome | None:
+    """The policy message of the announcement is skipped when the combined message with this policy has just gone.
+
+    "Just" is structural: the combined message must still be the last message of the chat. A policy message sent
+    later (the owner asked for the document again, so the owner's message comes after it, and the caller says
+    ``reason: policy_copy``) is a new request and is always sent.
+    """
+    number = (detail or {}).get("policy_number")
+    if message.meta.template_name != "policy_issued" or not number or (detail or {}).get("reason") == "policy_copy":
+        return None
+    last = conn.execute("SELECT id FROM messages WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)).fetchone()
+    if last is None:
+        return None
+    for row in audit.list(conn, renewal_id, action="message_out"):
+        found = row["detail"]
+        if (
+            found.get("template_name") == COMBINED_TEMPLATE and found.get("policy_number") == number
+            and found.get("message_id") == last["id"]
+        ):
+            return SendOutcome(ok=True, message_id=found.get("message_id"))
+    return None
+
+
 def send(
     conn: sqlite3.Connection,
     renewal_id: int,
@@ -184,10 +283,29 @@ def send(
     it is never raised. ``purpose`` names one of the two fixed opt-out lines
     (``OPT_OUT_CONFIRMATION``, ``MESSAGES_STOPPED``); ``detail`` adds keys to the audit row.
     """
-    actor = _ACTOR_FOR.get(message.meta.answered_by, "system")
     renewal = get_renewal(conn, renewal_id)
     if renewal is None:
         return SendOutcome(ok=False, reason="There is no such renewal.")
+    skipped = _already_sent_combined(conn, renewal_id, message, detail)
+    if skipped is not None:
+        return skipped
+    combined = _combined_receipt(conn, renewal, message, detail)
+    if combined is not None:
+        outcome = _deliver(conn, renewal, combined[0], purpose, combined[1])
+        if outcome.ok:
+            return outcome
+        # The combined message carries the document and a button, so it can be refused when the receipt alone
+        # would not be. The receipt is owed whatever else happens (R-13, FR-61): send it alone, then the policy.
+    return _deliver(conn, renewal, message, purpose, detail)
+
+
+def _deliver(
+    conn: sqlite3.Connection, renewal: dict[str, Any], message: OutboundMessage, purpose: str | None,
+    detail: dict[str, Any] | None,
+) -> SendOutcome:
+    """The opt-out check, the channel, the audit row: one message, one result."""
+    renewal_id = renewal["id"]
+    actor = _ACTOR_FOR.get(message.meta.answered_by, "system")
     if renewal["opted_out_at"] and not _allowed_after_opt_out(conn, renewal, message, purpose):
         return _refuse(conn, renewal_id, actor, message, OPTED_OUT_REASON, purpose, detail)
     # RR-25: while a stop condition holds, nothing goes out but the two opt-out replies of PRD 4.8 (checked above).

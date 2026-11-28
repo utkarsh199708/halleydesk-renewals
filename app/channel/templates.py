@@ -1,9 +1,10 @@
-"""The eight message templates (PRD 4.3, 4.4 and 4.9).
+"""The message templates (PRD 4.3, 4.4 and 4.9).
 
 ``render(name, renewal_row, **params)`` gives an ``OutboundMessage`` with category
-``template`` and ``meta.template_name`` set. Four are reminders; four are sent
+``template`` and ``meta.template_name`` set. Four are reminders; five are sent
 when something has happened and may go out after the 24-hour window has closed
-(receipt, policy, payment failure, a person's follow-up). The wording is plain
+(receipt, policy, the receipt and the policy in one message, payment failure, a
+person's follow-up). The wording is plain
 and every figure is a parameter or a fact of the renewal record.
 
 The transactional templates take real values from the engine. When a value is
@@ -29,6 +30,7 @@ TEMPLATE_NAMES = (
     "renewal_lapsed",
     "payment_received",
     "policy_issued",
+    "payment_received_policy_issued",
     "payment_failed",
     "person_followup",
     "payment_received_no_policy",
@@ -59,6 +61,7 @@ TEMPLATE_META: dict[str, dict[str, Any]] = {
         ("renewal_lapsed", "utility"),
         ("payment_received", "utility"),
         ("policy_issued", "utility"),
+        ("payment_received_policy_issued", "utility"),
         ("payment_failed", "utility"),
         ("person_followup", "utility"),
         ("payment_received_no_policy", "utility"),
@@ -402,6 +405,22 @@ def _policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
     return _message("policy_issued", text, **fields)
 
 
+def _payment_received_policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
+    """The receipt and the policy message as one utility message (RR-96).
+
+    Used when the policy is issued in the same minute as the payment is confirmed. The text is the
+    receipt, then the policy message, word for word; the buttons and the document are the policy's.
+    """
+    receipt = _payment_received(facts, **params)
+    issued = _policy_issued(facts, **params)
+    text = f"{receipt.text}\n{issued.text}"
+    fields: dict[str, Any] = {"buttons": issued.buttons}
+    if issued.document_url:
+        fields["document_url"] = issued.document_url
+        fields["document_name"] = issued.document_name
+    return _message("payment_received_policy_issued", text, **fields)
+
+
 def _payment_failed(facts: _Facts, **params: Any) -> OutboundMessage:
     text = "The payment did not go through. No money was taken.\nYou can try again with the same payment link."
     return _message(
@@ -434,6 +453,7 @@ _REGISTRY: dict[str, Callable[..., OutboundMessage]] = {
     "renewal_lapsed": _renewal_lapsed,
     "payment_received": _payment_received,
     "policy_issued": _policy_issued,
+    "payment_received_policy_issued": _payment_received_policy_issued,
     "payment_failed": _payment_failed,
     "person_followup": _person_followup,
     "payment_received_no_policy": _payment_received_no_policy,
@@ -450,7 +470,8 @@ def render(name: str, renewal_row: Mapping[str, Any], **params: Any) -> Outbound
     parameters: ``amount`` and ``provider_ref`` (payment_received, payment_received_no_policy,
     payment_received_hold_ended);
     ``insurer``, ``policy_number``, ``period_start``, ``period_end``,
-    ``document_url``, ``document_name`` (policy_issued); ``pay_url``
+    ``document_url``, ``document_name`` (policy_issued);
+    all of those together (payment_received_policy_issued); ``pay_url``
     (payment_failed).
     """
     try:

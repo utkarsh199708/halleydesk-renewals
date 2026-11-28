@@ -439,8 +439,10 @@ def facts(renewal_id: int) -> dict[str, Any]:
             "policies": one("SELECT COUNT(*) FROM policies WHERE renewal_id = ?"),
             "payment_confirmed": one("SELECT COUNT(*) FROM audit_log WHERE renewal_id = ? AND action = 'payment_confirmed'"),
             "policy_issued": one("SELECT COUNT(*) FROM audit_log WHERE renewal_id = ? AND action = 'policy_issued'"),
-            "receipts": one("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND template_name = 'payment_received'"),
-            "policy_messages": one("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND template_name = 'policy_issued'"),
+            # RR-96: a policy issued in the same minute as the payment goes with its receipt in one combined message,
+            # which counts as the receipt and as the policy message.
+            "receipts": one("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND template_name IN ('payment_received', 'payment_received_policy_issued')"),
+            "policy_messages": one("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND template_name IN ('policy_issued', 'payment_received_policy_issued')"),
             "failure_messages": one("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND template_name = 'payment_failed'"),
             "renewed_policy_pushes": one("SELECT COUNT(*) FROM v2_outbox WHERE renewal_id = ? AND kind = 'renewed_policy'"),
             "messages_out": one("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND direction = 'out'"),
