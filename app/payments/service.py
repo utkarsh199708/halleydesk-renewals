@@ -71,6 +71,16 @@ def link_refusal(conn: sqlite3.Connection, payment: dict[str, Any]) -> str | Non
     return "superseded" if newer is not None else None
 
 
+def paid_after_hold(payment: dict[str, Any], now: datetime | None = None) -> bool:
+    """Did a paid event for this payment arrive once its price hold had ended (RR-105)?
+
+    The hold ends at ``link_expires_at`` exactly, the same second the pay page answers 410
+    (``hold_ended``). Such a payment stands, but no policy is issued at the price that is no longer
+    held: a person decides whether to honour it or refund (``app.engine.conversation._on_paid``).
+    """
+    return hold_ended(payment.get("link_expires_at"), now)
+
+
 def _reject(
     conn: sqlite3.Connection, row: dict[str, Any] | None, event: PaymentEvent, reason: str, **extra: Any
 ) -> dict[str, Any]:

@@ -66,6 +66,7 @@ REASON_ASKED = "asked for a person"
 REASON_TAKEOVER = "an operator took over"
 REASON_PAID_NOT_ISSUED = "payment confirmed but the policy could not be issued"
 REASON_PAID_NOT_EXPECTED = "payment confirmed on a renewal that was not waiting for one"
+REASON_PAID_AFTER_HOLD = "paid after the hold ended"
 
 _STATE_WORDS = {
     "due": "reminder not sent yet",
@@ -704,6 +705,7 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     handoff may be about the record itself (PRD 4.8), which is why the pay page is on hold; a
     signed event that still arrives must not issue a policy on that record either.
     """
+    from app.payments.service import paid_after_hold
     from app.policy.issue import issue_policy
 
     policy: dict[str, Any] | None = None
@@ -723,6 +725,15 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             told = cards.paid_after_close(payment["amount"], cards.language_of(renewal))
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED, message=told)
         _send_receipt(conn, renewal_id, payment)
+        return "needs a person"
+    if paid_after_hold(payment):
+        # RR-105: the money moved after the price hold ended. The payment stands, nothing is issued at the
+        # expired price and no receipt or policy goes out: a person decides whether to honour it or refund.
+        with db.transaction(conn):
+            audit.record(conn, renewal_id, "payment_provider", "paid_after_hold", {
+                "payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"],
+                "link_expires_at": payment["link_expires_at"]})
+            _needs_person_after_payment(conn, renewal_id, REASON_PAID_AFTER_HOLD)
         return "needs a person"
     try:
         with db.transaction(conn):

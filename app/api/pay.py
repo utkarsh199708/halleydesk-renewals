@@ -187,7 +187,7 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
     try:
         payment = get_payment(conn, payment_id)
         renewal = None
-        issued = False
+        issued = late = False
         if payment is not None:
             renewal = conn.execute(
                 "SELECT record, state, handled_by FROM renewals WHERE id = ?", (payment["renewal_id"],)
@@ -195,6 +195,10 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
             issued = conn.execute(
                 "SELECT 1 FROM policies WHERE renewal_id = ?", (payment["renewal_id"],)
             ).fetchone() is not None
+            late = payment["status"] == "paid" and not issued and any(
+                item["detail"].get("payment_id") == payment["id"]
+                for item in audit.list(conn, payment["renewal_id"], action="paid_after_hold")
+            )
     finally:
         conn.close()
     if payment is None or renewal is None:
@@ -227,6 +231,7 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
         "reference": payment["provider_ref"] or "",
         "failed_before": payment["status"] == "failed",
         "policy_issued": issued,
+        "paid_after_hold": late,
         "policy_held": payment["status"] == "paid" and not issued and renewal["state"] == "paid",
         "partner": get_settings().partner_name,
     }
