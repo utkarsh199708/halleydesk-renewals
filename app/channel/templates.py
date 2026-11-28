@@ -34,10 +34,12 @@ TEMPLATE_NAMES = (
 )
 
 REMINDER_BUTTONS = (
-    ("see_options", "See renewal options"),
+    ("see_options", "View policy details"),
     ("remind_later", "Remind me later"),
     ("not_my_car", "Not my car"),
 )
+MARKETING_REMINDER_BUTTONS = (("see_options", "See renewal options"),) + REMINDER_BUTTONS[1:]
+"""The marketing variant keeps its earlier first button; the button id is the same."""
 
 
 # Intended WhatsApp category per template, and the per-message list rate in rupees, as data.
@@ -170,8 +172,9 @@ def _message(name: str, text: str, **fields: Any) -> OutboundMessage:
     )
 
 
-def _reminder(name: str, text: str) -> OutboundMessage:
-    buttons = [Button(id=button_id, title=title) for button_id, title in REMINDER_BUTTONS]
+def _reminder(name: str, text: str, marketing: bool = False) -> OutboundMessage:
+    source = MARKETING_REMINDER_BUTTONS if marketing else REMINDER_BUTTONS
+    buttons = [Button(id=button_id, title=title) for button_id, title in source]
     return _message(name, text, buttons=buttons)
 
 
@@ -203,7 +206,7 @@ def _renewal_first_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_first", text)
+    return _reminder("renewal_first", text, marketing=True)
 
 
 def _renewal_followup_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -216,7 +219,7 @@ def _renewal_followup_marketing(facts: _Facts, **params: Any) -> OutboundMessage
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_followup", text)
+    return _reminder("renewal_followup", text, marketing=True)
 
 
 def _renewal_last_week_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -231,7 +234,7 @@ def _renewal_last_week_marketing(facts: _Facts, **params: Any) -> OutboundMessag
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_last_week", text)
+    return _reminder("renewal_last_week", text, marketing=True)
 
 
 def _renewal_lapsed_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -252,7 +255,7 @@ def _renewal_lapsed_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
         lines.append(f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept.")
     lines.append("I can help you with the next step.")
     lines.append(STOP_LINE)
-    return _reminder("renewal_lapsed", "\n".join(lines))
+    return _reminder("renewal_lapsed", "\n".join(lines), marketing=True)
 
 
 # --------------------------------------------------------------------------
@@ -267,7 +270,7 @@ def _renewal_first(facts: _Facts, **params: Any) -> OutboundMessage:
         [
             _intro(facts, "this is Ria"),
             f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            "After the end date the car is not insured, and a claim for damage after that date would not be paid.",
+            f"Your policy expires on {format_date(facts.expiry)}; cover ends on that date.",
             f"You bought this policy through {facts.dealer_name}.",
             STOP_LINE,
         ]
@@ -281,7 +284,7 @@ def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
         [
             _intro(facts, "this is Ria again"),
             f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            "After the end date the car is not insured. The buttons below show your renewal options, "
+            "After the end date the car is not insured. The buttons below show your policy details, "
             "or you can ask to be reminded later.",
             STOP_LINE,
         ]
@@ -296,8 +299,8 @@ def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
         [
             _intro(facts, "this is Ria"),
             f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            "If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid, "
-            f"and the No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')}.",
+            f"Your policy expires on {format_date(facts.expiry)}; cover ends on that date. "
+            f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry.",
             STOP_LINE,
         ]
     )
@@ -313,16 +316,13 @@ def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
         "so the car is not insured now.",
         "Third-party cover is required by law to drive.",
     ]
-    days_left = params.get("days_left_for_bonus")
-    if ncb > 0 and days_left is not None:
-        # The days still left, worked out in code by the caller (FR-6).
-        when = f"in the next {_plural(int(days_left), 'day')}" if int(days_left) > 0 else "today"
-        lines.append(f"If you renew {when}, your {ncb}% No Claim Bonus is kept.")
-    elif ncb > 0:
+    if ncb > 0:
+        # A neutral statement of the rule, not a promise tied to acting now (utility, not marketing).
         lines.append(
-            f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept."
+            f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry; "
+            f"your policy expired on {format_date(facts.expiry)}."
         )
-    lines.append("The buttons below show your renewal options.")
+    lines.append("The buttons below show your policy details.")
     lines.append(STOP_LINE)
     return _reminder("renewal_lapsed", "\n".join(lines))
 

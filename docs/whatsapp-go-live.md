@@ -75,7 +75,7 @@ Each is stored in `app/channel/templates.py`. The wording there is the demo word
 
 | Template | Sent when | Parameters | Buttons |
 |---|---|---|---|
-| `renewal_first` | 30 days before the end date | first name, vehicle with masked registration, end date, days left, dealer name | See renewal options, Remind me later, Not my car |
+| `renewal_first` | 30 days before the end date | first name, vehicle with masked registration, end date, days left, dealer name | View policy details, Remind me later, Not my car |
 | `renewal_followup` | 15 days before | first name, vehicle, end date, days left | the same three |
 | `renewal_last_week` | 7 days and 1 day before | first name, vehicle, end date, days left, days to keep the No Claim Bonus | the same three |
 | `renewal_lapsed` | 3 days after the end date | first name, vehicle, end date, No Claim Bonus percent, days | the same three |

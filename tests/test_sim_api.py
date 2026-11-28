@@ -107,7 +107,7 @@ def test_message_meta_is_returned(client, conn, renewal) -> None:
     assert (model_row["answered_by"], model_row["tool_calls"], model_row["sources"]) == ("model", calls, sources)
     assert (model_row["kind"], model_row["category"], model_row["body"]) == ("text", "session", {"text": "Lowest is 14210."})
     assert (template_row["kind"], template_row["category"], template_row["template_name"]) == ("template", "template", "renewal_first")
-    assert template_row["body"]["buttons"][0] == {"id": "see_options", "title": "See renewal options"}
+    assert template_row["body"]["buttons"][0] == {"id": "see_options", "title": "View policy details"}
     assert template_row["tool_calls"] == [] and template_row["sources"] == []
 
 

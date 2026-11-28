@@ -190,8 +190,8 @@ class Journey:
         if not reminder:
             raise StepFailed("The reminder is not in Rohan's chat on the phone API.")
         body = reminder[-1]["body"]
-        if "see_options" not in button_ids(body):
-            raise StepFailed("The reminder has no 'See renewal options' button.")
+        if "see_options" not in button_ids(body):  # titled "View policy details"
+            raise StepFailed("The reminder has no see_options (View policy details) button.")
         if "Rohan" not in body.get("text", ""):
             raise StepFailed("The reminder does not greet Rohan.")
         self.last_id = max(self.last_id, reminder[-1]["id"])

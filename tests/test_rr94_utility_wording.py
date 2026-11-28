@@ -17,8 +17,11 @@ REMINDERS = ("renewal_first", "renewal_followup", "renewal_last_week", "renewal_
 BANNED = (
     "compare", "insurers", "offer", "discount", "cheapest", "save", "renew now", "hurry",
     "last chance", "limited", "urgent", "immediately", "act now", "don't miss", "too late", "best price",
+    "if you renew", "renewal options", "would not be paid",
 )
-NEUTRAL_BUTTONS = [("see_options", "See renewal options"), ("remind_later", "Remind me later"), ("not_my_car", "Not my car")]
+NEUTRAL_BUTTONS = [("see_options", "View policy details"), ("remind_later", "Remind me later"), ("not_my_car", "Not my car")]
+
+MARKETING_BUTTONS = [("see_options", "See renewal options")] + NEUTRAL_BUTTONS[1:]
 
 
 def _render(make_renewal, name, **overrides):
@@ -58,7 +61,7 @@ def test_every_reminder_has_the_three_neutral_buttons(make_renewal, name) -> Non
 
 def test_the_first_reminder_states_the_end_date_and_what_lapsing_means(make_renewal) -> None:
     text = _render(make_renewal, "renewal_first").text
-    assert "in 30 days" in text and "not insured" in text
+    assert "in 30 days" in text and "cover ends on that date" in text
     assert "Demo Motors" in text  # the factual dealer line stays
 
 
@@ -82,7 +85,7 @@ def test_the_marketing_variant_keeps_the_stop_line_and_buttons(make_renewal, mon
     for name in REMINDERS:
         message = _render(make_renewal, name)
         assert templates.STOP_LINE in message.text
-        assert [(b.id, b.title) for b in message.buttons] == NEUTRAL_BUTTONS
+        assert [(b.id, b.title) for b in message.buttons] == MARKETING_BUTTONS
 
 
 # ------------------------------------------------------------------ metadata
