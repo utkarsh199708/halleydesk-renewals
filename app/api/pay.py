@@ -1,6 +1,7 @@
 """The pay page and the payment callback (FR-10 to FR-13, PRD 10 R-3 and R-13).
 
-* ``GET /pay/{token}``           the hosted page (400 tampered, 410 expired or no longer valid, "already paid" page).
+* ``GET /pay/{token}``           the hosted page (400 tampered, 410 expired or no longer valid, "already paid" page,
+                                 and the "on hold" page with 200 while a person holds the conversation).
 * ``POST /pay/{token}/submit``   the owner's button; the simulator signs an event and hands it to
                                  ``process_callback`` in this process (D-17).
 * ``POST /api/payments/callback`` the same ``process_callback`` for a signed event sent over HTTP.
@@ -154,20 +155,48 @@ def _bad_link(error: Exception) -> HTMLResponse:
     return _html(page.problem_page("This link is not valid", "Please use the link from the chat."), 400)
 
 
+class _OnHoldPage(HTMLResponse):
+    """The "on hold" page, so that a press of Pay can tell it from the other pages ``_load`` returns."""
+
+
+def _on_hold_page(status: int) -> HTMLResponse:
+    """The page while a person holds the conversation: no payment details and no Pay button.
+
+    Opening the link gets it with 200: the hold is an expected state, not a client error, and the browser
+    logs nothing (RR-125). A press on a page held open from before the hold is a refused action: 409.
+    """
+    partner = get_settings().partner_name
+    markup = page.problem_page(
+        ON_HOLD_TITLE,
+        f"A member of the {partner} team is helping with this renewal, so payment is paused. "
+        "Nothing was charged. They will reply in the chat.",
+    )
+    return _OnHoldPage(markup, status_code=status, headers=NO_STORE)
+
+
 def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
-    """The payment and the page view for a token, or the error page to return."""
-    try:
-        payload = security.verify_token(token)
-        payment_id = int(payload["payment_id"])
-    except (security.TokenInvalid, security.TokenExpired) as error:
-        return _bad_link(error)
-    except (KeyError, TypeError, ValueError):
+    """The payment and the page view for a token, or the page to return instead."""
+    payment_id = security.row_id((security.peek_token(token) or {}).get("payment_id"))  # only to find the row
+    if payment_id is None:
         return _bad_link(security.TokenInvalid("This link is not valid."))
     conn = db.connect()
     try:
         payment = get_payment(conn, payment_id)
+    finally:
+        conn.close()
+    try:
+        if payment is None:
+            security.verify_token(token)
+        else:
+            # A link opens its own row only (RR-101). The link of a PAID payment keeps opening the "already paid"
+            # page after its time: the money moved, and "expired, nothing was charged" would be untrue (RR-105).
+            security.verify_row_token(token, payment["created_at"], ignore_expiry=payment["status"] == "paid")
+    except (security.TokenInvalid, security.TokenExpired) as error:
+        return _bad_link(error)
+    conn = db.connect()
+    try:
         renewal = None
-        issued = False
+        issued = late = False
         if payment is not None:
             renewal = conn.execute(
                 "SELECT record, state, handled_by FROM renewals WHERE id = ?", (payment["renewal_id"],)
@@ -175,6 +204,10 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
             issued = conn.execute(
                 "SELECT 1 FROM policies WHERE renewal_id = ?", (payment["renewal_id"],)
             ).fetchone() is not None
+            late = payment["status"] == "paid" and not issued and any(
+                item["detail"].get("payment_id") == payment["id"]
+                for item in audit.list(conn, payment["renewal_id"], action="paid_after_hold")
+            )
     finally:
         conn.close()
     if payment is None or renewal is None:
@@ -197,12 +230,7 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
     if refusal == "superseded":
         return _html(page.problem_page(NOT_VALID_TITLE, "Please use the latest payment link in the chat."), 410)
     if payment["status"] != "paid" and renewal["handled_by"] == "operator":
-        partner = get_settings().partner_name
-        return _html(page.problem_page(
-            ON_HOLD_TITLE,
-            f"A member of the {partner} team is helping with this renewal, so payment is paused. "
-            "Nothing was charged. They will reply in the chat.",
-        ), 409)
+        return _on_hold_page(200)
     vehicle = (from_json(renewal["record"], {}) or {}).get("vehicle", {})
     view = {
         "insurer": page.insurer_name(payment["insurer_code"]),
@@ -212,6 +240,7 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
         "reference": payment["provider_ref"] or "",
         "failed_before": payment["status"] == "failed",
         "policy_issued": issued,
+        "paid_after_hold": late,
         "policy_held": payment["status"] == "paid" and not issued and renewal["state"] == "paid",
         "partner": get_settings().partner_name,
     }
@@ -239,6 +268,8 @@ def pay_page(token: str) -> HTMLResponse:
 async def pay_submit(token: str, request: Request) -> HTMLResponse:
     """The owner pressed a button. The simulator signs the event and the same code as the callback handles it."""
     loaded = _load(token)
+    if isinstance(loaded, _OnHoldPage):
+        return _on_hold_page(409)  # the press is refused; nothing is charged
     if isinstance(loaded, HTMLResponse):
         return loaded
     payment, view = loaded

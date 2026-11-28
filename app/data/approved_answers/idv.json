@@ -1,0 +1,70 @@
+{
+  "id": "AA-IDV",
+  "topic": "idv",
+  "version": 4,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "what is my IDV?",
+      "why did my IDV go down?",
+      "how is the insured value worked out?"
+    ],
+    "hinglish": [
+      "meri IDV kitni hai?",
+      "IDV kam kyun ho gayi?"
+    ]
+  },
+  "kb_note": {
+    "term": "idv",
+    "sha256": "389bd2dbff4496f0de95b61ad22ca1db3f740957563ba619bda0b49e6eec99ae"
+  },
+  "answer": {
+    "en": "It is not the price you paid for the car.",
+    "hinglish": "Yeh car ki umar ke hisaab se har saal kam hoti hai, aur yeh car ki khareed ki keemat nahi hai."
+  },
+  "figure_line": [
+    {
+      "en": "Your insured value at renewal is {{explain_term(term=idv).your_figure.insured_value_at_renewal}} ({{explain_term(term=idv).your_figure.insured_value_now}} on the current policy).",
+      "hinglish": "Renewal par aapki IDV {{explain_term(term=idv).your_figure.insured_value_at_renewal}} hai (abhi ki policy par {{explain_term(term=idv).your_figure.insured_value_now}})."
+    },
+    {
+      "en": "Your insured value on the current policy is {{get_renewal.insured_value_now}}.",
+      "hinglish": "Abhi ki policy par aapki IDV {{get_renewal.insured_value_now}} hai."
+    }
+  ],
+  "contact_line": null,
+  "figures": [
+    "explain_term(term=idv).your_figure.insured_value_at_renewal",
+    "explain_term(term=idv).your_figure.insured_value_now",
+    "get_renewal.insured_value_now"
+  ],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\bidv\\b|\\binsured value\\b"
+      ],
+      "hinglish": [
+        "\\bidv\\b|\\binsured value\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\bfull idv\\b",
+      "\\b(?:get|receive|paid|pays) (?:you )?the (?:whole|full|entire) (?:idv|insured value)\\b",
+      "\\bon[- ]road price\\b",
+      "\\b(?:raise|increase|higher|boost) (?:your |the )?(?:idv|insured value)\\b",
+      "\\b(?:idv|insured value) (?:can|will) (?:be )?(?:raised|increased|changed)\\b",
+      "\\bidv (?:badh|badha|badhwa)\\w*",
+      "\\b(?:full|whole|entire|complete) (?:market |on[- ]road |showroom )?(?:value|price)\\b",
+      "\\balways (?:the )?(?:highest|best|most|top|maximum)\\b",
+      "\\b(?:highest|best|maximum) (?:idv )?with us\\b",
+      "\\b(?:worth|value) in full\\b",
+      "\\b(?:full|entire|whole|complete) worth\\b",
+      "\\b(?:what you paid|purchase price|showroom price|ex[- ]showroom|invoice (?:price|value))\\b",
+      "\\bunbeatable\\b|\\bcan top\\b|\\bbigger (?:one|idv)\\b|\\bnobody offers\\b"
+    ],
+    "related_topics": []
+  }
+}

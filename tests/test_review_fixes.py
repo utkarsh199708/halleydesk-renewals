@@ -219,10 +219,12 @@ def test_a_payment_that_still_arrives_for_a_closed_renewal_gets_its_receipt_and_
     assert client.post("/api/payments/callback", content=body, headers=headers).status_code == 200
 
     new = [item for item in phone.messages(rohan) if item["id"] > last_before]
-    assert [item["template_name"] for item in new] == [None, "payment_received"]
+    assert [item["template_name"] for item in new] == ["payment_received_no_policy"]  # RR-104: one template
+    paid_ref = get_payment(conn, payment["id"])["provider_ref"]
     assert new[0]["body"]["text"] == (
-        f"A payment of ₹{payment['amount']:,} was confirmed after this renewal was closed, so no policy has been "
-        "issued. A member of the Demo Motors Insurance Broking team will contact you about the payment."
+        f"Payment of ₹{payment['amount']:,} received. Reference {paid_ref}. This renewal was closed before the "
+        "payment was confirmed, so no policy has been issued. A member of the Demo Motors Insurance Broking team "
+        "will contact you about the payment. (Demo: simulated payment.)"
     )
     assert all("will message or call you on this number" not in text for text in texts(new))
     after = row(conn, rohan)
