@@ -481,6 +481,9 @@ def _before_the_assistant(
 
     # "I have paid" is a status check and nothing else. Only the payment provider confirms a payment.
     if renewal["state"] == "payment_pending" and consent.says_paid(text):
+        if answer_late_paid(conn, renewal_id):  # RR-105: the payment is recorded; never "I do not see a payment"
+            audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
+            return inbound_id, None
         payment = _open_payment(conn, renewal)
         expires = clock.parse(payment["link_expires_at"]) if payment is not None else None
         if payment is not None and expires is not None and expires <= clock.now():
@@ -731,12 +734,15 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
         return "needs a person"
     if paid_after_hold(payment):
         # RR-105: the money moved after the price hold ended. The payment stands, nothing is issued at the
-        # expired price and no receipt or policy goes out: a person decides whether to honour it or refund.
+        # expired price, and a person decides whether to honour it or refund. The payer gets one template
+        # (the receipt that says no policy follows), so it goes out with the 24-hour window closed too.
         with db.transaction(conn):
             audit.record(conn, renewal_id, "payment_provider", "paid_after_hold", {
                 "payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"],
                 "link_expires_at": payment["link_expires_at"]})
-            _needs_person_after_payment(conn, renewal_id, REASON_PAID_AFTER_HOLD)
+            _needs_person_after_payment(
+                conn, renewal_id, REASON_PAID_AFTER_HOLD, message=_hold_ended_receipt(conn, renewal_id, payment)
+            )
         return "needs a person"
     try:
         with db.transaction(conn):
@@ -767,6 +773,26 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
         return "held for a person"
     _announce_issue(conn, renewal_id, payment, policy)
     return "issued"
+
+
+def _hold_ended_receipt(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any]) -> OutboundMessage:
+    """RR-105: the one message for a payment confirmed after its price hold ended."""
+    return templates.render(
+        "payment_received_hold_ended", _require(conn, renewal_id),
+        amount=payment["amount"], provider_ref=payment["provider_ref"],
+    )
+
+
+def answer_late_paid(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """For "I have paid" and Check again: when the payment arrived after the hold ended (RR-105), repeat what
+    it means instead of "I do not see a payment". The renewal stays where it is. True when it was answered."""
+    from app.payments.service import late_paid_payment
+
+    payment = late_paid_payment(conn, renewal_id)
+    if payment is None:
+        return False
+    outbound.send(conn, renewal_id, _hold_ended_receipt(conn, renewal_id, payment))
+    return True
 
 
 def _issue_held_policy(conn: sqlite3.Connection, renewal_id: int) -> str | None:

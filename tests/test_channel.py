@@ -163,6 +163,7 @@ def test_registry_has_the_eight_templates() -> None:
         "renewal_first", "renewal_followup", "renewal_last_week", "renewal_lapsed",
         "payment_received", "policy_issued", "payment_failed", "person_followup",
         "payment_received_no_policy",  # RR-104
+        "payment_received_hold_ended",  # RR-105
     }
     with pytest.raises(UnknownTemplate):
         render("not_a_template", {})

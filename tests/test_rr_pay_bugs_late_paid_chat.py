@@ -134,3 +134,18 @@ def test_after_the_hand_back_the_chat_never_says_there_is_no_payment(conn, clien
     assert dict(conn.execute("SELECT state FROM renewals WHERE id = ?", (renewal_id,)).fetchone())["state"] == (
         "payment_pending"
     )
+
+
+def test_an_opted_out_payer_still_gets_the_receipt_that_says_no_policy_follows(conn, client, make_renewal) -> None:
+    """PRD 4.8: after STOP, the payment messages still go out (they are owed for money that moved)."""
+    from app.engine import send as outbound
+
+    renewal_id = make_renewal()["id"]
+    payment = _to_payment_pending(conn, client, renewal_id)
+    clock.set_fixed(clock.parse(payment["link_expires_at"]) + timedelta(days=1))
+    conn.execute("UPDATE renewals SET opted_out_at = ? WHERE id = ?", (clock.iso(), renewal_id))
+    last = _last_id(conn)
+    paid = _late_paid(conn, client, payment)
+    new = _out(conn, renewal_id, last)
+    assert [item["template_name"] for item in new] == [TEMPLATE] and new[0]["text"] == _expected(paid)
+    assert {"payment_received_no_policy", TEMPLATE} <= set(outbound.PAYMENT_TEMPLATES)

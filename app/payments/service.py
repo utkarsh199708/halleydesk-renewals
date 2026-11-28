@@ -103,6 +103,20 @@ def paid_after_hold(payment: dict[str, Any], now: datetime | None = None) -> boo
     return hold_ended(payment.get("link_expires_at"), now)
 
 
+def late_paid_payment(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] | None:
+    """The paid payment of this renewal that arrived after its price hold ended and has no policy, or None.
+
+    Such a renewal stays at ``payment_pending`` with a paid payment until a person decides (RR-105).
+    """
+    if conn.execute("SELECT 1 FROM policies WHERE renewal_id = ?", (renewal_id,)).fetchone() is not None:
+        return None
+    late = {item["detail"].get("payment_id") for item in audit.list(conn, renewal_id, action="paid_after_hold")}
+    rows = conn.execute(
+        "SELECT * FROM payments WHERE renewal_id = ? AND status = 'paid' ORDER BY id DESC", (renewal_id,)
+    ).fetchall()
+    return next((dict(row) for row in rows if row["id"] in late), None)
+
+
 def _reject(
     conn: sqlite3.Connection, row: dict[str, Any] | None, event: PaymentEvent, reason: str, **extra: Any
 ) -> dict[str, Any]:

@@ -1,8 +1,9 @@
 """RR-105 (F25-B5): a correctly signed paid callback that arrives after the price hold has ended.
 
 Decision (orchestrator, for the founder): treat it like the closed-renewal case. The payment is recorded
-as paid (the provider's fact stays true), no policy is issued at the price that is no longer held, no
-receipt or policy message goes out, and a person is brought in on the console (reason "paid after the
+as paid (the provider's fact stays true), no policy is issued at the price that is no longer held, neither
+the plain receipt nor a policy message goes out (one template says no policy follows, see
+test_rr_pay_bugs_late_paid_chat.py), and a person is brought in on the console (reason "paid after the
 hold ended", audit ``paid_after_hold``). The person decides whether to honour the held price or refund;
 code does not. The hold ends at ``link_expires_at`` exactly (the same second the pay page answers 410).
 A callback that arrives before that second is unchanged: the policy is issued.
