@@ -1,13 +1,13 @@
 {
-  "started_at": "2026-11-28T19:17:10",
+  "started_at": "2026-11-28T19:32:01",
   "mode": "full",
-  "commit": "0aefdae",
+  "commit": "04595d4",
   "drills": [
     {
       "name": "load",
       "title": "Drill 1: load (scheduler and send path, simulated channel)",
       "mode": "full",
-      "seconds": 35.45,
+      "seconds": 35.07,
       "counts": {
         "PASS": 7,
         "FAIL": 0,
@@ -17,19 +17,19 @@
         "renewals": 1400,
         "eligible in the main book": 1104,
         "reminders sent (deliver calls)": 5720,
-        "deliver p50 ms": 4.16,
-        "deliver p90 ms": 4.9,
-        "deliver max ms": 15.43,
+        "deliver p50 ms": 4.13,
+        "deliver p90 ms": 4.84,
+        "deliver max ms": 27.46,
         "stop-condition checks per send": 2.0,
-        "stop-condition check p50 ms": 1.44,
-        "stop-condition check p90 ms": 1.62,
+        "stop-condition check p50 ms": 1.43,
+        "stop-condition check p90 ms": 1.61,
         "share of send time in stop-condition checks": "70%",
-        "slowest tick s": "5.92 (step 5, 1104 sent)",
-        "tick time per reminder p50 ms": 4.74,
+        "slowest tick s": "5.77 (step 5, 1104 sent)",
+        "tick time per reminder p50 ms": 4.84,
         "scheduler interval s": 60,
         "tick errors": 0,
         "deliver p50 growth, 100 to 1,200 renewals": "4.5x",
-        "projected whole-book tick at 1,200 / 5,000 / 10,000 renewals": "2.8 s / 43 s / 167 s",
+        "projected whole-book tick at 1,200 / 5,000 / 10,000 renewals": "2.7 s / 42 s / 164 s",
         "book size where one whole-book tick passes 60 s (projected)": 6000
       },
       "checks": [
@@ -107,11 +107,11 @@
           "setup": "All the ticks above.",
           "action": "wall time around tick(), deliver() and the stop checks",
           "expected": "the slowest tick is shorter than RENEWALS_SCHEDULER_INTERVAL_SECONDS (60 s); p50/p90 reported",
-          "observed": "slowest tick 5.92 s for 1104 reminders (interval 60 s); deliver p50 4.16 ms, p90 4.9 ms",
+          "observed": "slowest tick 5.77 s for 1104 reminders (interval 60 s); deliver p50 4.13 ms, p90 4.84 ms",
           "status": "PASS",
           "evidence": [
-            "deliver: {'count': 5720, 'p50_ms': 4.16, 'p90_ms': 4.9, 'max_ms': 15.43, 'mean_ms': 4.13}",
-            "stop checks: {'count': 11440, 'p50_ms': 1.44, 'p90_ms': 1.62, 'max_ms': 9.08, 'mean_ms': 1.44}"
+            "deliver: {'count': 5720, 'p50_ms': 4.13, 'p90_ms': 4.84, 'max_ms': 27.46, 'mean_ms': 4.09}",
+            "stop checks: {'count': 11440, 'p50_ms': 1.43, 'p90_ms': 1.61, 'max_ms': 8.9, 'mean_ms': 1.43}"
           ],
           "finding": null
         },
@@ -121,12 +121,12 @@
           "setup": "Three fresh books of 100, 400 and 1,200 renewals; step 1 sent to all, then step 2 timed.",
           "action": "tick() on day -15; wall time of each deliver(); a straight line through the per-send times",
           "expected": "at the ticket's load (1,000+ renewals) a whole-book tick fits inside the 60 s interval",
-          "observed": "p50 0.51 ms per send at 100 renewals, 2.31 ms at 1,200 (4.5x): the per-send cost grows with the book. Projected whole-book tick: 2.8 s at 1,200, 167 s at 10,000; past 60 s from about 6000 renewals.",
+          "observed": "p50 0.51 ms per send at 100 renewals, 2.28 ms at 1,200 (4.5x): the per-send cost grows with the book. Projected whole-book tick: 2.7 s at 1,200, 164 s at 10,000; past 60 s from about 6000 renewals.",
           "status": "PASS",
           "evidence": [
-            "book 100: p50 0.51 ms, p90 0.58 ms",
-            "book 400: p50 0.65 ms, p90 0.86 ms",
-            "book 1200: p50 2.31 ms, p90 3.31 ms"
+            "book 100: p50 0.51 ms, p90 0.57 ms",
+            "book 400: p50 0.64 ms, p90 0.75 ms",
+            "book 1200: p50 2.28 ms, p90 2.51 ms"
           ],
           "finding": "F-LOAD-1"
         }
@@ -153,7 +153,7 @@
           "rows": [
             [
               "step 1",
-              "4.04",
+              "3.99",
               1104,
               0
             ],
@@ -165,25 +165,25 @@
             ],
             [
               "step 2, two at once",
-              "5.24",
+              "5.11",
               1104,
               0
             ],
             [
               "step 3",
-              "5.18",
+              "5.35",
               1104,
               0
             ],
             [
               "step 4",
-              "5.55",
+              "5.50",
               1104,
               0
             ],
             [
               "step 5",
-              "5.92",
+              "5.77",
               1104,
               0
             ],
@@ -214,19 +214,19 @@
               100,
               100,
               0.51,
-              0.58
+              0.57
             ],
             [
               400,
               400,
-              0.65,
-              0.86
+              0.64,
+              0.75
             ],
             [
               1200,
               1200,
-              2.31,
-              3.31
+              2.28,
+              2.51
             ]
           ]
         }
@@ -237,7 +237,7 @@
       "name": "failures",
       "title": "Drill 2: model down, channel down, v2.0 down",
       "mode": "full",
-      "seconds": 1.69,
+      "seconds": 1.75,
       "counts": {
         "PASS": 12,
         "FAIL": 3,
@@ -489,7 +489,7 @@
       "name": "idempotency",
       "title": "Drill 3: duplicate and out-of-order payment and channel events",
       "mode": "full",
-      "seconds": 1.29,
+      "seconds": 1.27,
       "counts": {
         "PASS": 13,
         "FAIL": 1,
@@ -655,7 +655,7 @@
           "setup": "One session message sent through RR-18's WhatsAppCloudChannel to the Cloud mock server (app.channel.mock_cloud_server) on 127.0.0.1:4650-4699; throwaway token and app secret.",
           "action": "status webhooks: delivered, then a late sent, read, read again, then a late delivered",
           "expected": "the message status only moves forward (delivered, delivered, read, read, read); the repeated read is a duplicate",
-          "observed": "(event, new, duplicate, message status after): [('delivered', 1, 0, 'delivered'), ('sent', 1, 0, 'delivered'), ('read', 1, 0, 'read'), ('read', 0, 1, 'read'), ('delivered', 0, 1, 'read')]; final read; mock port 4651",
+          "observed": "(event, new, duplicate, message status after): [('delivered', 1, 0, 'delivered'), ('sent', 1, 0, 'delivered'), ('read', 1, 0, 'read'), ('read', 0, 1, 'read'), ('delivered', 0, 1, 'read')]; final read; mock port 4650",
           "status": "PASS",
           "evidence": [],
           "finding": null
@@ -678,7 +678,7 @@
       "name": "restart",
       "title": "Drill 4: restart mid-payment",
       "mode": "full",
-      "seconds": 2.89,
+      "seconds": 3.17,
       "counts": {
         "PASS": 4,
         "FAIL": 3,
@@ -770,7 +770,7 @@
           "setup": "A real server (uvicorn) on 127.0.0.1:4650-4699 with a temp database and no RENEWALS_SECRET, so the signing secret is generated and saved beside the database (FR-64); one renewal driven over HTTP to payment_pending.",
           "action": "kill -9 the server; start a new one on the same database; open the link and pay; pay again",
           "expected": "the link from before the crash still opens (same secret); the payment goes through once; one policy; the second press says 'Already paid'",
-          "observed": "port 4652; link before the kill 200; secret file saved True; after the restart: open 200, pay 200 (Payment received), pay again 200 (Already paid); state issued, policies 1, paid 1",
+          "observed": "port 4651; link before the kill 200; secret file saved True; after the restart: open 200, pay 200 (Payment received), pay again 200 (Already paid); state issued, policies 1, paid 1",
           "status": "PASS",
           "evidence": [
             "facts: {\"failure_messages\": 0, \"messages_out\": 7, \"paid_payments\": 1, \"payment_confirmed\": 1, \"payments\": 1, \"policies\": 1, \"policy_issued\": 1, \"policy_messages\": 1, \"receipts\": 1, \"renewed_policy_pushes\": 1, \"state\": \"issued\"}"
@@ -795,7 +795,7 @@
       "name": "security",
       "title": "Drill 5: endpoint security review",
       "mode": "full",
-      "seconds": 3.72,
+      "seconds": 3.62,
       "counts": {
         "PASS": 9,
         "FAIL": 3,
@@ -803,8 +803,8 @@
       },
       "metrics": {
         "bad requests in the burst": 600,
-        "burst p50 ms": 1.18,
-        "burst p90 ms": 3.65,
+        "burst p50 ms": 1.11,
+        "burst p90 ms": 3.19,
         "audit rows written by unsigned callbacks": 120,
         "wrong login codes before 429": 10
       },
@@ -815,7 +815,7 @@
           "setup": "A server with RENEWALS_ACCESS_CODE set; a paid renewal with a policy; an unpaid one.",
           "action": "each route (sample path parameters) with each method, with no cookie",
           "expected": "every route outside the pinned open list (health, login, pay page and submit, signed document) answers 401 (API, non-GET) or 303 to /login (pages); the open ones are not refused by the gate; the gate's own rule (is_open_path) agrees with the pinned list",
-          "observed": "45 routes, 52 method entries; 0 problems",
+          "observed": "50 routes, 57 method entries; 0 problems",
           "status": "PASS",
           "evidence": [],
           "finding": null
@@ -885,7 +885,7 @@
           "setup": "As S1, with the access cookie.",
           "action": "POST seven kinds of bad body to each JSON route, the callback, /login, and the pay button of a renewal kept for this check",
           "expected": "never a 5xx; no traceback or file path in any answer; the other renewals unchanged (read before and after); the pay-button renewal paid at most once (the simulated button defaults to Pay when the body is not a form)",
-          "observed": "9 routes x 7 bodies; 5xx: ['/api/payments/callback with deeply nested (20,000 levels, under 64 KB): 500', '/login with deeply nested (20,000 levels, under 64 KB): 500']; bodies with a traceback or path: none; the open renewal unchanged: True (state payment_pending); the pay-button renewal: payments 1, paid 1, policies 1 (state issued)",
+          "observed": "10 routes x 7 bodies; 5xx: ['/api/payments/callback with deeply nested (20,000 levels, under 64 KB): 500', '/login with deeply nested (20,000 levels, under 64 KB): 500']; bodies with a traceback or path: none; the open renewal unchanged: True (state payment_pending); the pay-button renewal: payments 1, paid 1, policies 1 (state issued)",
           "status": "FAIL",
           "evidence": [
             "/api/console/baseline: [400, 422]",
@@ -893,10 +893,11 @@
             "/api/console/reminders/bulk: [400, 422]",
             "/api/console/pause/incident: [400, 422]",
             "/api/console/pause/resume: [400, 422]",
+            "/api/review/worksheets: [400, 422]",
             "/api/sim/conversations/1/inbound: [400, 422]",
             "/api/payments/callback: [400, 500]",
             "/login: [401, 500]",
-            "/pay/eyJleHAiOjE3OTY0OTgyNzIsInBheW1lbnRfaWQiOjN9.oYMp0qMA9cfOnhmmZquKyxqdSBpurXOsswHI2f5wFJI/submit: [200]"
+            "/pay/eyJleHAiOjE3OTY0OTkxNjIsInBheW1lbnRfaWQiOjN9.aFXlFlDEMqMtNFQ-XFcrnnet0eu4HOwbyoEh8qA1Yrc/submit: [200]"
           ],
           "finding": "F-SEC-5"
         },
@@ -911,12 +912,12 @@
           "evidence": [
             "/api/policies/..%2F..%2Fapp%2Fconfig.py/pdf (no cookie): 401",
             "/api/policies/..%2F..%2Fapp%2Fconfig.py/pdf (with cookie): 404",
-            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (no cookie): 401",
-            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (with cookie): 404",
-            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (no cookie): 401",
-            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (with cookie): 422",
-            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (no cookie): 401",
-            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTgyNzIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.Y-YTa5WQ-smdCklDUN7OuL2YJGOMjvHlJxWREXCDMSc (with cookie): 404",
+            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTkxNjIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.MfTnkP2Dyxos30QkXdbNTtdHkUqXPRVnn3IqcD7Tops (no cookie): 401",
+            "/api/policies/1/pdf/../../../app/config.py?t=eyJleHAiOjE3OTY0OTkxNjIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.MfTnkP2Dyxos30QkXdbNTtdHkUqXPRVnn3IqcD7Tops (with cookie): 404",
+            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTkxNjIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.MfTnkP2Dyxos30QkXdbNTtdHkUqXPRVnn3IqcD7Tops (no cookie): 401",
+            "/api/policies/%2e%2e/pdf?t=eyJleHAiOjE3OTY0OTkxNjIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.MfTnkP2Dyxos30QkXdbNTtdHkUqXPRVnn3IqcD7Tops (with cookie): 422",
+            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTkxNjIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.MfTnkP2Dyxos30QkXdbNTtdHkUqXPRVnn3IqcD7Tops (no cookie): 401",
+            "/api/policies/1%2F..%2F..%2Fapp%2Fconfig.py/pdf?t=eyJleHAiOjE3OTY0OTkxNjIsInBvbGljeV9pZCI6MSwic2NvcGUiOiJwb2xpY3lfcGRmIn0.MfTnkP2Dyxos30QkXdbNTtdHkUqXPRVnn3IqcD7Tops (with cookie): 404",
             "/api/policies/../../../../etc/passwd (no cookie): 401",
             "/api/policies/../../../../etc/passwd (with cookie): 404",
             "/css/../../app/config.py (no cookie): 303",
@@ -948,7 +949,7 @@
           "setup": "As S1.",
           "action": "bad pay tokens, bad document tokens, unsigned callbacks, unauthenticated API calls and malformed JSON, in turn; then 12 wrong access codes and the right one",
           "expected": "no 5xx, the server stays healthy; every bad request refused; after 10 wrong codes in a minute, 429",
-          "observed": "600 bad requests: statuses {'bad pay token': [400], 'bad pdf token': [403], 'unsigned callback (with cookie)': [400], 'no cookie, console API': [401], 'malformed JSON (with cookie)': [422]}; 5xx in none; p50 1.18 ms, p90 3.65 ms; health after 200; 12 wrong codes: [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429, 429]; then the right code: 429; unsigned callbacks wrote 120 audit rows (one each)",
+          "observed": "600 bad requests: statuses {'bad pay token': [400], 'bad pdf token': [403], 'unsigned callback (with cookie)': [400], 'no cookie, console API': [401], 'malformed JSON (with cookie)': [422]}; 5xx in none; p50 1.11 ms, p90 3.19 ms; health after 200; 12 wrong codes: [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429, 429]; then the right code: 429; unsigned callbacks wrote 120 audit rows (one each)",
           "status": "PASS",
           "evidence": [],
           "finding": "F-SEC-2"
@@ -1387,6 +1388,51 @@
               "GET 401"
             ],
             [
+              "/api/review/counts",
+              "GET",
+              "app.api.review",
+              "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
+              "none",
+              "yes",
+              "GET 401"
+            ],
+            [
+              "/api/review/sample",
+              "GET",
+              "app.api.review",
+              "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
+              "none",
+              "yes",
+              "GET 401"
+            ],
+            [
+              "/api/review/worksheets",
+              "POST",
+              "app.api.review",
+              "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
+              "none",
+              "yes",
+              "POST 401"
+            ],
+            [
+              "/api/review/transcripts/{renewal_id}",
+              "GET",
+              "app.api.review",
+              "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
+              "none",
+              "yes",
+              "GET 401"
+            ],
+            [
+              "/api/review/transcripts",
+              "GET",
+              "app.api.review",
+              "access cookie (401 for /api/ and non-GET, 303 to /login for pages)",
+              "none",
+              "yes",
+              "GET 401"
+            ],
+            [
               "/api/sim/conversations",
               "GET",
               "app.api.sim",
@@ -1462,7 +1508,7 @@
         }
       ],
       "notes": [
-        "Requests went through raw sockets to uvicorn on 127.0.0.1:4653.",
+        "Requests went through raw sockets to uvicorn on 127.0.0.1:4652.",
         "S4: POST /api/payments/callback is behind the access gate (it is not in the open list), so with an access code set a payment provider outside the browser could not reach it. The demo never uses it over HTTP (the pay page hands the signed event to the same code in-process), and in the pilot payments are v2.0's. Listed as an observation for whoever wires a real provider (F-SEC-4)."
       ]
     }
