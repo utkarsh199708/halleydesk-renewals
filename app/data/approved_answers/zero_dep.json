@@ -1,0 +1,69 @@
+{
+  "id": "AA-ZERO_DEP",
+  "topic": "zero_dep",
+  "version": 2,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "how does zero dep work?",
+      "what does zero depreciation cover?",
+      "does zero dep cover tyres?"
+    ],
+    "hinglish": [
+      "zero dep kaise kaam karta hai?",
+      "zero dep mein kya cover hota hai?"
+    ]
+  },
+  "kb_note": {
+    "term": "zero_dep",
+    "sha256": "42d71e8d4bd7793293e5169cc153d0ce0b355aa951e87054ddf42498a8e621ae"
+  },
+  "answer": {
+    "en": "The policy's excess and its exclusions still apply.",
+    "hinglish": "Policy ka excess aur exclusions phir bhi lagte hain."
+  },
+  "figure_line": [
+    {
+      "en": "In your quote from {{explain_term(term=zero_dep).your_figure.insurer_name}}, zero dep costs {{explain_term(term=zero_dep).your_figure.price_before_gst}} before GST.",
+      "hinglish": "Aapke {{explain_term(term=zero_dep).your_figure.insurer_name}} quote mein zero dep {{explain_term(term=zero_dep).your_figure.price_before_gst}} ka hai (GST se pehle)."
+    }
+  ],
+  "contact_line": null,
+  "figures": [
+    "explain_term(term=zero_dep).your_figure.insurer_name",
+    "explain_term(term=zero_dep).your_figure.price_before_gst"
+  ],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\badd[- ]?on\\b",
+        "\\bdepreciation\\b|\\bzero dep\\b"
+      ],
+      "hinglish": [
+        "\\badd[- ]?on\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\b(?:covers?|pays? for) (?:everything|all|every|anything)\\b",
+      "\\bno (?:excess|deductible|exclusions?)\\b",
+      "\\b(?:full|entire|whole|complete) (?:claim|amount|bill|repair bill)\\b",
+      "\\b(?:tyres?|tires?|engine) (?:are |is )?(?:also )?covered\\b",
+      "\\bunlimited claims?\\b",
+      "\\bnothing (?:to pay|out of pocket)\\b",
+      "\\bsab (?:kuch )?cover\\b",
+      "\\b(?:poora|pura) (?:claim|bill)\\b"
+    ],
+    "related_topics": [],
+    "own_case_must_say": {
+      "en": [
+        "\\bdepreciation\\b|\\bzero dep\\b"
+      ],
+      "hinglish": [
+        "\\bdepreciation\\b|\\bzero dep\\b"
+      ]
+    }
+  }
+}

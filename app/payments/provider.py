@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from app import clock
 from app.config import get_settings
 from app.models import PaymentEvent
-from app.security import hmac_sign, hmac_verify, sign_token
+from app.security import hmac_sign, hmac_verify, row_key, sign_token
 
 SIGNATURE_HEADER = "X-Demo-Signature"
 TIMESTAMP_HEADER = "X-Demo-Timestamp"
@@ -48,10 +48,13 @@ class SimulatedProvider:
     """Implements ``PaymentProvider`` for the demo. No money moves."""
 
     def create_link(self, payment_id: int, ttl_seconds: int | None = None) -> str:
-        """``<base>/pay/<signed token>``. The token holds only the payment id and its expiry."""
+        """``<base>/pay/<signed token>``. The token holds only the payment id and its expiry; its key is bound
+        to the payment's ``created_at`` (RR-101), so it opens this row and no later one with the same id."""
+        from app.payments.service import payment_stamp
+
         settings = get_settings()
         ttl = ttl_seconds if ttl_seconds is not None else settings.quote_valid_hours * 3600
-        token = sign_token({"payment_id": int(payment_id)}, ttl)
+        token = sign_token({"payment_id": int(payment_id)}, ttl, key=row_key(payment_stamp(payment_id)))
         return f"{settings.base_url}/pay/{token}"
 
     def build_event(
