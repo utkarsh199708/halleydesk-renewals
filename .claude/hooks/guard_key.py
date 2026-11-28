@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """H-01: never read, source, print, write or commit the Anthropic key file or the ANTHROPIC_API_KEY variable."""
+import fnmatch
+import glob
+import os
 import re
 import sys
 from pathlib import Path
@@ -17,17 +20,71 @@ WORD = re.compile(r"[^\s\"'=<>:;|&()`]+")
 PROC_ENV = re.compile(r"/proc/[^\s]*/environ")
 
 
-def reads_key_path(command: str) -> bool:
-    return any(h.is_key_path(w) for w in WORD.findall(command) if ".env" in w or "secrets" in w.lower() or "anthropic" in w)
+BOX_SECRETS = "/workspace/halleydesk/secrets"
+GLOB_CHARS = re.compile(r"[*?\[]")
+RECURSIVE_ALWAYS = {"rg", "ag", "ack", "tar", "zip", "rsync", "7z", "bsdtar", "scp"}
 
 
-def command_blocked(command: str) -> bool:
-    if KEY_VALUE.search(command) or PROC_ENV.search(command) or reads_key_path(command):
+def reads_key_path(command: str, cwd: str) -> bool:
+    """True when a word of the command names a key file or a secrets directory. A bare word such as secrets (a search
+    pattern, a message word, a --grep value) counts only when it is an existing directory of that name."""
+    for w in WORD.findall(command):
+        if ".env" in w or "anthropic" in w:
+            if h.is_key_path(w):
+                return True
+        elif "secrets" in w.lower():
+            resolved = h.resolve(w, cwd)
+            if h.is_key_path(resolved) and (w.startswith(("/", "~", ".")) or "/" in w.strip("/") or os.path.isdir(resolved)):
+                return True
+    return False
+
+
+def is_recursive(cmd: h.Cmd) -> bool:
+    if cmd.name in RECURSIVE_ALWAYS:
         return True
-    if re.search(r"\$\{?" + VAR, command):
+    short = [a for a in cmd.args if a.startswith("-") and not a.startswith("--")]
+    if cmd.name in ("grep", "egrep", "fgrep", "cp", "mv", "ln"):
+        return any(set("rRa") & set(a[1:]) for a in short) or any(
+            a in ("--recursive", "--dereference-recursive", "--archive") for a in cmd.args)
+    return False
+
+
+def holds_secrets(path: str) -> bool:
+    """True when path is the box's secrets directory, an ancestor of it, or a directory that has a secrets directory inside."""
+    p = path.rstrip("/") or "/"
+    return p == "/" or BOX_SECRETS == p or BOX_SECRETS.startswith(p + "/") or os.path.isdir(os.path.join(p, "secrets"))
+
+
+def glob_could_match_secrets(pattern: str, cwd: str) -> bool:
+    absolute = os.path.join(cwd, os.path.expanduser(pattern))
+    if pattern.startswith("/") and any(fnmatch.fnmatch(p, pattern) for p in (BOX_SECRETS, BOX_SECRETS + "/anthropic.env")):
         return True
+    return any(h.is_key_path(m) for m in glob.glob(absolute))
+
+
+def reaches_secrets(command: str, cwd: str) -> bool:
     for cmd in h.iter_commands(command):
-        args = [a for a in cmd.args if not a.startswith("-")]
+        operands = [a for a in cmd.args if not a.startswith("-")]
+        recursive = is_recursive(cmd)
+        for op in operands:
+            if GLOB_CHARS.search(op) and glob_could_match_secrets(op, cwd):
+                return True
+            if recursive and holds_secrets(h.resolve(op, cwd)):
+                return True
+        if recursive and not operands and holds_secrets(cwd):
+            return True
+    return False
+
+
+def command_blocked(command: str, cwd: str) -> bool:
+    if KEY_VALUE.search(command) or PROC_ENV.search(command) or reads_key_path(command, cwd) or reaches_secrets(command, cwd):
+        return True
+    scan = h.strip_heredocs(command, quoted_only=True)
+    if re.search(r"\$\{?" + VAR, scan):
+        return True
+    for cmd in h.iter_commands(scan):
+        if cmd.unsure:
+            return True
         if cmd.name in ENV_DUMP:
             return True
         if cmd.name == "env" and not cmd.args:
@@ -42,9 +99,9 @@ def command_blocked(command: str) -> bool:
             return True
         if cmd.name == "env" and not [a for a in cmd.args if not a.startswith("-") and a != VAR and "=" not in a]:
             return True
-    cleaned = ALLOWED_VAR.sub(" ", command)
+    cleaned = ALLOWED_VAR.sub(" ", scan)
     if VAR in cleaned:
-        committing = [c for c in h.iter_commands(command) if c.name == "git" and "commit" in c.args]
+        committing = [c for c in h.iter_commands(scan) if c.name == "git" and "commit" in c.args]
         if not committing:
             return True
     return False
@@ -61,11 +118,15 @@ def main(data: dict) -> None:
             value = inp.get(key)
             if isinstance(value, str) and value and h.is_key_path(h.resolve(value, cwd) if key != "glob" else value):
                 h.deny(MESSAGE)
+            if key == "path" and tool in ("Grep", "Glob") and isinstance(value, str) and value and holds_secrets(h.resolve(value, cwd)):
+                h.deny(MESSAGE)
+        if tool in ("Grep", "Glob") and not inp.get("path") and holds_secrets(cwd):
+            h.deny(MESSAGE)
         return
     if tool in ("Bash", "Monitor"):
         command = str(inp.get("command") or "")
         in_secrets = h.is_key_path(cwd) or h.is_key_path(cwd.rstrip("/") + "/x")
-        if command_blocked(command) or (in_secrets and any(c.name != "cd" for c in h.iter_commands(command))):
+        if command_blocked(command, cwd) or (in_secrets and any(c.name != "cd" for c in h.iter_commands(command))):
             h.deny(MESSAGE)
 
 

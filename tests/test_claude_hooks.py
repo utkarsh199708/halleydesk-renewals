@@ -132,7 +132,6 @@ def test_ownership_manifest_lists_each_task_branch_separately():
     "cd /workspace/halleydesk/secrets && cat *",
     "tar cf - /workspace/halleydesk/secrets",
     "pushd ../secrets; cat ./*",
-    "ls -a SECRETS",
 ])
 def test_key_guard_blocks(command):
     result = run_hook("guard_key.py", bash(command))
@@ -477,6 +476,119 @@ def test_synthetic_scan_ignores_files_outside_renewals(tmp_path, wt):
 
 
 # ---------------------------------------------------------------------------------------------------- shape of the hooks
+
+# ---------------------------------------------------------------------------------------------------- round 3
+
+GIT_WRAPPED = [
+    "nice -n 10 git push origin HEAD:main",
+    "/usr/bin/env git push origin HEAD:main",
+    "nice -n 10 git push --force origin rr-x",
+    "timeout -s KILL 60 git push origin HEAD:main",
+    "sudo -u nobody git push origin HEAD:main",
+    "ionice -c3 -n 4 git push origin HEAD:main",
+    "/usr/bin/nice -10 git push origin main",
+    "stdbuf -oL git push --force-with-lease origin rr-x",
+    "setsid -f git push origin main",
+    "time -p git push origin main",
+    "command -p git push origin main",
+    "nice -n 10 timeout 60 env FOO=1 git push origin main",
+]
+PORT_WRAPPED = [
+    "nice -n 10 python run.py",
+    "RENEWALS_PORT=4300 nice -n 10 python run.py",
+    "RENEWALS_DB_PATH=/tmp/a.db nice -n 10 python run.py",
+    "nice -n 10 .venv/bin/python -m app",
+    "env -u ANTHROPIC_API_KEY nice -n 10 .venv/bin/python run.py",
+    "timeout -s KILL 60 python run.py",
+    "ionice -c3 python run.py",
+    "stdbuf -oL python run.py",
+    "/usr/bin/env python3 run.py",
+]
+
+
+@pytest.mark.parametrize("command", GIT_WRAPPED)
+def test_git_guard_sees_through_wrappers_with_options(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", PORT_WRAPPED)
+def test_port_guard_sees_through_wrappers_with_options(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["nice -n 10 printenv", "nice -n 10 python -c 'import os; print(os.environ)'",
+                                     "timeout -s KILL 5 cat .env", "/usr/bin/env printenv"])
+def test_key_guard_sees_through_wrappers_with_options(command):
+    assert decision(run_hook("guard_key.py", bash(command))) == "deny"
+
+
+def test_commit_guard_sees_through_wrappers(tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad", hygiene_ok=False)
+    for command in ("nice -n 10 git commit -m x", "timeout -s KILL 60 git commit -m x", "/usr/bin/env git commit -m x"):
+        assert decision(run_hook("guard_commit.py", bash(command), cwd=bad)) == "deny"
+
+
+@pytest.mark.parametrize("hook", ["guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py"])
+def test_an_unparsed_wrapper_option_is_denied_not_allowed(hook, wt):
+    assert decision(run_hook(hook, bash("nice --mystery-flag git status"), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("hook,command", [
+    ("guard_port.py", "RENEWALS_PORT=4591 nice -n 10 python run.py"),
+    ("guard_port.py", "nice -n 10 .venv/bin/python -m pytest -q"),
+    ("guard_git.py", "nice -n 10 git status"),
+    ("guard_git.py", "timeout 60 git fetch origin"),
+    ("guard_git.py", "nice -n 10 git push origin rr-99-sample"),
+    ("guard_key.py", "nice -n 10 git status"),
+    ("guard_commit.py", "nice -n 10 git status"),
+])
+def test_wrapped_everyday_commands_are_allowed(hook, command, wt):
+    assert decision(run_hook(hook, bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "grep -rn secrets app/",
+    "git grep -n secrets",
+    "git log --oneline --grep=secrets",
+    "grep -n 'secrets' .gitignore",
+    "rg -n \"secrets/\" docs",
+    "echo 'no secrets here'",
+    "git commit -m 'Never print secrets'",
+])
+def test_the_word_secrets_alone_is_not_a_key_read(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow"
+
+
+def test_an_existing_secrets_directory_in_the_tree_is_still_a_key_path(wt):
+    (wt / "secrets").mkdir()
+    assert decision(run_hook("guard_key.py", bash("cat secrets/x.txt"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_key.py", bash("ls secrets"), cwd=wt)) == "deny"
+
+
+def test_recursive_readers_and_globs_over_an_ancestor_of_the_secrets_directory_are_blocked(tmp_path, wt):
+    box = tmp_path / "box"
+    (box / "secrets").mkdir(parents=True)
+    (box / "secrets" / "k.txt").write_text("x\n", encoding="utf-8")
+    for command in (f"grep -rn needle {box}", f"rg needle {box}", f"tar cf - {box}", f"cp -r {box} /tmp/x", "grep -rn needle /workspace",
+                    "grep -rn needle /workspace/halleydesk", "cat /workspace/halleydesk/sec*/*", f"cat {box}/sec*/*"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny", command
+    assert decision(run_hook("guard_key.py", bash(f"grep -rn needle {box / 'other'}"), cwd=wt)) == "allow"
+    assert decision(run_hook("guard_key.py", bash("grep -rn needle app docs tests"), cwd=wt)) == "allow"
+    for tool in ("Grep", "Glob"):
+        payload = {"tool_name": tool, "tool_input": {"pattern": "x", "path": str(box)}}
+        assert decision(run_hook("guard_key.py", payload, cwd=wt)) == "deny"
+        payload = {"tool_name": tool, "tool_input": {"pattern": "x", "path": str(wt / "app")}}
+        assert decision(run_hook("guard_key.py", payload, cwd=wt)) == "allow"
+
+
+def test_a_quoted_heredoc_body_is_text_for_the_variable_scan_but_an_unquoted_one_expands(wt):
+    var = "ANTHROPIC" + "_API_KEY"
+    quoted = f"cat > /tmp/x.py <<'EOF'\nif k != \"{var}\":\n    pass\nEOF\n"
+    assert decision(run_hook("guard_key.py", bash(quoted), cwd=wt)) == "allow"
+    unquoted = f"cat > /tmp/x.sh <<EOF\necho ${var}\nEOF\n"
+    assert decision(run_hook("guard_key.py", bash(unquoted), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_key.py", bash(f"cat <<'EOF'\nsource ./.env\nEOF"), cwd=wt)) == "deny"
+
 
 def test_unexpected_errors_exit_2_with_a_fixed_stderr_message(wt):
     doc = {"tool_name": "Bash", "tool_input": "string-marker-zq9", "cwd": str(wt)}

@@ -14,7 +14,6 @@ import sys
 from pathlib import Path
 
 SHARED_DOCS = ("README.md", "docs/KNOWN_ISSUES.md", "docs/PRD.md")
-WRAPPERS = {"sudo", "command", "nohup", "time", "exec", "nice", "setsid", "stdbuf", "builtin", "ionice"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SUBST = re.compile(r"\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
@@ -124,8 +123,12 @@ def is_key_path(path: str) -> bool:
 
 # ------------------------------------------------------------------------------------------------ shell parsing
 
-def strip_heredocs(command: str) -> str:
-    return HEREDOC.sub(" ", command)
+QUOTED_HEREDOC = re.compile(r"<<-?\s*(['\"])(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+
+
+def strip_heredocs(command: str, quoted_only: bool = False) -> str:
+    """Remove heredoc bodies. With quoted_only, only <<'EOF' bodies go: an unquoted heredoc expands $VARIABLES."""
+    return (QUOTED_HEREDOC if quoted_only else HEREDOC).sub(" ", command)
 
 
 def split_segments(command: str) -> list[list[str]]:
@@ -163,37 +166,89 @@ def substitutions(command: str) -> list[str]:
     return found
 
 
+# Wrapper programs that run another command: (options that take a value, options without one, positional words to skip).
+# A dash word that is not listed marks the command as "unsure" and the guards deny it rather than allow it.
+WRAPPER_SPECS = {
+    "nice": ({"-n", "--adjustment"}, set(), 0),
+    "ionice": ({"-c", "-n", "-p", "-P", "-u", "--class", "--classdata", "--pid", "--pgid", "--uid"}, {"-t", "--ignore"}, 0),
+    "timeout": ({"-s", "--signal", "-k", "--kill-after"}, {"--foreground", "--preserve-status", "-v", "--verbose"}, 1),
+    "stdbuf": ({"-o", "-e", "-i", "--output", "--error", "--input"}, set(), 0),
+    "sudo": ({"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "--user", "--group", "--host", "--prompt", "--chdir"},
+             {"-E", "-H", "-n", "-S", "-b", "-A", "-k", "-K", "-P", "-B", "--preserve-env", "--non-interactive"}, 0),
+    "setsid": (set(), {"-f", "-w", "-c", "--fork", "--wait", "--ctty"}, 0),
+    "time": ({"-f", "-o", "--format", "--output"}, {"-p", "-v", "-a", "--portability", "--verbose", "--append"}, 0),
+    "command": (set(), {"-p", "-v", "-V"}, 0),
+    "nohup": (set(), set(), 0),
+    "exec": ({"-a"}, {"-c", "-l"}, 0),
+    "builtin": (set(), set(), 0),
+}
+JOINED_FLAG = {"nice": re.compile(r"^-\d+$|^--adjustment=\S+$"), "stdbuf": re.compile(r"^-[oei]\S+$|^--(?:output|error|input)=\S+$"),
+               "ionice": re.compile(r"^-[cnpPu]\S+$|^--\w+=\S+$"), "timeout": re.compile(r"^-[sk]\S+$|^--(?:signal|kill-after)=\S+$"),
+               "sudo": re.compile(r"^--\w[\w-]*=\S+$"), "time": re.compile(r"^-[fo]\S+$|^--(?:format|output)=\S+$")}
+ENV_VALUE_OPTS = {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}
+
+
 class Cmd:
-    """One simple command: env assignments, the program name and its arguments."""
+    """One simple command: env assignments, the program name and its arguments. Wrappers such as nice, timeout, sudo and env
+    are skipped together with their own options. unsure is set when a wrapper option is not understood."""
 
     def __init__(self, tokens: list[str]):
         self.assigns: dict[str, str] = {}
         self.name = ""
         self.args: list[str] = []
         self.tokens = tokens
-        i = 0
-        while i < len(tokens):
+        self.unsure = False
+        i, n = 0, len(tokens)
+        while i < n:
             tok = tokens[i]
             if ASSIGN.match(tok):
                 k, v = tok.split("=", 1)
                 self.assigns[k] = v
-            elif tok in WRAPPERS or (tok == "timeout" and i + 1 < len(tokens)):
-                if tok == "timeout":
-                    i += 1
-            elif tok == "env" and i + 1 < len(tokens):
-                while i + 1 < len(tokens) and (tokens[i + 1].startswith("-") or ASSIGN.match(tokens[i + 1])):
-                    i += 1
-                    nxt = tokens[i]
-                    if ASSIGN.match(nxt):
-                        k, v = nxt.split("=", 1)
-                        self.assigns[k] = v
-                    elif nxt in ("-u", "-C", "-S") and i + 1 < len(tokens):
+                i += 1
+                continue
+            base = os.path.basename(tok)
+            if base == "env" and i + 1 < n:
+                start = i
+                i += 1
+                while i < n:
+                    cur = tokens[i]
+                    if cur == "--":
                         i += 1
-            else:
-                self.name = os.path.basename(tok)
-                self.args = tokens[i + 1:]
-                return
-            i += 1
+                        break
+                    if ASSIGN.match(cur):
+                        k, v = cur.split("=", 1)
+                        self.assigns[k] = v
+                    elif cur in ENV_VALUE_OPTS:
+                        i += 1
+                    elif not cur.startswith("-") or cur == "-":
+                        break
+                    i += 1
+                if i >= n:
+                    self.name, self.args = "env", tokens[start + 1:]
+                    return
+                continue
+            if base in WRAPPER_SPECS and i + 1 < n:
+                valued, flags, positional = WRAPPER_SPECS[base]
+                joined = JOINED_FLAG.get(base)
+                i += 1
+                while i < n and tokens[i].startswith("-") and tokens[i] != "-":
+                    cur = tokens[i]
+                    if cur == "--":
+                        i += 1
+                        break
+                    if cur in valued:
+                        i += 2
+                        continue
+                    if cur not in flags and not (joined and joined.match(cur)):
+                        self.unsure = True
+                    i += 1
+                i += positional
+                continue
+            self.name = base
+            self.args = tokens[i + 1:]
+            if self.name.startswith("-"):
+                self.unsure = True
+            return
 
 
 def iter_commands(command: str, depth: int = 0):

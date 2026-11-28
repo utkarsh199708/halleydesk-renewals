@@ -86,6 +86,8 @@ def main(data: dict) -> None:
     cwd = data.get("cwd") or str(project)
     pending_adds: list = []
     for cmd, here in h.walk(command, cwd):
+        if cmd.unsure:
+            h.deny(HYGIENE_UNRUN)
         parsed = h.parse_git(cmd)
         if parsed is None:
             continue

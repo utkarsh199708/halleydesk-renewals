@@ -96,6 +96,8 @@ def main(data: dict) -> None:
             if words[:1] == ["api"] and GH_MERGE_API.search(" ".join(cmd.args)):
                 h.deny(MAIN_MESSAGE)
             continue
+        if cmd.unsure:
+            h.deny(MAIN_MESSAGE)
         parsed = h.parse_git(cmd)
         if parsed is None:
             continue

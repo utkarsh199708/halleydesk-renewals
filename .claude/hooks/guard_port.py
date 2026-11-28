@@ -83,6 +83,8 @@ def docker_publishes_4300(args: list) -> bool:
 def blocked(command: str) -> bool:
     exported: dict = {}
     for cmd in h.iter_commands(command):
+        if cmd.unsure:
+            return True
         if cmd.name == "export":
             for a in cmd.args:
                 if h.ASSIGN.match(a):
