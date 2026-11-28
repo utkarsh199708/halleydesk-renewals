@@ -17,7 +17,7 @@ push_renewed_policy(RenewedPolicy) -> Ack
 | Call | Direction | What it does |
 |---|---|---|
 | `fetch_renewals_due` | IN, we read | Returns the policies that end between two dates, a page at a time. `next_cursor` is null on the last page. |
-| `push_status` | OUT, we send | Tells v2.0 each step an owner reaches (reminded, replied, chose an insurer, paid, issued, opted out, needs a person, closed). |
+| `push_status` | OUT, we send | Tells v2.0 each step an owner reaches (reminded, replied, chose an insurer, paid, issued, opted out, opted back in, needs a person, closed). |
 | `push_renewed_policy` | OUT, we send | Sends the renewed policy with the dealer code, the payment reference and the journey times. |
 
 Dates are ISO dates (`2026-12-25`). Times are ISO date-times with an offset, in India time (`2026-11-25T10:30:00+05:30`). Money is whole rupees, as integers.
@@ -116,7 +116,7 @@ A page of the feed looks like `{"items": [ ...RenewalDue... ], "next_cursor": "2
 | Field | Type | Notes |
 |---|---|---|
 | `renewal_id` | string | From the IN record. |
-| `event` | string | `reminded`, `replied`, `quote_viewed`, `insurer_chosen`, `payment_pending`, `paid`, `issued`, `opted_out`, `needs_person`, `closed`. |
+| `event` | string | `reminded`, `replied`, `quote_viewed`, `insurer_chosen`, `payment_pending`, `paid`, `issued`, `opted_out`, `opted_in`, `needs_person`, `closed`. |
 | `occurred_at` | datetime | India time with offset. |
 | `channel` | string | `whatsapp`. |
 | `detail` | object | For example `{"reason": "vehicle_sold"}` or `{"insurer_code": "INSURER_B"}`. |

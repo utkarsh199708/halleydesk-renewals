@@ -187,13 +187,57 @@ STRINGS: dict[str, dict[str, str]] = {
             "Done. You will not get renewal messages from us on WhatsApp. "
             "Your policy on {registration} ended on {expiry}. To start them again, contact {dealer}."
         ),
-        "optout.stopped": "Messages are stopped for this number. To start them again, contact {dealer}.",
+        "optout.stopped": "Messages are stopped for this number. To start them again, reply START or contact {dealer}.",
         # After "Not my car", "I sold the car" or "I already renewed" the number may belong to someone else:
         # no registration, no end date and no dealer (PRD 4.9).
         "optout.confirm_closed": (
             "Done. You will not get renewal messages from us on WhatsApp. To start them again, contact {partner}."
         ),
-        "optout.stopped_closed": "Messages are stopped for this number. To start them again, contact {partner}.",
+        "optout.stopped_closed": (
+            "Messages are stopped for this number. To start them again, reply START or contact {partner}."
+        ),
+        # The confirm card for a message that may ask us to stop and is not clear (PRD 4.8). One fixed English
+        # wording with no policy details, like the confirmation. Only a tap on one of its two rows acts.
+        "optout.ask": (
+            "I have not stopped anything yet. Do you want me to stop all renewal messages to this number? "
+            "Please tap one of the two choices in the list below."
+        ),
+        "optout.ask_again": (
+            "I can only act on a tap here, so nothing has changed. Do you want me to stop all renewal messages "
+            "to this number? Please tap one of the two choices in the list below."
+        ),
+        "list.optout_button": "Choose one",
+        "row.optout_yes": "Yes, stop all messages",
+        "row.optout_no": "No, keep them",
+        "optout.expired": (
+            "That choice has expired, so nothing has been stopped. To stop all renewal messages to this number, "
+            "reply STOP."
+        ),
+        "optout.kept": (
+            "Okay, nothing has been stopped. You will keep getting renewal messages on this number. "
+            "To stop them at any time, reply STOP."
+        ),
+        # START after an opt-out (PRD 4.8). One fixed English wording; no policy details on a closed renewal.
+        "optin.confirm": (
+            "Done. Renewal messages are on again for this number. "
+            "Your policy on {registration} still ends on {expiry}. To stop them at any time, reply STOP."
+        ),
+        "optin.confirm_lapsed": (
+            "Done. Renewal messages are on again for this number. "
+            "Your policy on {registration} ended on {expiry}. To stop them at any time, reply STOP."
+        ),
+        "optin.confirm_closed": (
+            "Done. Renewal messages are on again for this number. To stop them at any time, reply STOP."
+        ),
+        "optin.already_on": (
+            "Messages are already on for this number, so there is nothing to start. To stop them at any time, reply STOP."
+        ),
+        # The reply to a wish for a break ("don't message me today", "stop for a while"). Nothing is paused.
+        "break.cannot": "I can't pause the messages for a set time from a typed message, so nothing has changed.",
+        "break.snooze": "For a break, tap Remind me later on the reminder message.",
+        "break.stop": "To stop these messages for good, reply STOP: that only stops the renewal messages; {policy}.",
+        "break.policy": "your policy stays as it is and still ends on {expiry}",
+        "break.policy_lapsed": "your policy ended on {expiry}",
         "closed.not_my_car": "Sorry for the trouble. I won't message this number about this car again.",
         "closed.sold": "Thank you for telling me. I have closed this renewal and won't send more reminders about this car.",
         "closed.renewed_elsewhere": (
@@ -791,6 +835,67 @@ def messages_stopped(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAG
     if _is_closed(renewal_row):
         return _messages([text_for("optout.stopped_closed", lang, partner=get_settings().partner_name)])[0]
     return _messages([text_for("optout.stopped", lang, dealer=Facts(renewal_row).dealer)])[0]
+
+
+OPT_OUT_YES_TAP_ID = "stop_confirm:yes"
+OPT_OUT_NO_TAP_ID = "stop_confirm:no"
+"""The two rows of the confirm card. The engine acts on them only while the card is open (PRD 4.8)."""
+
+
+def opt_out_confirm_card(lang: str = DEFAULT_LANGUAGE, *, again: bool = False) -> OutboundMessage:
+    """The one question for a message that may ask us to stop and is not clear: two rows, "Yes, stop all
+    messages" and "No, keep them". Nothing is stopped by the card. It is a list because the first title
+    is too long for a reply button, and it is the same English wording in every language, with no policy
+    details. ``again`` is the wording for an owner who typed "yes" or "no" under the card."""
+    rows = [
+        ListRow(id=OPT_OUT_YES_TAP_ID, title=text_for("row.optout_yes", DEFAULT_LANGUAGE)),
+        ListRow(id=OPT_OUT_NO_TAP_ID, title=text_for("row.optout_no", DEFAULT_LANGUAGE)),
+    ]
+    return _messages(
+        [text_for("optout.ask_again" if again else "optout.ask", DEFAULT_LANGUAGE)], rows=rows,
+        list_button=text_for("list.optout_button", DEFAULT_LANGUAGE),
+    )[0]
+
+
+def opt_out_declined(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """The reply to "No, keep them": nothing was stopped, and STOP works at any time."""
+    return _messages([text_for("optout.kept", DEFAULT_LANGUAGE)])[0]
+
+
+def opt_out_confirm_expired(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """The reply to a tap on a confirm card that is too old to act on: nothing was stopped; send STOP."""
+    return _messages([text_for("optout.expired", DEFAULT_LANGUAGE)])[0]
+
+
+def opt_in_confirmation(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """The one reply to START after an opt-out (PRD 4.8). On a closed renewal it carries no policy details."""
+    if _is_closed(renewal_row):
+        return _messages([text_for("optin.confirm_closed", DEFAULT_LANGUAGE)])[0]
+    facts = Facts(renewal_row)
+    key = "optin.confirm_lapsed" if facts.lapsed else "optin.confirm"
+    text = text_for(key, DEFAULT_LANGUAGE, registration=facts.registration, expiry=format_date(facts.expiry))
+    return _messages([text])[0]
+
+
+def messages_already_on(lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """The reply to START from an owner who has not opted out. Nothing changes."""
+    return _messages([text_for("optin.already_on", DEFAULT_LANGUAGE)])[0]
+
+
+def break_reply(renewal_row: Mapping[str, Any], lang: str = DEFAULT_LANGUAGE, *, can_snooze: bool = False) -> OutboundMessage:
+    """The reply to a wish for a break that ends ("don't message me today", "stop for a while", "not today").
+
+    Nothing is stopped or paused by it: it says so, names Remind me later when that tap can still be
+    used (``can_snooze``), and says how to stop for good. Built in code, so it reads the same with any
+    assistant and with none.
+    """
+    facts = Facts(renewal_row)
+    policy = text_for("break.policy_lapsed" if facts.lapsed else "break.policy", lang, expiry=format_date(facts.expiry))
+    sentences = [text_for("break.cannot", lang)]
+    if can_snooze:
+        sentences.append(text_for("break.snooze", lang))
+    sentences.append(text_for("break.stop", lang, policy=policy))
+    return _messages([" ".join(sentences)])[0]
 
 
 def closure_message(reason: str, lang: str = DEFAULT_LANGUAGE) -> OutboundMessage | None:
