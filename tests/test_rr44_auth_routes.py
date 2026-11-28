@@ -60,6 +60,9 @@ EXPECTED = {
     ("GET", "/api/console/pilot-weekly.html"): "reviewer",
     ("POST", "/api/demo/reset"): "admin",
     ("GET", "/api/auth/users"): "admin",
+    ("POST", "/api/auth/users"): "admin",
+    ("POST", "/api/auth/users/{username}/active"): "admin",
+    ("POST", "/api/auth/users/{username}/password"): "admin",
     ("POST", "/api/auth/users/{username}/role"): "admin",
     ("PUT", "/api/auth/tenant-settings"): "admin",
 }
