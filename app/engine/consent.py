@@ -563,11 +563,27 @@ _PRICE_QUESTION = re.compile(
 _FILLER_CLAUSE = re.compile(r"^(?:ok|okay|please|pls|plz|thanks|thank you|hi|hello|hey|yes|haan|ji)$")
 
 
+# Round 5 of the gate: the stop clause itself must be the stop and nothing else, else it may name a channel,
+# a person or a reason ("stop messaging me cuz acko is cheaper", "stop sending messages to my agent").
+_POLITE_OPENER = re.compile(r"^(?:(?:ok|okay|please|pls|plz|kindly|just|so|and|but|hi|hello|hey|now|abhi) )*")
+_PLAIN_STOP_TAIL = re.compile(
+    r"(?: (?:me|us|now|right now|please|pls|plz|immediately|at once|asap|today|abhi|turant|anymore|any more|again|"
+    r"thanks|thank you|messages?|msgs?|reminders?|texts?|notifications?|updates?|ok|okay))*$"
+)
+
+
+def _is_plain_stop(clause: str) -> bool:
+    """Is the clause a clear stop and nothing else: one phrase of the clear list, with only a polite opener before
+    it and words of immediacy or politeness after it ("please stop messaging me now", "dont send me reminders")?"""
+    if _BARE_STOP.match(clause):
+        return True
+    rest = clause[_POLITE_OPENER.match(clause).end():]
+    phrase = _OPT_OUT_PHRASES.match(rest)
+    return phrase is not None and bool(_PLAIN_STOP_TAIL.fullmatch(rest[phrase.end():])) and opt_out_intent(clause) == STOP
+
+
 def _other_clause_is_allowed(clause: str) -> bool:
-    return bool(
-        _PRICE_QUESTION.match(clause) or _FILLER_CLAUSE.match(clause)
-        or opt_out_intent(clause) == STOP and not _WANTS_TO_RENEW.match(clause)
-    )
+    return bool(_PRICE_QUESTION.match(clause) or _FILLER_CLAUSE.match(clause) or _is_plain_stop(clause))
 
 
 def wants_to_renew(text: str | None) -> bool:

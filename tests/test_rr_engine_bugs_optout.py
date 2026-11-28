@@ -637,3 +637,36 @@ def test_rr119_another_clause_that_names_someone_else_keeps_the_stop(phone, conn
 ])
 def test_rr119_a_plain_wish_with_the_stop_and_a_price_question_still_asks(words) -> None:
     assert consent.wants_to_renew(words) is True
+
+
+# --------------------------------------------------------------------------
+# RR-119 gate, round 5: the stop clause must be the stop and nothing else
+# --------------------------------------------------------------------------
+
+STOP_CLAUSE_NAMES_MORE = [
+    "stop messaging me cuz acko is cheaper, i will renew",
+    "stop messaging me because policybazaar is cheaper, I will renew now",
+    "stop messaging me and use acko, I will renew",
+    "stop messaging me my brother will renew it, I will renew now",
+    "stop messaging me. i will renew now. what is the price. stop messaging me via acko",
+    "stop sending messages to my agent, I will renew now",
+    "stop messaging me i will ask my agent, i will renew now",
+]
+
+
+@pytest.mark.parametrize("words", STOP_CLAUSE_NAMES_MORE)
+def test_rr119_a_stop_clause_that_says_more_keeps_the_stop(phone, conn, rohan, words) -> None:
+    assert consent.wants_to_renew(words) is False
+    phone.drive_to(rohan, "reminded")
+    phone.say(rohan, words)
+    assert row(conn, rohan)["opted_out_at"] is not None
+    assert actions(conn, rohan, "opt_out_confirm_offered", "quotes_shown") == []
+
+
+@pytest.mark.parametrize("words", [
+    "stop sending messages, I want to renew", "please stop messaging me now, I will renew",
+    "dont send me reminders, I will renew now", "no more messages please, I'll renew today", "stop msgs, I will renew",
+    "band karo, renew karna hai", "message mat bhejo, renew karna hai", "unsubscribe me, I'll renew with you",
+])
+def test_rr119_a_plain_stop_clause_with_a_plain_wish_still_asks(words) -> None:
+    assert consent.wants_to_renew(words) is True
