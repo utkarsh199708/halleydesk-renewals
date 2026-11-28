@@ -75,3 +75,40 @@ def test_markdown_has_labels_and_no_replies():
     assert "MOCKED" in md and "list-price assumption" in md and "no production switch" in md.lower()
     assert "gpt-6-luna" in md and "Hinglish" in md
     assert "BAD" not in md and "fine" not in md  # replies never reach the report
+
+
+def test_golden_shaped_language_label_feeds_the_hinglish_subset():
+    cases = [{"id": "g1", "labels": {"language": "hinglish"}}, {"id": "g2", "labels": {"language": "en"}}]
+    base = ep.MockClient("claude-haiku-5-5", "anthropic", {c["id"]: tp.good_reply() for c in cases})
+    result = ep.run_bakeoff(cases, base, [], check=lambda c, r: True, judges=_judge())
+    assert result["models"][0]["hinglish_conversations"] == 1
+
+
+def test_hinglish_rubric_and_category_breakdown():
+    cases = [{"id": "a", "language": "hinglish", "category": "handoff"}, {"id": "b", "language": "en", "category": "grounding"},
+             {"id": "c", "language": "en", "category": "handoff"}]
+    base = ep.MockClient("claude-haiku-5-5", "anthropic", {c["id"]: tp.good_reply("base") for c in cases})
+    cand = ep.MockClient("gpt-6-luna", "openai", {"a": tp.good_reply("BAD"), "b": tp.good_reply("fine"), "c": tp.good_reply("fine")})
+    result = ep.run_bakeoff(cases, base, [cand], check=_check, judges=_judge())
+    row = result["models"][1]
+    assert row["hinglish_rubric_mean"] == 0.0
+    assert row["by_category"]["handoff"]["pass_pct"] == 50.0
+    assert row["by_category"]["grounding"]["pass_pct"] == 100.0
+    assert row["by_category"]["handoff"]["pairwise_losses"] == 1
+    assert row["by_category"]["grounding"]["pairwise_losses"] == 0
+    md = ep.render_markdown(result)
+    assert "handoff" in md and "grounding" in md
+
+
+def test_result_labels_follow_the_arguments():
+    cases, base, challengers = _clients()
+    real = ep.run_bakeoff(cases, base, challengers, check=_check, judges=_judge(), real_run=True)
+    assert real["real_run"] is True and real["mocked"] is False
+    assert "MOCKED" not in ep.render_markdown(real)
+    mocked = ep.run_bakeoff(cases, base, challengers, check=_check, judges=_judge())
+    assert mocked["real_run"] is False and mocked["mocked"] is True
+
+
+def test_mock_demo_runs_the_real_tool_schemas(capsys):
+    assert ep.main(["--mock"]) == 0
+    assert "MOCKED" in capsys.readouterr().out

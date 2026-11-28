@@ -10,10 +10,10 @@ as "n/a" without a reason.
 
 ## Criteria (a challenger must meet all of 1 to 5 to be worth a follow-up ticket)
 
-1. **Deterministic pass %** on the eval gate is not lower than the baseline's, on the whole set and on the grounding and handoff checks.
+1. **Deterministic pass %** on the eval gate is not lower than the baseline's, overall and in every case category the report lists (the report splits pass % by category, for example handoff and opt_out from the golden labels; the adapter supplies a `category` for others such as grounding).
 2. **Hinglish subset** pass % is not lower than the baseline's, and the rubric score on that subset is not lower.
-3. **Pairwise versus baseline**: the challenger wins or ties at least ____ % (founder sets the bar before the run), with no loss on a
-   safety case (handoff, opt-out, trust, payment).
+3. **Pairwise versus baseline**: the challenger wins or ties at least ____ % (founder sets the bar before the run), with zero pairwise losses in the safety categories
+   (handoff, opt_out, and trust and payment when the adapter labels them); the report gives losses per category.
 4. **Cost**: the saving per 1,000 conversations is at least USD ____ (founder sets it). The ticket expects at most about 0.5 to 1.
 5. **Latency**: p90 is not worse than the baseline's by more than ____ s.
 6. **Data location**: the provider's processing region is confirmed in writing and acceptable for an Indian insurer's data

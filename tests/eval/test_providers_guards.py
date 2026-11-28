@@ -74,3 +74,28 @@ def test_app_has_no_provider_endpoint_strings():
         text = path.read_text().lower()
         for marker in ("api.openai.com", "generativelanguage.googleapis.com", "api.sarvam.ai", "deepseek"):
             assert marker not in text, (path, marker)
+
+
+def test_baseline_real_client_also_needs_the_flag(monkeypatch):
+    for name in (ep.REAL_RUN_FLAG, ep.FOUNDER_YES_FLAG):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy-not-a-key")
+    with pytest.raises(ep.RealRunDisabled) as exc:
+        ep.real_client("claude-haiku-5-5")
+    assert ep.REAL_RUN_FLAG in str(exc.value)
+
+
+def test_baseline_needs_only_the_real_flag_not_founder_yes(monkeypatch):
+    monkeypatch.setenv(ep.REAL_RUN_FLAG, "1")
+    monkeypatch.delenv(ep.FOUNDER_YES_FLAG, raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(ep.RealRunDisabled) as exc:  # passes the flag gate, stops at the missing key
+        ep.real_client("claude-haiku-5-5")
+    assert "ANTHROPIC_API_KEY" in str(exc.value)
+
+
+def test_deepseek_model_names_are_refused_whatever_the_provider():
+    with pytest.raises(ValueError):
+        ep.MockClient("deepseek-chat", "openai", {})
+    with pytest.raises(ValueError):
+        ep.real_client("deepseek-chat")

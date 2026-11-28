@@ -59,3 +59,12 @@ def test_deepseek_is_excluded():
         assert "excluded" in str(exc)
     else:
         raise AssertionError("deepseek must be refused")
+
+
+def test_gemini_translation_keeps_a_property_named_additional_properties():
+    tool = {"name": "t", "description": "", "input_schema": {
+        "type": "object", "additionalProperties": False,
+        "properties": {"additionalProperties": {"type": "string"}}}}
+    params = ep.to_gemini_tools([tool])[0]["function_declarations"][0]["parameters"]
+    assert "additionalProperties" in params["properties"] and params["properties"]["additionalProperties"] == {"type": "string"}
+    assert params.get("additionalProperties") is None

@@ -15,8 +15,9 @@ ADAPTER POINT (expected names, to be wired later): ``Judges.rubric`` wraps ``scr
 ``Judges.pairwise`` wraps ``scripts/eval_pairwise.py`` (candidate versus baseline reply: "cand", "base" or "tie"); ``check`` wraps the
 deterministic checks of ``tests/eval/checks.py``. Until then the tests use plain lambdas.
 
-REAL RUN (OFF BY DEFAULT). ``real_client`` can build a LiteLLM-backed client, but only when BOTH ``RENEWALS_BAKEOFF_REAL`` and
-``RENEWALS_BAKEOFF_FOUNDER_YES`` are set to ``1`` AND the provider's own key variable is set. A founder yes is required before any
+REAL RUN (OFF BY DEFAULT). ``real_client`` can build a LiteLLM-backed client, but only when ``RENEWALS_BAKEOFF_REAL=1`` (the
+Anthropic baseline too: its key alone is no opt-in) and, for every non-Anthropic provider, ``RENEWALS_BAKEOFF_FOUNDER_YES=1`` as well,
+AND the provider's own key variable is set. A founder yes is required before any
 synthetic data is sent to a non-Anthropic provider: set the second variable only after that yes. Keys are read by variable NAME only
 (``RENEWALS_BAKEOFF_KEY_OPENAI``, ``..._GEMINI``, ``..._SARVAM``, ``ANTHROPIC_API_KEY`` for the baseline), never printed, logged or
 stored. LiteLLM is an optional import, not a requirement, and that branch is untested without it. DeepSeek is excluded (China-hosted;
@@ -52,8 +53,14 @@ class RealRunDisabled(RuntimeError):
 
 # ------------------------------------------------------------------------------------------------ providers and translation
 def _strip(schema: Any, drop: tuple[str, ...]) -> Any:
+    """Drop schema keywords; the keys of a ``properties`` map are property names, never keywords, so they are kept."""
     if isinstance(schema, dict):
-        return {k: _strip(v, drop) for k, v in schema.items() if k not in drop}
+        out: dict[str, Any] = {}
+        for k, v in schema.items():
+            if k in drop:
+                continue
+            out[k] = {name: _strip(sub, drop) for name, sub in v.items()} if k == "properties" and isinstance(v, dict) else _strip(v, drop)
+        return out
     if isinstance(schema, list):
         return [_strip(v, drop) for v in schema]
     return schema
@@ -108,7 +115,14 @@ PROVIDERS: dict[str, Provider] = {
 MODEL_PROVIDER = {"claude-haiku-5-5": "anthropic", "gpt-6-luna": "openai", "gemini-2.5-flash-lite": "gemini", "sarvam-105b": "sarvam"}
 
 
+def _refuse_excluded(*names: str) -> None:
+    for name in names:
+        if any(bad in name.lower() for bad in EXCLUDED):
+            raise ValueError(f"{name!r} is excluded (China-hosted; unsuitable for an Indian insurer's data)")
+
+
 def provider(name: str) -> Provider:
+    _refuse_excluded(name)
     if name.lower() in EXCLUDED:
         raise ValueError(f"provider {name!r} is excluded (China-hosted; unsuitable for an Indian insurer's data)")
     try:
@@ -122,6 +136,7 @@ class MockClient:
     """A scripted model client: ``replies`` maps a case id to a reply dict; ``latency_s`` in the reply is reported, never slept."""
 
     def __init__(self, model: str, provider_name: str, replies: dict[str, dict[str, Any]]):
+        _refuse_excluded(model)
         self.model, self.provider, self.replies, self.calls = model, provider(provider_name), replies, 0
 
     def complete(self, case: dict[str, Any], *, system: str, tools: list[dict[str, Any]]) -> dict[str, Any]:
@@ -131,8 +146,14 @@ class MockClient:
 
 
 def real_run_enabled() -> bool:
-    """True only with both flags set to 1. The default is off."""
+    """True only with both flags set to 1 (what a non-Anthropic provider needs). The default is off."""
     return os.environ.get(REAL_RUN_FLAG) == "1" and os.environ.get(FOUNDER_YES_FLAG) == "1"
+
+
+LITELLM_PREFIX = {"anthropic": "", "openai": "", "gemini": "gemini/", "sarvam": "openai/"}
+"""LiteLLM model prefix per provider. Sarvam speaks the OpenAI format, so it is routed as ``openai/`` with its own base URL, whose
+variable NAME is ``RENEWALS_BAKEOFF_BASE_SARVAM`` (the value is never written here). Untested without a paid call."""
+BASE_URL_ENV = {"sarvam": "RENEWALS_BAKEOFF_BASE_SARVAM"}
 
 
 def real_client(model: str) -> Any:
@@ -141,7 +162,10 @@ def real_client(model: str) -> Any:
     Needs ``RENEWALS_BAKEOFF_REAL=1``, ``RENEWALS_BAKEOFF_FOUNDER_YES=1`` and the provider's key variable (by name only; the value is
     never printed). The ``litellm`` import is optional and lazy. Untested without it.
     """
+    _refuse_excluded(model)
     prov = provider(MODEL_PROVIDER.get(model, ""))
+    if os.environ.get(REAL_RUN_FLAG) != "1":
+        raise RealRunDisabled(f"real runs are off: they need {REAL_RUN_FLAG}=1 (and, for a non-Anthropic provider, {FOUNDER_YES_FLAG}=1 after a founder yes)")
     if prov.needs_founder_yes and not real_run_enabled():
         raise RealRunDisabled(f"real runs are off: they need {REAL_RUN_FLAG}=1 and {FOUNDER_YES_FLAG}=1 and a founder yes first")
     if not os.environ.get(prov.key_env):
@@ -151,16 +175,22 @@ def real_client(model: str) -> Any:
     except ImportError as exc:
         raise RealRunDisabled("litellm is not installed (optional)") from exc
 
+    base_env = BASE_URL_ENV.get(prov.name)
+    litellm_model = LITELLM_PREFIX.get(prov.name, "") + model
+
     class _LiteLLMClient:  # pragma: no cover - needs a paid call
         def __init__(self) -> None:
             self.model, self.provider = model, prov
 
         def complete(self, case: dict[str, Any], *, system: str, tools: list[dict[str, Any]]) -> dict[str, Any]:
             start = time.monotonic()
-            resp = litellm.completion(model=model, api_key=os.environ[prov.key_env], tools=prov.translate_tools(tools),
+            extra = {"api_base": os.environ[base_env]} if base_env and os.environ.get(base_env) else {}
+            resp = litellm.completion(model=litellm_model, api_key=os.environ[prov.key_env], tools=prov.translate_tools(tools), **extra,
                                       messages=[{"role": "system", "content": system}, {"role": "user", "content": case["prompt"]}])
             usage = resp.usage
-            return {"text": resp.choices[0].message.content or "", "tool_calls": [], "input_tokens": usage.prompt_tokens,
+            message = resp.choices[0].message
+            calls = [neutral_tool_call_from_openai(c if isinstance(c, dict) else c.model_dump()) for c in (message.tool_calls or [])]
+            return {"text": message.content or "", "tool_calls": calls, "input_tokens": usage.prompt_tokens,
                     "output_tokens": usage.completion_tokens, "cache_read_tokens": 0, "cache_write_tokens": 0,
                     "latency_s": time.monotonic() - start}
 
@@ -174,6 +204,23 @@ class Judges:
 
     rubric: Callable[[dict[str, Any], dict[str, Any]], float]
     pairwise: Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], str]
+
+
+def case_language(case: dict[str, Any]) -> str | None:
+    """``labels.language`` (the golden set's place for it) first, then a top-level ``language``."""
+    return (case.get("labels") or {}).get("language") or case.get("language")
+
+
+def case_category(case: dict[str, Any]) -> str:
+    """An explicit ``category``, else ``handoff`` / ``opt_out`` from the golden labels, else ``general``."""
+    if case.get("category"):
+        return str(case["category"])
+    labels = case.get("labels") or {}
+    if "must_handoff" in labels or "must_not_handoff" in labels:
+        return "handoff"
+    if "consent_after" in labels:
+        return "opt_out"
+    return "general"
 
 
 def _percentile(values: list[float], q: int) -> float:
@@ -192,7 +239,7 @@ def _cost(prices: dict[str, dict[str, float]], model: str, reply: dict[str, Any]
 
 
 def run_bakeoff(cases: list[dict[str, Any]], baseline: Any, challengers: list[Any], *, check: Callable[[dict[str, Any], dict[str, Any]], bool],
-                judges: Judges, system: str = "", tools: list[dict[str, Any]] | None = None, mocked: bool = True) -> dict[str, Any]:
+                judges: Judges, system: str = "", tools: list[dict[str, Any]] | None = None, real_run: bool = False) -> dict[str, Any]:
     """Run every case through the baseline and each challenger with the same system text and tool schemas; return the figures."""
     from eval import providers as tp
 
@@ -204,27 +251,38 @@ def run_bakeoff(cases: list[dict[str, Any]], baseline: Any, challengers: list[An
         is_base = client is baseline
         replies = base_replies if is_base else {c["id"]: client.complete(c, system=system, tools=tools) for c in cases}
         passes = {c["id"]: bool(check(c, replies[c["id"]])) for c in cases}
-        hi = [c["id"] for c in cases if c.get("language") == "hinglish"]
+        hi = [c["id"] for c in cases if case_language(c) == "hinglish"]
         costs = [_cost(prices, client.model, replies[c["id"]]) for c in cases]
         lat = [float(replies[c["id"]]["latency_s"]) for c in cases]
         pair = None
+        losses = {c["id"]: False for c in cases}
         if not is_base:
             tally = {"cand": 0, "base": 0, "tie": 0}
             for c in cases:
-                tally[judges.pairwise(c, replies[c["id"]], base_replies[c["id"]])] += 1
+                verdict = judges.pairwise(c, replies[c["id"]], base_replies[c["id"]])
+                tally[verdict] += 1
+                losses[c["id"]] = verdict == "base"
             pair = {**tally, "cand_win_pct": 100.0 * tally["cand"] / len(cases) if cases else 0.0}
+        rubric = {c["id"]: judges.rubric(c, replies[c["id"]]) for c in cases}
+        by_category: dict[str, dict[str, Any]] = {}
+        for name in sorted({case_category(c) for c in cases}):
+            ids = [c["id"] for c in cases if case_category(c) == name]
+            by_category[name] = {"conversations": len(ids), "pass_pct": 100.0 * sum(passes[i] for i in ids) / len(ids),
+                                 "pairwise_losses": None if is_base else sum(losses[i] for i in ids)}
         rows.append({
             "model": client.model, "provider": client.provider.name, "conversations": len(cases),
             "pass_pct": 100.0 * sum(passes.values()) / len(cases) if cases else 0.0,
             "hinglish_conversations": len(hi),
             "hinglish_pass_pct": 100.0 * sum(passes[i] for i in hi) / len(hi) if hi else None,
-            "rubric_mean": sum(judges.rubric(c, replies[c["id"]]) for c in cases) / len(cases) if cases else 0.0,
+            "rubric_mean": sum(rubric.values()) / len(cases) if cases else 0.0,
+            "hinglish_rubric_mean": sum(rubric[i] for i in hi) / len(hi) if hi else None,
+            "by_category": by_category,
             "pairwise": pair,
             "cost_per_conversation_usd": None if any(x is None for x in costs) or not costs else sum(costs) / len(costs),
             "latency": {"p50_s": _percentile(lat, 50), "p90_s": _percentile(lat, 90)},
             "data_location": client.provider.data_location,
         })
-    return {"baseline": baseline.model, "mocked": mocked, "real_run": False, "prices_as_of": tp.pricing.PRICES_AS_OF,
+    return {"baseline": baseline.model, "mocked": not real_run, "real_run": real_run, "prices_as_of": tp.pricing.PRICES_AS_OF,
             "price_label": tp.pricing.LABEL, "models": rows}
 
 
@@ -244,6 +302,12 @@ def render_markdown(result: dict[str, Any]) -> str:
         pair = "baseline" if r["pairwise"] is None else _fmt(r["pairwise"]["cand_win_pct"], ".1f")
         lines.append(f"| {r['model']} | {r['pass_pct']:.1f} | {_fmt(r['hinglish_pass_pct'], '.1f')} | {r['rubric_mean']:.2f} | {pair} | "
                      f"{_fmt(r['cost_per_conversation_usd'], '.5f')} | {r['latency']['p50_s']:.2f} | {r['latency']['p90_s']:.2f} | {r['data_location']} |")
+    lines += ["", "Hinglish rubric (0-1) and pass % and pairwise losses per case category (a loss on a safety category blocks):", "",
+              "| Model | Hinglish rubric | Category | Pass % | Pairwise losses |", "|---|---|---|---|---|"]
+    for r in result["models"]:
+        for name, cat in r["by_category"].items():
+            lines.append(f"| {r['model']} | {_fmt(r['hinglish_rubric_mean'], '.2f')} | {name} | {cat['pass_pct']:.1f} | "
+                         f"{'baseline' if cat['pairwise_losses'] is None else cat['pairwise_losses']} |")
     return "\n".join(lines) + "\n"
 
 
@@ -256,12 +320,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     from eval import providers as tp
 
+    from app.ai.tools import TOOL_SCHEMAS
+
     cases = tp.synthetic_cases()
     base = MockClient(BASELINE, "anthropic", {c["id"]: tp.good_reply("ok", latency_s=1.0) for c in cases})
     others = [MockClient(m, MODEL_PROVIDER[m], {c["id"]: tp.good_reply("ok", latency_s=1.5) for c in cases})
               for m in ("gpt-6-luna", "gemini-2.5-flash-lite", "sarvam-105b")]
     judges = Judges(rubric=lambda c, r: 1.0, pairwise=lambda c, cand, b: "tie")
-    print(render_markdown(run_bakeoff(cases, base, others, check=lambda c, r: True, judges=judges)))
+    print(render_markdown(run_bakeoff(cases, base, others, check=lambda c, r: True, judges=judges, tools=TOOL_SCHEMAS)))
     return 0
 
 
