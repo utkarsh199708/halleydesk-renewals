@@ -318,3 +318,25 @@ def test_the_system_clock_never_sleeps_a_non_finite_time(monkeypatch):
     SystemClock().sleep(-1)
     SystemClock().sleep(0.25)
     assert slept == [0.0, 0.0, 0.25]
+
+
+def test_unknown_fields_on_the_page_itself_are_listed(stub, v2):
+    stub.page_override = {"items": load_fixture_items()[:1], "next_cursor": None, "total_count": 1}
+    page = v2.fetch_renewals_due(*WIDE)
+    assert len(page["items"]) == 1
+    assert page["extra_fields"] == ["page.total_count"]
+
+
+def test_an_unknown_premium_line_is_imported_and_listed(conn, stub, v2):
+    from app.v2.importer import import_due_report
+
+    stub.items[0]["policy"]["premium_breakdown"]["cess_synthetic"] = 120
+    report = import_due_report(conn, adapter=v2)
+    assert report["added"] == 7 and report["rejected"] == []
+    assert "policy.premium_breakdown.cess_synthetic" in report["extra_fields"]
+    row = conn.execute("SELECT id, record FROM renewals WHERE v2_renewal_id = ?", (V2_ID,)).fetchone()
+    assert db.from_json(row["record"], {})["policy"]["premium_breakdown_extra"] == {"cess_synthetic": 120}
+    assert "policy.premium_breakdown.cess_synthetic" in audit.list(conn, row["id"], action="record_imported")[0]["detail"]["extra_fields"]
+    from app.quotes.rules import as_record  # the quote path reads the stored record back with the strict model
+
+    assert as_record(db.from_json(row["record"], {})).policy.premium_breakdown is not None

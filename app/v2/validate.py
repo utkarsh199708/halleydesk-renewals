@@ -16,10 +16,13 @@ A problem names the field and the reason, never the value, so a report can be lo
 
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Iterable
+
+from pydantic import ValidationError
 
 from app.models import RenewalDue
 
@@ -372,9 +375,13 @@ def _extras(node: Any, table: dict[str, FieldSpec], prefix: str = "") -> list[st
         spec = table.get(path)
         if spec is None:
             found.append(path)
-        elif spec.type == OBJECT:
-            found += _extras(value, table, path + ".")
+        elif spec.type == OBJECT or (spec.type == ANY and isinstance(value, dict) and _has_children(table, path)):
+            found += _extras(value, table, path + ".")  # an ANY block (the qualified person) is looked into too
     return found
+
+
+def _has_children(table: dict[str, FieldSpec], path: str) -> bool:
+    return any(name.startswith(path + ".") for name in table)
 
 
 def _check(kind: str, raw: Any, table: dict[str, FieldSpec]) -> Report:
@@ -464,16 +471,51 @@ def check_ack(raw: Any) -> Report:
 CHECKS = {"status": check_status_update, "renewed_policy": check_renewed_policy}
 
 
+BREAKDOWN = "policy.premium_breakdown"
+BREAKDOWN_EXTRA = "premium_breakdown_extra"  # where unknown premium lines are kept, beside the breakdown
+
+
+def _set_aside_unknown_premium_lines(raw: dict[str, Any]) -> dict[str, Any]:
+    """A copy of the record with unknown lines of ``policy.premium_breakdown`` moved to
+    ``policy.premium_breakdown_extra``.
+
+    The breakdown model has a fixed set of lines and refuses others, and the stored record is read back with
+    that model when quotes are made. So an unknown line (a cess, a cover we do not price) is kept beside the
+    breakdown, where the open ``policy`` object holds it, and is listed under its own path by the check.
+    """
+    policy = raw.get("policy")
+    breakdown = policy.get("premium_breakdown") if isinstance(policy, dict) else None
+    if not isinstance(breakdown, dict):
+        return raw
+    unknown = [key for key in breakdown if f"{BREAKDOWN}.{key}" not in RENEWAL_DUE]
+    target = policy.get(BREAKDOWN_EXTRA, {})
+    if not unknown or not isinstance(target, dict):
+        return raw
+    result = copy.deepcopy(raw)
+    moved = result["policy"]["premium_breakdown"]
+    kept = result["policy"].setdefault(BREAKDOWN_EXTRA, {})
+    for key in unknown:
+        value = moved.pop(key)
+        kept.setdefault(key, value)
+    return result
+
+
 def parse_renewal_due(raw: Any) -> tuple[RenewalDue, Report]:
-    """The strict check, then the model. Extra fields are kept on the model. Raises ContractError."""
+    """The strict check, then the model. Extra fields are kept on the model. Raises ContractError.
+
+    A failure of a model rule the table does not have names each field it is about, never its value.
+    """
     report = check_renewal_due(raw)
     if not report.ok:
         raise ContractError(report)
     try:
-        return RenewalDue.model_validate(raw), report
-    except ValueError as error:  # the model has a rule the table above does not; still never repeat values
-        report.problems.append(Problem("(record)", BAD_VALUE, f"The RenewalDue fails a model rule ({type(error).__name__})"))
-        raise ContractError(report) from None
+        return RenewalDue.model_validate(_set_aside_unknown_premium_lines(raw)), report
+    except ValidationError as error:
+        paths = sorted({".".join(str(part) for part in item["loc"]) or "(record)" for item in error.errors()})
+        report.problems += [Problem(path, BAD_VALUE, f"{path} fails a rule of the record model") for path in paths]
+    except ValueError:
+        report.problems.append(Problem("(record)", BAD_VALUE, "The RenewalDue fails a rule of the record model"))
+    raise ContractError(_sorted(report))
 
 
 def list_paths(reports: Iterable[Report]) -> list[str]:
