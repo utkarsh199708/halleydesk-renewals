@@ -1,6 +1,6 @@
 """The journey state machine (PRD 11.5, rule R-2).
 
-A renewal moves only on a typed event: something the console did (a reminder),
+A renewal moves only on a typed event: a reminder (sent from the console, or by the scheduler),
 something the owner did in the channel (a message, a tap), or a verified event
 from the payment provider. ``TABLE`` lists every ``(state, event)`` pair that is
 allowed. ``transition`` is the only code that changes ``renewals.state``; any
@@ -47,7 +47,7 @@ EVENTS = tuple(sorted({event for _, event in TABLE}))
 # Who may cause each event. A choice, a confirmation and a change are the owner's taps only;
 # ``paid`` comes from the payment provider only. The assistant can cause one event: options_shown.
 ACTORS_FOR: dict[str, tuple[str, ...]] = {
-    "reminder_sent": ("operator", "system"),
+    "reminder_sent": ("operator", "system"),  # the console; the scheduler and the seeder
     "inbound": ("owner",),
     "options_shown": ("owner", "assistant", "simulated_assistant"),
     "choose": ("owner",),
