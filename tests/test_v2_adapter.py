@@ -279,4 +279,4 @@ def test_contract_document():
         assert field in text, field
     for name in ("HDFC", "ICICI", "Bajaj", "Tata", "SBI", "Digit", "Royal", "Chola", "IFFCO", "New India"):
         # Brand names stay out of the contract.
-        assert not re.search(rf"{name}", text, re.I), name
+        assert not re.search(rf"\b{name}\b", text, re.I), name

@@ -177,7 +177,9 @@ def test_clock_keeps_the_india_date_near_midnight():
 # Schema (PRD 12) and database rules (PRD 11.4)
 # --------------------------------------------------------------------------
 
-EIGHT_TABLES = {"renewals", "messages", "quote_sets", "payments", "policies", "audit_log", "v2_outbox", "settings"}
+# Eight tables in the first build; RR-16 added the ninth, the queue for reminders held by quiet hours.
+NINE_TABLES = {"renewals", "messages", "quote_sets", "payments", "policies", "audit_log", "v2_outbox", "settings",
+               "reminder_queue"}
 
 
 def _unique_columns(conn, table: str) -> set[str]:
@@ -191,10 +193,10 @@ def _unique_columns(conn, table: str) -> set[str]:
     return unique
 
 
-def test_schema_has_exactly_the_eight_tables(conn):
+def test_schema_has_exactly_the_nine_tables(conn):
     tables = {row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert tables == EIGHT_TABLES
-    assert set(db.TABLES) == EIGHT_TABLES
+    assert tables == NINE_TABLES
+    assert set(db.TABLES) == NINE_TABLES
 
 
 def test_schema_unique_keys(conn):
@@ -259,7 +261,7 @@ def test_a_fresh_file_gets_its_tables_on_first_connect(tmp_path):
     fresh = db.connect(tmp_path / "elsewhere" / "fresh.db")
     try:
         tables = {row["name"] for row in fresh.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert tables == EIGHT_TABLES
+        assert tables == NINE_TABLES
     finally:
         fresh.close()
 
