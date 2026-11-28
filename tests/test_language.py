@@ -117,7 +117,7 @@ def test_a_bare_value_is_english():
 
 
 def test_language_follows_each_message():
-    turns = ["See renewal options", "premium itna zyada kyun hai is baar?", "ok show me all insurers", "IDV kya hota hai?",
+    turns = ["View policy details", "premium itna zyada kyun hai is baar?", "ok show me all insurers", "IDV kya hota hai?",
              "What data do you need?"]
     assert [detect(t) for t in turns] == ["en", "hinglish", "en", "hinglish", "en"]
 

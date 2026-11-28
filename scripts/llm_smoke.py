@@ -9,7 +9,7 @@ Needs ANTHROPIC_API_KEY in the environment. The key is read by the SDK only; thi
 prints, stores or logs it.
 
 What it does: makes a temporary database, loads the renewals due with ``app.v2.importer.import_due``,
-and for Rohan Mehta and Ananya Deshpande sends the reminder, taps "See renewal options" and then
+and for Rohan Mehta and Ananya Deshpande sends the reminder, taps "View policy details" and then
 types each prompt, all through the real engine and the real model. For every prompt it records:
 
 * whether every figure in the reply is grounded in a tool result of the conversation;
@@ -182,7 +182,7 @@ async def run_prompts(indexes: list[int], show: bool) -> list[dict[str, Any]]:
             sent = send_reminder(renewal_id, "operator")
             if not sent.sent:
                 raise SystemExit(f"The reminder for {owner} was refused: {sent.reason}")
-            await handle_inbound(renewal_id, InboundMessage(kind="button", id="see_options", text="See renewal options"))
+            await handle_inbound(renewal_id, InboundMessage(kind="button", id="see_options", text="View policy details"))
             state = conn.execute("SELECT state FROM renewals WHERE id = ?", (renewal_id,)).fetchone()["state"]
             if state != "quotes_shown":
                 raise SystemExit(f"{owner} did not reach the price card (state {state}).")

@@ -1335,7 +1335,7 @@ def test_outbound_message_kinds_and_categories():
 
 def test_inbound_message_shapes():
     assert set(models.InboundMessage.model_fields["kind"].annotation.__args__) == {"text", "button", "list"}
-    tap = models.InboundMessage(kind="button", id="see_options", text="See renewal options")
+    tap = models.InboundMessage(kind="button", id="see_options", text="View policy details")
     assert tap.is_tap and tap.id == "see_options"
     typed = models.InboundMessage(kind="text", text="I choose SBI General")
     assert not typed.is_tap and typed.id is None
@@ -1385,7 +1385,7 @@ def test_status_update_and_ack():
     assert update.channel == "whatsapp"
     assert update.model_dump(mode="json")["occurred_at"] == "2026-11-25T10:00:00+05:30"
     assert set(models.STATUS_EVENTS) == set(models.StatusUpdate.model_fields["event"].annotation.__args__)
-    assert len(models.STATUS_EVENTS) == 10
+    assert len(models.STATUS_EVENTS) == 11  # opted_in joined with START (RR-23)
     with pytest.raises(ValidationError):
         models.StatusUpdate(renewal_id="V2-RNW-000001", event="purchased", occurred_at=clock.now(), idempotency_key="k")
     with pytest.raises(ValidationError):  # the time must carry its offset

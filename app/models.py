@@ -38,6 +38,7 @@ STATUS_EVENTS = (
     "paid",
     "issued",
     "opted_out",
+    "opted_in",
     "needs_person",
     "closed",
 )
@@ -254,7 +255,7 @@ class StatusUpdate(_Closed):
     renewal_id: str = Field(min_length=1)  # the platform's id, from the IN record
     event: Literal[
         "reminded", "replied", "quote_viewed", "insurer_chosen", "payment_pending",
-        "paid", "issued", "opted_out", "needs_person", "closed",
+        "paid", "issued", "opted_out", "opted_in", "needs_person", "closed",
     ]
     occurred_at: AwareDatetime  # India time with offset
     channel: Literal["whatsapp"] = "whatsapp"

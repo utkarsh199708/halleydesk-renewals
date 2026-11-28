@@ -70,6 +70,13 @@ OTHER_ACTIONS = (
     # A payment link that is open when a person takes the conversation: the pay page holds it until the
     # hand-back. Detail {payment_id, amount, reason}.
     "payment_link_paused",
+    # Opt-out, the confirm card and START (PRD 4.8). The confirm card was sent for a message that may ask us
+    # to stop and is not clear: detail {message_id, again}. The owner tapped "No, keep them": detail {}.
+    "opt_out_confirm_offered",
+    "opt_out_confirm_declined",
+    # The owner typed START after an opt-out. Detail {source, opted_out_at, earlier_consent_at,
+    # earlier_consent_source}: the consent record that the restoration replaced.
+    "opted_in",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS
