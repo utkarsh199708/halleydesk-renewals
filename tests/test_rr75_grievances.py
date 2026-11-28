@@ -105,6 +105,7 @@ COMPLAINTS = [
     "Give me my policy tomorrow else I go to court", "Claim not paid, delaying for ages, will file FIR against you",
     "Nobody helped when I complained, the ticket is closed but nothing was done", "I got cheated by your agent last week",
     "Your dealer scammed me", "Total cheating, I want to complain", "Wrongly charged twice and no reply, legal notice coming",
+    "What a scam company, complaining to IRDAI now", "How dare you cheat me, IRDAI complaint done", "Where is my money, you cheats, I already complained to IRDAI", "You sent me a fake link and I lost my money", "mujhe koi complaint nahi karni thi, par aap log meri complaint nahi dal rahe", "My car was stolen, you people are delaying my claim, I will file an FIR", "Accident claim rejected, I will file an FIR against the company",
     "I will file an FIR", "complaint nahi suni aapne", "my father was cheated by your agent",
     "still no refund, I will go to court if not done by Friday", "you scammed my brother and me",
 ]
@@ -402,3 +403,69 @@ def test_grievance_id_beyond_sqlite_is_refused_not_a_500(client):
     for big in (2**63, 2**70):
         assert client.post(f"/api/console/grievances/{big}", json={"status": "resolved"}).status_code == 422
     assert client.post("/api/console/grievances/0", json={"status": "resolved"}).status_code == 422
+
+
+# One group per rule, written before the rule was changed: every string is a close rewording of a past miss.
+RULE_GROUPS = {
+    "irdai-process-question-with-another-complaint": (
+        [
+            "How do I complain, you people are frauds?", "How do I complain to IRDAI, you people are frauds?",
+            "How do I complain about you cheating me?", "How do I complain to IRDAI about you cheating me?",
+            "How do I report you to IRDAI, you scammed me", "What is the way to complain to IRDAI against you thieves",
+            "How do I complain to IRDAI and go to consumer court?",
+            "Where do I take legal action to IRDAI and consumer court?",
+            "How do I complain to IRDAI? I will send a legal notice too",
+            "What else can I do but complain to IRDAI, I am doing it today",
+            "How about I complain to IRDAI then?",
+            "How can I complain to IRDAI? You took my money and sent no policy",
+        ],
+        [
+            "Just asking, how would I complain to IRDAI?", "Is there a way to complain to IRDAI?",
+            "How do I complain to IRDAI if needed?", "What is the process to complain to IRDAI?",
+            "Where do I write to IRDAI for a policy query?", "Can I approach the IRDAI ombudsman later if needed?",
+        ],
+    ),
+    "court-threat": (
+        [
+            "You charged me twice, I'm going to court tomorrow", "Payment done 10 days ago, policy missing, kal court jaunga",
+            "Wrong amount debited, tomorrow I will go to court", "I am going to court tomorrow because you overcharged me",
+            "Double debit hua, kal court jaunga", "Cover note kahan hai? kal tak nahi aaya to court jaunga",
+        ],
+        [
+            "Going to court on Friday for my hearing, nothing to worry, renew my policy",
+            "I will go to court tomorrow for my divorce, call me next week", "Kal court jaunga property case ke liye, parso baat karte hain",
+            "Going to court tomorrow, please send the quote on WhatsApp",
+        ],
+    ),
+    "fir-over-a-claim": (
+        [
+            "My accident claim is being ignored, I will file an FIR", "My theft claim is slow, nobody replies, I will file an FIR",
+            "Claim ke liye teen mahine se wait kar raha hu, FIR karunga",
+        ],
+        [
+            "Accident hua, FIR karunga kal, claim ke liye kya chahiye?", "My car was stolen, I will file an FIR and let you know",
+            "A tree fell on my car, I will lodge an FIR, will the claim cover it?",
+        ],
+    ),
+    "closed-complaint": (
+        [
+            "I complained, they fixed it, and the same error showed up again",
+            "Complaint resolved last month, the wrong charge appeared again this month",
+            "I complained and it was fixed, but the same issue is happening once more",
+            "I complained last week, they closed it, but the problem is back", "Complaint was closed, but the wrong charge returned",
+        ],
+        [
+            "I complained earlier and it was resolved, came back to renew",
+            "I complained last time, it got fixed, back to renew now",
+            "My complaint got resolved last month, thanks, I am back to renew",
+        ],
+    ),
+}
+_GROUP_CASES = [(g, t, True) for g, (pos, _) in RULE_GROUPS.items() for t in pos] + [
+    (g, t, False) for g, (_, neg) in RULE_GROUPS.items() for t in neg
+]
+
+
+@pytest.mark.parametrize("group,text,expected", _GROUP_CASES)
+def test_rule_group_paraphrases(group, text, expected):
+    assert grievance.is_complaint(text) is expected, (group, text)

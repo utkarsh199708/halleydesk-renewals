@@ -67,9 +67,11 @@ _OTHER_CO = re.compile(
     r"|\bother\s+(?:insurers|insurances|companies|agents|dealers|brokers)\b"
 )
 
+# Threats that are a step against us even inside a hypothetical question.
+_THREAT_STRICT = re.compile(r"\b(?:sue you|legal notice|against you|take you to)\b")
 # Threats of a step: always a complaint (unless negated).
 _THREAT = re.compile(
-    r"\b(?:shikay[ae]t\w*|ombudsman|"
+    r"\b(?:shikay[ae]t\w*|"
     r"consumer (?:court|forum|commission|case|complaint|protection)|legal (?:notice|action)|sue you|"
     r"(?:file|filing|lodge|lodging|register)\w* (?:an |a |the )?fir(?: \w+){0,2} (?:against|on) (?:you|u|your|aap|the company|this company|the dealer)|"
     r"fir (?:against|on|par|pe) (?:you|u|your|aap|company|dealer)|"
@@ -81,12 +83,30 @@ _FIR_FUTURE = re.compile(r"\b(?:will|going to|gonna) (?:file|lodge)\w* (?:an |a 
 # The FIR of a claim needs an event (an accident, a theft). It is not one when what the owner says outside any
 # question blames someone or says the claim is stuck: "you keep delaying my claim", "pending 3 months".
 _EVENT_WORDS = re.compile(
-    r"\b(?:accident|theft|stolen|steal\w*|chori|collision|damaged?|burglary|robbery|break in|was hit|got hit|hit and run|fire)\b"
+    r"\b(?:accident|theft|stolen|steal\w*|chori|collision|damaged?|burglary|robbery|break in|was hit|got hit|hit and run|fire|fell)\b"
 )
-_BLAME = re.compile(
-    r"\b(?:you|your|aap|aapne|no one|nobody|koi nahi|pending|stuck|hold|rejected|denied|refused|delay\w*|not|nahi|nahin|"
-    r"since|months?|weeks?|unpaid|harass\w*|no reason|keep|still)\b"
+# Something wrong, said in plain words. Used with a subject (the claim, a court threat), never alone.
+_NEG_STATE = re.compile(
+    r"\b(?:not|no|nahi|nahin|never|nothing|missing|twice|charged|wrong|still|lost|delay\w*|late|pending|stuck|hold|ignor\w*|"
+    r"refus\w*|reject\w*|den(?:y|ied)|fail\w*|problem|issue|error|mistake|ages|forever|waiting|slow|months?|weeks?|"
+    r"charg\w*|overcharg\w*|debit\w*|deduct\w*|double|extra|cut|"
+    r"unpaid|harass\w*|keep|kept)\b"
 )
+# Something the company did, in the owner's words: "you overcharged me", "aapne ...".
+_YOU_DID = re.compile(r"\b(?:you|u) (?:\w+ )?\w+ed\b|\b(?:aapne|tumne)\b")
+_CLAIM_WORD = re.compile(r"\bclaims?\b")
+_YOU_FAULT = re.compile(r"\b(?:you|your|aap|aapne)\b(?: \w+){0,3} (?:delay\w*|reject\w*|ignor\w*|refus\w*|den(?:y|ied|ying)|not|keep|kept)\b")
+_NOBODY_ACTS = re.compile(r"\b(?:no one|nobody|koi nahi)\b(?: \w+){0,2} (?:process\w*|help\w*|settl\w*|respond\w*|answer\w*|call\w*|look\w*)")
+
+
+def _claim_blamed(told: str) -> bool:
+    """Outside any question, the owner says the claim is stuck or someone is failing it."""
+    return bool(
+        (_CLAIM_WORD.search(told) and _NEG_STATE.search(told)) or _YOU_FAULT.search(told) or _NOBODY_ACTS.search(told)
+    )
+
+
+_OMBUDSMAN = re.compile(r"\bombudsman\b")
 _STRONG_CASED = re.compile(r"\bFIR (?:karunga|karungi|karuga|darj|lodge)\b")
 # Open anger or an accusation of cheating.
 _ANGER = re.compile(
@@ -100,14 +120,8 @@ _COURT_GO = re.compile(
     r"\b(?:(?:will|gonna|going to|am going to) (?:go to |approach )?(?:the )?(?:consumer )?court|(?:i|we) go to (?:the )?(?:consumer )?court|court jaa?(?:u)?n?g[ai]|jaa?unga court)\b"
 )
 _DAY_WORDS = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today|kal|parso|tonight)\b")
+# A matter of the owner's own life: a court date with nothing to do with us.
 _OWN_LIFE = re.compile(r"\b(?:hearing|date|land|property|divorce|family|personal|my own|my case|custody)\b")
-# What the owner is angry about, in the same sentence as a court threat: no policy, no refund, paid for nothing.
-_GRIEVANCE_CUE = re.compile(
-    r"\b(?:refund\w*|money back|my money|cheat\w*|fraud\w*|scam\w*|nothing|still no|"
-    r"not (?:received|paid|settled|given|issued|get|got)|nahi (?:aayi|aaya|mila|mili)|"
-    r"(?:no|not|nahi|nahin|never|where|still)\b[^.!?]*\bpolicy|policy\b[^.!?]*\b(?:not|nahi|nahin|no|never|bhejo|do|dedo|issue|give|send)|"
-    r"paid\b[^.!?]*\b(?:no|nothing|not|still))\b"
-)
 _ULTIMATUM = re.compile(r"\b(?:or|if|agar|warna|varna|otherwise|unless|else)\b")
 _DEMAND = re.compile(r"\b(?:refund\w*|money back|my money|paisa wapas|compensat\w*|settle\w*|resolve\w*|policy)\b")
 # A regulator or the police named next to a threat. Reading the website, an IRDAI rule or a police report
@@ -156,9 +170,10 @@ _DISPUTED_BEFORE = re.compile(r"\b(?:say|says|said|claim|claims|claimed|kehte|bo
 # The owner disputes the closing when the problem is back or nothing was done, not when "still" or "nobody" turns
 # up in an unrelated thought ("still happy", "nobody needs to call").
 _DISPUTED_AFTER = re.compile(
-    r"\b(?:but (?:it|they|the problem|the issue|nothing|nobody|that|this) (?:is |was |has )?(?:not|still|nahi)|but (?:not|nahi)|"
-    r"without (?:doing|actually|any)|(?:problem|issue|same thing|same problem|it)\b[^.!?]{0,12}\b(?:back|again|persists?|"
-    r"continues?|remains?|returned)|came back|happened again|still (?:not|no|facing|there|pending|broken)|"
+    r"\b(?:(?:problem|issue|error|charge|bug|thing|it|same \w+|wrong \w+)\b[^.!?]{0,20}?\b(?:back(?! to\b)|again(?! thanks?\b)|"
+    r"once more|returned|persist\w*|reappear\w*|showed up|recurr\w*)|came back(?! to\b)|happened again|"
+    r"but (?:it|they|the problem|the issue|nothing|nobody|that|this) (?:is |was |has )?(?:not|still|nahi)|but (?:not|nahi)|"
+    r"without (?:doing|actually|any)|still (?:not|no|facing|there|pending|broken)|"
     r"nobody (?:answers?|replied|replies|called|calls me|responds?|helped|came)|nahi hua)\b"
 )
 
@@ -173,8 +188,13 @@ def _closed_for_real(plain: str) -> bool:
 
 # Fraud words count as an accusation: aimed at someone, an intensified noun, or said as a clause of its own. A
 # fraud call, alert, message or protection add-on is a product or a third party, not an accusation.
-_FW = (r"(?:fraud\w*|scam\w*|fake)(?! (?:call|calls|alert|alerts|sms|message|messages|link|links|protection|cover\w*|"
-       r"add on|insurance|detection|number|numbers))")
+_FW = r"(?:fraud\w*|scam\w*|fake)"
+# A fraud call, alert, message or protection add-on is a product or a third party, not an accusation. Said to us
+# ("your fake message", "you sent me a fake link") it still is one.
+_PRODUCT_PHRASE = re.compile(
+    r"\b(?:fraud\w*|scam\w*|fake) (?:call|calls|alert|alerts|sms|message|messages|link|links|protection|cover\w*|"
+    r"add on|insurance|detection|number|numbers)\b"
+)
 _AIMED = re.compile(
     rf"\b(?:you|u|ye|yeh|aap|aapne|tum|tumne|company|dealer|agent|insurer|service)\b(?: \w+){{0,3}} {_FW}\b"
     rf"|\b(?:this|that|it)\b(?: \w+){{0,4}} (?:is|are|was|seems|looks|hai) (?:a |an |the |total |pure )?{_FW}\b"
@@ -187,6 +207,7 @@ _CLAUSE_NOUN = re.compile(rf"^\s*{_NOUNS}\s*[!.?]*\s*$")
 _YOU_FRAUD = re.compile(r"\b(?:you|u|aap|tum)\b(?: \w+){0,3} (?:fraud\w*|scam\w*|cheat\w*|thie\w+|crooks?)")
 # A doubt the owner holds, or has taken back in the same sentence ("I was worried it is a scam but the policy arrived").
 _SUSPECT = re.compile(r"\b(?:worried|thought|feared|afraid|suspected|doubt\w*|wondered|knew)(?: \w+){0,4} (?:scam|fraud|fake)\w*")
+_CONFIRMED = re.compile(r"\b(?:was right|were right|turned out|confirmed|now i know|knew it|proved)\b")
 _RETRACTED = re.compile(r"\b(?:arrived|came|got it|genuine|relieved|all good|my bad|i was wrong|please renew)\b")
 # A negator right before the word, in the same clause: "no complaints", "not fake", "no cheating", "koi shikayat
 # nahi" (when "nahi" ends the clause or goes with "hai"/"thanks", not when a verb follows). A comma or full stop in
@@ -207,11 +228,13 @@ _COMPANY_ACTS = re.compile(r"\b(?:aap|aapne|tum|tumne|log)\b")
 
 
 def _strip_own_no_complaint(raw: str) -> str:
+    """Remove "complaint nahi karni" (the owner will not complain) but keep "aap meri complaint nahi dal rahe" (the
+    company is not taking it). The company is looked for in the same clause only."""
     def keep_or_blank(found: re.Match) -> str:
-        around = raw[max(0, found.start() - 24):found.start()]
-        after = raw[found.end():found.end() + 12]
-        if _COMPANY_ACTS.search(around) or re.match(r"\w*\s*(?:rahe|rahi|raha)\b", after) \
-                or _COMPANY_ACTS.search(raw[found.end():found.end() + 14]):
+        start = max(raw.rfind(mark, 0, found.start()) for mark in ",.;!?") + 1
+        ends = [i for i in (raw.find(mark, found.end()) for mark in ",.;!?") if i != -1]
+        clause = raw[start:min(ends) if ends else len(raw)]
+        if _COMPANY_ACTS.search(clause) or re.match(r"\w*\s*(?:rahe|rahi|raha)\b", raw[found.end():found.end() + 12]):
             return found.group(0)
         return " "
     return _OWN_NO_COMPLAINT.sub(keep_or_blank, raw)
@@ -225,8 +248,10 @@ _ASKS = re.compile(
 )
 # A question about how to reach the regulator ("How can I complain to IRDAI?") is a question about a process, not a
 # complaint, unless it carries an intent ("I will ..."): that goes to the grievance officer only as a threat.
-_PROCESS_Q = re.compile(r"^(?:if (?:needed|required|necessary),? )?(?:how|what|where|which|when|kaise|kya|can i|could i|may i)\b")
-_INTENT = re.compile(r"\b(?:will|going to|gonna|karunga|karungi|dunga|jaunga|jaungi|want to|wish to|have to)\b")
+_INTENT = re.compile(
+    r"\b(?:will|going to|gonna|karunga|karungi|dunga|jaunga|jaungi|want to|wish to|have to|am doing|doing it|already|"
+    r"how about|what else|then|have (?:complained|reported|written))\b"
+)
 # "What if I need to complain later?", "can I go to the consumer court if needed?": a hypothetical question.
 _HYPOTHETICAL = re.compile(r"\b(?:what if|if (?:needed|required|necessary|i need|i ever|there is a need)|in case|later on|in future|zarurat)\b")
 _COVER_WORDS = re.compile(r"\b(?:cover\w*|claims?|insurance)\b")
@@ -267,6 +292,8 @@ def _clause_accuses(clause: str, question: bool) -> bool:
         return False
     if _COVER_WORDS.search(c) and question and not _YOU.search(c) and not _ME_VICTIM.search(c):
         return False
+    if not (_YOU.search(c) or _ME_VICTIM.search(c)):
+        c = _PRODUCT_PHRASE.sub(" ", c)
     if _about_someone_else(c) and not (_ANGER.search(c) and _ME_VICTIM.search(c) and _THIRD.search(c)
                                        and not _OTHER_CO.search(c)):
         return False
@@ -285,8 +312,7 @@ def is_complaint(text: str | None) -> bool:
     "grievance officer number", "Fraud protection add-on available?") is not a complaint. A question mark
     later in the message never switches the words off.
     """
-    if _STRONG_CASED.search(text or ""):
-        return True
+    fir_hinglish = bool(_STRONG_CASED.search(text or ""))
     raw = _strip_own_no_complaint(_prepare(text))
     raw = _NEGATED.sub(" ", raw)  # the negator is looked for with punctuation kept
     raw = _COMPLAIN_TO_FAMILY.sub(" ", raw)
@@ -296,46 +322,67 @@ def is_complaint(text: str | None) -> bool:
     if _CLOSED_PAST.search(plain_all) and _closed_for_real(plain_all):
         raw = _CLOSED_PAST.sub(" ", raw)
     raw = _MACHINERY.sub(" ", raw)
-    plain_all = consent.normalise(raw)
+    if re.search(r"\bcomplaint\b", plain_all) and re.search(r"\b(?:resolved|fixed|solved|sorted|closed)\b", plain_all) and _DISPUTED_AFTER.search(plain_all):
+        return True  # "complaint resolved last month, the wrong charge appeared again"
     previous = ""
+    process_asked = False
+    other_grief = False
     for sentence in _SENTENCE_SPLIT.split(raw):
         plain = consent.normalise(sentence)
         if not plain:
             continue
         before_this, previous = previous, plain
         question = sentence.rstrip().endswith("?")
-        process_q = bool(_PROCESS_Q.match(_GREETING.sub("", plain))) and not _INTENT.search(plain)
-        if process_q and re.search(r"\birdai?\b", plain):
-            continue  # "How can I complain to IRDAI?" asks about a process
-        hypothetical = (question or bool(_ASKS.match(_GREETING.sub("", plain)))) and bool(_HYPOTHETICAL.search(plain)) \
-            and not _INTENT.search(plain)
-        if not hypothetical:
-            if _THREAT.search(plain) or (_THREATENS.search(plain) and not (_THIRD_PEOPLE.search(plain) and not _YOU.search(plain))):
+        asks_start = bool(_ASKS.match(_GREETING.sub("", plain)))
+        # How to reach the regulator ("How can I complain to IRDAI?"): only the regulator rules step aside, every
+        # other rule still reads the sentence.
+        process_q = (question or asks_start) and not _INTENT.search(plain) and bool(re.search(r"\birdai?\b", plain))
+        hypothetical = (question or asks_start) and bool(_HYPOTHETICAL.search(plain)) and not _INTENT.search(plain)
+        if process_q:
+            process_asked = True
+        elif _GRIEF.search(plain):
+            other_grief = True
+        if _THREAT.search(plain):
+            if not (hypothetical and not re.search(r"\b(?:you|your|aap)\b", plain)) or _THREAT_STRICT.search(plain):
                 return True
-            if _OWN_COMPLAINT.search(plain) or (_FILE_COMPLAINT.search(plain) and _FIRST_PERSON.search(plain)):
-                return True
-        if _FIR_FUTURE.search(plain):
-            asked = " ".join(c for i, c in enumerate(_CLAUSE_SPLIT.split(sentence))
-                             if question and i == max((j for j, x in enumerate(_CLAUSE_SPLIT.split(sentence)) if x.strip()), default=-1))
-            told = consent.normalise(sentence.replace(asked, " ")) if asked else plain
+        if _OMBUDSMAN.search(plain) and not (process_q or hypothetical):
+            return True
+        if _THREATENS.search(plain) and not (process_q or hypothetical) \
+                and not (_THIRD_PEOPLE.search(plain) and not _YOU.search(plain)):
+            return True
+        if not (process_q or hypothetical) and (
+            _OWN_COMPLAINT.search(plain) or (_FILE_COMPLAINT.search(plain) and _FIRST_PERSON.search(plain))
+        ):
+            return True
+        # an FIR: a threat, unless it is the FIR of the owner's own accident or theft and nobody is blamed
+        if _FIR_FUTURE.search(plain) or (fir_hinglish and re.search(r"\bfir\b", plain)):
+            parts = [c for c in _CLAUSE_SPLIT.split(sentence) if c.strip()]
+            asked = parts[-1] if question and parts else ""
+            told = consent.normalise(" ".join(parts[:-1] if asked else parts))
             claim_question = bool(asked and _COVER_WORDS.search(asked))
-            if _BLAME.search(told) or not (_EVENT_WORDS.search(told) or claim_question):
+            if _claim_blamed(told) or not (_EVENT_WORDS.search(told) or claim_question):
                 return True
+        # going to court: a threat unless it is a date in the owner's own life or a plain errand
         if _COURT_GO.search(plain):
-            if _GRIEVANCE_CUE.search(f"{before_this}. {plain}") or (_ULTIMATUM.search(plain) and _DEMAND.search(plain)):
+            near = f"{before_this}. {plain}"
+            if _ULTIMATUM.search(near) and _DEMAND.search(near) and _ULTIMATUM.search(plain):
                 return True
-            if not (_OWN_LIFE.search(plain) or _DAY_WORDS.search(plain)):
+            if _OWN_LIFE.search(plain):
+                pass
+            elif _NEG_STATE.search(near) or _YOU_DID.search(near) or not _DAY_WORDS.search(plain):
                 return True
-        # a doubt the owner holds ("I suspected fraud and I was right") unless taken back in this sentence
-        if _SUSPECT.search(plain) and not _RETRACTED.search(plain) and not _about_someone_else(plain):
+        # a doubt the owner holds ("I suspected fraud and I was right"): a complaint when it comes with a grief,
+        # is aimed at us or turned out true, unless taken back in this sentence
+        if _SUSPECT.search(plain) and not _RETRACTED.search(plain) and not _about_someone_else(plain) and (
+            _GRIEF.search(plain) or _YOU.search(plain) or _CONFIRMED.search(plain)
+        ):
             return True
         text_wo_doubt = plain if not _RETRACTED.search(plain) else _SUSPECT.sub(" ", plain)
         clauses = [c for c in _CLAUSE_SPLIT.split(sentence)]
         last = max((i for i, c in enumerate(clauses) if c.strip()), default=-1)
         accused = False
         whole_cover_question = bool(
-            _ASKS.match(_GREETING.sub("", plain)) and _COVER_WORDS.search(plain)
-            and not _YOU.search(plain) and not _ME_VICTIM.search(plain)
+            asks_start and _COVER_WORDS.search(plain) and not _YOU.search(plain) and not _ME_VICTIM.search(plain)
         )
         for i, clause in enumerate(clauses):
             if whole_cover_question:
@@ -351,7 +398,8 @@ def is_complaint(text: str | None) -> bool:
             return True
         if accused and _only_asks(sentence, text_wo_doubt) and _later_grief(raw, sentence):
             return True
-    return False
+    # "How can I complain to IRDAI? You took my money and sent no policy": the question carries a grief
+    return process_asked and other_grief
 
 
 def _later_grief(raw: str, sentence: str) -> bool:
