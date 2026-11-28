@@ -13,9 +13,11 @@ One turn, in order:
    (those two tools return nothing it needs), the turn ends there: the results are stored with
    the history and no further model call is made.
 4. Check the draft with ``grounding.verify`` (figures, wording, and the language of the turn).
-   A failed draft gets one retry that names the offending text. A second failure is replaced by
-   the simulated assistant's reply; when the figures or the wording failed, a person is asked to
-   help as well (PRD 4.8).
+   The draft may state a figure by reference (``{{get_quotes[SBI General].premium}}``): code fills
+   it in from the tool results of this conversation, and what the owner is sent is the filled-in
+   text (``Verdict.text``), never the draft with its braces. A failed draft gets one retry that
+   names the offending text. A second failure is replaced by the simulated assistant's reply; when
+   the figures or the wording failed, a person is asked to help as well (PRD 4.8).
 5. A refusal, a cut-off reply, any SDK error or a timeout gives the simulated assistant's reply
    for the same message, labelled as such. Nothing is ever sent to the owner before the turn
    ends, so a fallback is always clean.
@@ -143,17 +145,40 @@ ONLY_AN_OFFER = re.compile(
     r"\bif\b|\bwould\s+you\b|\bshall\s+I\b|\bshould\s+I\b|\bdo\s+you\s+want\b|\bwant\s+me\s+to\b|\blet\s+me\s+know\b|"
     r"\bjust\s+(?:say|ask|type)\b|\bchah(?:ein|en|e|te|ti)\b|\bagar\b|\?|"
     # an instruction to the owner: "Tap Talk to a person and ...", "... once you tap ...", "When you tap ..., I'll ask ..."
-    r"\btap\b|\bpress\b|\bbutton\b|\b(?:when|once|after|as\s+soon\s+as)\s+you\b|\bjab\s+aap\b",
+    r"\btap\b|\bpress\b|\bbutton\b|\b(?:when|once|after|as\s+soon\s+as)\s+you\b|\bjab\s+aap\b|"
+    # the same in Roman-script Hindi
+    r"\bagr\b|\byadi\b",
     re.I,
 )
 """Words that make such a sentence an offer ("If you'd like, I'll ask a person"), a question, or an
 instruction that says what a tap would do ("Tap Talk to a person and a member of the team will call you")."""
+ONLY_IF_HINGLISH = re.compile(
+    # a clause that ends in "toh" after a word that states a wish or a condition: "aap chaho toh", "zaroorat ho toh",
+    # "aap kahein toh", "zaroorat pade toh" (not "kaam ho to jayega", and not "..., toh maine team ko bol di hai")
+    r"\b(?:chah(?:ein|en|e|te|ti|o|iye|enge|oge)|ho|hon|pade|kah(?:ein|en|enge|o|iye)|bol(?:ein|en|enge|o|iye)|"
+    r"bata(?:iye|yiye|yein)|likh(?:iye|ein|enge)|bhej(?:iye|ein|enge))\s+toh?\b"
+    r"(?!\s+(?:maine|ja\w*|gay\w*|chuk\w*|rah\w*|sakt\w*)\b)"
+    # an instruction to the owner: "Talk to a person dabaiye aur ...", "... dabane par ...", "person likhiye",
+    # "likh kar bhejiye", "bataiye" (not "dabaya hai", "dabaav", "likh kar bhej di hai")
+    r"|\bdaba(?:iye|yein|ein|o|yenge|enge|ne\s+par|ne\s+se|kar)\b"
+    r"|\blikh(?:iye|ein|\s+kar\s+bhej(?:iye|ein|o|na))\b|\bbata(?:iye|yiye|yein)\b|\bboliye\b|\bkahiye\b",
+    re.I,
+)
+"""A condition or an instruction in Roman-script Hindi with no "agar". It makes an offer of what comes AFTER it:
+"Aap chaho toh team ka ek person aapko call karega", "Talk to a person dabaiye aur team ka ek member aapko
+call karega". So it is read only up to the end of the words that say a person is coming: after them it is about
+something else ("Team ka ek person aapko call karega, kuch aur ho toh bataiye")."""
+THEREFORE_HINGLISH = re.compile(r"\b(?:isliye|isiliye|is\s+liye|is\s+wajah\s+se|maine)\b", re.I)
+"""After the condition, a word that states the handoff as a fact: "Claim ka sawaal ho toh team hi bata sakti hai,
+isliye team ka ek person aapko call karega", "..., maine team ke ek person ko bol di hai"."""
 NOT_AN_INSTRUCTION = re.compile(
     # "so there is no need to tap anything", "you do not need to press any button", "nothing to tap for now"
     r"\b(?:no\s+need|nothing|not\s+need|n't\s+need|n’t\s+need|need\s+not|not\s+have|n't\s+have|n’t\s+have|without)\b"
     r"[^.?!\n,;:]{0,25}\b(?:tap\w*|press\w*|buttons?)\b(?:\s+(?:any|a|the)\s+buttons?\b)?"
     # "once you are free", "after you renew": a later time, not something the owner has to do in the chat
-    r"|\b(?:when|once|after|as\s+soon\s+as)\s+you\s+(?!(?:tap|press|click|choose|select|type|reply|say|ask|send|use|hit)\b)",
+    r"|\b(?:when|once|after|as\s+soon\s+as)\s+you\s+(?!(?:tap|press|click|choose|select|type|reply|say|ask|send|use|hit)\b)"
+    # "aapko kuch dabane ki zaroorat nahi hai"
+    r"|\bdaba\w*(?:\s+ki)?\s+(?:zaroorat|zarurat|jarurat)\s+nah(?:i|in)\b",
     re.I,
 )
 """Words that only look like such an instruction. A handoff that is said to be done stays one when the sentence
@@ -326,8 +351,14 @@ def says_person_asked(text: str | None) -> bool:
     text = text or ""
     for start, end in sentences(text):
         sentence = text[start:end]
-        if PERSON_ASKED.search(sentence) and not ONLY_AN_OFFER.search(NOT_AN_INSTRUCTION.sub(" ", sentence)):
-            return True
+        asked = PERSON_ASKED.search(sentence)
+        if asked is None or ONLY_AN_OFFER.search(NOT_AN_INSTRUCTION.sub(" ", sentence)):
+            continue
+        lead = NOT_AN_INSTRUCTION.sub(" ", sentence[:asked.end()])
+        found = list(ONLY_IF_HINGLISH.finditer(lead))
+        if found and not THEREFORE_HINGLISH.search(lead[found[-1].end():]):
+            continue  # the condition or the instruction stands before what it offers
+        return True
     return False
 
 
@@ -510,7 +541,11 @@ class ClaudeAssistant:
             return done("fallback", f"{MAX_TURNS} turns", reply, [])
 
         tools = ToolBox(conn, renewal_id, language=language, actor=AUDIT_ACTOR)
-        from app.ai.simulated import asks_which_to_take, only_asks_about_a_change, policy_change_reason
+        from app.ai.simulated import _last_assistant_text, asks_which_to_take, only_asks_about_a_change, policy_change_reason
+
+        # What the conversation was last speaking of: the assistant's last reply and the owner's message. An
+        # insurer named there is the one a reply means when it opens with "It is ₹x" and names nobody.
+        spoken_of = "\n".join(part for part in (_last_assistant_text(conn, renewal_id), ctx.text) if part)
 
         # What code reads for the model before it starts (see the module notes). Both are tool calls of this turn.
         chosen = tools.call("get_status") if ctx.state in ("insurer_chosen", "payment_pending") else None
@@ -538,12 +573,16 @@ class ClaudeAssistant:
                                           handoff=tools.person_reason, opening=opening)
             return done("fallback", reason, reply, prior_calls + tools.calls)
 
-        async def settle(text: str, after_assistant: bool) -> AssistantReply | None:
+        async def settle(draft: str, after_assistant: bool) -> AssistantReply | None:
             """Check a draft. A reply when the turn is over (sent or replaced); None when the model gets its one retry."""
             nonlocal retried, earlier_text
-            stats.drafts.append(text)
+            stats.drafts.append(draft)
             ledger_calls = prior_calls + tools.calls
-            verdict = grounding.verify(text, grounding.build_ledger(ledger_calls, today=ctx.now), language=language)
+            verdict = grounding.verify(draft, grounding.build_ledger(ledger_calls, today=ctx.now), language=language,
+                                       asked=spoken_of)
+            # What the owner would read: code has written in every figure the draft stated by reference. The
+            # draft itself, braces and all, stays in the model's history and never reaches the owner.
+            text = verdict.text or draft
             missing = cashless_left_out(text, comparison) if verdict.ok else []
             # The owner only asked a question, and the draft asks for a person or says one was asked: the request
             # is withdrawn whatever else is wrong with the draft, and a draft that is otherwise fine is sent back.
@@ -801,4 +840,23 @@ class ClaudeAssistant:
             ctx.renewal_id, outcome, reason, stats.requests, stats.tool_rounds, stats.input_tokens,
             stats.output_tokens, stats.cache_read_tokens, stats.cache_write_tokens, latency_ms,
         )
+        self._store_cost(ctx, stats, outcome)
         return reply
+
+    @staticmethod
+    def _store_cost(ctx: TurnContext, stats: _Stats, outcome: str) -> None:
+        """Keep the turn's token counts for the console cost panel (RR-100): numbers and a model name, no text."""
+        conn = ctx.conn
+        if conn is None or not stats.requests:
+            return
+        try:
+            if conn.in_transaction:
+                return
+            with db.transaction(conn):
+                audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "assistant_turn_cost", {
+                    "model": stats.model, "outcome": outcome, "requests": stats.requests,
+                    "input_tokens": stats.input_tokens, "output_tokens": stats.output_tokens,
+                    "cache_read_tokens": stats.cache_read_tokens, "cache_write_tokens": stats.cache_write_tokens,
+                })
+        except Exception:
+            log.exception("The cost of a turn could not be stored for renewal %s.", ctx.renewal_id)
