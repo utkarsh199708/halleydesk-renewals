@@ -5,7 +5,7 @@ The roles are ordered; each one may do everything the ones before it may:
 * ``viewer``   reads the console: the book, conversations, the audit trail, the pause banner, settings.
 * ``operator`` works the book: reminders, takeover, replies, hand-back, raising a stop condition.
 * ``reviewer`` also downloads exports and resumes sending after a stop condition (RR-25).
-* ``admin``    also manages users and roles, edits the tenant settings and resets the demo.
+* ``admin``    also adds users, switches them off and on, resets passwords, changes roles, edits the tenant settings and resets the demo.
 
 ``ROUTE_ROLES`` lists every API route with its minimum role ("open" needs no sign-in). A page or a
 static file (any other GET) needs a viewer. A path that is not listed, including any new API route,
@@ -74,6 +74,9 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     # Admin: users, roles, tenant settings, and the demo reset (it empties every table).
     ("POST", "/api/demo/reset", "admin"),
     ("GET", "/api/auth/users", "admin"),
+    ("POST", "/api/auth/users", "admin"),
+    ("POST", "/api/auth/users/{username}/active", "admin"),
+    ("POST", "/api/auth/users/{username}/password", "admin"),
     ("POST", "/api/auth/users/{username}/role", "admin"),
     ("PUT", "/api/auth/tenant-settings", "admin"),
 )

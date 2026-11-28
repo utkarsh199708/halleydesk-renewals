@@ -17,3 +17,5 @@
 #users-table select { min-width: 9em; }
 
 #settings-saved:empty { display: none; }
+
+.signin-stack h3 { margin: 20px 0 4px; }

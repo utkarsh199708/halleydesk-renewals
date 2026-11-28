@@ -9,7 +9,9 @@ every request to ``app.auth.gate``, which asks for a signed-in user, checks the 
 * Passwords are kept as salted scrypt hashes (``app.auth.passwords``), never in clear text.
 * Five wrong passwords for one name within 15 minutes lock that name for 15 minutes.
 * A session ends after 30 idle minutes, after 12 hours, or at sign-out.
-* The first admin is made with ``python -m app.auth.bootstrap``, which prints nothing secret.
+* The first admin is made with ``python -m app.auth.bootstrap``, which prints nothing secret. After
+  that an admin adds users, changes roles, switches users off and on and resets passwords under
+  "Users and roles" on the /login page (``/api/auth/users`` and the routes under it).
 * The demo users (``app.auth.demo``) exist and sign in only while ``RENEWALS_AUTH_DEMO_USERS`` is on.
 
 Tenants: until the tenant id of RR-82 lands there is one tenant, ``default``.
@@ -31,6 +33,9 @@ AUDIT_ACTIONS = (
     "auth_locked_out",          # detail {username (a known name only, else None), known, until}
     "auth_user_created",        # detail {username, role, tenant_id, by}
     "auth_role_changed",        # detail {username, from, to, by, tenant_id}
+    "auth_user_switched_off",   # detail {username, by, tenant_id}; the user's open sessions end
+    "auth_user_switched_on",    # detail {username, by, tenant_id}
+    "auth_password_reset",      # detail {username, by, tenant_id}; the user's open sessions end
     "tenant_settings_changed",  # detail {tenant_id, by, changes: {field: {from, to}}}
 )
 """The audit actions this package writes. Never a password, a hash, a session id or a CSRF token."""

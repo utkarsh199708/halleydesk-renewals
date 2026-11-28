@@ -2,7 +2,7 @@
 //
 // Signed out: the sign-in form posts to /api/auth/login (the form also works without this script,
 // through POST /login). Signed in: who you are, sign-out, the tenant settings (an admin can edit them)
-// and, for an admin, the users and their roles. Every state change sends the X-CSRF-Token header.
+// and, for an admin, the users: their roles, adding a user, switching one off or on, and a password reset. Every state change sends the X-CSRF-Token header.
 // Text from the server is written with textContent, never innerHTML.
 //
 // This file does not import /js/api.js: that helper sends a 401 to /login, which is this page.
@@ -101,6 +101,11 @@ async function saveSettings(event) {
   fillSettings(result.data);
 }
 
+function done(text) {
+  show($("users-error"), "");
+  $("users-done").textContent = text;
+}
+
 async function changeRole(username, role, select, previous) {
   const result = await call("POST", `/api/auth/users/${encodeURIComponent(username)}/role`, { role });
   if (!result.ok) {
@@ -108,8 +113,51 @@ async function changeRole(username, role, select, previous) {
     show($("users-error"), detail(result, "The role was not changed."));
     return;
   }
-  show($("users-error"), "");
   select.dataset.previous = role;
+  done(`${username} is now ${role}.`);
+}
+
+async function switchUser(username, active) {
+  const result = await call("POST", `/api/auth/users/${encodeURIComponent(username)}/active`, { active });
+  if (!result.ok) {
+    show($("users-error"), detail(result, "The user was not changed."));
+    return;
+  }
+  done(active ? `${username} is switched on.` : `${username} is switched off and signed out.`);
+  await loadUsers();
+}
+
+async function addUser(event) {
+  event.preventDefault();
+  const form = event.target;
+  const result = await call("POST", "/api/auth/users", {
+    username: form.elements.new_username.value,
+    role: form.elements.new_role.value,
+    password: form.elements.new_password.value,
+  });
+  form.elements.new_password.value = "";
+  if (!result.ok) {
+    show($("users-error"), detail(result, "The user was not added."));
+    return;
+  }
+  form.elements.new_username.value = "";
+  done(`Added ${result.data.user.username} as ${result.data.user.role}.`);
+  await loadUsers();
+}
+
+async function resetPassword(event) {
+  event.preventDefault();
+  const form = event.target;
+  const username = form.elements.reset_username.value;
+  const result = await call("POST", `/api/auth/users/${encodeURIComponent(username)}/password`, {
+    password: form.elements.reset_password.value,
+  });
+  form.elements.reset_password.value = "";
+  if (!result.ok) {
+    show($("users-error"), detail(result, "The password was not changed."));
+    return;
+  }
+  done(`${username} has a new password and was signed out.`);
 }
 
 function fillUsers(listing) {
@@ -134,11 +182,31 @@ function fillUsers(listing) {
     select.addEventListener("change", () => changeRole(user.username, select.value, select, select.dataset.previous));
     roleCell.append(select);
     const note = document.createElement("td");
-    note.textContent = [user.is_demo ? "demo user" : "", user.disabled ? "switched off" : ""].filter(Boolean).join(", ");
-    row.append(name, roleCell, note);
+    note.textContent = [user.disabled ? "switched off" : "on", user.is_demo ? "demo user" : ""].filter(Boolean).join(", ");
+    const action = document.createElement("td");
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "btn btn-small";
+    toggle.textContent = user.disabled ? "Switch on" : "Switch off";
+    toggle.addEventListener("click", () => switchUser(user.username, Boolean(user.disabled)));
+    action.append(toggle);
+    row.append(name, roleCell, note, action);
     body.append(row);
   }
+  const picker = $("reset-password-form").elements.reset_username;
+  picker.replaceChildren();
+  for (const user of listing.users) {
+    const option = document.createElement("option");
+    option.value = user.username;
+    option.textContent = user.username;
+    picker.append(option);
+  }
   $("users-card").hidden = false;
+}
+
+async function loadUsers() {
+  const users = await call("GET", "/api/auth/users");
+  if (users.ok) fillUsers(users.data);
 }
 
 async function showAccount(me) {
@@ -150,16 +218,15 @@ async function showAccount(me) {
   $("account-card").hidden = false;
   const settings = await call("GET", "/api/auth/tenant-settings");
   if (settings.ok) fillSettings(settings.data);
-  if (me.user.role === "admin") {
-    const users = await call("GET", "/api/auth/users");
-    if (users.ok) fillUsers(users.data);
-  }
+  if (me.user.role === "admin") await loadUsers();
 }
 
 async function start() {
   $("signin-form").addEventListener("submit", signIn);
   $("signout-button").addEventListener("click", signOut);
   $("settings-form").addEventListener("submit", saveSettings);
+  $("add-user-form").addEventListener("submit", addUser);
+  $("reset-password-form").addEventListener("submit", resetPassword);
   const me = await call("GET", "/api/auth/me");
   if (me.ok && me.data.signed_in) await showAccount(me.data);
   document.documentElement.setAttribute("data-ready", "true");

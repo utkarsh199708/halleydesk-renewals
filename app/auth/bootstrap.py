@@ -4,8 +4,10 @@ The password is asked for twice without echo, or read from the first line of sta
 ``--password-stdin`` (for a deploy script). It is never printed, logged or audited, and it is not
 taken from the command line, where other users of the machine could see it.
 
-Refuses when the tenant already has an admin: later users and roles are managed by that admin on the
-sign-in page. Exit codes: 0 made, 1 refused (an admin exists, or the name is taken), 2 bad input.
+Refuses when the tenant already has an admin. Every later user is added by an admin under
+"Users and roles" on the /login page (or ``POST /api/auth/users``), where an admin also changes
+roles, switches users off and on and resets passwords.
+Exit codes: 0 made, 1 refused (an admin exists, or the name is taken), 2 bad input.
 The database is ``RENEWALS_DB_PATH``, as for the app. Sign-in itself is switched on with RENEWALS_AUTH=on.
 """
 
@@ -45,7 +47,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         store.ensure_schema(conn)
         if service.count_admins(conn, DEFAULT_TENANT) > 0:
-            print("No admin was made: this tenant already has an admin. Ask them to add users.", file=sys.stderr)
+            print(
+                "No admin was made: this tenant already has an admin."
+                ' An admin adds users under "Users and roles" on the /login page.',
+                file=sys.stderr,
+            )
             return 1
         try:
             user = service.create_user(conn, args.username, password, "admin", by="bootstrap")

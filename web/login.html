@@ -83,12 +83,55 @@
     <div class="card" id="users-card" hidden>
       <h2>Users and roles</h2>
       <p class="muted">Viewer reads the console. Operator also works the book. Reviewer also downloads exports
-         and resumes sending. Admin also manages users, roles and these settings.</p>
+         and resumes sending. Admin also adds users, switches them off and on, resets passwords, changes roles
+         and edits these settings.</p>
       <p id="users-error" class="form-error" role="alert" hidden></p>
+      <p id="users-done" class="muted" role="status"></p>
       <table class="table" id="users-table">
-        <thead><tr><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Note</th></tr></thead>
+        <thead><tr><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Status</th>
+          <th scope="col">Action</th></tr></thead>
         <tbody></tbody>
       </table>
+
+      <h3>Add a user</h3>
+      <p class="muted">Give the person their username and first password yourself. Nothing is emailed.</p>
+      <form id="add-user-form">
+        <label class="field">
+          <span>Username (3 to 40 small letters, digits, dot, dash or underscore)</span>
+          <input class="input" type="text" name="new_username" autocomplete="off" autocapitalize="none"
+                 spellcheck="false" maxlength="40" required>
+        </label>
+        <label class="field">
+          <span>Role</span>
+          <select class="input" name="new_role">
+            <option value="viewer">viewer</option>
+            <option value="operator">operator</option>
+            <option value="reviewer">reviewer</option>
+            <option value="admin">admin</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>First password (at least 12 characters)</span>
+          <input class="input" type="password" name="new_password" autocomplete="new-password" minlength="12"
+                 maxlength="256" required>
+        </label>
+        <button class="btn btn-primary" type="submit">Add the user</button>
+      </form>
+
+      <h3>Reset a password</h3>
+      <p class="muted">The user's open sessions end, and they sign in again with the new password.</p>
+      <form id="reset-password-form">
+        <label class="field">
+          <span>User</span>
+          <select class="input" name="reset_username" required></select>
+        </label>
+        <label class="field">
+          <span>New password (at least 12 characters)</span>
+          <input class="input" type="password" name="reset_password" autocomplete="new-password" minlength="12"
+                 maxlength="256" required>
+        </label>
+        <button class="btn" type="submit">Set the new password</button>
+      </form>
     </div>
   </div>
   <!--signin-end-->

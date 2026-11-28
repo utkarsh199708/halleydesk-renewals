@@ -240,6 +240,82 @@ def change_role(
     return User(name, role, row["tenant_id"], bool(row["is_demo"]))
 
 
+def _same_tenant_row(conn: sqlite3.Connection, username: str, by: User) -> sqlite3.Row:
+    name = normalise_username(username)
+    row = _user_row(conn, name) if name else None
+    if row is None or row["tenant_id"] != by.tenant_id:
+        raise UserError("There is no such user.", status=404)
+    return row
+
+
+def _end_sessions(conn: sqlite3.Connection, username: str, now: datetime) -> int:
+    """End every open session of a user for good. Returns how many were open."""
+    cursor = conn.execute(
+        "UPDATE auth_sessions SET ended_at = ? WHERE username = ? AND ended_at IS NULL", (clock.iso(now), username)
+    )
+    return int(cursor.rowcount or 0)
+
+
+def set_active(
+    conn: sqlite3.Connection, username: str, active: bool, *, by: User, now: datetime | None = None
+) -> dict[str, Any]:
+    """Switch a user of the same tenant off (no sign-in; open sessions end for good) or back on.
+
+    An admin cannot switch themselves off, and the last active admin of a tenant stays on.
+    """
+    store.ensure_schema(conn)
+    if not isinstance(active, bool):
+        raise UserError("Send active: true or false.")
+    moment = _now(now)
+    with db.transaction(conn):
+        row = _same_tenant_row(conn, username, by)
+        name = row["username"]
+        if not active and name == by.username:
+            raise UserError("You cannot switch yourself off. Ask another admin.", status=409)
+        if not active and row["role"] == "admin" and not row["disabled"] and count_admins(conn, by.tenant_id) <= 1:
+            raise UserError("This is the last admin of the tenant. Make another admin first.", status=409)
+        if bool(row["disabled"]) == (not active):
+            return {**_user_from(row).public(), "active": active}
+        conn.execute(
+            "UPDATE auth_users SET disabled = ?, updated_at = ? WHERE username = ?",
+            (int(not active), clock.iso(moment), name),
+        )
+        if not active:
+            _end_sessions(conn, name, moment)
+        audit.record(
+            conn, None, "operator", "auth_user_switched_on" if active else "auth_user_switched_off",
+            {"username": name, "by": by.username, "tenant_id": by.tenant_id},
+        )
+    return {**_user_from(row).public(), "active": active}
+
+
+def reset_password(
+    conn: sqlite3.Connection, username: str, password: Any, *, by: User, now: datetime | None = None
+) -> User:
+    """Give a user of the same tenant a new password. Their open sessions end for good, and a lockout
+    on their name is lifted. The audit row names who did it, never the password."""
+    store.ensure_schema(conn)
+    try:
+        passwords.check_strength(password)
+    except passwords.PasswordRejected as error:
+        raise UserError(str(error)) from None
+    moment = _now(now)
+    with db.transaction(conn):
+        row = _same_tenant_row(conn, username, by)
+        name = row["username"]
+        conn.execute(
+            "UPDATE auth_users SET password_hash = ?, updated_at = ? WHERE username = ?",
+            (passwords.hash_password(password), clock.iso(moment), name),
+        )
+        _end_sessions(conn, name, moment)
+        conn.execute("DELETE FROM auth_lockouts WHERE username = ?", (_lockout_key(name),))
+        audit.record(
+            conn, None, "operator", "auth_password_reset",
+            {"username": name, "by": by.username, "tenant_id": by.tenant_id},
+        )
+    return _user_from(row)
+
+
 # --------------------------------------------------------------------------------------- sign-in
 
 

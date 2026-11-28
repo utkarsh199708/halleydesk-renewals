@@ -11,7 +11,10 @@ settings and, for an admin, the users and their roles), and these JSON routes se
 * ``POST /api/auth/logout``             ends the session.
 * ``GET  /api/auth/me``                 {enabled, signed_in, user?, csrf_token?}; open, also when sign-in is off.
 * ``GET  /api/auth/users``              admin: the users of the tenant and their roles.
+* ``POST /api/auth/users``              admin: {username, role, password}: add a user (201).
 * ``POST /api/auth/users/{name}/role``  admin: {role}.
+* ``POST /api/auth/users/{name}/active`` admin: {active}: switch a user off (their sessions end) or on.
+* ``POST /api/auth/users/{name}/password`` admin: {password}: a new password; their sessions end.
 * ``GET  /api/auth/tenant-settings``    the tenant's display name, default assistant mode and quiet hours.
 * ``PUT  /api/auth/tenant-settings``    admin: change some of them.
 
@@ -301,6 +304,71 @@ async def api_change_role(username: str, request: Request) -> Response:
     conn = db.connect()
     try:
         changed = service.change_role(conn, username, role if isinstance(role, str) else "", by=user)
+    except service.UserError as error:
+        return _json({"detail": str(error)}, error.status)
+    finally:
+        conn.close()
+    return _json({"user": changed.public()})
+
+
+@router.post("/api/auth/users")
+async def api_add_user(request: Request) -> Response:
+    """Admin: {username, role, password}. The new user is in the admin's tenant; audited with ``by``."""
+    from app.auth import service
+
+    user = _signed_in_user(request)
+    if user is None:
+        return _json(_OFF, 404)
+    body = await _json_body(request)
+    if not isinstance(body, dict) or not all(isinstance(body.get(k), str) for k in ("username", "role", "password")):
+        return _json({"detail": "Send a JSON body with a username, a role and a first password."}, 422)
+    conn = db.connect()
+    try:
+        made = service.create_user(
+            conn, body["username"], body["password"], body["role"], tenant_id=user.tenant_id, by=user.username
+        )
+    except service.UserError as error:
+        return _json({"detail": str(error)}, error.status)
+    finally:
+        conn.close()
+    return _json({"user": made.public()}, 201)
+
+
+@router.post("/api/auth/users/{username}/active")
+async def api_switch_user(username: str, request: Request) -> Response:
+    """Admin: {active: false} switches a user off (their open sessions end for good); true switches them on."""
+    from app.auth import service
+
+    user = _signed_in_user(request)
+    if user is None:
+        return _json(_OFF, 404)
+    body = await _json_body(request)
+    active = body.get("active") if isinstance(body, dict) else None
+    if not isinstance(active, bool):
+        return _json({"detail": "Send active: true or false."}, 422)
+    conn = db.connect()
+    try:
+        result = service.set_active(conn, username, active, by=user)
+    except service.UserError as error:
+        return _json({"detail": str(error)}, error.status)
+    finally:
+        conn.close()
+    return _json({"user": result})
+
+
+@router.post("/api/auth/users/{username}/password")
+async def api_reset_password(username: str, request: Request) -> Response:
+    """Admin: {password}. The user's open sessions end; the password is never echoed or audited."""
+    from app.auth import service
+
+    user = _signed_in_user(request)
+    if user is None:
+        return _json(_OFF, 404)
+    body = await _json_body(request)
+    password = body.get("password") if isinstance(body, dict) else None
+    conn = db.connect()
+    try:
+        changed = service.reset_password(conn, username, password if isinstance(password, str) else "", by=user)
     except service.UserError as error:
         return _json({"detail": str(error)}, error.status)
     finally:
