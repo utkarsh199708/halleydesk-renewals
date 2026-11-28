@@ -6,13 +6,21 @@ Entry points open their own connection and own their transactions:
 * ``handle_payment_event``  one verified event from the payment provider (async);
 * ``takeover``, ``release``, ``operator_reply``  the console's actions on a conversation.
 
-Building blocks take ``conn`` and never commit: ``raise_handoff``, ``close_renewal``, ``opt_out``.
+Building blocks take ``conn`` and never commit: ``raise_handoff``, ``close_renewal``, ``opt_out``,
+``opt_in``, ``offer_opt_out_confirm``, ``answer_opt_out_confirm``.
 
 The order of the checks in ``handle_inbound`` is the product's safety net (rules R-1, R-2,
 R-6 and R-8): opt-out words and a request for a person are matched in code before anything
 else; a tap is answered by a fixed card with no model call; typed text can bring up
 information, the standard price card or a person, and there is no code path from typed text
 to choosing, confirming or paying. No transaction is open while the assistant is awaited.
+
+Opt-out, in the order it is read (PRD 4.8). An owner who has opted out gets one fixed line, and
+the messages back when they type START. A clear instruction to stop, and the Stop reminders row,
+opt out at once. A message that may ask us to stop and is not clear opts nobody out: it gets one
+fixed card with two rows, "Yes, stop all messages" and "No, keep them", and only a tap on a row of
+a card that is open acts. A typed "yes" does not. A wish for a break that ends gets one fixed
+reply. None of this reaches the assistant, and the assistant can do none of it.
 
 Two more things are decided in code and never reach the assistant. While a person holds the
 conversation, typed text is stored and a tap gets one fixed line (the buttons are paused, a
@@ -45,6 +53,14 @@ log = logging.getLogger("renewals.engine")
 WINDOW_HOURS = 24
 STOP_TAP_ID = "stop_reminders"
 """The 'Stop reminders' row. It opts out through the same code as the typed word STOP."""
+CONFIRM_YES_TAP_ID = cards.OPT_OUT_YES_TAP_ID
+CONFIRM_NO_TAP_ID = cards.OPT_OUT_NO_TAP_ID
+"""The two rows of the confirm card. They act only while a card this conversation was sent is unanswered."""
+CONFIRM_TAP_IDS = (CONFIRM_YES_TAP_ID, CONFIRM_NO_TAP_ID)
+OPT_IN_SOURCE = "owner replied START on WhatsApp"
+"""The consent source recorded when an owner who had opted out types START."""
+CAN_SNOOZE_STATES = ("reminded", "engaged", "quotes_shown", "insurer_chosen")
+"""The steps at which Remind me later still answers, so the break reply may name it."""
 
 REASON_ASKED = "asked for a person"
 REASON_TAKEOVER = "an operator took over"
@@ -224,6 +240,127 @@ def opt_out(conn: sqlite3.Connection, renewal_id: int, text: str = "") -> bool:
     return True
 
 
+def opt_in(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """Restore the messages for an owner who had opted out and typed START. Takes ``conn`` and never commits.
+
+    Clears the opt-out, so the send gate and the reminder gate let messages through again, and
+    writes the consent record anew: opted in, now, with the source ``OPT_IN_SOURCE`` (the owner's
+    own START in this chat). The record it replaces is kept in the ``opted_in`` audit row. The
+    restoration is pushed to the platform and one fixed confirmation is sent. Returns False, and
+    does nothing, when the owner had not opted out.
+    """
+    renewal = _require(conn, renewal_id)
+    if not renewal["opted_out_at"]:
+        return False
+    conn.execute(
+        "UPDATE renewals SET opted_out_at = NULL, opt_out_text = NULL, consent_opted_in = 1, consent_at = ?,"
+        " consent_source = ? WHERE id = ?",
+        (clock.iso(), OPT_IN_SOURCE, renewal_id),
+    )
+    audit.record(
+        conn, renewal_id, "owner", "opted_in",
+        {
+            "source": OPT_IN_SOURCE, "opted_out_at": renewal["opted_out_at"],
+            "earlier_consent_at": renewal["consent_at"], "earlier_consent_source": renewal["consent_source"],
+        },
+    )
+    outbound.send(conn, renewal_id, cards.opt_in_confirmation(renewal, cards.language_of(renewal)))
+    outbound.push_status(conn, renewal_id, "opted_in", {})
+    return True
+
+
+_CONFIRM_STEPS = ("opt_out_confirm_offered", "opt_out_confirm_declined", "opted_out", "opted_in")
+
+
+CONFIRM_CARD_TTL = timedelta(hours=24)
+"""How long a confirm card stays open. A tap on an older card does nothing but ask for STOP."""
+
+
+def _last_confirm_step(conn: sqlite3.Connection, renewal_id: int) -> Any:
+    marks = ", ".join("?" for _ in _CONFIRM_STEPS)
+    return conn.execute(
+        f"SELECT action, at FROM audit_log WHERE renewal_id = ? AND action IN ({marks}) ORDER BY id DESC LIMIT 1",
+        (renewal_id, *_CONFIRM_STEPS),
+    ).fetchone()
+
+
+def _is_stale(last: Any) -> bool:
+    offered = clock.parse(last["at"])
+    return offered is None or clock.now() - offered > CONFIRM_CARD_TTL
+
+
+def opt_out_confirm_open(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """Was this conversation sent the confirm card, and is it still unanswered? Read from the audit trail:
+    the card is open from ``opt_out_confirm_offered`` until a No, an opt-out or a START, and for at most
+    ``CONFIRM_CARD_TTL``."""
+    last = _last_confirm_step(conn, renewal_id)
+    return last is not None and last["action"] == "opt_out_confirm_offered" and not _is_stale(last)
+
+
+def opt_out_confirm_expired(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """Is the last confirm card unanswered but older than ``CONFIRM_CARD_TTL``?"""
+    last = _last_confirm_step(conn, renewal_id)
+    return last is not None and last["action"] == "opt_out_confirm_offered" and _is_stale(last)
+
+
+def offer_opt_out_confirm(conn: sqlite3.Connection, renewal_id: int, *, again: bool = False) -> bool:
+    """Send the confirm card for a message that may ask us to stop and is not clear. Never commits.
+
+    Nothing is stopped. The card is audited as ``opt_out_confirm_offered``, which is what makes a
+    later tap on one of its rows count. ``again`` is the wording for a typed "yes" or "no" under
+    the card. Returns False when the card could not be sent; that is audited as
+    ``opt_out_confirm_failed``, and the caller must then treat the message as a clear opt-out (fail safe).
+    """
+    renewal = _require(conn, renewal_id)
+    sent = outbound.send(conn, renewal_id, cards.opt_out_confirm_card(cards.language_of(renewal), again=again))
+    if not sent.ok:
+        audit.record(
+            conn, renewal_id, "system", "opt_out_confirm_failed",
+            {"again": again, "reason": str(sent.reason or "")[:200]},
+        )
+        return False
+    audit.record(conn, renewal_id, "system", "opt_out_confirm_offered", {"message_id": sent.message_id, "again": again})
+    return True
+
+
+def answer_opt_out_confirm(conn: sqlite3.Connection, renewal_id: int, tap_id: str, title: str = "") -> bool:
+    """Act on a tap on the confirm card. Takes ``conn`` and never commits.
+
+    "Yes, stop all messages" opts out through ``opt_out``, the same code as the typed word STOP.
+    "No, keep them" is audited as ``opt_out_confirm_declined`` and answered in one line. Returns
+    False, and does nothing, when no card is open for this conversation (a tap that was never
+    offered, or one on a card that is already answered) or the id is not one of the two rows.
+    """
+    if tap_id not in CONFIRM_TAP_IDS:
+        return False
+    if opt_out_confirm_expired(conn, renewal_id):
+        # An old card: nothing is stopped and it stays unanswered; the owner is asked to send STOP.
+        renewal = _require(conn, renewal_id)
+        audit.record(conn, renewal_id, "owner", "opt_out_confirm_expired_tap", {"tap_id": tap_id})
+        outbound.send(conn, renewal_id, cards.opt_out_confirm_expired(cards.language_of(renewal)))
+        return True
+    if not opt_out_confirm_open(conn, renewal_id):
+        return False
+    if tap_id == CONFIRM_YES_TAP_ID:
+        opt_out(conn, renewal_id, title or cards.text_for("row.optout_yes"))
+        return True
+    renewal = _require(conn, renewal_id)
+    audit.record(conn, renewal_id, "owner", "opt_out_confirm_declined", {})
+    outbound.send(conn, renewal_id, cards.opt_out_declined(cards.language_of(renewal)))
+    return True
+
+
+def _confirm_card_is_last(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """Is the confirm card the last thing this owner was sent? Then a typed "yes" is about the card."""
+    last = conn.execute(
+        "SELECT kind, body FROM messages WHERE renewal_id = ? AND direction = 'out' ORDER BY id DESC LIMIT 1",
+        (renewal_id,),
+    ).fetchone()
+    if last is None or last["kind"] != "list":
+        return False
+    return [item.get("id") for item in db.from_json(last["body"], {}).get("rows", [])] == list(CONFIRM_TAP_IDS)
+
+
 # --------------------------------------------------------------------------
 # An inbound message
 # --------------------------------------------------------------------------
@@ -288,10 +425,28 @@ def _before_the_assistant(
 
     # Opt-out comes first and never reaches the assistant (rule R-6).
     if renewal["opted_out_at"]:
-        outbound.send(conn, renewal_id, cards.messages_stopped(renewal, lang), purpose=outbound.MESSAGES_STOPPED)
+        if inbound.kind == "text" and consent.is_opt_in(text):
+            opt_in(conn, renewal_id)  # START: the one typed word that brings the messages back
+        else:
+            outbound.send(conn, renewal_id, cards.messages_stopped(renewal, lang), purpose=outbound.MESSAGES_STOPPED)
         return inbound_id, None
-    if (inbound.kind == "text" and consent.is_opt_out(text)) or (inbound.is_tap and inbound.id == STOP_TAP_ID):
+    intent = consent.opt_out_intent(text) if inbound.kind == "text" else None
+    if intent == consent.STOP or (inbound.is_tap and inbound.id == STOP_TAP_ID):
         opt_out(conn, renewal_id, text or inbound.id or "")
+        return inbound_id, None
+    # The confirm card: an unclear message is asked about, and only a tap on a card that is open acts.
+    # Like STOP it works while a person holds the conversation: the owner can stop at any time.
+    if inbound.is_tap and inbound.id in CONFIRM_TAP_IDS and answer_opt_out_confirm(conn, renewal_id, inbound.id, inbound.text):
+        return inbound_id, None
+    if intent == consent.CONFIRM:
+        if not offer_opt_out_confirm(conn, renewal_id):
+            opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
+        return inbound_id, None
+    if (
+        inbound.kind == "text" and consent.answers_yes_or_no(text)
+        and opt_out_confirm_open(conn, renewal_id) and _confirm_card_is_last(conn, renewal_id)
+    ):
+        offer_opt_out_confirm(conn, renewal_id, again=True)  # a typed "yes" neither opts out nor closes the question
         return inbound_id, None
 
     # While a person holds the conversation the assistant is not called (rule R-8). Typed text is
@@ -334,6 +489,17 @@ def _before_the_assistant(
         else:
             outbound.send_all(conn, renewal_id, cards.payment_not_seen(lang))
         audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
+        return inbound_id, None
+
+    # A wish for a break that ends ("don't message me today", "stop for a while"): one fixed reply, built in
+    # code, so it reads the same with any assistant and with none. Nothing is paused or stopped.
+    if intent == consent.BREAK:
+        can_snooze = renewal["state"] in CAN_SNOOZE_STATES
+        outbound.send(conn, renewal_id, cards.break_reply(renewal, lang, can_snooze=can_snooze))
+        return inbound_id, None
+    # START from an owner who has not opted out: nothing to restore, and nothing changes.
+    if consent.is_opt_in(text):
+        outbound.send(conn, renewal_id, cards.messages_already_on(lang))
         return inbound_id, None
 
     return inbound_id, {

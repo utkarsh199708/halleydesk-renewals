@@ -191,7 +191,7 @@ def test_renewal_first_wording(make_renewal) -> None:
     assert "Demo Motors Dwarka (sample dealer)" in text
     assert "Reply STOP at any time to stop these messages." in text
     assert [(b.id, b.title) for b in message.buttons] == [
-        ("see_options", "See renewal options"),
+        ("see_options", "View policy details"),
         ("remind_later", "Remind me later"),
         ("not_my_car", "Not my car"),
     ]
@@ -209,7 +209,7 @@ def test_reminders_follow_the_days_left(make_renewal) -> None:
     assert "ends tomorrow at midnight" in render("renewal_last_week", renewal, days_left=1).text
     assert "in 7 days" in render("renewal_last_week", renewal, days_left=7).text
     assert "ends tomorrow at midnight" in render("renewal_followup", renewal, days_left=1).text
-    assert "lapses" in render("renewal_last_week", renewal).text
+    assert "cover ends on that date" in render("renewal_last_week", renewal).text
 
 
 def test_renewal_lapsed_states_the_facts(make_renewal) -> None:
@@ -219,7 +219,8 @@ def test_renewal_lapsed_states_the_facts(make_renewal) -> None:
     assert f"ended on {format_date(expiry)}" in text
     assert "not insured now" in text
     assert "Third-party cover is required by law to drive." in text
-    assert "within 90 days" in text and "25% No Claim Bonus" in text
+    assert "No Claim Bonus is kept only if the policy is renewed within 90 days of expiry" in text
+    assert f"your policy expired on {format_date(expiry)}" in text
     assert "No Claim Bonus" not in render("renewal_lapsed", renewal, ncb_percent=0).text
 
 

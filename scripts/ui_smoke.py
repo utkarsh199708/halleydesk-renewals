@@ -8,7 +8,8 @@ Static part (always): each page answers 200, and every script, stylesheet, image
 and frame it points to is on the same address and answers 200. Scripts that import
 other scripts are followed one level at a time.
 
-Browser part: Edge, Chrome or Chromium runs headless and dumps the page after it
+Browser part: Edge, Chrome or Chromium runs headless (output to a file, hard deadline,
+process group killed) and dumps the page after it
 has drawn. The check fails unless the html element has data-ready="1", has no
 data-js-error attribute, and every expected id is on the page. With no browser
 installed it prints "browser check skipped" and passes (or fails with --require-browser).
@@ -22,9 +23,11 @@ import argparse
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from html.parser import HTMLParser
@@ -170,39 +173,74 @@ def find_browser() -> str | None:
 
 
 def dump_dom(browser: str, url: str) -> str:
-    """Load a page in a headless browser and return the page after it has drawn."""
-    profile = tempfile.mkdtemp(prefix="ui-smoke-")
+    """Load a page in a headless browser and return the page after it has drawn.
+
+    The browser writes to a file, not a pipe, so a child process that keeps its
+    output open cannot block this. The wait has a hard deadline (BROWSER_TIMEOUT_S);
+    it ends early once the dumped page is complete. The browser's whole process
+    group is always stopped before returning. Raises TimeoutExpired at the deadline.
+    """
+    work = tempfile.mkdtemp(prefix="ui-smoke-")
+    out_path = os.path.join(work, "dom.html")
     command = [
         browser,
-        "--headless",
+        # Prefer the new headless mode and a private /dev/shm. On some Linux
+        # hosts, headless Chrome --dump-dom still does not exit; _stop_browser
+        # then kills the process group so leftover browsers are not left running.
+        "--headless=new",
+        "--disable-dev-shm-usage",
         "--disable-gpu",
         "--no-sandbox",
         "--no-first-run",
         "--disable-extensions",
         *_QUIET_SWITCHES,
-        f"--user-data-dir={profile}",
+        f"--user-data-dir={os.path.join(work, 'profile')}",
         f"--virtual-time-budget={VIRTUAL_TIME_MS}",
         "--dump-dom",
         url,
     ]
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    process = None
     try:
-        stdout, _ = process.communicate(timeout=BROWSER_TIMEOUT_S)
-        return stdout.decode("utf-8", errors="replace")
-    except subprocess.TimeoutExpired:
-        _stop_browser(process)
-        raise
+        with open(out_path, "wb") as out, open(os.path.join(work, "err.txt"), "wb") as err:
+            process = subprocess.Popen(
+                command,
+                stdout=out,
+                stderr=err,
+                stdin=subprocess.DEVNULL,
+                start_new_session=(os.name != "nt"),
+            )
+        deadline = time.monotonic() + BROWSER_TIMEOUT_S
+        while process.poll() is None and not _dom_complete(out_path):
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(command, BROWSER_TIMEOUT_S)
+            time.sleep(0.2)
+        return Path(out_path).read_bytes().decode("utf-8", errors="replace")
     finally:
-        shutil.rmtree(profile, ignore_errors=True)
+        if process is not None:
+            _stop_browser(process)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _dom_complete(path: str) -> bool:
+    """True when the browser has written a whole page (it ends with </html>)."""
+    try:
+        return Path(path).read_bytes().rstrip().lower().endswith(b"</html>")
+    except OSError:
+        return False
 
 
 def _stop_browser(process: subprocess.Popen) -> None:
-    """Stop a browser that ran too long, with its child processes (they outlive it on Windows)."""
+    """Stop the browser and every process it started (they can outlive it)."""
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, stdin=subprocess.DEVNULL)
-    process.kill()
+        process.kill()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            process.kill()
     try:
-        process.communicate(timeout=10)
+        process.wait(timeout=10)
     except subprocess.TimeoutExpired:
         pass
 
