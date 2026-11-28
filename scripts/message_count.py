@@ -58,43 +58,21 @@ def tally(messages: list[dict[str, Any]]) -> Counter[str]:
     return counts
 
 
-def answer_card_pairs(messages: list[dict[str, Any]]) -> tuple[int, int]:
-    """``(pairs, fitting)``: an assistant answer directly followed by a card of the system, and how many of
-    those would fit one interactive message (1,024 characters). These are the pairs ``send.lead_with`` can merge."""
-    from app.channel.limits import MAX_BODY
-
-    pairs = fitting = 0
-    for first, second in zip(messages, messages[1:]):  # next to each other: nothing from the owner in between
-        if first["direction"] != "out" or second["direction"] != "out":
-            continue
-        if first["kind"] != "text" or first["answered_by"] not in ("model", "simulated"):
-            continue
-        if second["kind"] not in ("list", "buttons", "link_button") or second["answered_by"] != "system":
-            continue
-        pairs += 1
-        fitting += len(first["body"].get("text", "")) + 1 + len(second["body"].get("text", "")) <= MAX_BODY
-    return pairs, fitting
-
-
 def saved_by_rr96(messages: list[dict[str, Any]]) -> dict[str, int]:
     """What RR-96 saved in one chat, read from what was sent, so the "before" needs no stored constant.
 
     ``combined``: each combined payment-and-policy message stood for two messages and two templates.
-    ``merged_answers``: a list, buttons or link message written by the assistant is an answer folded into its
-    card (a card of the system never carries an assistant's label), one message that used to be two.
     ``long_text``: a plain text over 1,024 characters went out in at least ceil(length / 1,024) pieces before;
     the pieces beyond the first are counted (a lower bound, since a cut may fall short of the limit).
     """
     from app.channel.limits import MAX_BODY
 
-    saved = {"combined": 0, "merged_answers": 0, "long_text": 0}
+    saved = {"combined": 0, "long_text": 0}
     for message in messages:
         if message["direction"] != "out":
             continue
         if message["category"] == "template":
             saved["combined"] += message["template_name"] == "payment_received_policy_issued"
-        elif message["kind"] in ("list", "buttons", "link_button") and message["answered_by"] in ("model", "simulated"):
-            saved["merged_answers"] += 1
         elif message["kind"] == "text":
             length = len(message["body"].get("text", ""))
             saved["long_text"] += max(0, -(-length // MAX_BODY) - 1)
@@ -105,8 +83,7 @@ def messages_before(messages: list[dict[str, Any]]) -> tuple[int, int]:
     """``(all outbound, template messages)`` this chat would have had before RR-96."""
     counts = tally(messages)
     saved = saved_by_rr96(messages)
-    extra = sum(saved.values())
-    return sum(counts.values()) + extra, billable(counts) + saved["combined"]
+    return sum(counts.values()) + sum(saved.values()), billable(counts) + saved["combined"]
 
 
 def billable(counts: Counter[str]) -> int:
@@ -147,7 +124,7 @@ def demo_journey() -> tuple[Counter[str], list[dict[str, Any]]]:
     return tally(chat), chat
 
 
-def golden_set() -> tuple[Counter[str], int, tuple[int, int], dict[str, int]] | None:
+def golden_set() -> tuple[Counter[str], int, dict[str, int]] | None:
     """Tally every conversation of tests/golden, or None when that folder is not in this checkout."""
     folder = ROOT / "tests" / "golden"
     if not (folder / "runner.py").exists():
@@ -159,23 +136,19 @@ def golden_set() -> tuple[Counter[str], int, tuple[int, int], dict[str, int]] | 
     client = _client()
     driver = Driver(client)
     total: Counter[str] = Counter()
-    pairs = [0, 0]
-    saved = {"combined": 0, "merged_answers": 0, "long_text": 0}
+    saved = {"combined": 0, "long_text": 0}
     cases = loader.load_all()
     for case in cases:
         _fix_clock()
         run_case(driver, case)
         chat = driver.messages(driver.renewal_id)
         total += tally(chat)
-        found = answer_card_pairs(chat)
-        pairs[0] += found[0]
-        pairs[1] += found[1]
         for key, number in saved_by_rr96(chat).items():
             saved[key] += number
-    return total, len(cases), (pairs[0], pairs[1]), saved
+    return total, len(cases), saved
 
 
-def format_table(title: str, counts: Counter[str], conversations: int = 1, pairs: tuple[int, int] | None = None) -> str:
+def format_table(title: str, counts: Counter[str], conversations: int = 1) -> str:
     lines = [f"{title}", f"{'message':<38}{'count':>7}"]
     for label in sorted(counts):
         lines.append(f"{label:<38}{counts[label]:>7}")
@@ -184,77 +157,65 @@ def format_table(title: str, counts: Counter[str], conversations: int = 1, pairs
     lines.append(f"{'all outbound messages':<38}{total:>7}")
     lines.append(f"{'template messages (always billed)':<38}{templates_sent:>7}")
     lines.append(f"{'session messages (billed after 1,000/month)':<38}{total - templates_sent:>7}")
-    if pairs is not None:
-        lines.append(f"{'answer + card pairs / fitting one':<38}{pairs[0]:>3} / {pairs[1]}")
     if conversations > 1:
         lines.append(f"{'per conversation (mean)':<38}{total / conversations:>7.2f}")
     return "\n".join(lines)
 
 
 def measure(with_golden: bool) -> dict[str, Any]:
-    """One full measurement with the current value of RENEWALS_MERGE_ANSWER_CARD."""
+    """One full measurement: the demo journey and, when asked and present, the golden set."""
     _fix_clock()
     demo, chat = demo_journey()
-    pairs = answer_card_pairs(chat)
+    before_total, before_templates = messages_before(chat)
     result: dict[str, Any] = {
         "demo_journey": dict(demo), "demo_total": sum(demo.values()), "demo_billable": billable(demo),
-        "demo_answer_card_pairs": list(pairs), "_demo_counts": demo, "_demo_pairs": pairs,
+        "demo_all_outbound_before_rr96": before_total, "demo_templates_before_rr96": before_templates,
+        "demo_saved_messages": before_total - sum(demo.values()),
+        "demo_saved_templates": before_templates - billable(demo), "demo_saved_by": saved_by_rr96(chat),
+        "_demo_counts": demo,
     }
-    before_total, before_templates = messages_before(chat)
-    result.update(
-        demo_all_outbound_before_rr96=before_total, demo_templates_before_rr96=before_templates,
-        demo_saved_messages=before_total - result["demo_total"], demo_saved_templates=before_templates - result["demo_billable"],
-        demo_saved_by=saved_by_rr96(chat),
-    )
     if with_golden:
         found = golden_set()
         if found is None:
             result["golden"] = None
         else:
-            counts, cases, golden_pairs, golden_saved = found
+            counts, cases, saved = found
             total, templates_sent = sum(counts.values()), billable(counts)
             result["golden"] = {
-                "conversations": cases, "counts": dict(counts), "total": total,
-                "billable": templates_sent, "answer_card_pairs": list(golden_pairs), "saved_by": golden_saved,
-                "total_before": total + sum(golden_saved.values()),
-                "templates_before": templates_sent + golden_saved["combined"],
-                "saved_messages": sum(golden_saved.values()), "saved_templates": golden_saved["combined"],
+                "conversations": cases, "counts": dict(counts), "total": total, "billable": templates_sent,
+                "saved_by": saved, "total_before": total + sum(saved.values()),
+                "templates_before": templates_sent + saved["combined"],
+                "saved_messages": sum(saved.values()), "saved_templates": saved["combined"],
             }
-            result["_golden_counts"], result["_golden_pairs"] = counts, golden_pairs
+            result["_golden_counts"] = counts
     return result
 
 
-def render(result: dict[str, Any], flag: str) -> str:
-    sections = [format_table(f"Demo journey (Rohan Mehta, 15 steps of demo_check.py), RENEWALS_MERGE_ANSWER_CARD {flag}",
-                             result["_demo_counts"], pairs=result["_demo_pairs"])]
+def render(result: dict[str, Any]) -> str:
+    sections = [format_table("Demo journey (Rohan Mehta, 15 steps of demo_check.py)", result["_demo_counts"])]
     if "golden" in result:
         if result["golden"] is None:
             sections.append("Golden set: tests/golden is not in this checkout, so nothing was counted.")
         else:
             sections.append(format_table(
-                f"Golden set ({result['golden']['conversations']} conversations), RENEWALS_MERGE_ANSWER_CARD {flag}",
-                result["_golden_counts"], result["golden"]["conversations"], result["_golden_pairs"]))
+                f"Golden set ({result['golden']['conversations']} conversations)",
+                result["_golden_counts"], result["golden"]["conversations"]))
     return "\n\n".join(sections)
 
 
-def _public(result: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in result.items() if not key.startswith("_")}
-
-
-def summary(off: dict[str, Any], on: dict[str, Any]) -> str:
-    """The saving against before RR-96, rebuilt from what each run sent: all outbound messages / template messages."""
+def summary(result: dict[str, Any]) -> str:
+    """The saving against before RR-96, rebuilt from what the run sent: all outbound messages / template messages."""
     lines = ["Saving against before RR-96 (all outbound messages / template messages; the baseline is rebuilt from the run):"]
     lines.append(
-        f"  demo journey ({off['demo_all_outbound_before_rr96']} / {off['demo_templates_before_rr96']} before): "
-        f"flag off {off['demo_saved_messages']} / {off['demo_saved_templates']}, "
-        f"flag on {on['demo_saved_messages']} / {on['demo_saved_templates']}"
+        f"  demo journey: {result['demo_all_outbound_before_rr96']} / {result['demo_templates_before_rr96']} before, "
+        f"{result['demo_total']} / {result['demo_billable']} now, "
+        f"saved {result['demo_saved_messages']} / {result['demo_saved_templates']}"
     )
-    if off.get("golden") and on.get("golden"):
-        g_off, g_on = off["golden"], on["golden"]
+    golden = result.get("golden")
+    if golden:
         lines.append(
-            f"  golden set ({g_off['total_before']} / {g_off['templates_before']} before): "
-            f"flag off {g_off['saved_messages']} / {g_off['saved_templates']}, "
-            f"flag on {g_on['saved_messages']} / {g_on['saved_templates']}"
+            f"  golden set: {golden['total_before']} / {golden['templates_before']} before, "
+            f"{golden['total']} / {golden['billable']} now, saved {golden['saved_messages']} / {golden['saved_templates']}"
         )
     return "\n".join(lines)
 
@@ -268,16 +229,11 @@ def main(argv: list[str] | None = None) -> int:
     # ignore_cleanup_errors: on Windows an open SQLite file cannot be deleted while a connection still holds it.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as workdir:
         _prepare_environment(workdir)
-        off = measure(args.golden)  # the product as it ships: the flag is off
-        os.environ["RENEWALS_MERGE_ANSWER_CARD"] = "1"
-        try:
-            on = measure(args.golden)
-        finally:
-            del os.environ["RENEWALS_MERGE_ANSWER_CARD"]
+        result = measure(args.golden)
     if args.json:
-        print(json.dumps({**_public(off), "merge_answer_card_on": _public(on)}, indent=2, sort_keys=True))
+        print(json.dumps({k: v for k, v in result.items() if not k.startswith("_")}, indent=2, sort_keys=True))
     else:
-        print("\n\n".join([render(off, "off"), render(on, "on"), summary(off, on)]))
+        print("\n\n".join([render(result), summary(result)]))
     return 0
 
 

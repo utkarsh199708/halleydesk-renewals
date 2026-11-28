@@ -2,7 +2,7 @@
 
 * the packing of long text: plain text may be up to 4,096 characters (a WhatsApp text message), a message with
   buttons or a list stays at 1,024, and no sentence is ever cut;
-* an answer and a card in one interactive message where they fit (``cards.merge_lead``, ``send.lead_with``);
+* the answer and the price card stay two messages (the merge of the two was left out: it mislabelled the card);
 * "payment received" and "policy issued" in one utility template when the policy is issued in the same minute
   as the payment, and both kept when the issue is delayed;
 * the counting script.
@@ -150,103 +150,6 @@ def test_only_the_last_message_of_a_card_carries_the_controls() -> None:
     messages = cards._messages([sentence_text(14) for _ in range(5)], rows=rows, list_button="Choose")
     assert [m.kind for m in messages[:-1]] == ["text"] * (len(messages) - 1)
     assert messages[-1].kind == "list" and len(messages[-1].rows) == 3
-
-
-# ------------------------------------------------------------------ the answer and the card in one message
-
-
-def card_message(text: str = "Prices go here.") -> list[OutboundMessage]:
-    from app.models import ListRow
-
-    return [OutboundMessage(kind="list", category="session", text=text, list_button="Choose", rows=[ListRow(id="choose:1", title="Choose A")])]
-
-
-def answer(text: str = "SBI General costs less.") -> OutboundMessage:
-    return OutboundMessage(
-        kind="text", category="session", text=text,
-        meta=MessageMeta(
-            answered_by="model", tool_calls=[{"name": "t", "input": {}, "result": {}}],
-            sources=[{"figure": "1", "tool": "t", "field": "f"}],
-        ),
-    )
-
-
-def test_an_answer_and_a_card_that_fit_become_one_interactive_message() -> None:
-    merged = cards.merge_lead(answer(), card_message())
-    assert merged is not None and len(merged) == 1
-    one = merged[0]
-    assert one.kind == "list" and one.text == "SBI General costs less.\nPrices go here."
-    assert [row.id for row in one.rows] == ["choose:1"] and one.list_button == "Choose"
-    assert one.meta.answered_by == "model" and one.meta.tool_calls and one.meta.sources  # the answer's labels stay
-    validate(one)
-
-
-def test_an_answer_and_a_card_that_do_not_fit_are_left_alone() -> None:
-    assert cards.merge_lead(answer("x" * 400), card_message("y" * 700)) is None
-    assert cards.merge_lead(answer("x" * 100), card_message("y" * (MAX_BODY - 100))) is None  # one over the limit
-    assert cards.merge_lead(answer("x" * 100), card_message("y" * (MAX_BODY - 101))) is not None  # exactly at it
-
-
-def test_the_answer_joins_the_first_message_of_a_card_that_is_in_two_and_the_card_stays_in_two() -> None:
-    from app.models import Button
-
-    two = cards._messages([sentence_text(14) for _ in range(5)], buttons=[Button(id="a", title="A")])
-    assert len(two) == 2
-    merged = cards.merge_lead(answer("Short answer."), two)
-    assert merged is not None and len(merged) == 2
-    assert merged[0].kind == "text" and merged[0].text == "Short answer.\n" + two[0].text
-    assert merged[1] == two[1]
-    assert cards.merge_lead(answer("Short answer."), []) is None
-
-
-def test_the_merge_adds_no_word_and_cuts_none() -> None:
-    lead, card = answer("Two sentences. Here is the second."), card_message("Card sentence one. Card sentence two.")
-    merged = cards.merge_lead(lead, card)
-    assert merged is not None
-    assert words(merged[0].text) == words(lead.text) + words(card[0].text)
-
-
-async def test_lead_with_sends_the_answer_and_the_card_as_one_message(conn, make_renewal) -> None:
-    renewal_id = await opened_window(conn, make_renewal)
-    before = len(out_messages(conn, renewal_id))
-    with outbound.lead_with(conn, renewal_id, answer("Short answer.")):
-        assert handlers.show_options(conn, renewal_id, via="assistant", actor="assistant") is True
-    sent = out_messages(conn, renewal_id)[before:]
-    # The real prices card of the demo is about 750 characters, so a 13-character answer fits with it.
-    assert len(sent) == 1 and sent[0]["kind"] == "list"
-    assert sent[0]["body"]["text"].startswith("Short answer.\nHere is what I have on record")
-    assert sent[0]["answered_by"] == "model" and sent[0]["body"]["rows"]
-    row = conn.execute("SELECT state FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
-    assert row["state"] == "quotes_shown"
-
-
-async def test_lead_with_sends_the_answer_first_and_alone_when_the_card_does_not_fit(conn, make_renewal) -> None:
-    renewal_id = await opened_window(conn, make_renewal)
-    before = len(out_messages(conn, renewal_id))
-    long_answer = sentence_text(8)
-    with outbound.lead_with(conn, renewal_id, answer(long_answer)):
-        handlers.show_options(conn, renewal_id, via="assistant", actor="assistant")
-    sent = out_messages(conn, renewal_id)[before:]
-    assert [item["kind"] for item in sent] == ["text", "list"]
-    assert sent[0]["body"]["text"] == long_answer
-
-
-async def test_lead_with_sends_the_answer_when_nothing_else_is_sent(conn, make_renewal) -> None:
-    renewal_id = await opened_window(conn, make_renewal)
-    before = len(out_messages(conn, renewal_id))
-    with outbound.lead_with(conn, renewal_id, answer("Only an answer.")):
-        pass
-    sent = out_messages(conn, renewal_id)[before:]
-    assert [item["body"]["text"] for item in sent] == ["Only an answer."]
-
-
-async def test_lead_with_sends_the_answer_before_a_line_that_is_not_a_card(conn, make_renewal) -> None:
-    renewal_id = await opened_window(conn, make_renewal)
-    before = len(out_messages(conn, renewal_id))
-    plain = OutboundMessage(kind="text", category="session", text="A plain line.")
-    with outbound.lead_with(conn, renewal_id, answer("Only an answer.")):
-        outbound.send(conn, renewal_id, plain)
-    assert [item["body"]["text"] for item in out_messages(conn, renewal_id)[before:]] == ["Only an answer.", "A plain line."]
 
 
 # ------------------------------------------------------------------ payment received and policy issued
@@ -420,33 +323,13 @@ def test_the_demo_journey_sends_the_combined_message_one_message_and_one_templat
     counts = result["demo_journey"]
     assert counts.get(f"template:{COMBINED}") == 1
     assert "template:payment_received" not in counts and "template:policy_issued" not in counts
-    # Was 10 messages and 3 billable templates before RR-96: one fewer of each. The answer-and-card merge saves
-    # nothing here (the demo's pair is 1,220 characters, over the 1,024 of an interactive message).
+    # One message and one template fewer than before RR-96. A second saving would need the repeated prices card
+    # after the assistant's answer to go (1,220 characters with the answer, over the 1,024 of an interactive message).
     # (RR-85 adds a rating card after the policy message; it is the same with and without RR-96.)
     assert result["demo_billable"] == 2
     assert result["demo_saved_messages"] == 1 and result["demo_saved_templates"] == 1
     assert result["demo_all_outbound_before_rr96"] - result["demo_total"] == 1
-    on = result["merge_answer_card_on"]
-    assert on["demo_total"] == result["demo_total"]  # the flag changes nothing in the demo journey
-
-
-def test_the_counting_script_finds_the_answer_and_card_pairs_that_would_fit() -> None:
-    import importlib.util
-    from pathlib import Path
-
-    path = Path(__file__).resolve().parent.parent / "scripts" / "message_count.py"
-    spec = importlib.util.spec_from_file_location("message_count", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    def out(kind: str, by: str, size: int) -> dict:
-        return {"direction": "out", "kind": kind, "answered_by": by, "body": {"text": "x" * size}}
-
-    owner = {"direction": "in", "kind": "button", "answered_by": None, "body": {"text": ""}}
-    chat = [out("text", "simulated", 400), out("list", "system", 600), out("text", "model", 500), out("list", "system", 700),
-            out("text", "system", 10), out("buttons", "system", 10),
-            out("text", "simulated", 100), owner, out("buttons", "system", 100)]  # the owner tapped in between
-    assert module.answer_card_pairs(chat) == (2, 1)
+    assert "merge_answer_card_on" not in result  # the answer-and-card merge is not part of this change
 
 
 # ------------------------------------------------------------------ long text is never broken inside a sentence
@@ -484,76 +367,6 @@ def test_pieces_of_one_oversized_paragraph_are_not_joined_by_a_line_break() -> N
     assert words(" ".join(texts)) == words(sentence) + ["Closing", "line."]
 
 
-# ------------------------------------------------------------------ the answer and the card, behind the flag
-
-
-async def asked_with_options(conn, make_renewal, answer_text: str) -> list[dict]:
-    renewal_id = await opened_window(conn, make_renewal)
-
-    class WithCard:
-        async def reply(self, ctx: Any) -> AssistantReply:
-            return AssistantReply(text=answer_text, answered_by="simulated", show_options=True)
-
-    return await handle_inbound(renewal_id, InboundMessage(kind="text", text="what are my options?"), assistant=WithCard())
-
-
-async def test_the_flag_is_off_by_default_and_the_answer_and_the_card_go_as_two_messages(conn, make_renewal) -> None:
-    assert outbound.merge_answer_card_enabled() is False
-    sent = await asked_with_options(conn, make_renewal, "Sure.")
-    assert [item["kind"] for item in sent] == ["text", "list"] and sent[0]["body"]["text"] == "Sure."
-
-
-@pytest.mark.parametrize("value", ["1", "true", "YES", "on"])
-async def test_with_the_flag_on_a_short_answer_and_the_card_go_as_one_message(conn, make_renewal, monkeypatch, value) -> None:
-    monkeypatch.setenv("RENEWALS_MERGE_ANSWER_CARD", value)
-    assert outbound.merge_answer_card_enabled() is True
-    sent = await asked_with_options(conn, make_renewal, "Sure.")
-    assert [item["kind"] for item in sent] == ["list"]
-    assert sent[0]["body"]["text"].startswith("Sure.\nHere is what I have on record")
-    assert sent[0]["answered_by"] == "simulated" and sent[0]["body"]["rows"]
-    row = conn.execute("SELECT state FROM renewals WHERE id = ?", (sent[0]["renewal_id"],)).fetchone()
-    assert row["state"] == "quotes_shown"
-
-
-async def test_with_the_flag_on_an_answer_that_does_not_fit_still_goes_first_and_alone(conn, make_renewal, monkeypatch) -> None:
-    monkeypatch.setenv("RENEWALS_MERGE_ANSWER_CARD", "1")
-    answer_text = sentence_text(8)
-    sent = await asked_with_options(conn, make_renewal, answer_text)
-    assert [item["kind"] for item in sent] == ["text", "list"] and sent[0]["body"]["text"] == answer_text
-
-
-async def test_with_the_flag_on_an_answer_that_asks_for_a_person_is_not_held(conn, make_renewal, monkeypatch) -> None:
-    monkeypatch.setenv("RENEWALS_MERGE_ANSWER_CARD", "1")
-    renewal_id = await opened_window(conn, make_renewal)
-
-    class Handoff:
-        async def reply(self, ctx: Any) -> AssistantReply:
-            return AssistantReply(text="I will ask a person.", answered_by="simulated", handoff_reason="owner asked")
-
-    sent = await handle_inbound(renewal_id, InboundMessage(kind="text", text="I am not sure about the price"), assistant=Handoff())
-    answers = [i for i in sent if i["body"]["text"] == "I will ask a person."]
-    assert [i["kind"] for i in answers] == ["text"]  # sent on its own, not folded into any other message
-    assert not [i for i in sent if i["body"]["text"].startswith("I will ask a person.\n")]
-
-
-def test_the_counting_script_reports_the_flag_off_and_on() -> None:
-    import json
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parent.parent
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RENEWALS_") and k != "ANTHROPIC_API_KEY"}
-    done = subprocess.run(
-        [sys.executable, str(root / "scripts" / "message_count.py")],
-        cwd=root, env=env, capture_output=True, text=True, timeout=300,
-    )
-    assert done.returncode == 0, done.stderr[-2000:]
-    assert "RENEWALS_MERGE_ANSWER_CARD off" in done.stdout and "RENEWALS_MERGE_ANSWER_CARD on" in done.stdout
-    assert "session messages" in done.stdout and "template messages" in done.stdout
-
-
 # ------------------------------------------------------------------ the script measures its own baseline
 
 
@@ -580,14 +393,13 @@ def test_the_baseline_is_rebuilt_from_what_was_sent_not_taken_from_a_constant() 
     chat = [
         message("template", "system", "renewal_first"),
         message("template", "system", COMBINED),  # was a receipt and a policy message: one more message, one more template
-        message("list", "simulated", size=900),  # an answer folded into its card: one more message
         message("list", "system"),
         message("text", "simulated", size=2500),  # one text where 1,024-character pieces made three: two more
         {"direction": "in", "kind": "text", "answered_by": None, "category": None, "template_name": None, "body": {"text": ""}},
     ]
     saved = module.saved_by_rr96(chat)
-    assert saved == {"combined": 1, "merged_answers": 1, "long_text": 2}
-    assert module.messages_before(chat) == (5 + 1 + 1 + 2, 2 + 1)  # all outbound, template messages
+    assert saved == {"combined": 1, "long_text": 2}
+    assert module.messages_before(chat) == (4 + 1 + 2, 2 + 1)  # all outbound, template messages
 
 
 def test_the_golden_set_saving_is_never_negative_and_matches_the_combined_messages() -> None:
@@ -607,13 +419,10 @@ def test_the_golden_set_saving_is_never_negative_and_matches_the_combined_messag
     )
     assert done.returncode == 0, done.stderr[-2000:]
     result = json.loads(done.stdout)
-    for run in (result, result["merge_answer_card_on"]):
-        golden = run["golden"]
-        assert golden["saved_messages"] >= 0 and golden["saved_templates"] >= 0
-        assert golden["saved_templates"] == golden["saved_by"]["combined"]
-        assert golden["total_before"] == golden["total"] + golden["saved_messages"]
-    off, on = result["golden"], result["merge_answer_card_on"]["golden"]
-    assert on["saved_messages"] >= off["saved_messages"]
+    golden = result["golden"]
+    assert golden["saved_messages"] >= 0 and golden["saved_templates"] >= 0
+    assert golden["saved_templates"] == golden["saved_by"]["combined"]
+    assert golden["total_before"] == golden["total"] + golden["saved_messages"]
     assert result["demo_saved_messages"] == 1 and result["demo_saved_templates"] == 1
 
 
@@ -660,3 +469,24 @@ def test_the_cloud_adapter_knows_the_combined_template_and_matches_its_approved_
     assert values[0] == "₹14,948" and values[1] == "DEMO-PAY-0A1B2C" and values[3] == "DEMO-SBI_GENERAL-2026-000101"
     plain = cleaned.model_copy(update={"document_url": None, "document_name": None, "text": cleaned.text.replace(" The policy document is attached.", "")})
     assert wc.match_template(plain)[0].name == "payment_received_policy_issued"
+
+
+# ------------------------------------------------------------------ the answer and the price card stay two messages
+
+
+async def test_the_price_card_keeps_its_system_label_so_the_stop_guard_stays_quiet(conn, make_renewal, monkeypatch) -> None:
+    """A model answer followed by the rule-made price card must never be one message labelled as the model's:
+    the stop guard (RR-25) would check the card's figures against tool results and pause all sending."""
+    from app.engine import stopguard
+
+    monkeypatch.setenv("RENEWALS_MERGE_ANSWER_CARD", "1")  # the switch of an earlier version of this change: it does nothing now
+    renewal_id = await opened_window(conn, make_renewal)
+
+    class WithCard:
+        async def reply(self, ctx: Any) -> AssistantReply:
+            return AssistantReply(text="Sure.", answered_by="model", show_options=True)
+
+    sent = await handle_inbound(renewal_id, InboundMessage(kind="text", text="what are my options?"), assistant=WithCard())
+    assert [(m["kind"], m["answered_by"]) for m in sent] == [("text", "model"), ("list", "system")]
+    assert "₹" in sent[1]["body"]["text"] and "₹" not in sent[0]["body"]["text"]
+    assert stopguard.find(conn, renewal_id) == []
