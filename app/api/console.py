@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import ai, audit, clock, db, metrics, runtime
 from app.api import health
 from app.config import get_settings
-from app.engine import conversation, reminders, rm_route
+from app.engine import conversation, pause, reminders, rm_route
 from app.engine import send as outbound
 from app.models import parse_quote_id
 
@@ -333,6 +333,61 @@ def _owner_quote_set(conn: Any, row: Any) -> Any:
     return conn.execute("SELECT * FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)).fetchone()
 
 
+def _queued_view(conn: Any, row: Any, queued_row: dict[str, Any]) -> dict[str, Any]:
+    """The queued reminder and what the scheduler's tick would really do with it, in the tick's own order.
+
+    ``state``: ``sent_since`` (the step is no longer next), ``will_be_dropped`` (the audit trail or the
+    gate says it is not owed, with ``drop_reason``), ``scheduler_off``, ``paused`` (a stop condition holds),
+    ``overdue`` (its time has passed and the next tick releases it), else ``waiting``.
+    ``next_release_at`` is when it really goes out: later than ``release_at`` if quiet hours are on again.
+    """
+    from app.scheduler import queue as reminder_queue
+
+    settings = get_settings()
+    now = clock.now()
+    release = release_text = queued_row["release_at"]
+    try:
+        release_at = clock.parse(release_text)
+    except Exception:  # a page that shows a row must not fail on a bad time
+        release_at = None
+    state = "waiting"
+    if settings.in_quiet_hours(now):  # not released in time: the tick postpones it to the next end
+        end = settings.quiet_hours_end(now)
+        if end is not None:
+            release = clock.iso(end)
+            release_at = end
+    next_step = reminders.next_step(row)
+    step_is_next = next_step is not None and int(next_step["step"]) == int(queued_row["step"])
+    drop_reason = reminder_queue.happened_since(conn, queued_row)
+    if drop_reason is None and step_is_next:
+        try:  # the gate, asked at the moment the tick would really release it
+            drop_reason = reminders.blocked(row, max(now, release_at) if release_at else now)
+        except Exception:
+            drop_reason = None
+    if not step_is_next:
+        state = "sent_since"
+    elif drop_reason is not None:
+        state = "will_be_dropped"
+    elif not settings.scheduler:
+        state = "scheduler_off"
+    elif pause.current(conn) is not None:  # read-only: a GET never runs the stop checks
+        state = "paused"
+    elif release_at is not None and release_at <= now and not settings.in_quiet_hours(now):
+        state = "overdue"
+    return {
+        "state": state,
+        "scheduler": bool(settings.scheduler),
+        "step_is_next": step_is_next,
+        "drop_reason": drop_reason,
+        "step": queued_row["step"],
+        "queued_at": queued_row["queued_at"],
+        "release_at": release_text,
+        "next_release_at": release,
+        "by": queued_row["queued_by"],
+        "reason": queued_row["held_reason"],
+    }
+
+
 def _with_answered_by(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """RR-135: each audit row with ``answered_by`` (rules or model; None where nobody answered), read from its action."""
     return [{**row, "answered_by": audit.AnsweredBy.event(row["actor"], row["action"], row["detail"])} for row in rows]
@@ -378,15 +433,7 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
         from app.scheduler import queue as reminder_queue
 
         queued_row = reminder_queue.waiting_for(conn, renewal_id)
-        queued = None
-        if queued_row is not None:
-            queued = {
-                "step": queued_row["step"],
-                "queued_at": queued_row["queued_at"],
-                "release_at": queued_row["release_at"],
-                "by": queued_row["queued_by"],
-                "reason": queued_row["held_reason"],
-            }
+        queued = _queued_view(conn, row, queued_row) if queued_row is not None else None
         book_row = _book_row(row)
         renewal = {key: row[key] for key in row.keys() if key not in ("record", "llm_history", "llm_history_key", "mobile")}
         renewal["mobile"] = book_row["mobile"]

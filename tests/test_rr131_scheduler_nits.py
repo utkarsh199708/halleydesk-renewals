@@ -299,3 +299,167 @@ def test_a_scheduler_queued_reminder_still_releases_as_system(conn, make_renewal
     assert tick().sent == [(renewal["id"], 1)]
     (sent,) = audit.list(conn, renewal["id"], action="reminder_sent")
     assert sent["actor"] == "system" and sent["detail"]["queued_by"] == "scheduler"
+
+
+# ------------------------------------------------------------------ review of PR #72: the queued line must state a fact
+
+
+def _queue_one(conn, make_renewal, monkeypatch):
+    monkeypatch.setenv("RENEWALS_SCHEDULER", "on")
+    monkeypatch.setenv("RENEWALS_QUIET_HOURS", QUIET)
+    renewal = make_renewal()
+    clock.set_fixed(at(25, 22, 0))
+    assert send_reminder(renewal["id"], "operator").sent is False
+    return renewal
+
+
+def _queued(client, renewal) -> dict:
+    return client.get(f"/api/console/renewals/{renewal['id']}").json()["queued"]
+
+
+def test_the_queued_state_is_waiting_while_the_scheduler_is_on_and_the_release_is_ahead(
+    conn, make_renewal, client, monkeypatch
+) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    queued = _queued(client, renewal)
+    assert queued["state"] == "waiting" and queued["scheduler"] is True and queued["step_is_next"] is True
+
+
+def test_the_queued_state_says_the_scheduler_is_off(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    monkeypatch.setenv("RENEWALS_SCHEDULER", "off")
+    queued = _queued(client, renewal)
+    assert queued["state"] == "scheduler_off" and queued["scheduler"] is False
+
+
+def test_the_queued_state_says_it_will_be_dropped_once_the_step_was_sent_by_hand(
+    conn, make_renewal, client, monkeypatch
+) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    monkeypatch.setenv("RENEWALS_SCHEDULER", "off")
+    monkeypatch.delenv("RENEWALS_QUIET_HOURS", raising=False)
+    clock.set_fixed(at(27, 12, 0))
+    assert send_reminder(renewal["id"], "operator").sent is True  # step 1 by hand
+    body = client.get(f"/api/console/renewals/{renewal['id']}").json()
+    assert body["queued"]["state"] == "sent_since" and body["queued"]["step_is_next"] is False
+    assert body["next_reminder"]["step"] == 2
+
+
+def test_the_queued_state_says_overdue_when_the_release_time_has_passed_with_the_scheduler_on(
+    conn, make_renewal, client, monkeypatch
+) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    clock.set_fixed(at(27, 12, 0))  # the tick has not run since
+    assert _queued(client, renewal)["state"] == "overdue"
+
+
+def test_the_console_script_words_each_queued_state() -> None:
+    script = (Path(__file__).resolve().parent.parent / "web" / "js" / "console-detail.js").read_text(encoding="utf-8")
+    for state in ("scheduler_off", "sent_since", "overdue"):
+        assert state in script
+
+
+# ------------------------------------------------------------------ gate findings: what the tick would really do
+
+
+def test_a_reply_after_queueing_shows_will_be_dropped_with_the_reason(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    response = client.post(
+        f"/api/sim/conversations/{renewal['id']}/inbound", json={"kind": "text", "text": "Who is this?"}
+    )
+    assert response.status_code == 200, response.text
+    queued = _queued(client, renewal)
+    assert queued["state"] == "will_be_dropped" and queued["drop_reason"]
+    clock.set_fixed(at(26, 9, 30))
+    assert tick().dropped  # the page said what the tick then did
+
+
+@pytest.mark.parametrize("action", ["opted_out", "payment_confirmed", "insurer_chosen"])
+def test_an_owner_event_after_queueing_shows_will_be_dropped(conn, make_renewal, client, monkeypatch, action) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    audit.record(conn, renewal["id"], "owner", action, {})
+    conn.commit()
+    queued = _queued(client, renewal)
+    assert queued["state"] == "will_be_dropped" and queued["drop_reason"]
+
+
+def test_a_takeover_after_queueing_shows_will_be_dropped(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    assert conversation.takeover(renewal["id"])["ok"] is True
+    queued = _queued(client, renewal)
+    assert queued["state"] == "will_be_dropped" and queued["drop_reason"]
+
+
+def test_overdue_while_quiet_hours_are_on_again_waits_for_their_end(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    clock.set_fixed(at(26, 23, 0))  # past release_at, and in quiet hours again
+    queued = _queued(client, renewal)
+    assert queued["state"] == "waiting"
+    assert queued["next_release_at"] == clock.iso(at(27, 9, 0))
+    assert tick().sent == []
+
+
+def test_a_malformed_release_time_does_not_break_the_detail_page(conn, make_renewal, client, monkeypatch) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    conn.execute("UPDATE reminder_queue SET release_at = 'not a time' WHERE renewal_id = ?", (renewal["id"],))
+    conn.commit()
+    response = client.get(f"/api/console/renewals/{renewal['id']}")
+    assert response.status_code == 200 and response.json()["queued"] is not None
+
+
+def test_the_console_script_words_will_be_dropped_and_paused() -> None:
+    script = (Path(__file__).resolve().parent.parent / "web" / "js" / "console-detail.js").read_text(encoding="utf-8")
+    for state in ("will_be_dropped", "paused"):
+        assert state in script
+    assert "The schedule goes on" in script
+
+
+def test_an_opted_out_owner_is_not_told_the_reminder_goes_out(conn, make_renewal, client, monkeypatch) -> None:
+    """The gate is asked, as the tick asks it: opt-out recorded on the renewal (no audit row needed)."""
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    conn.execute("UPDATE renewals SET opted_out_at = ? WHERE id = ?", (clock.iso(at(25, 22, 30)), renewal["id"]))
+    conn.commit()
+    clock.set_fixed(at(25, 23, 0))
+    queued = _queued(client, renewal)
+    assert queued["state"] == "will_be_dropped" and "opt" in queued["drop_reason"].lower()
+    clock.set_fixed(at(26, 9, 30))
+    assert tick().dropped
+
+
+# ------------------------------------------------------------------ gate round 3: a GET reads, and the gate is asked at the real release
+
+
+def test_viewing_the_detail_page_never_runs_the_stop_checks(conn, make_renewal, client, monkeypatch) -> None:
+    from app.engine import pause
+
+    from tests.test_rr25_stop_conditions import plant_policy
+
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    other = make_renewal()
+    plant_policy(conn, other["id"])  # a stop condition the checks would find and act on
+    assert pause.current(conn) is None
+    assert client.get(f"/api/console/renewals/{renewal['id']}").status_code == 200
+    assert pause.current(conn) is None
+    assert not audit.list(conn, other["id"], action="stop_condition_found")
+    assert not audit.list(conn, renewal["id"], action="sends_paused")
+
+
+def test_a_pause_that_already_holds_shows_paused_without_running_checks(conn, make_renewal, client, monkeypatch) -> None:
+    from app.engine import pause, stopguard
+
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    monkeypatch.setattr(pause, "current", lambda c: {"paused": True})
+    monkeypatch.setattr(stopguard, "check", lambda *a, **k: pytest.fail("a GET must not run the checks"))
+    assert _queued(client, renewal)["state"] == "paused"
+
+
+def test_the_gate_is_asked_at_the_real_release_when_quiet_hours_are_on_again(
+    conn, make_renewal, client, monkeypatch
+) -> None:
+    renewal = _queue_one(conn, make_renewal, monkeypatch)
+    conn.execute("UPDATE renewals SET snooze_until = ? WHERE id = ?", (clock.iso(at(27, 8, 0)), renewal["id"]))
+    conn.commit()
+    clock.set_fixed(at(26, 23, 0))  # the daytime ticks were missed; the next release is 27 Nov 09:00
+    queued = _queued(client, renewal)
+    assert queued["next_release_at"] == clock.iso(at(27, 9, 0))
+    assert queued["state"] == "waiting"  # the snooze has ended by then
