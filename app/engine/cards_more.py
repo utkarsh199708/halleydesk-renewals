@@ -19,7 +19,7 @@ from app.channel.limits import MAX_BUTTON_TITLE, MAX_ROW_TITLE
 from app.channel.templates import format_date, rupees
 from app.engine import cards
 from app.engine.cards import DEFAULT_LANGUAGE, text_for
-from app.models import ListRow, OutboundMessage
+from app.models import Button, ListRow, OutboundMessage
 from app.quotes import compare
 
 HINGLISH = "hinglish"
@@ -35,6 +35,8 @@ confirm card, its two rows, the reply to "No, keep them" and the replies to STAR
 
 # The ids of the controls these cards carry.
 SNOOZE_3D = "snooze:3d"
+SNOOZE_7D = "snooze:7d"
+SNOOZE_DAY_BEFORE = "snooze:day_before"
 COVER_NO_ZERO_DEP = "cover:no_zero_dep"
 COVER_SAME = "cover:same"
 
@@ -45,11 +47,16 @@ COVER_SAME = "cover:same"
 ENGLISH: dict[str, str] = {
     "list.remind_button": "Choose one",
     "row.snooze_3d": "Remind me in 3 days",
+    "row.snooze_7d": "Remind me in 7 days",
+    "row.snooze_day_before": "A day before it ends",
     "row.renewed_elsewhere": "I already renewed",
     "row.sold": "I sold the car",
     "row.stop_reminders": "Stop reminders",
     "remind.ask": "No problem. What would you like to do?",
+    "remind.ask_again": "That reminder date has already passed. What would you like to do?",
+    "remind.ask_after_end": "That reminder would come after your policy ends on {expiry}. What would you like to do?",
     "remind.snoozed": "Okay, I will remind you again on {date}. Your policy on {registration} still ends on {expiry}.",
+    "remind.snoozed_lapsed": "Okay, I will remind you again on {date}. Your policy on {registration} ended on {expiry}.",
     "button.without_zero_dep": "Without zero dep",
     "button.keep_cover": "Keep as is",
     "cover.ask": (
@@ -271,11 +278,20 @@ HINGLISH_TABLE: dict[str, str] = {
     # The extra cards
     "list.remind_button": "Ek chunein",
     "row.snooze_3d": "3 din baad yaad dilayein",
+    "row.snooze_7d": "7 din baad yaad dilayein",
+    "row.snooze_day_before": "Khatam se 1 din pehle",
     "row.renewed_elsewhere": "Renewal ho chuka hai",
     "row.sold": "Maine car bech di",
     "row.stop_reminders": "Reminders band karein",
     "remind.ask": "Theek hai. Aap kya karna chahenge?",
+    "remind.ask_again": "Woh reminder ki tareekh nikal chuki hai. Aap kya karna chahenge?",
+    "remind.ask_after_end": (
+        "Woh reminder aapki policy khatam hone ({expiry}) ke baad aayega. Aap kya karna chahenge?"
+    ),
     "remind.snoozed": "Theek hai, main aapko {date} ko dobara yaad dilaungi. {registration} par aapki policy {expiry} ko khatam hogi.",
+    "remind.snoozed_lapsed": (
+        "Theek hai, main aapko {date} ko dobara yaad dilaungi. {registration} par aapki policy {expiry} ko khatam ho chuki hai."
+    ),
     "button.without_zero_dep": "Bina zero dep",
     "button.keep_cover": "Jaisa hai waisa",
     "cover.ask": (
@@ -323,25 +339,46 @@ register()
 # --------------------------------------------------------------------------
 
 
-def remind_later_card(lang: str = DEFAULT_LANGUAGE) -> list[OutboundMessage]:
-    """The four-row list under 'Remind me later' (PRD 4.9)."""
+SNOOZE_ROWS: tuple[tuple[str, str], ...] = (
+    (SNOOZE_3D, "row.snooze_3d"),
+    (SNOOZE_7D, "row.snooze_7d"),
+    (SNOOZE_DAY_BEFORE, "row.snooze_day_before"),
+)
+"""The three snooze rows, in the order of the list: the tap id and the key of its title."""
+
+
+def remind_later_card(
+    lang: str = DEFAULT_LANGUAGE, *, offered: Sequence[str] | None = None, intro: str = "remind.ask", **params: Any
+) -> list[OutboundMessage]:
+    """The list under 'Remind me later' (PRD 4.9): the snooze choices, the two closures, Stop reminders.
+
+    ``offered`` holds the ids of the snooze rows to show; None shows all three. The handler leaves
+    out a choice that would come after the policy has ended, and the day before the end once that
+    day has passed, so the list never offers a date that cannot help. ``intro`` is the key of the
+    line above the list (``remind.ask_again`` and ``remind.ask_after_end`` answer a tap on a row
+    from an older list); ``params`` fill it.
+    """
     rows = [
-        ListRow(id=SNOOZE_3D, title=cards._title("row.snooze_3d", lang, MAX_ROW_TITLE)),
+        ListRow(id=tap_id, title=cards._title(key, lang, MAX_ROW_TITLE))
+        for tap_id, key in SNOOZE_ROWS if offered is None or tap_id in offered
+    ]
+    rows += [
         ListRow(id="renewed_elsewhere", title=cards._title("row.renewed_elsewhere", lang, MAX_ROW_TITLE)),
         ListRow(id="sold", title=cards._title("row.sold", lang, MAX_ROW_TITLE)),
         ListRow(id="stop_reminders", title=cards._title("row.stop_reminders", lang, MAX_ROW_TITLE)),
     ]
     return cards._messages(
-        [text_for("remind.ask", lang)], rows=rows,
+        [text_for(intro, lang, **params)], rows=rows,
         list_button=cards._title("list.remind_button", lang, MAX_BUTTON_TITLE),
     )
 
 
 def snoozed_line(renewal_row: Mapping[str, Any], until: date, lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
-    """The one-line confirmation of 'Remind me in 3 days'."""
+    """The one-line confirmation of a snooze choice: the date of the reminder, and the fact of the end date."""
     facts = cards.Facts(renewal_row)
     text = text_for(
-        "remind.snoozed", lang, date=format_date(until), registration=facts.registration, expiry=format_date(facts.expiry)
+        "remind.snoozed_lapsed" if facts.lapsed else "remind.snoozed", lang,
+        date=format_date(until), registration=facts.registration, expiry=format_date(facts.expiry),
     )
     return cards._messages([text])[0]
 
@@ -433,6 +470,8 @@ def help_me_choose_card(
         paragraphs.append(text_for("help.demo", lang))
     paragraphs.append(text_for("help.closing", lang))
     buttons = [cards._options_button(lang), cards._person_button(lang)]
+    if lang == DEFAULT_LANGUAGE and cards._choose_for_row_on():  # RR-15: English only, and only with the flag
+        buttons.insert(1, Button(id="choose_for", title=cards.CHOOSE_FOR_TITLE))
     return cards._messages([item for item in paragraphs if item], buttons=buttons)
 
 

@@ -254,7 +254,9 @@ def test_the_simulated_assistant_answers_a_request_for_the_policy_document(phone
     number = conn.execute("SELECT policy_number FROM policies WHERE renewal_id = ?", (rohan,)).fetchone()[0]
     clock.advance(minutes=1)
     (reply,) = phone.say(rohan, words)
-    assert reply["answered_by"] == "simulated" and number in reply["body"]["text"]
+    # RR-85: the request is answered in code now (the signed link goes out again), not by the assistant.
+    assert reply["answered_by"] in ("simulated", "system") and number in reply["body"]["text"]
+    assert reply["body"].get("document_url") and "/pdf?t=" in reply["body"]["document_url"]
     assert "Your policy is issued" in reply["body"]["text"] and "didn't follow" not in reply["body"]["text"]
     assert row(conn, rohan)["handled_by"] == "assistant"
 

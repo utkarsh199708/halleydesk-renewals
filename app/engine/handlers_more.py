@@ -9,16 +9,36 @@ The words of the cards, in English and Hinglish, are in ``cards_more``.
 from __future__ import annotations
 
 import sqlite3
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from app import audit, clock, db
-from app.engine import cards, cards_more, conversation, handlers, state
+from app.channel.templates import format_date
+from app.engine import cards, cards_more, conversation, handlers, reminders, state
 from app.engine import send as outbound
 from app.engine.registry import on_tap
 from app.quotes import catalog, compare, rules, store
 
 SNOOZE_DAYS = 3
+SNOOZE_CHOICES: tuple[dict[str, Any], ...] = (
+    {"id": cards_more.SNOOZE_3D, "choice": "3d", "days": SNOOZE_DAYS},
+    {"id": cards_more.SNOOZE_7D, "choice": "7d", "days": 7},
+    {"id": cards_more.SNOOZE_DAY_BEFORE, "choice": "day_before", "days": None},
+)
+"""The three choices under Remind me later (FR-5, RR-16), in the order of the list.
+
+Every choice lands at the schedule's own time of day (``send_time`` in the schedule file, India
+time), never at the hour of the tap: a number of days is that many days after the day of the tap,
+and "A day before it ends" is the day before the policy end date. Each choice stores ``snooze_until``: the reminder gate refuses sends before it, and the one
+reminder the owner asked for goes out after it (from the console's button, or from the scheduler
+when it is on).
+
+A choice is on the list only when its reminder would come before the policy ends
+(``snooze_moment``): while the policy runs, "in 3 days" or "in 7 days" is left out when that day is
+after the end date (the end date itself is fine: the policy runs until midnight), and "a day
+before it ends" is left out once that moment has passed. A policy that has already ended has no
+end left to stay ahead of, so the two day counts are offered as before.
+"""
 ZERO_DEP = "zero_dep"
 
 
@@ -43,24 +63,82 @@ def _is_open(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
 # --------------------------------------------------------------------------
 
 
+def snooze_moment(renewal: dict[str, Any], choice: dict[str, Any], now: Any = None) -> Any:
+    """The moment this choice would store as ``snooze_until``, or None when the choice is not on offer now."""
+    now = clock.to_ist(now) if now is not None else clock.now()
+    if choice["days"] is None:
+        return reminders.day_before_end(renewal, now)
+    # The day that many days on, at the schedule's time of day: a tap at ten to midnight is not a
+    # reminder at ten to midnight.
+    day = (now + timedelta(days=int(choice["days"]))).date()
+    until = datetime.combine(day, reminders.send_time(), tzinfo=clock.IST)
+    expiry = date.fromisoformat(str(renewal["expiry_date"])[:10])
+    if now.date() <= expiry < until.date():
+        return None  # the policy is still running, and this reminder would come after it has ended
+    return until
+
+
+def snooze_on_offer(renewal: dict[str, Any]) -> bool:
+    """Would the Remind me later list have at least one snooze row for this renewal now?"""
+    return bool(_offered(renewal))
+
+
+def _offered(renewal: dict[str, Any]) -> list[str]:
+    """The ids of the snooze rows that are on offer for this renewal now."""
+    now = clock.now()
+    return [choice["id"] for choice in SNOOZE_CHOICES if snooze_moment(renewal, choice, now) is not None]
+
+
 @on_tap("remind_later")
 def remind_later(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
-    """'Remind me later': the four-row list. Nothing changes until a row is tapped."""
+    """'Remind me later': the list of choices. Nothing changes until a row is tapped."""
     renewal = _renewal(conn, renewal_id)
     if _is_open(conn, renewal):
-        outbound.send_all(conn, renewal_id, cards_more.remind_later_card(cards.language_of(renewal)))
+        card = cards_more.remind_later_card(cards.language_of(renewal), offered=_offered(renewal))
+        outbound.send_all(conn, renewal_id, card)
 
 
-@on_tap("snooze:3d")
-def snooze_3d(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
-    """'Remind me in 3 days': stores the date the reminder gate holds sends until, and says so in one line."""
+def _snooze(conn: sqlite3.Connection, renewal_id: int, choice: dict[str, Any]) -> None:
+    """Store the moment the reminder gate holds sends until, audit ``snoozed`` and say so in one line."""
     renewal = _renewal(conn, renewal_id)
     if not _is_open(conn, renewal):
         return
-    until = clock.now() + timedelta(days=SNOOZE_DAYS)
+    lang = cards.language_of(renewal)
+    until = snooze_moment(renewal, choice)
+    if until is None:
+        # A tap on an older list: the choice is no longer on offer. Nothing is stored; the list comes up again.
+        if choice["days"] is None:
+            card = cards_more.remind_later_card(lang, offered=_offered(renewal), intro="remind.ask_again")
+        else:
+            expiry = format_date(date.fromisoformat(str(renewal["expiry_date"])[:10]))
+            card = cards_more.remind_later_card(lang, offered=_offered(renewal), intro="remind.ask_after_end", expiry=expiry)
+        outbound.send_all(conn, renewal_id, card)
+        return
+    detail: dict[str, Any] = {"until": clock.iso(until)}
+    if choice["days"] is not None:
+        detail["days"] = int(choice["days"])
+    detail["choice"] = choice["choice"]
     conn.execute("UPDATE renewals SET snooze_until = ? WHERE id = ?", (clock.iso(until), renewal_id))
-    audit.record(conn, renewal_id, "owner", "snoozed", {"until": clock.iso(until), "days": SNOOZE_DAYS})
-    outbound.send(conn, renewal_id, cards_more.snoozed_line(renewal, until.date(), cards.language_of(renewal)))
+    audit.record(conn, renewal_id, "owner", "snoozed", detail)
+    outbound.send(conn, renewal_id, cards_more.snoozed_line(renewal, until.date(), lang))
+
+
+@on_tap(cards_more.SNOOZE_3D)
+def snooze_3d(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
+    """'Remind me in 3 days'."""
+    _snooze(conn, renewal_id, SNOOZE_CHOICES[0])
+
+
+@on_tap(cards_more.SNOOZE_7D)
+def snooze_7d(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
+    """'Remind me in 7 days'."""
+    _snooze(conn, renewal_id, SNOOZE_CHOICES[1])
+
+
+@on_tap(cards_more.SNOOZE_DAY_BEFORE)
+def snooze_day_before(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
+    """'A day before it ends': the day before the policy end date, at the schedule's time of day."""
+    _snooze(conn, renewal_id, SNOOZE_CHOICES[2])
 
 
 @on_tap("stop_reminders")
@@ -170,3 +248,6 @@ def report_claim(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None
     """'Report a claim' (the button on the policy message): the one phase-2 teaser. Nothing else changes."""
     renewal = _renewal(conn, renewal_id)
     outbound.send(conn, renewal_id, cards_more.claim_teaser(cards.language_of(renewal)))
+
+
+from app.engine import self_service  # noqa: E402,F401  (RR-85: registers the policy copy and rating taps)

@@ -1,7 +1,8 @@
 """Values typed in while the demo runs, kept in the ``settings`` table.
 
-One key is used in the first build: ``baseline_tat``, the text of the
-"Your process today" tile on the console.
+Two keys are in use: ``baseline_tat``, the text of the "Your process today" tile on
+the console, and ``scheduler_last_tick``, written by the background scheduler on every
+tick (when it ran and how many reminders it sent, queued and dropped, as JSON).
 """
 
 from __future__ import annotations
