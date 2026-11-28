@@ -62,13 +62,24 @@ def _by_text(params, *, good_prefix="CAND", good=5, bad=2):
     return {label: _draft(good if text.startswith(good_prefix) else bad) for label, text in payload["drafts"].items()}
 
 
+class FakeBadRequest(Exception):
+    """Stands in for the SDK's 400 error (``status_code`` is what the judge looks at)."""
+
+    status_code = 400
+
+
 class FakeMessages:
+    """Models the API's validation of the request, not just its answer."""
+
     def __init__(self, responder=None):
         self.requests = []
         self.responder = responder or (lambda params: _tool_response(_by_text(params)))
 
     def create(self, **request):
         self.requests.append(request)
+        # claude-sonnet-5-5 rejects forced tool use (breaking change 2 of its migration notes).
+        if (request.get("tool_choice") or {}).get("type") in {"tool", "any"}:
+            raise FakeBadRequest('tool_choice: type "tool" and "any" are not supported for this model.')
         return self.responder(request)
 
 
@@ -185,15 +196,42 @@ def test_judge_sees_context_and_neutral_labels_and_labels_map_back_in_both_order
     assert {row["order_swapped"] for row in report["cases"]} == {True, False}
 
 
-def test_system_prompt_and_tool_are_forced_and_sent():
+def _objects(schema):
+    if isinstance(schema, dict):
+        if schema.get("type") == "object":
+            yield schema
+        for value in schema.values():
+            yield from _objects(value)
+
+
+def test_system_prompt_and_a_strict_tool_are_sent_without_forcing_the_tool():
     client = _client()
-    evaluate(_cases(1), _real(client))
+    report = evaluate(_cases(1), _real(client))
+    assert report["summary"]["judged"] == 1  # the fake rejects forced tool_choice with a 400, as the API does
     request = client.messages.requests[0]
     assert request["system"] == SYSTEM_PROMPT
-    assert request["tool_choice"] == {"type": "tool", "name": judge_module.TOOL_NAME}
-    schema = request["tools"][0]["input_schema"]
-    assert set(schema["required"]) == {"A", "B"}
+    assert request["tool_choice"] == {"type": "auto"}
+    tool = request["tools"][0]
+    assert tool["name"] == judge_module.TOOL_NAME and tool["strict"] is True
+    schema = tool["input_schema"]
+    assert set(schema["required"]) == {"A", "B", "preferred"}
     assert set(schema["properties"]["A"]["required"]) == set(DIMENSIONS)
+    for obj in _objects(schema):
+        assert obj["additionalProperties"] is False
+        assert set(obj["required"]) == set(obj["properties"])
+
+
+def test_a_400_class_error_is_not_retried_and_is_reported_as_a_fixed_code():
+    client = _client(lambda params: (_ for _ in ()).throw(FakeBadRequest("secret-host.example")))
+    report = evaluate(_cases(1), _real(client))
+    assert len(client.messages.requests) == 1
+    assert report["failed_cases"] == [{"id": "case-0", "reason": "request rejected"}]
+    assert "secret-host" not in json.dumps(report)
+
+
+def test_a_text_only_answer_without_a_tool_call_is_still_read():
+    client = _client(lambda params: _text_response(json.dumps(_by_text(params))))
+    assert evaluate(_cases(1), _real(client))["summary"]["judged"] == 1
 
 
 # ---------------------------------------------------------------------------------------------- robustness
@@ -416,6 +454,9 @@ class FakeBatches:
         self.cancelled = []
 
     def create(self, **request):
+        for item in request["requests"]:  # the Batch API validates each item like a Messages request
+            if (item["params"].get("tool_choice") or {}).get("type") in {"tool", "any"}:
+                raise FakeBadRequest('tool_choice: type "tool" and "any" are not supported for this model.')
         self.submitted.append(request)
         return SimpleNamespace(id=f"batch-{len(self.submitted)}")
 

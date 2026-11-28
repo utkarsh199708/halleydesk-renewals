@@ -37,8 +37,11 @@ anything.
   by a stable hash of the case id (the report shows `order_swapped`), and the labels are mapped back afterwards.
 * **Winner comes from the scores:** the higher total wins, equal totals tie. If the judge also states a preference that
   contradicts its own scores, the answer is rejected.
-* **Structured and forgiving:** the answer is forced through a `record_scores` tool call; a JSON reply (bare, in a code
-  fence, or inside a sentence) is also accepted. An invalid answer or a provider error is retried once. A case that still
+* **Structured and forgiving:** the answer is requested through a strict `record_scores` tool (`tool_choice: auto`, every
+  object closed and every field required). `claude-sonnet-5-5` rejects forced tool use (`tool_choice` `tool` or `any`) with a
+  400, so the tool is not forced: the prompt says to call it once, and a JSON reply (bare, in a code fence, or inside a
+  sentence) is also accepted. An invalid answer or a transient provider error is retried once; a 4xx the request itself caused (other than 408, 409 or
+  429) is not retried. A case that still
   fails is listed in `failed_cases` and the rest of the run is kept; the run then does not pass (`all cases judged`). Provider
   error text is never kept.
 * **Reports carry the judge id and rubric version** (`judge_id`, `rubric_version`, `baseline_key`). **Changing the judge model,

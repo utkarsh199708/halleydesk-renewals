@@ -217,7 +217,7 @@ def _json_object(text: str) -> dict[str, Any]:
 
 
 def _response_content(response: Any) -> dict[str, Any]:
-    """The scores object: the forced tool call's input, else a JSON object in the text."""
+    """The scores object: the record_scores tool call's input, else a JSON object in the text."""
     blocks = list(getattr(response, "content", None) or [])
     for block in blocks:
         if getattr(block, "type", None) == "tool_use" and isinstance(getattr(block, "input", None), dict):
@@ -321,19 +321,23 @@ class MockJudge:
 
 
 def _tool(labels: list[str]) -> dict[str, Any]:
+    """The strict ``record_scores`` tool: every object closed and every field required (no min/max: ``_score`` checks 1-5)."""
     entry = {
         "type": "object",
-        "properties": {"score": {"type": "integer", "minimum": 1, "maximum": 5}, "reason": {"type": "string"}},
+        "properties": {"score": {"type": "integer"}, "reason": {"type": "string"}},
         "required": ["score", "reason"],
+        "additionalProperties": False,
     }
-    draft = {"type": "object", "properties": {name: entry for name in DIMENSIONS}, "required": list(DIMENSIONS)}
+    draft = {"type": "object", "properties": {name: entry for name in DIMENSIONS}, "required": list(DIMENSIONS),
+             "additionalProperties": False}
     properties: dict[str, Any] = {label: draft for label in labels}
     if len(labels) == 2:
         properties["preferred"] = {"type": "string", "enum": [*labels, "tie"]}
     return {
         "name": TOOL_NAME,
         "description": "Record the scores and one-line reasons for each draft.",
-        "input_schema": {"type": "object", "properties": properties, "required": list(labels)},
+        "strict": True,
+        "input_schema": {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False},
     }
 
 
@@ -356,9 +360,17 @@ def _params(model: str, request: Request) -> dict[str, Any]:
         "output_config": {"effort": JUDGE_EFFORT},
         "system": SYSTEM_PROMPT,
         "tools": [_tool([label for label, _ in request.drafts])],
-        "tool_choice": {"type": "tool", "name": TOOL_NAME},
+        # Not forced: claude-sonnet-5-5 rejects tool_choice "tool" and "any" with a 400. The prompt says to call the tool
+        # once; a JSON text answer is accepted too (_response_content).
+        "tool_choice": {"type": "auto"},
         "messages": [{"role": "user", "content": _payload(request)}],
     }
+
+
+def _rejected(error: Exception) -> bool:
+    """A 400-class answer that retrying the same request cannot change (not a timeout, a conflict or a rate limit)."""
+    status = getattr(error, "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500 and status not in {408, 409, 429}
 
 
 class RealAnthropicJudge:
@@ -379,7 +391,9 @@ class RealAnthropicJudge:
         for _ in range(MAX_ATTEMPTS):
             try:
                 response = self.client.messages.create(**_params(self.model, request))
-            except Exception:  # provider errors can hold request metadata: keep only a fixed code
+            except Exception as error:  # provider errors can hold request metadata: keep only a fixed code
+                if _rejected(error):  # a 4xx the request itself caused can never succeed on a retry
+                    return JudgeFailure("request rejected", input_tokens, output_tokens)
                 reason = "provider error"
                 continue
             used_in, used_out = _usage(response)
