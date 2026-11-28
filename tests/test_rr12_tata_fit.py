@@ -312,16 +312,16 @@ def test_a_sourced_figure_is_still_shown_with_its_source(conn, make_renewal, mon
     quote_set, _ = priced(conn, renewal)
     for quote in quote_set.quotes:
         if quote.insurer_code == "HDFC_ERGO":
-            quote.claims_paid.label = "Source: published annual report (sample), 2025"
+            quote.claims_paid.label = "Source: IRDAI annual report, 2025"
     shown = compare.shortlist(quote_set, "HDFC_ERGO", also="TATA_AIG")
     monkeypatch.setenv(FLAG, "on")
     text = text_of(cards.comparison_card(renewal, quote_set, shown))
-    assert "claims paid 99.5% (Source: published annual report (sample), 2025)" in text
+    assert "claims paid 99.5% (Source: IRDAI annual report, 2025)" in text
     assert "91.8" not in text and "sample figure" not in text and "garages" not in text
     assert '"Claims paid" is the share of claims an insurer settled in a year.' in text
 
     section = text_of(cards.prices_card(renewal, quote_set, shown, also="TATA_AIG")).split("How it compares", 1)[1]
-    assert "HDFC ERGO 99.5% (Source: published annual report (sample), 2025)" in section
+    assert "HDFC ERGO 99.5% (Source: IRDAI annual report, 2025)" in section
     assert "91.8" not in section
 
 
