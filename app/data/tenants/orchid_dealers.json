@@ -1,0 +1,6 @@
+{
+  "dealers": [
+    {"dealer_code": "ORC-001", "dealer_name": "Orchid Central (sample dealer)", "brand_tier": "passenger", "workshop_cashless_insurers": ["HDFC_ERGO", "TATA_AIG"]},
+    {"dealer_code": "ORC-002", "dealer_name": "Orchid Lakeside (sample dealer)", "brand_tier": "passenger", "workshop_cashless_insurers": ["SBI_GENERAL", "ICICI_LOMBARD"]}
+  ]
+}

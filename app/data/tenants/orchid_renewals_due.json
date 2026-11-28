@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "renewal_id": "ORC-RNW-000110",
+      "policy": {"policy_number": "DEMO-HDFC_ERGO-2026-000110", "insurer_code": "HDFC_ERGO", "cover_type": "comprehensive", "start_date": "2025-12-01", "expiry_date": "2026-12-01", "idv": 790000, "ncb_percent": 25, "addons": ["zero_dep"], "claims_in_term": 0},
+      "vehicle": {"registration_number": "ORC0AA0110", "make": "Orchid", "model": "X1", "variant": "Tour", "fuel": "petrol", "cubic_capacity": 1198, "manufacture_year": 2024, "registration_date": "2024-12-01", "rto_code": "DL01", "ex_showroom_price": 940000},
+      "customer": {"customer_id": "ORC-CUS-000110", "full_name": "Sample Owner 110", "mobile_e164": "+910000000110", "email": "sample.owner110@example.com", "preferred_language": "en", "whatsapp_opt_in": true, "opt_in_at": "2025-12-01T10:00:00+05:30", "opt_in_source": "synthetic dealer form"},
+      "dealer": {"dealer_code": "ORC-001", "dealer_name": "Orchid Central (sample dealer)", "city": "Delhi", "brand_tier": "passenger", "workshop_cashless_insurers": ["HDFC_ERGO", "TATA_AIG"]},
+      "kyc": {"status": "on_record"},
+      "_demo": {"expires_in_days": 30, "scenario": "synthetic_orchid_renewal"}
+    },
+    {
+      "renewal_id": "ORC-RNW-000111",
+      "policy": {"policy_number": "DEMO-SBI_GENERAL-2026-000111", "insurer_code": "SBI_GENERAL", "cover_type": "comprehensive", "start_date": "2025-12-05", "expiry_date": "2026-12-05", "idv": 1430000, "ncb_percent": 20, "addons": ["roadside_assistance"], "claims_in_term": 0},
+      "vehicle": {"registration_number": "ORC0AA0111", "make": "Orchid", "model": "S2", "variant": "Summit", "fuel": "electric", "cubic_capacity": 0, "manufacture_year": 2024, "registration_date": "2024-12-05", "rto_code": "DL01", "ex_showroom_price": 1680000},
+      "customer": {"customer_id": "ORC-CUS-000111", "full_name": "Sample Owner 111", "mobile_e164": "+910000000111", "email": "sample.owner111@example.com", "preferred_language": "hi", "whatsapp_opt_in": true, "opt_in_at": "2025-12-05T10:00:00+05:30", "opt_in_source": "synthetic dealer form"},
+      "dealer": {"dealer_code": "ORC-002", "dealer_name": "Orchid Lakeside (sample dealer)", "city": "Pune", "brand_tier": "passenger", "workshop_cashless_insurers": ["SBI_GENERAL", "ICICI_LOMBARD"]},
+      "kyc": {"status": "on_record"},
+      "_demo": {"expires_in_days": 40, "scenario": "synthetic_orchid_renewal"}
+    }
+  ]
+}

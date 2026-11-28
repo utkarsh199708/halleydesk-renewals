@@ -103,7 +103,15 @@ AUDIT_ACTOR = "assistant"
 SYSTEM_BLOCKS: list[dict[str, Any]] = [
     {"type": "text", "text": prompt.SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}},
 ]
-"""The system prompt as sent: one text block with a cache marker. The same object on every request."""
+"""The demo tenant's system prompt, retained as the compatibility default."""
+
+
+def _system_blocks() -> list[dict[str, Any]]:
+    """The active tenant's prompt as one cacheable text block."""
+    system_prompt = prompt.build_system_prompt(get_settings().partner_name)
+    if system_prompt == prompt.SYSTEM_PROMPT:
+        return SYSTEM_BLOCKS
+    return [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}]
 
 REQUEST_TOOLS = ("show_options", "request_person")
 """The two tools that only pass a request to the engine; their results carry nothing the model needs."""
@@ -268,7 +276,7 @@ async def warm_up(client_factory: Callable[[], Any] | None = None) -> bool:
                 model=get_settings().llm_model,
                 max_tokens=0,
                 output_config={"effort": _effort()},
-                system=SYSTEM_BLOCKS,
+                system=_system_blocks(),
                 tools=TOOL_SCHEMAS,
                 messages=[{"role": "user", "content": "Hello"}],
             ),
@@ -511,7 +519,7 @@ class ClaudeAssistant:
             model=get_settings().llm_model,
             max_tokens=MAX_TOKENS,
             output_config={"effort": _effort()},
-            system=SYSTEM_BLOCKS,
+            system=_system_blocks(),
             tools=TOOL_SCHEMAS,
             messages=list(messages),
         )
@@ -525,7 +533,8 @@ class ClaudeAssistant:
         self.last_error = None
         renewal_id = int(ctx.renewal_id)
         language = "hinglish" if ctx.language == "hinglish" else "en"
-        key = prompt.history_key()
+        system_prompt = prompt.build_system_prompt(get_settings().partner_name)
+        key = prompt.history_key(system_prompt=system_prompt)
 
         history, stored_key, readable = _load_history(conn, renewal_id)
         if not readable or (history and stored_key != key):

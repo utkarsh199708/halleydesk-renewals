@@ -1,0 +1,6 @@
+{
+  "dealers": [
+    {"dealer_code": "CED-101", "dealer_name": "Cedar North (sample dealer)", "brand_tier": "passenger", "workshop_cashless_insurers": ["BAJAJ_ALLIANZ", "NEW_INDIA"]},
+    {"dealer_code": "CED-102", "dealer_name": "Cedar South (sample dealer)", "brand_tier": "luxury", "workshop_cashless_insurers": ["DIGIT_GENERAL", "ROYAL_SUNDARAM"]}
+  ]
+}

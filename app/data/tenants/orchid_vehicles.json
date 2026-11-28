@@ -1,0 +1,6 @@
+{
+  "vehicles": [
+    {"make": "Orchid", "model": "X1", "variant": "Tour", "fuel": "petrol", "cubic_capacity": 1198, "ex_showroom_price": 940000, "brand_tier": "passenger"},
+    {"make": "Orchid", "model": "S2", "variant": "Summit", "fuel": "electric", "cubic_capacity": 0, "ex_showroom_price": 1680000, "brand_tier": "passenger"}
+  ]
+}

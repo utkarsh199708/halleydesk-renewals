@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, time
 from pathlib import Path
 
+from app.tenancy import DEFAULT_TENANT_ID, UnknownTenant, tenant_config
+
 ROOT = Path(__file__).resolve().parent.parent
 """The project folder (the one that holds ``app/`` and ``web/``)."""
 
@@ -77,6 +79,13 @@ class Settings:
     llm_model: str
     llm_effort: str
     partner_name: str
+    tenant_id: str
+    brand_name: str
+    dealer_group_name: str
+    insurer_panel_path: Path
+    dealers_path: Path
+    vehicle_catalog_path: Path
+    renewals_feed_path: Path
     bind_host: str
     port: int
     public_base_url: str | None
@@ -95,8 +104,10 @@ class Settings:
 
     @property
     def var_dir(self) -> Path:
-        """The folder that holds the database and the saved secret."""
-        return self.db_path.parent
+        """The folder for tenant-local runtime state and its saved signing secret."""
+        if self.tenant_id == DEFAULT_TENANT_ID:
+            return self.db_path.parent
+        return self.db_path.parent / self.tenant_id
 
     @property
     def secret_path(self) -> Path:
@@ -213,12 +224,23 @@ def get_settings() -> Settings:
     if not 1 <= port <= 65535:
         raise ConfigError(f"The port must be between 1 and 65535, not {port}.")
 
-    db_text = _text("RENEWALS_DB_PATH") or DEFAULT_DB_PATH
+    try:
+        tenant = tenant_config()
+    except UnknownTenant as error:
+        raise ConfigError("RENEWALS_TENANT_ID must name a configured tenant.") from error
+
+    custom_db_path = _text("RENEWALS_DB_PATH")
+    db_text = custom_db_path or DEFAULT_DB_PATH
     if ":memory:" in db_text or "mode=memory" in db_text:
         raise ConfigError("RENEWALS_DB_PATH must be a file. An in-memory database is not supported.")
     db_path = Path(db_text)
     if not db_path.is_absolute():
         db_path = ROOT / db_path
+    if tenant.tenant_id != DEFAULT_TENANT_ID:
+        if custom_db_path:
+            db_path = db_path.with_name(f"{db_path.stem}.{tenant.tenant_id}{db_path.suffix}")
+        else:
+            db_path = ROOT / "var" / "tenants" / f"{tenant.tenant_id}.db"
 
     style = (_text("RENEWALS_REMINDER_STYLE") or "utility").lower()
     if style not in ("utility", "marketing"):
@@ -231,7 +253,14 @@ def get_settings() -> Settings:
         llm=llm,
         llm_model=_text("RENEWALS_LLM_MODEL") or DEFAULT_MODEL,
         llm_effort=(_text("RENEWALS_LLM_EFFORT") or "low").lower(),
-        partner_name=_text("RENEWALS_PARTNER_NAME") or DEFAULT_PARTNER_NAME,
+        partner_name=_text("RENEWALS_PARTNER_NAME") or tenant.broker_name or DEFAULT_PARTNER_NAME,
+        tenant_id=tenant.tenant_id,
+        brand_name=tenant.brand_name,
+        dealer_group_name=tenant.dealer_group_name,
+        insurer_panel_path=tenant.insurer_panel_path,
+        dealers_path=tenant.dealers_path,
+        vehicle_catalog_path=tenant.vehicle_catalog_path,
+        renewals_feed_path=tenant.renewals_feed_path,
         bind_host=_text("RENEWALS_BIND_HOST") or DEFAULT_HOST,
         port=port,
         public_base_url=public.rstrip("/") if public else None,

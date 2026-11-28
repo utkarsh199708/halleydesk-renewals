@@ -12,6 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from app.config import get_settings
+
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 PANEL_FILE = DATA_DIR / "insurer_panel.json"
 VEHICLES_FILE = DATA_DIR / "vehicles.json"
@@ -25,21 +27,27 @@ def _read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-@lru_cache(maxsize=1)
-def _panel() -> tuple[dict[str, Any], ...]:
-    """The insurers from the panel file, checked for duplicate codes and aliases."""
-    rows = tuple(_read_json(PANEL_FILE)["insurers"])
+@lru_cache(maxsize=16)
+def _panel_for_file(path: str) -> tuple[dict[str, Any], ...]:
+    """One tenant's insurer panel, checked for duplicate codes and aliases."""
+    panel_path = Path(path)
+    rows = tuple(_read_json(panel_path)["insurers"])
     codes: set[str] = set()
     aliases: dict[str, str] = {}
     for row in rows:
         if row["code"] in codes:
-            raise ValueError(f"insurer_panel.json: duplicate code {row['code']}")
+            raise ValueError(f"{panel_path.name}: duplicate code {row['code']}")
         codes.add(row["code"])
         for alias in row["aliases"]:
             if alias in aliases:
-                raise ValueError(f"insurer_panel.json: alias {alias!r} names {aliases[alias]} and {row['code']}")
+                raise ValueError(f"{panel_path.name}: alias {alias!r} names {aliases[alias]} and {row['code']}")
             aliases[alias] = row["code"]
     return rows
+
+
+def _panel() -> tuple[dict[str, Any], ...]:
+    """The active tenant's insurer panel. The demo tenant retains its original file."""
+    return _panel_for_file(str(get_settings().insurer_panel_path))
 
 
 def insurers() -> list[dict[str, Any]]:
@@ -88,9 +96,15 @@ def insurer_by_alias(text: str) -> str | None:
     return best[2] if best else None
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=16)
+def _vehicles_for_file(path: str) -> tuple[dict[str, Any], ...]:
+    """One tenant's OEM vehicle catalogue."""
+    return tuple(_read_json(Path(path))["vehicles"])
+
+
 def _vehicles() -> tuple[dict[str, Any], ...]:
-    return tuple(_read_json(VEHICLES_FILE)["vehicles"])
+    """The active tenant's OEM catalogue. The demo tenant retains its original file."""
+    return _vehicles_for_file(str(get_settings().vehicle_catalog_path))
 
 
 def vehicles() -> list[dict[str, Any]]:

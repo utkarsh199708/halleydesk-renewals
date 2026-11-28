@@ -10,6 +10,7 @@ import asyncio
 import importlib
 import logging
 import mimetypes
+import os
 import pkgutil
 from contextlib import asynccontextmanager
 from html import escape
@@ -20,8 +21,9 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, db
-from app.config import WEB_DIR, check_startable
+from app.config import WEB_DIR, check_startable, get_settings
 from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware
+from app.tenancy import TenantScopeMiddleware, configured_tenant_ids, tenant_scope
 
 log = logging.getLogger("renewals")
 
@@ -74,22 +76,27 @@ def _optional_module(name: str) -> Any | None:
 
 
 def _start_data(problems: list[str]) -> None:
-    """Fill an empty database: the seeder if it exists, otherwise the feed import."""
+    """Fill the demo with its established cast and import synthetic tenant feeds."""
     try:
-        seed = _optional_module("app.seed")
-        if seed is not None and hasattr(seed, "seed_if_empty"):
-            seed.seed_if_empty()
-            return
-        importer = _optional_module("app.v2.importer")
-        if importer is None or not hasattr(importer, "import_due"):
-            return
-        conn = db.connect()
-        try:
-            if conn.execute("SELECT 1 FROM renewals LIMIT 1").fetchone() is None:
-                with db.transaction(conn):
-                    importer.import_due(conn)
-        finally:
-            conn.close()
+        pinned = os.environ.get("RENEWALS_TENANT_ID")
+        tenant_ids = (get_settings().tenant_id,) if pinned else configured_tenant_ids()
+        for tenant_id in tenant_ids:
+            with tenant_scope(tenant_id):
+                if tenant_id == "demo":
+                    seed = _optional_module("app.seed")
+                    if seed is not None and hasattr(seed, "seed_if_empty"):
+                        seed.seed_if_empty()
+                        continue
+                importer = _optional_module("app.v2.importer")
+                if importer is None or not hasattr(importer, "import_due"):
+                    continue
+                conn = db.connect()
+                try:
+                    if conn.execute("SELECT 1 FROM renewals LIMIT 1").fetchone() is None:
+                        with db.transaction(conn):
+                            importer.import_due(conn)
+                finally:
+                    conn.close()
     except Exception:
         log.exception("Loading the demo data failed. The app is running with what the database holds.")
         problems.append("demo data could not be loaded")
@@ -162,6 +169,7 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     app.add_middleware(AccessGateMiddleware)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(TenantScopeMiddleware)
 
     app.state.routers = _include_routers(app, problems)
 
