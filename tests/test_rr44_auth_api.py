@@ -510,3 +510,38 @@ def test_the_first_admin_is_made_by_a_script_that_prints_nothing_secret(tmp_path
 def test_the_bootstrap_refuses_a_weak_password(tmp_path) -> None:
     result = _bootstrap(tmp_path / "renewals.db", "--username", "first-admin", "--password-stdin", stdin="tiny-pw\n")
     assert result.returncode == 2 and "tiny-pw" not in result.stdout + result.stderr
+
+
+# ----------------------------------------------------------------------------------------- review follow-ups
+
+
+def test_ten_wrong_tries_across_names_slow_every_sign_in_for_a_minute(web, people) -> None:
+    for number in range(10):
+        web.post("/api/auth/login", json={"username": f"guess-{number}", "password": "wrong-one"})
+    slowed = web.post("/api/auth/login", json={"username": "test-viewer", "password": PASSWORD})
+    assert slowed.status_code == 429 and "wait a minute" in slowed.json()["detail"].lower()
+
+
+def test_the_lockout_table_keeps_no_typed_name(web, people, conn) -> None:
+    web.post("/api/auth/login", json={"username": "typed-by-mistake", "password": "wrong-one"})
+    web.post("/api/auth/login", json={"username": "test-viewer", "password": "wrong-one"})
+    dump = json.dumps([dict(r) for r in conn.execute("SELECT * FROM auth_lockouts")])
+    assert conn.execute("SELECT COUNT(*) FROM auth_lockouts").fetchone()[0] == 2
+    assert "typed-by-mistake" not in dump and "test-viewer" not in dump
+
+
+def test_old_sessions_are_pruned_at_the_next_sign_in(web, people, conn) -> None:
+    from app import clock
+
+    sign_in(web, "test-viewer")
+    clock.advance(days=8)
+    web.cookies.clear()
+    sign_in(web, "test-operator")
+    assert [r["username"] for r in conn.execute("SELECT username FROM auth_sessions")] == ["test-operator"]
+
+
+def test_no_session_object_shows_its_token(conn, auth_on) -> None:
+    service.create_user(conn, "test-repr", PASSWORD, "viewer")
+    signed = service.sign_in(conn, "test-repr", PASSWORD)
+    session = service.session_from_cookie(conn, signed.cookie)
+    assert signed.csrf_token not in repr(session) and signed.cookie not in repr(signed)

@@ -1,0 +1,60 @@
+"""Console sign-in: local users, roles, sessions and per-tenant settings (RR-22, T-44).
+
+Off unless ``RENEWALS_AUTH`` is on. While it is off nothing here runs on a request: the demo and the
+access code (D-19) behave exactly as before. While it is on, the access gate in ``app.security`` hands
+every request to ``app.auth.gate``, which asks for a signed-in user, checks the route's minimum role
+(``app.auth.roles``) and the CSRF check, and the access cookie alone opens nothing.
+
+* Local usernames and passwords only: no single sign-on, no outside service, no email.
+* Passwords are kept as salted scrypt hashes (``app.auth.passwords``), never in clear text.
+* Five wrong passwords for one name within 15 minutes lock that name for 15 minutes.
+* A session ends after 30 idle minutes, after 12 hours, or at sign-out.
+* The first admin is made with ``python -m app.auth.bootstrap``, which prints nothing secret.
+* The demo users (``app.auth.demo``) exist and sign in only while ``RENEWALS_AUTH_DEMO_USERS`` is on.
+
+Tenants: until the tenant id of RR-82 lands there is one tenant, ``default``.
+"""
+
+from __future__ import annotations
+
+import os
+
+from app.auth.roles import ROLES
+from app.config import ConfigError
+
+DEFAULT_TENANT = "default"
+
+AUDIT_ACTIONS = (
+    "auth_signed_in",           # detail {username, role, tenant_id}
+    "auth_signed_out",          # detail {username, tenant_id, why}
+    "auth_sign_in_failed",      # detail {username (a known name only, else None), known, reason}
+    "auth_locked_out",          # detail {username (a known name only, else None), known, until}
+    "auth_user_created",        # detail {username, role, tenant_id, by}
+    "auth_role_changed",        # detail {username, from, to, by, tenant_id}
+    "tenant_settings_changed",  # detail {tenant_id, by, changes: {field: {from, to}}}
+)
+"""The audit actions this package writes. Never a password, a hash, a session id or a CSRF token."""
+
+__all__ = ["AUDIT_ACTIONS", "DEFAULT_TENANT", "ROLES", "demo_users_enabled", "enabled"]
+
+_ON = ("1", "true", "yes", "on")
+_OFF = ("", "0", "false", "no", "off")
+
+
+def _flag(name: str) -> bool:
+    raw = (os.environ.get(name) or "").strip().lower()
+    if raw in _ON:
+        return True
+    if raw in _OFF:
+        return False
+    raise ConfigError(f"{name} must be on or off, not {raw!r}.")
+
+
+def enabled() -> bool:
+    """True when console sign-in is on (``RENEWALS_AUTH``). Off by default; a bad value is an error."""
+    return _flag("RENEWALS_AUTH")
+
+
+def demo_users_enabled() -> bool:
+    """True when the demo users may exist and sign in (``RENEWALS_AUTH_DEMO_USERS``). Off by default."""
+    return _flag("RENEWALS_AUTH_DEMO_USERS")
