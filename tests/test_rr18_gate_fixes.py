@@ -179,3 +179,80 @@ def test_billable_is_recorded_only_from_a_boolean(conn, make_renewal, mock, bill
         "id": "wamid.MOCK-000001", "status": "sent", "timestamp": "1795581005",
         "pricing": {"billable": billable, "pricing_model": "PMP", "category": "utility"}}]})))
     assert wc.delivery_record(conn, message_id)["billable"] is stored
+
+
+# ---------------------------------------------------------------- round 2: odd values in fields that reach the database
+
+
+def _status_doc(**fields: Any) -> dict[str, Any]:
+    status = {"id": "wamid.MOCK-000001", "status": "sent", "timestamp": "1795581005", **fields}
+    return _messages_value({"statuses": [status]})
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        _status_doc(pricing={"billable": True, "category": {"a": 1}, "pricing_model": "PMP", "type": "regular"}),
+        _status_doc(pricing={"billable": True, "category": "utility", "pricing_model": ["PMP"], "type": "regular"}),
+        _status_doc(pricing={"billable": True, "category": "utility", "pricing_model": "PMP", "type": {"a": 1}}),
+        _status_doc(id="wamid.SYNTHETIC-UNKNOWN", biz_opaque_callback_data="msg:²"),
+        _status_doc(id={"not": "a string"}),
+        _status_doc(status=["sent"]),
+        _status_doc(errors=[{"code": 131050, "title": {"a": 1}}], status="failed"),
+    ],
+    ids=["category object", "pricing_model list", "type object", "callback non-ascii digit", "id object",
+         "status list", "error title object"],
+)
+def test_odd_values_after_a_real_send_are_ignored_not_a_crash(conn, make_renewal, mock, document) -> None:
+    renewal = make_renewal(window_expires_at=clock.iso(clock.now() + timedelta(hours=5)))
+    message_id = _cloud_send(conn, renewal["id"])
+    wc.process_webhook(conn, *_signed(document))
+    record = wc.delivery_record(conn, message_id)
+    for column in ("pricing_category", "pricing_model", "pricing_type", "error_title", "wamid", "status"):
+        assert record[column] is None or isinstance(record[column], str)
+
+
+_ODD_VALUES = ({"a": 1}, ["x"], "msg:²", 1.5, None, True, "", "²")
+
+
+def _leaf_paths(node: Any, path: tuple = ()) -> list[tuple]:
+    if isinstance(node, dict):
+        return [p for key, value in node.items() for p in _leaf_paths(value, path + (key,))] + ([path] if path else [])
+    if isinstance(node, list):
+        return [p for i, value in enumerate(node) for p in _leaf_paths(value, path + (i,))] + ([path] if path else [])
+    return [path]
+
+
+def _replaced(node: Any, path: tuple, value: Any) -> Any:
+    if not path:
+        return value
+    copy = dict(node) if isinstance(node, dict) else list(node)
+    copy[path[0]] = _replaced(node[path[0]], path[1:], value)
+    return copy
+
+
+def test_no_odd_value_anywhere_in_a_recorded_payload_makes_the_webhook_raise(conn, make_renewal, mock) -> None:
+    """Every field of every recorded payload, replaced in turn by an object, a list, odd text and other types:
+    a signed body must never raise past the signature check (the route would answer 500 and Meta redeliver)."""
+    from pathlib import Path
+
+    renewal = make_renewal(window_expires_at=clock.iso(clock.now() + timedelta(hours=5)))
+    _cloud_send(conn, renewal["id"])  # so status payloads reach the stored message
+    folder = Path(__file__).parent / "fixtures" / "whatsapp_cloud"
+    tried = 0
+    for fixture in sorted(folder.glob("*.json")):
+        original = json.loads(fixture.read_text(encoding="utf-8"))
+        for path in _leaf_paths(original):
+            for value in _ODD_VALUES:
+                with db.transaction(conn):  # start each try from the same state: repeats would skip the paths
+                    conn.execute("DELETE FROM wa_cloud_status_events")
+                    conn.execute("DELETE FROM wa_cloud_inbound")
+                document = _replaced(original, path, value)
+                try:
+                    wc.process_webhook(conn, *_signed(document))
+                except wc.WebhookRejected:
+                    pass  # a refusal the route answers with 403, not a crash
+                except Exception as error:  # pragma: no cover - the message names the case
+                    pytest.fail(f"{fixture.name} {path} = {value!r}: {type(error).__name__}: {error}")
+                tried += 1
+    assert tried > 1000
