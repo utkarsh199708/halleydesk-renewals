@@ -151,6 +151,12 @@ RENEWAL_DUE: dict[str, FieldSpec] = {
     "qualified_person.person_id": _s(ANY),
     "qualified_person.name": _s(ANY),
     "qualified_person.role": _s(ANY),
+    # RR-80: the named relationship manager and the VIP flag. Any shape is kept and never stops the import;
+    # app.engine.rm_route reads only a text name and an E.164 phone, and only a real true makes an owner VIP.
+    "customer.vip": _s(ANY),
+    "relationship_manager": _s(ANY),
+    "relationship_manager.name": _s(ANY),
+    "relationship_manager.phone_e164": _s(ANY),
 }
 
 PAGE: dict[str, FieldSpec] = {
