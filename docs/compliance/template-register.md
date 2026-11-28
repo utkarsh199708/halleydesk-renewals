@@ -17,6 +17,8 @@ Fixed line on every reminder: `Reply STOP at any time to stop these messages.`
 | `payment_received_policy_issued` | UTILITY | one wording |
 | `payment_failed` | UTILITY | one wording |
 | `person_followup` | UTILITY | one wording |
+| `payment_received_no_policy` | UTILITY | one wording |
+| `payment_received_hold_ended` | UTILITY | one wording |
 
 ## `renewal_first`
 
@@ -316,3 +318,31 @@ Owner-facing wording (default style), one block for each branch:
 **Case: a person has an update**
 
 > Hi Rohan, a member of the Demo Motors Insurance Broking team has an update on the renewal of your Tata Nexon. Reply here to continue.
+
+## `payment_received_no_policy`
+
+- Meta category (intended): UTILITY
+- Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
+- Sent when: The payment provider confirms a payment for a renewal that was closed first (RR-104)
+- Variables: partner name (setting); amount; payment reference
+- Language: English only in the template. Hinglish is not used in templates.
+
+Owner-facing wording (default style), one block for each branch:
+
+**Case: payment confirmed after closing**
+
+> Payment of ₹15,260 received. Reference DEMO-PAY-000000. This renewal was closed before the payment was confirmed, so no policy has been issued. A member of the Demo Motors Insurance Broking team will contact you about the payment. (Demo: simulated payment.)
+
+## `payment_received_hold_ended`
+
+- Meta category (intended): UTILITY
+- Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
+- Sent when: The payment provider confirms a payment after its price hold ended (RR-105)
+- Variables: partner name (setting); amount; payment reference
+- Language: English only in the template. Hinglish is not used in templates.
+
+Owner-facing wording (default style), one block for each branch:
+
+**Case: payment confirmed after the hold**
+
+> Payment of ₹15,260 received. Reference DEMO-PAY-000000. The price hold had ended before the payment was confirmed, so no policy has been issued. A member of the Demo Motors Insurance Broking team will contact you about the payment. (Demo: simulated payment.)

@@ -40,7 +40,9 @@ log = logging.getLogger("renewals.engine")
 OPT_OUT_CONFIRMATION = "opt_out_confirmation"
 MESSAGES_STOPPED = "messages_stopped"
 COMBINED_TEMPLATE = "payment_received_policy_issued"
-PAYMENT_TEMPLATES = ("payment_received", "policy_issued", COMBINED_TEMPLATE)
+PAYMENT_TEMPLATES = (
+    "payment_received", "policy_issued", COMBINED_TEMPLATE, "payment_received_no_policy", "payment_received_hold_ended",
+)
 """Templates that still go to an opted-out owner, and only for a confirmed payment."""
 
 INSTANT_ISSUE_SECONDS = 60

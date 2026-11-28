@@ -112,7 +112,7 @@ TOKEN_ERROR_CODES = frozenset({190})
 
 BLOCKED_TEMPLATE_STATUSES = frozenset({"PENDING", "REJECTED", "PAUSED", "DISABLED", "PENDING_DELETION", "DELETED"})
 STATUS_RANK = {"sending": 0, "unknown": 0, "sent": 1, "delivered": 2, "read": 3}
-PAYMENT_TEMPLATES = ("payment_received", "policy_issued", "payment_received_policy_issued")
+PAYMENT_TEMPLATES = ("payment_received", "policy_issued", "payment_received_policy_issued", "payment_received_no_policy", "payment_received_hold_ended")
 
 
 class CloudNotConfigured(ChannelRefused):
@@ -504,6 +504,20 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
                       "The payment did not go through. No money was taken.\n"
                       "You can try again with the same payment link.",
                       url_button="Try payment again"),
+    ),
+    "payment_received_no_policy": (  # RR-104
+        CloudTemplate("payment_received_no_policy", "payment_received_no_policy",
+                      "Payment of {{1}} received. Reference {{2}}. This renewal was closed before the payment was "
+                      "confirmed, so no policy has been issued. A member of the {{3}} team will contact you about "
+                      "the payment.",
+                      (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"), _P_PARTNER)),
+    ),
+    "payment_received_hold_ended": (  # RR-105
+        CloudTemplate("payment_received_hold_ended", "payment_received_hold_ended",
+                      "Payment of {{1}} received. Reference {{2}}. The price hold had ended before the payment was "
+                      "confirmed, so no policy has been issued. A member of the {{3}} team will contact you about "
+                      "the payment.",
+                      (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"), _P_PARTNER)),
     ),
     "person_followup": (
         CloudTemplate("person_followup", "person_followup",
