@@ -14,7 +14,13 @@ if TYPE_CHECKING:
 
 
 def get_provider() -> "PaymentProvider":
-    """The payment provider in use: the simulator in this build."""
+    """The payment provider in use: the simulator, unless RENEWALS_PRICE_SOURCE is v2 (RR-20)."""
     from app.payments.provider import SimulatedProvider
+    from app.v2.pricing_client import v2_selected  # RR-20 selection hook
+
+    if v2_selected():
+        from app.v2.payment_link_client import V2PaymentLinkClient
+
+        return V2PaymentLinkClient()
 
     return SimulatedProvider()
