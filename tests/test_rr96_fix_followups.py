@@ -32,16 +32,16 @@ async def test_the_combined_message_does_not_depend_on_a_private_helper_of_conve
     assert "/api/policies/" in sent[0]["body"]["document_url"]
 
 
-def test_the_demo_journey_saves_one_message_and_its_only_answer_card_pair_does_not_fit() -> None:
+def test_the_demo_journey_saves_one_message_the_combined_payment_and_policy_template() -> None:
     """Finding 1, stated plainly: the demo journey saves 1 message (11 to 10), not the 2 of the ticket.
 
-    The saving is the combined payment+policy template. The only answer directly followed by a card in the
-    demo (the answer to "why is SBI General cheaper, what do I lose?", 467 characters, and the price card, 752)
-    is 1,220 characters, over the 1,024 of one interactive message, so the answer+card merge cannot save a
-    message here with RENEWALS_MERGE_ANSWER_CARD off or on. No other merge keeps docs/demo-script.md, the
-    wording and the demo_check steps as they are, so a second saving needs the orchestrator or the founder:
-    accept a saving of 1 and restate the criterion, or approve a demo-script change. This test pins the
-    measurement so that any change to it is seen.
+    The saving is the combined payment+policy template (3 templates to 2). RR-96 no longer merges an answer
+    with the card that follows it (the parent dropped it), and it could not have saved a message here anyway:
+    the demo's only answer followed by a card (the answer to "why is SBI General cheaper, what do I lose?",
+    467 characters, and the price card, 752) is 1,220 characters, over the 1,024 of one interactive message.
+    No other merge keeps docs/demo-script.md, the wording and the demo_check steps as they are, so a second
+    saving needs the orchestrator or the founder: accept a saving of 1 and restate the criterion, or approve
+    a demo-script change. This test pins the measurement so that any change to it is seen.
     """
     import json
     import os
@@ -57,10 +57,9 @@ def test_the_demo_journey_saves_one_message_and_its_only_answer_card_pair_does_n
     )
     assert done.returncode == 0, done.stderr[-2000:]
     result = json.loads(done.stdout)
-    for run in (result, result["merge_answer_card_on"]):
-        assert (run["demo_all_outbound_before_rr96"], run["demo_total"]) == (11, 10)
-        assert run["demo_saved_messages"] == 1 and run["demo_saved_by"]["combined"] == 1
-        assert run["demo_answer_card_pairs"] == [1, 0]  # one pair, and it does not fit one interactive message
+    assert (result["demo_all_outbound_before_rr96"], result["demo_total"]) == (11, 10)
+    assert result["demo_saved_messages"] == 1 and result["demo_saved_by"]["combined"] == 1
+    assert (result["demo_templates_before_rr96"], result["demo_billable"]) == (3, 2)
 
 
 def test_send_py_names_no_private_helper_of_conversation() -> None:
