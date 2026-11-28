@@ -1,0 +1,48 @@
+{
+  "id": "AA-COMMISSION",
+  "topic": "commission",
+  "version": 1,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "do you get commission on this?",
+      "Is the dealer's commission included in the premium?",
+      "how much brokerage do you make?"
+    ],
+    "hinglish": [
+      "kya aapko commission milta hai?",
+      "dealer ka commission kitna hai?"
+    ]
+  },
+  "answer": {
+    "en": "Commission plays no part in what I show you. The price card lists your current insurer first and then the lowest premiums, by a fixed rule that does not take commission into account. The premium on the card includes GST and is the amount on your payment link. If you have a question about how {partner} is paid, I can ask a person from the team to answer it.",
+    "hinglish": "Jo main aapko dikhati hoon usmein commission ka koi role nahi hai. Price card mein pehle aapka current insurer hota hai, phir sabse kam premium, ek fixed rule se jismein commission shaamil nahi hai. Card ke premium mein GST shaamil hai, aur payment link par wahi amount hota hai. {partner} ko kaise paisa milta hai, is par sawaal ho toh main team ke ek person ko jawab dene ke liye bula sakti hoon."
+  },
+  "figure_line": [],
+  "figures": [],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\bcommission\\b",
+        "\\bno part\\b|\\bfixed rule\\b|\\bnot an input\\b|\\bnothing to do\\b"
+      ],
+      "hinglish": [
+        "\\bcommission\\b",
+        "\\bkoi role nahi\\b|\\bfixed rule\\b|\\bshaamil nahi\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\b(?:no|zero|nil) commission\\b",
+      "\\bcommission[- ]free\\b",
+      "\\bwithout (?:any )?commission\\b",
+      "\\b(?:we|i|they|the dealer|the broker|the team) (?:do not|don't|dont|never) (?:earn|get|take|receive|make)\\b",
+      "\\b(?:lowest|highest|more|less|least|most) commission\\b",
+      "\\bkoi commission nahi\\b",
+      "\\bcommission (?:nahi|nhi) (?:milta|leta|lete|lena)\\b"
+    ],
+    "related_topics": []
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "id": "AA-CLAIMS_HANDLER",
+  "topic": "claims_handler",
+  "version": 1,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "who settles my claim?",
+      "how do I make a claim?",
+      "who will handle my claim if I have an accident?",
+      "will my claim be approved?"
+    ],
+    "hinglish": [
+      "claim kaun settle karta hai?",
+      "claim kaise karein?"
+    ]
+  },
+  "answer": {
+    "en": "Claims are decided and settled by the insurer that issues your policy, not by me and not in this chat. To make a claim, contact your insurer using the claim details on your policy document. How any one claim goes depends on the insurer's assessment and the policy terms. If you'd like help with the steps, I can ask a person from {partner}.",
+    "hinglish": "Claim ka faisla aur settlement woh insurer karta hai jo aapki policy issue karta hai, main nahi, aur is chat mein nahi. Claim karne ke liye policy document par diye gaye claim details se apne insurer se sampark kijiye. Kisi ek claim ka nateeja insurer ke assessment aur policy ki sharton par depend karta hai. Steps mein madad chahiye toh main {partner} se ek person ko bula sakti hoon."
+  },
+  "figure_line": [],
+  "figures": [],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\binsurer\\b"
+      ],
+      "hinglish": [
+        "\\binsurer\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\b(?:we|i|the dealer|the team|our team) (?:will |can |shall )?(?:settle|approve|decide|pay|process|handle|clear|pass)\\w* (?:your |the |a )?claims?\\b",
+      "\\bclaims? (?:will|would|shall) (?:surely |definitely )?(?:be |get )?(?:approved|accepted|settled|paid|passed|cleared)\\b",
+      "\\bwithin (?:a |one |two |few )?(?:hours?|days?|minutes?|weeks?)\\b",
+      "\\bhassle[- ]free\\b",
+      "\\bclaim (?:pass|approve|settle|clear) (?:ho jayega|ho jaayega|karwa)\\w*",
+      "\\b(?:24 ?x ?7|24/7|round the clock)\\b",
+      "\\bno paperwork\\b"
+    ],
+    "related_topics": [
+      "cashless",
+      "grievance"
+    ]
+  }
+}

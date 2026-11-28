@@ -1,0 +1,65 @@
+{
+  "id": "AA-LAPSE",
+  "topic": "lapse",
+  "version": 1,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "what happens if my policy lapses?",
+      "What does a lapsed policy mean?",
+      "what if I let it lapse?"
+    ],
+    "hinglish": [
+      "policy lapse ho gayi toh kya hoga?",
+      "lapse ka matlab kya hai?"
+    ]
+  },
+  "answer": {
+    "en": "A lapsed policy has ended without renewal, so from then on the car is not insured, and the law requires at least third-party cover to drive. Renewing within the bonus window keeps your No Claim Bonus; the insurer may inspect the car first.",
+    "hinglish": "Lapse hui policy bina renewal ke khatam ho chuki hoti hai, isliye uske baad car insured nahi hoti, aur car chalane ke liye kam se kam third-party cover kanoon se zaroori hai. Bonus window ke andar renew karein toh No Claim Bonus bach jaata hai; insurer pehle car ka inspection kar sakta hai."
+  },
+  "figure_line": [
+    {
+      "en": "Your policy's end date is {{explain_term(term=lapse).your_figure.policy_end_date}}, and the bonus is kept if you renew within {{explain_term(term=lapse).your_figure.bonus_kept_if_renewed_within_days_of_the_end_date}} days of that date.",
+      "hinglish": "Aapki policy ki end date {{explain_term(term=lapse).your_figure.policy_end_date}} hai, aur us date ke {{explain_term(term=lapse).your_figure.bonus_kept_if_renewed_within_days_of_the_end_date}} din ke andar renew karein toh bonus bana rehta hai."
+    },
+    {
+      "en": "Your policy's end date is {{get_renewal.end_date}}.",
+      "hinglish": "Aapki policy ki end date {{get_renewal.end_date}} hai."
+    }
+  ],
+  "figures": [
+    "explain_term(term=lapse).your_figure.policy_end_date",
+    "explain_term(term=lapse).your_figure.bonus_kept_if_renewed_within_days_of_the_end_date",
+    "explain_term(term=lapse).your_figure.days_left",
+    "get_renewal.end_date",
+    "get_renewal.days_left"
+  ],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\bnot insured\\b|\\bno cover\\b|\\bnot covered\\b|\\buninsured\\b"
+      ],
+      "hinglish": [
+        "\\binsured nahi\\b|\\bcover nahi\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\bstill (?:be )?(?:covered|insured|valid)\\b",
+      "\\b(?:covered|insured) (?:during|in) (?:the |a )?grace\\b",
+      "\\bgrace period\\b",
+      "\\bno inspection\\b",
+      "\\bnothing (?:happens|changes|will happen)\\b",
+      "\\b(?:fine|penalty|challan) of\\b",
+      "\\bautomatic(?:ally)? renew\\w*",
+      "\\bab bhi (?:cover|insured)\\b",
+      "\\bkuch nahi hota\\b"
+    ],
+    "related_topics": [
+      "ncb"
+    ]
+  }
+}

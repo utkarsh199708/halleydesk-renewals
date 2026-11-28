@@ -1,0 +1,49 @@
+{
+  "id": "AA-GRIEVANCE",
+  "topic": "grievance",
+  "version": 1,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "how do I complain?",
+      "where can I file a complaint?",
+      "what is the grievance process?"
+    ],
+    "hinglish": [
+      "shikayat kahan karein?",
+      "complaint kaise karein?"
+    ]
+  },
+  "answer": {
+    "en": "If you're unhappy with how your renewal was handled, tell me here and I can ask a person from {partner} to look into it. A complaint about a claim or the policy itself goes to the insurer that issues it, through the grievance process set out in the policy document. If a complaint is not resolved there, the policy document also names the further routes open to you, such as the Insurance Ombudsman.",
+    "hinglish": "Agar aap renewal ke kaam se khush nahi hain, toh yahan bataiye, main {partner} ke ek person ko ise dekhne ke liye bula sakti hoon. Claim ya policy ke baare mein shikayat us insurer ke paas jaati hai jo policy issue karta hai, policy document mein diye gaye grievance process se. Wahan hal na ho, toh policy document mein aage ke raaste bhi diye hote hain, jaise Insurance Ombudsman."
+  },
+  "figure_line": [],
+  "figures": [],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\binsurer\\b",
+        "\\bgrievance\\b|\\bcomplain\\w*"
+      ],
+      "hinglish": [
+        "\\binsurer\\b",
+        "\\bgrievance\\b|\\bshikayat\\b|\\bcomplain\\w*"
+      ]
+    },
+    "must_not_say": [
+      "\\bwithin (?:a |one |two |few )?(?:hours?|days?|working days?|weeks?)\\b",
+      "\\bcompensat\\w*",
+      "\\brefund\\w*",
+      "\\b(?:will|would) be (?:resolved|fixed|sorted|settled)\\b",
+      "\\bresolve\\w* (?:it )?(?:today|immediately|right away|quickly)\\b",
+      "\\bmuavza\\b|\\bharjana\\b"
+    ],
+    "related_topics": [
+      "claims_handler"
+    ]
+  }
+}

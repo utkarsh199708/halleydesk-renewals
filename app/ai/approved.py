@@ -1,0 +1,414 @@
+"""The answer library (RR-78, P-08): draft answers for the common questions, and free model text kept inside them.
+
+**What it holds.** One file per common question in ``app/data/approved_answers/`` (``TOPICS``): who is writing / is
+this a scam, commission, what a lapse means, NCB, IDV, zero dep, cashless, who handles claims, how to opt out, and
+where to complain. Each file has an ``id`` (``AA-NCB``), a ``version``, the ``approver`` field, English and Hinglish
+wording, the questions it answers (``asked_as``), the figures it may carry (``figures``: fields of tool results,
+nothing else), optional figure lines that state the owner's own figure by reference, and its ``bounds`` (read by
+``app.ai.bounds``).
+
+**Not approved.** Every entry is a draft for the compliance team to review: ``status`` is ``draft``, ``approver`` holds
+the placeholder ``PENDING`` ("pending compliance review") and ``approved_on`` is empty. ``load`` refuses anything else,
+so an entry cannot be marked approved, or given a person's name, by editing data alone. The name of this module is the
+name of the library, not a claim about its contents; nothing here, in a reply or in an audit row says an answer is
+approved.
+
+**Where it acts.** Only behind the rules-first router (``app.ai.router``, ``RENEWALS_RULES_FIRST=on``): after the model
+has answered a turn the rules did not, ``RulesFirstAssistant`` passes the reply to ``bound``. With the switch off (the
+default) the router is not in place and nothing here runs, so every reply is byte-identical to before. In simulated
+mode every reply is already rule-written and nothing here runs either.
+
+**What ``bound`` does.** When the owner's message is one of the library's questions (``topic_for``: every sentence is
+about that one topic, no insurer named, no figure typed, nothing near a person, consent, a break, a change to the
+policy or a past claim), the model's reply is checked with ``bounds.check`` against that topic's bounds, with the
+figures the topic may carry as they stand in this turn's tool results (``allowed_figures``). Inside, the reply goes out
+unchanged. Outside, or when the check cannot run, it **fails closed**: the library's answer for the topic goes out
+instead (``answer_text``: the wording plus the owner's own figure when this turn's tool results hold it, checked by
+``grounding.verify`` like any draft). The replacement is labelled ``answered_by='simulated'`` (rule-written, never the
+model's), audited as ``reply_blocked`` with the answer's id, version, status and the kinds of problem found (never the
+text), and added to the model's stored history after a short note, so a later model turn knows what the owner was
+told. A reply that asks for a person, a rule-written reply, and a turn with a note from a person are never touched.
+Nothing in the library ever ends a turn: an error before the check leaves the model's reply as it was.
+"""
+
+from __future__ import annotations
+
+import functools
+import importlib
+import json
+import logging
+import re
+import threading
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Iterable
+
+from app import audit, db
+from app.ai import bounds, claims, grounding, simulated
+from app.ai.tools import find_insurers
+from app.config import get_settings
+from app.engine import consent
+from app.models import AssistantReply, TurnContext
+
+log = logging.getLogger("renewals.assistant")
+
+DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "approved_answers"
+TOPICS = ("identity", "commission", "lapse", "ncb", "idv", "zero_dep", "cashless", "claims_handler", "opt_out",
+          "grievance")
+LANGUAGES = ("en", "hinglish")
+FIELDS = ("id", "topic", "version", "status", "approver", "approved_on", "review_note", "asked_as", "answer",
+          "figure_line", "figures", "bounds")
+PENDING = "pending compliance review"
+"""The only value the approver field may hold: a placeholder, never a person's name."""
+STATUS = "draft"
+READ_TOOLS = ("get_renewal", "get_quotes", "compare_quotes", "explain_price_change", "explain_term", "get_status")
+
+AUDIT_ACTOR = "assistant"
+AUDIT_REASON = "outside the answer library's bounds"
+HISTORY_NOTE = ("(Automatic check: the reply above was not sent to the owner. It went outside the bounds of the answer "
+                "library for this question, so the owner was sent the library's answer that follows instead.)")
+
+MAX_CHARS = 300
+MAX_SENTENCES = 3
+MAX_SENTENCE_WORDS = 20
+
+assert bounds.TOPICS == TOPICS, "app.ai.bounds and app.ai.approved must list the same topics"
+
+
+class LibraryError(ValueError):
+    """An answer file breaks a rule of the library."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    """One entry of the library, as loaded and checked from its file."""
+
+    id: str
+    topic: str
+    version: int
+    status: str
+    approver: str
+    review_note: str
+    asked_as: dict[str, tuple[str, ...]]
+    answer: dict[str, str]
+    figure_line: tuple[dict[str, str], ...]
+    figures: tuple[str, ...]
+    bounds: bounds.Bounds
+
+
+# ------------------------------------------------------------------ loading
+
+
+_REFERENCE = re.compile(r"\{\{\s*(.*?)\s*\}\}")
+
+
+def _tool_of(ref: str) -> str:
+    return re.split(r"[.(\[]", ref, maxsplit=1)[0]
+
+
+def _languages(value: Any, where: str, *, text: bool) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != set(LANGUAGES):
+        raise LibraryError(f"{where} needs exactly en and hinglish")
+    for language, item in value.items():
+        ok = (isinstance(item, str) and item.strip()) if text else (
+            isinstance(item, list) and item and all(isinstance(words, str) and words.strip() for words in item))
+        if not ok:
+            raise LibraryError(f"{where} ({language}) is empty or not {'a text' if text else 'a list of texts'}")
+    return value
+
+
+def _answer_from(data: Any, topic: str) -> Answer:
+    if not isinstance(data, dict) or set(data) != set(FIELDS):
+        raise LibraryError(f"{topic}: the file needs exactly these fields: {', '.join(FIELDS)}")
+    if data["topic"] != topic:
+        raise LibraryError(f"{topic}: the topic field says {data['topic']!r}")
+    if data["id"] != f"AA-{topic.upper()}":
+        raise LibraryError(f"{topic}: the id must be AA-{topic.upper()}")
+    version = data["version"]
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise LibraryError(f"{topic}: the version must be a whole number from 1")
+    if data["status"] != STATUS:
+        raise LibraryError(f"{topic}: the status must be {STATUS!r}: no entry is approved until compliance says so")
+    if data["approver"] != PENDING:
+        raise LibraryError(f"{topic}: the approver must be the placeholder {PENDING!r}, never a name")
+    if data["approved_on"] is not None:
+        raise LibraryError(f"{topic}: approved_on must be empty while the entry is pending review")
+    note = data["review_note"]
+    if not isinstance(note, str) or "compliance team" not in note or "not approved" not in note.lower():
+        raise LibraryError(f"{topic}: the review_note must say it is for the compliance team and not approved")
+    asked_as = _languages(data["asked_as"], f"{topic}: asked_as", text=False)
+    answer = _languages(data["answer"], f"{topic}: answer", text=True)
+    for language, words in answer.items():
+        if re.search(r"\d", words) or "{{" in words:
+            raise LibraryError(f"{topic}: the {language} answer holds a figure; figures come only from tools")
+    figures = data["figures"]
+    if not isinstance(figures, list) or not all(isinstance(ref, str) and ref for ref in figures):
+        raise LibraryError(f"{topic}: figures must be a list of tool fields")
+    for ref in figures:
+        if _tool_of(ref) not in READ_TOOLS:
+            raise LibraryError(f"{topic}: the figure {ref!r} is not a field of a tool that reads")
+    lines = data["figure_line"]
+    if not isinstance(lines, list):
+        raise LibraryError(f"{topic}: figure_line must be a list")
+    for line in lines:
+        _languages(line, f"{topic}: figure_line", text=True)
+        for language, words in line.items():
+            refs = _REFERENCE.findall(words)
+            if not refs or not set(refs) <= set(figures):
+                raise LibraryError(f"{topic}: a {language} figure line states a figure not listed in figures")
+            if re.search(r"\d", _REFERENCE.sub("", words)):
+                raise LibraryError(f"{topic}: a {language} figure line writes a figure by hand")
+    try:
+        limits = bounds.Bounds.from_data(topic, data["bounds"])
+    except ValueError as error:
+        raise LibraryError(f"{topic}: bounds: {error}") from None
+    return Answer(
+        id=data["id"], topic=topic, version=version, status=data["status"], approver=data["approver"],
+        review_note=note, asked_as={k: tuple(v) for k, v in asked_as.items()}, answer=dict(answer),
+        figure_line=tuple(dict(line) for line in lines), figures=tuple(figures), bounds=limits,
+    )
+
+
+def load(directory: Path | str = DATA_DIR) -> dict[str, Answer]:
+    """Read and check every answer file of ``directory``. Raises ``LibraryError`` when any rule is broken."""
+    folder = Path(directory)
+    found = {path.stem: path for path in folder.glob("*.json")}
+    if set(found) != set(TOPICS):
+        missing, extra = sorted(set(TOPICS) - set(found)), sorted(set(found) - set(TOPICS))
+        raise LibraryError(f"the library needs one file per topic: missing {missing}, unknown {extra}")
+    library: dict[str, Answer] = {}
+    for topic in TOPICS:
+        try:
+            data = json.loads(found[topic].read_text(encoding="utf-8"))
+        except ValueError as error:
+            raise LibraryError(f"{topic}: the file is not valid JSON ({error})") from None
+        library[topic] = _answer_from(data, topic)
+    return library
+
+
+@functools.lru_cache(maxsize=1)
+def library() -> dict[str, Answer]:
+    """The library in ``DATA_DIR``, loaded once."""
+    return load(DATA_DIR)
+
+
+# ------------------------------------------------------------------ which question is it
+
+
+_FILLER = frozenset("hi hello hey ok okay thanks thank you please pls plz ria hmm ji sir madam acha accha achha haan "
+                    "so and".split())
+_SENTENCE = re.compile(r"[^.?!;\n]+")
+_CLAIM_WORD = r"(?<!no )(?<!no claims )\bclaims?\b(?! bonus)(?! free)"
+
+ASKS: dict[str, re.Pattern[str]] = {topic: re.compile(pattern) for topic, pattern in {
+    "identity": r"\b(?:scam|fraud|fake|genuine|legit|legitimate|dhokha|asli)\b|"
+                r"\bwho (?:are you|is this|is writing|am i (?:talking|speaking|chatting) (?:to|with))\b|"
+                r"\bare you (?:a |an )?(?:bot|robot|human|real|person|machine|ai)\b|\bkaun (?:ho|hai|hain|bol)\b|"
+                r"\btrust (?:you|this|it|kar\w*)\b|\bis this (?:real|safe|official)\b",
+    "commission": r"\bcommission\w*|\bbrokerage\b",
+    "lapse": r"\blaps\w*",
+    "ncb": r"\bncb\b|\bno claims? bonus\b",
+    "idv": r"\bidv\b|\binsured (?:declared )?value\b",
+    "zero_dep": r"\bzero ?dep\w*|\bzero depreciation\b|\bnil dep\w*|\bbumper to bumper\b",
+    "cashless": r"\bcashless\b",
+    "claims_handler": r"^(?=.*" + _CLAIM_WORD + r")(?:.*\b(?:who|whom|kaun|kisko|kise|how (?:do|can|will|should|does)|"
+                      r"how to|kaise|kese|where|kahan|kidhar|process|steps|procedure)\b|.*\bwill (?:my|the|a) claim "
+                      r"(?:be|get)\b)",
+    "opt_out": r"^(?=.*(?:\bopt(?:ed|ing)? out\b|\boptout\b|\bunsubscrib\w*|\bstop (?:these |the |your |all |getting "
+               r"|receiving )?(?:messages?|msgs?|texts?|reminders?|notifications?)\b|\bmessages? (?:band|bandh)\b))"
+               r"(?=.*\b(?:how|kaise|kese|can i|what happens|kya hoga|kya hota|what if|is there a way|way to)\b)",
+    "grievance": r"\bcomplain\w*|\bgrievance\w*|\bombudsman\b|\bshikayat\w*|"
+                 r"\bnot (?:happy|satisfied) with (?:the |your )?(?:service|you|this|team)\b",
+}.items()}
+"""What marks a sentence as asking about each topic. A message is a topic only when every sentence is that one topic."""
+
+
+def _near_a_person_consent_or_change(text: str) -> bool:
+    words = " ".join(text.split())
+    return bool(
+        consent.wants_person(text) or simulated.PERSON.search(words) or consent.is_opt_out(text)
+        or consent.needs_opt_out_confirm(text) or consent.wants_a_break(text) or consent.is_opt_in(text)
+        or simulated.policy_change_reason(text) or simulated.only_asks_about_a_change(text)
+        or simulated.CLAIM_PAST.search(words) or simulated.BANK.search(words) or simulated.IDV_CHANGE.search(words)
+        or simulated.OTHER_CHANGE.search(words)
+    )
+
+
+def topic_for(text: str | None, *, operator_note: str | None = None) -> str | None:
+    """The library topic the owner's message asks about, or None (precision first: when in doubt, None)."""
+    text = text or ""
+    if operator_note or not text.strip() or len(text) > MAX_CHARS or re.search(r"\d", text):
+        return None
+    if _near_a_person_consent_or_change(text) or find_insurers(text):
+        return None
+    sentences = []
+    for raw in _SENTENCE.findall(text.replace("’", "'")):
+        plain = consent.normalise(raw)
+        words = plain.split()
+        if words and not set(words) <= _FILLER:
+            sentences.append(plain)
+    if not sentences or len(sentences) > MAX_SENTENCES:
+        return None
+    found: set[str] = set()
+    for plain in sentences:
+        if len(plain.split()) > MAX_SENTENCE_WORDS:
+            return None
+        topics = {topic for topic, pattern in ASKS.items() if pattern.search(plain)}
+        if len(topics) != 1:
+            return None
+        found |= topics
+    return found.pop() if len(found) == 1 else None
+
+
+# ------------------------------------------------------------------ the answer and its figures
+
+
+def _language(language: str | None) -> str:
+    return "hinglish" if language == "hinglish" else "en"
+
+
+def answer_text(answer: Answer, language: str, tool_calls: Iterable[dict[str, Any]] | None,
+                today: date | datetime | str | None = None) -> tuple[str, list[dict[str, Any]]]:
+    """The answer as the owner reads it, and the sources of its figures.
+
+    The wording, with the partner's name from the settings, then the first figure line whose every reference can be
+    filled from these tool results and that passes ``grounding.verify``. With no such line the answer goes out without
+    a figure: it stands on its own."""
+    language = _language(language)
+    base = answer.answer[language].replace("{partner}", get_settings().partner_name)
+    calls = list(tool_calls or [])
+    if calls:
+        ledger = grounding.build_ledger(calls, today=today)
+        for line in answer.figure_line:
+            verdict = grounding.verify(f"{base} {line[language]}", ledger, language=language)
+            if verdict.ok:
+                return verdict.text, list(verdict.sources)
+    return base, []
+
+
+def allowed_figures(answer: Answer, tool_calls: Iterable[dict[str, Any]] | None,
+                    today: date | datetime | str | None = None, language: str = "en") -> frozenset[str]:
+    """The values of the answer's figures in these tool results, by value (see ``bounds.numbers``)."""
+    calls = list(tool_calls or [])
+    if not calls or not answer.figures:
+        return frozenset()
+    ledger = grounding.build_ledger(calls, today=today)
+    values: set[str] = set()
+    for ref in answer.figures:
+        filled = claims.resolve("{{" + ref + "}}", ledger, _language(language))
+        if not filled.problems:
+            values.update(bounds.numbers(filled.text))
+    return frozenset(values)
+
+
+def inside(answer: Answer, text: str, language: str, tool_calls: Iterable[dict[str, Any]] | None,
+           today: date | datetime | str | None = None) -> bounds.Verdict:
+    """Does ``text``, a free reply to a question on ``answer.topic``, stay inside the answer's bounds?"""
+    calls = list(tool_calls or [])
+    return bounds.check(answer.bounds, text, language=_language(language),
+                        allowed_figures=allowed_figures(answer, calls, today, language))
+
+
+# ------------------------------------------------------------------ the hook behind the router
+
+
+def bound(ctx: TurnContext, reply: AssistantReply) -> AssistantReply:
+    """The reply to send for this turn: ``reply`` itself, or the library's answer when ``reply`` left its bounds.
+
+    Called by ``app.ai.router.RulesFirstAssistant`` with the model's reply. Never raises."""
+    try:
+        if reply.answered_by != "model" or reply.handoff_reason is not None or ctx.operator_note:
+            return reply
+        topic = topic_for(ctx.text, operator_note=ctx.operator_note)
+        if topic is None:
+            return reply
+        answer = library()[topic]
+    except Exception as error:  # the library must never end a turn: the model's reply stands
+        log.warning("answer library not used: renewal=%s error=%s", ctx.renewal_id, type(error).__name__)
+        return reply
+    language = _language(ctx.language)
+    try:
+        verdict = inside(answer, reply.text, language, reply.tool_calls, ctx.now)
+    except Exception as error:  # a check that cannot run fails closed
+        verdict = bounds.Verdict(False, (f"check_failed: {type(error).__name__}",))
+    _count(answer, verdict.ok)
+    kinds = sorted({problem.split(":", 1)[0] for problem in verdict.problems})
+    log.info("answer library: renewal=%s topic=%s answer=%s version=%s inside=%s problems=%s", ctx.renewal_id, topic,
+             answer.id, answer.version, verdict.ok, ",".join(kinds) or "-")
+    if verdict.ok:
+        return reply
+    try:
+        return _replace(ctx, reply, answer, language, kinds)
+    except Exception as error:
+        log.warning("answer library could not send its answer: renewal=%s answer=%s error=%s", ctx.renewal_id,
+                    answer.id, type(error).__name__)
+        return reply
+
+
+def _replace(ctx: TurnContext, reply: AssistantReply, answer: Answer, language: str,
+             kinds: list[str]) -> AssistantReply:
+    text, sources = answer_text(answer, language, reply.tool_calls, ctx.now)
+    replacement = AssistantReply(text=text, language=language, answered_by="simulated", tool_calls=reply.tool_calls,
+                                 sources=sources, show_options=reply.show_options, handoff_reason=None)
+    detail = {"reason": AUDIT_REASON, "topic": answer.topic, "answer_id": answer.id, "version": answer.version,
+              "status": answer.status, "approver": answer.approver, "problems": kinds}
+    own = ctx.conn is None
+    conn = db.connect() if own else ctx.conn
+    try:
+        with db.transaction(conn):
+            audit.record(conn, int(ctx.renewal_id), AUDIT_ACTOR, "reply_blocked", detail)
+        _note_in_history(conn, int(ctx.renewal_id), text)
+    finally:
+        if own:
+            conn.close()
+    return replacement
+
+
+def _note_in_history(conn: Any, renewal_id: int, text: str) -> bool:
+    """Tell the model's stored history what the owner was told instead of its reply. Never raises."""
+    try:
+        agent = importlib.import_module("app.ai.agent")
+        prompt = importlib.import_module("app.ai.prompt")
+        key = prompt.history_key()
+        history, stored_key, readable = agent._load_history(conn, renewal_id)
+        if not readable or not history or stored_key != key:
+            return False
+        told = {"role": "assistant", "content": [{"type": "text", "text": text}]}
+        added = [{"role": "user", "content": HISTORY_NOTE}, told] if history[-1].get("role") == "assistant" else [told]
+        with db.transaction(conn):
+            agent._save_history(conn, renewal_id, history + added, key)
+        return True
+    except Exception as error:  # the answer is sent all the same
+        log.warning("answer library turn not added to the history: renewal=%s error=%s", renewal_id,
+                    type(error).__name__)
+        return False
+
+
+# ------------------------------------------------------------------ counts
+
+
+_lock = threading.Lock()
+_status: dict[str, Any] = {"checked": 0, "inside": 0, "replaced": 0, "by_topic": {}, "last": None}
+
+
+def _count(answer: Answer, ok: bool) -> None:
+    with _lock:
+        _status["checked"] += 1
+        _status["inside" if ok else "replaced"] += 1
+        topic = _status["by_topic"].setdefault(answer.topic, {"inside": 0, "replaced": 0})
+        topic["inside" if ok else "replaced"] += 1
+        _status["last"] = {"topic": answer.topic, "answer_id": answer.id, "inside": ok}
+
+
+def library_status() -> dict[str, Any]:
+    """``{checked, inside, replaced, by_topic, last}``: model replies checked against the library since the start."""
+    with _lock:
+        return {**_status, "by_topic": {k: dict(v) for k, v in _status["by_topic"].items()},
+                "last": dict(_status["last"]) if _status["last"] else None}
+
+
+def reset_library_status() -> None:
+    """Forget the counts (tests)."""
+    with _lock:
+        _status.update({"checked": 0, "inside": 0, "replaced": 0, "by_topic": {}, "last": None})

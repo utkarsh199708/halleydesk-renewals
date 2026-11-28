@@ -1,0 +1,100 @@
+# Answer library and bounds on free model text (RR-78, P-08 part 2)
+
+Status: **every answer is a draft, pending compliance review.** Nothing in the library is approved, and nothing in
+the product, the console, the audit log or this document may describe an answer as approved until the compliance
+team has reviewed it. Part 1 of RR-78 (transcript export and the weekly verification sample) is a separate branch.
+
+## What it is
+
+The answer library holds one answer for each common question an owner asks in the renewal chat:
+
+| Topic | Id | The question |
+| --- | --- | --- |
+| `identity` | `AA-IDENTITY` | Who is writing? Is this a scam? Can I trust this message? |
+| `commission` | `AA-COMMISSION` | Do you get commission? Does it change what I see? |
+| `lapse` | `AA-LAPSE` | What does a lapse mean? What happens if my policy lapses? |
+| `ncb` | `AA-NCB` | How does the No Claim Bonus work? What is mine? |
+| `idv` | `AA-IDV` | What is the IDV? What is mine? |
+| `zero_dep` | `AA-ZERO_DEP` | What does zero dep cover? |
+| `cashless` | `AA-CASHLESS` | What does cashless mean? |
+| `claims_handler` | `AA-CLAIMS_HANDLER` | Who handles and settles a claim? How do I make one? |
+| `opt_out` | `AA-OPT_OUT` | How do I stop these messages? |
+| `grievance` | `AA-GRIEVANCE` | Where do I complain? |
+
+Each answer is a versioned JSON file in `app/data/approved_answers/` with English and Roman-script Hinglish wording.
+The `approver` field holds the placeholder `pending compliance review`, never a person's name, and `approved_on` is
+empty. `app/ai/approved.py` refuses to load a file whose status is not `draft`, whose approver is anything but the
+placeholder, or whose `approved_on` is set: marking an answer approved is a deliberate code change after the review,
+not a data edit.
+
+**Figures come from tools only.** The wording of an answer holds no figure at all. An answer may add one figure line
+that states the owner's own figure by reference (`{{get_renewal.ncb_percent_now}}`), filled by code from the tool
+results of the turn exactly as a model draft is (`app/ai/claims.py`), and checked by `grounding.verify`. When the turn's
+tool results do not hold that figure, the line is left out and the answer stands on its own. The `figures` list of each
+file names the tool fields a free reply on that topic may state.
+
+## Bounds on free model text
+
+When the owner asks one of these questions and the model answers in its own words, `app/ai/bounds.py` decides whether
+those words stay inside the topic's bounds. It is a pure function: it reads nothing and writes nothing. A reply is
+outside the bounds when it:
+
+* **promises an outcome**: "guaranteed", "will be approved", "never rejected", "100%", "hassle-free", "pakka",
+  "pass ho jayega" and similar, in English and Hinglish (this goes further than grounding's banned words);
+* **holds a contact detail**: a web address, an email address or a phone number. No answer carries one, so a reply
+  that does made it up;
+* **makes a claim the topic forbids** (`must_not_say` in the topic's file): "a discount on your whole premium" (NCB),
+  "every garage" (cashless), "we settle your claim" (claims), "I have stopped your messages" (opt-out), "you are still
+  covered during the grace period" (lapse), "you get the full IDV" (IDV), "covers everything" (zero dep), "zero
+  commission" (commission), "compensation" (grievance), "I'm a real person" (identity);
+* **strays into another library topic** that is not one of the topic's `related_topics` (an NCB answer that also
+  pitches zero dep);
+* **states a figure the topic does not carry**, or a figure whose value is not the one in this turn's tool results;
+* **leaves out a disclosure the topic must make** (`must_say` for the reply's language): that the assistant is
+  automated (identity), that the bonus is on own damage (NCB), that the insurer decides claims (claims), and so on;
+* is empty or longer than 900 characters.
+
+Outside the bounds, the check **fails closed**: the library's answer for the topic goes out instead of the model's
+words. A check that cannot run fails closed too.
+
+## Where it runs, and the switch
+
+Only behind the rules-first router of RR-93 (`app/ai/router.py`), so only with `RENEWALS_RULES_FIRST=on` and the Claude
+assistant in use. With the switch off (the default) the router is not in place and nothing in the library runs:
+every reply is byte-identical to before. In simulated mode every reply is already rule-written and nothing changes
+either way.
+
+With the switch on, a turn the rules answer is unchanged (RR-93). A turn the model answers passes through
+`approved.bound`:
+
+1. The message is matched to a topic (`approved.topic_for`) only when every sentence of it asks about that one topic,
+   no insurer is named, no figure is typed, and nothing touches a person, consent, opt-out, a break, a change to the
+   policy, the bank or a past claim. Two topics in one message, or a topic plus anything else, is not matched.
+   Precision comes first. The demo-script and live-smoke messages are not matched (a test checks this).
+2. A reply that asks for a person, a rule-written reply and a turn with a note from a person are never touched.
+3. Inside the bounds, the model's reply goes out unchanged.
+4. Outside, the library's answer goes out, labelled `answered_by='simulated'` (rule-written, never the model's). It is
+   audited as `reply_blocked` with `reason` "outside the answer library's bounds", the answer's `id`, `version`,
+   `status` and `approver`, and the kinds of problem found (never the text). The model's stored history gets a short
+   note and the answer, so a later model turn knows what the owner was told.
+5. Nothing in the library ever ends a turn: an error before the check leaves the model's reply as it was.
+
+`approved.library_status()` counts the replies checked, kept and replaced, by topic.
+
+## Changing an answer
+
+1. Edit the topic's file: wording, figure lines, figures or bounds. Raise `version` by one.
+2. Keep `status`, `approver` and `approved_on` as they are.
+3. Run `pytest tests/test_rr78_library_*.py`. The tests check that each answer, in both languages, with and without
+   its figure, passes `grounding.verify`, is in the right language and passes its own bounds; that every example in
+   `asked_as` is read as its topic; and that no file writes a figure by hand.
+4. Send the change to the compliance team for review with the answer's id and new version.
+
+## Open points for the compliance review
+
+* The wording of every answer, in both languages.
+* The grievance answer names the Insurance Ombudsman as a further route; confirm the wording, and whether the partner's
+  own grievance contact should be added (it would then be an approved contact detail, allowed by the bounds).
+* The opt-out answer says START brings the messages back; this matches the product's consent handling today.
+* What happens when an answer is approved: the loader would need a reviewed change to accept a status other than
+  `draft` and a real approver record.

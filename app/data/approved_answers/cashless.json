@@ -1,0 +1,51 @@
+{
+  "id": "AA-CASHLESS",
+  "topic": "cashless",
+  "version": 1,
+  "status": "draft",
+  "approver": "pending compliance review",
+  "approved_on": null,
+  "review_note": "Draft wording for the compliance team to review. Not approved: do not describe it to anyone as approved until the compliance team has signed it off and the approver and approved_on fields are filled in by them.",
+  "asked_as": {
+    "en": [
+      "what is cashless?",
+      "how does a cashless garage work?",
+      "what does cashless mean?"
+    ],
+    "hinglish": [
+      "cashless garage kaise kaam karta hai?",
+      "cashless ka matlab kya hai?"
+    ]
+  },
+  "answer": {
+    "en": "At a cashless garage, the insurer pays the garage directly for an approved claim, and you pay only what the policy does not cover. Each insurer has its own network of cashless garages, so a claim is cashless only at a garage in your insurer's network.",
+    "hinglish": "Cashless garage mein approved claim ka paisa insurer seedha garage ko deta hai, aur aap sirf wahi dete hain jo policy cover nahi karti. Har insurer ka apna cashless garage network hota hai, isliye claim sirf aapke insurer ke network wale garage mein hi cashless hota hai."
+  },
+  "figure_line": [],
+  "figures": [],
+  "bounds": {
+    "must_say": {
+      "en": [
+        "\\bapproved\\b",
+        "\\bnetwork\\b"
+      ],
+      "hinglish": [
+        "\\bapproved\\b",
+        "\\bnetwork\\b"
+      ]
+    },
+    "must_not_say": [
+      "\\b(?:all|every|any) (?:cashless )?garages?\\b",
+      "\\b(?:pay|paying|pays) nothing\\b",
+      "\\bno (?:payment|cost|money|charge)\\b",
+      "\\bgarages? (?:near|around) you\\b",
+      "\\bnear you\\b",
+      "\\binstant(?:ly)? (?:approv|settle|clear)\\w*",
+      "\\bkoi bhi garage\\b",
+      "\\bkuch (?:bhi )?nahi dena\\b"
+    ],
+    "related_topics": [
+      "claims_handler"
+    ]
+  }
+}
