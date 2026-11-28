@@ -365,3 +365,58 @@ def test_the_manager_phone_is_kept_only_when_it_is_e164(renewal_record, phone, k
     record = premium_record(renewal_record)
     record["relationship_manager"] = {"name": "Nisha Sample (sample RM)", "phone_e164": phone}
     assert rm_route.manager_for(record)["phone_e164"] == kept
+
+
+# ------------------------------------------------------------------ gate findings (round 4)
+
+BAD_MANAGERS = ["Asha Rao", {"name": 5}, ["x"], 7, True, {"name": None, "phone_e164": ["x"]}]
+BAD_VIPS = ["maybe", 2, "yes", "on", 1, [], {}]
+
+
+@pytest.mark.parametrize("block", BAD_MANAGERS)
+def test_a_badly_shaped_manager_block_never_stops_a_record(renewal_record, block):
+    record = renewal_record()
+    record["relationship_manager"] = block
+    RenewalDue.model_validate(record)  # must not raise
+
+
+@pytest.mark.parametrize("vip", BAD_VIPS)
+def test_a_badly_shaped_vip_value_never_stops_a_record_and_is_not_made_true(renewal_record, vip):
+    record = renewal_record()
+    record["customer"]["vip"] = vip
+    item = RenewalDue.model_validate(record)
+    assert segment.is_premium(item.to_record()) is False  # only a real true counts, the same as on a raw record
+
+
+def test_one_malformed_item_does_not_stop_the_import_of_the_good_ones(conn, renewal_record, monkeypatch):
+    from app.v2.importer import import_due
+
+    items = []
+    for number, (block, vip) in enumerate([(None, None), ("Asha Rao", None), ({"name": 5}, "maybe"), (None, 2)], start=1):
+        record = renewal_record(renewal_id=f"V2-RNW-91000{number}")
+        if block is not None:
+            record["relationship_manager"] = block
+        if vip is not None:
+            record["customer"]["vip"] = vip
+        items.append(record)
+
+    class Feed:
+        def fetch_renewals_due(self, *a, **k):
+            return {"items": [RenewalDue.model_validate(r) for r in items], "next_cursor": None}
+
+    monkeypatch.setattr("app.v2.importer.get_adapter", lambda: Feed())
+    assert import_due(conn) == 4
+    assert conn.execute("SELECT COUNT(*) FROM renewals").fetchone()[0] == 4
+
+
+def test_the_mock_feed_page_survives_one_malformed_item(monkeypatch):
+    from app.v2 import mock
+
+    raw = mock.load_feed()
+    bad = json.loads(json.dumps(raw[0]))
+    bad["renewal_id"] = "V2-RNW-919999"
+    bad["relationship_manager"] = "Asha Rao"
+    bad["customer"]["vip"] = "maybe"
+    monkeypatch.setattr(mock, "load_feed", lambda: [*raw, bad])
+    page = mock.MockAdapter().fetch_renewals_due(*(__import__("datetime").date(2000, 1, 1), __import__("datetime").date(2100, 1, 1)))
+    assert len(page["items"]) == len(raw) + 1
