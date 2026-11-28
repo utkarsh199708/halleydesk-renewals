@@ -1335,7 +1335,7 @@ def test_outbound_message_kinds_and_categories():
 
 def test_inbound_message_shapes():
     assert set(models.InboundMessage.model_fields["kind"].annotation.__args__) == {"text", "button", "list"}
-    tap = models.InboundMessage(kind="button", id="see_options", text="See renewal options")
+    tap = models.InboundMessage(kind="button", id="see_options", text="View policy details")
     assert tap.is_tap and tap.id == "see_options"
     typed = models.InboundMessage(kind="text", text="I choose SBI General")
     assert not typed.is_tap and typed.id is None

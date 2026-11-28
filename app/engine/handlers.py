@@ -213,7 +213,7 @@ def show_options(
 
 @on_tap("see_options")
 def see_options(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
-    """'See renewal options': the prices card. From the summary it also undoes the choice, like 'Change something'."""
+    """'View policy details': the prices card. From the summary it also undoes the choice, like 'Change something'."""
     if state.get_state(conn, renewal_id) == "insurer_chosen":
         change(conn, renewal_id, tap_id)
         return
@@ -326,7 +326,7 @@ def confirm_pay(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
             return
         name = catalog.insurer_name(payment["insurer_code"])
         if _link_expired(payment):
-            # The fixed line of FR-14 would point to See renewal options, which cannot help while
+            # The fixed line of FR-14 would point to View policy details, which cannot help while
             # a payment is open. Say what is true and offer a person.
             outbound.send_all(conn, renewal_id, cards.payment_link_expired(payment["amount"], name, lang))
             return

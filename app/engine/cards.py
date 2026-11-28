@@ -30,7 +30,7 @@ CLOSURE_REASONS = ("not_my_car", "sold", "renewed_elsewhere")
 STRINGS: dict[str, dict[str, str]] = {
     "en": {
         # Buttons (20 characters at most) and list rows (24 at most).
-        "button.see_options": "See renewal options",
+        "button.see_options": "View policy details",
         "button.talk_to_person": "Talk to a person",
         "button.confirm_pay": "Confirm and pay",
         "button.change": "Change something",
@@ -249,7 +249,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "This renewal is closed, so I can't help with it in this chat. If something is wrong, tap Talk to a person."
         ),
         # Short fixed lines.
-        "line.expired": "That price is no longer held. Tap See renewal options for today's prices.",
+        "line.expired": "That price is no longer held. Tap View policy details for today's prices.",
         "line.unknown": "Sorry, that option is not available right now. You can type your question, or use a button below.",
         "line.no_assistant": "Sorry, I can't answer typed questions right now. You can still use the buttons below.",
     }

@@ -111,11 +111,11 @@ The simulator enforces WhatsApp's limits so the demo promises nothing the channe
 > You bought this policy through Demo Motors Dwarka (sample dealer).
 > Reply STOP at any time to stop these messages.
 
-Buttons: **See renewal options** · **Remind me later** · **Not my car**
+Buttons: **View policy details** · **Remind me later** · **Not my car**
 
 The registration is partly masked until the owner engages, in case the number has changed hands.
 
-**Message 2. Prices.** (Owner tapped "See renewal options".)
+**Message 2. Prices.** (Owner tapped "View policy details".)
 
 > Here is what I have on record: Tata Nexon 1.2 petrol, 2022, DL3CAB1234. Current policy: HDFC ERGO, comprehensive, with zero depreciation and roadside assistance. Claims this policy year: none.
 > Because you made no claim, your No Claim Bonus goes up from 25% to 35%. That discount is already in these prices.
@@ -186,7 +186,7 @@ Buttons: **Check again** · **Talk to a person**. The pay link stays in the earl
 
 | Step | Needs a tap | Free text is for |
 |---|---|---|
-| Start | See renewal options, Remind me later, Not my car | Questions; STOP |
+| Start | View policy details, Remind me later, Not my car | Questions; STOP |
 | Prices | Compare, Help me choose, See all, Change cover | Any question; "show me Tata AIG" |
 | Choose | Choose [insurer] | Questions. Typing "I'll take SBI General" brings the list back. It does not select. |
 | Confirm | Confirm and pay | Questions. Typing "confirm" does not create a link. |
@@ -277,7 +277,7 @@ The assistant never claims to be a person.
 
 | Case | What the owner sees | What the system does |
 |---|---|---|
-| **Lapsed policy** (Kabir Sample, 12 days after expiry) | The `renewal_lapsed` template: the insurance ended on [date]; the car is not insured now; third-party cover is required by law to drive; if renewed within [N] days the [x]% No Claim Bonus is kept. No blame. Tapping "See renewal options" gets: "Because the policy has lapsed, the insurer may need to inspect the car first. I've asked a person to help." | Hands to a person with reason "lapsed policy". The bonus window is a data setting (default 90 days). No simulated inspection step. |
+| **Lapsed policy** (Kabir Sample, 12 days after expiry) | The `renewal_lapsed` template: the insurance ended on [date]; the car is not insured now; third-party cover is required by law to drive; if renewed within [N] days the [x]% No Claim Bonus is kept. No blame. Tapping "View policy details" gets: "Because the policy has lapsed, the insurer may need to inspect the car first. I've asked a person to help." | Hands to a person with reason "lapsed policy". The bonus window is a data setting (default 90 days). No simulated inspection step. |
 | **Payment fails** | The `payment_failed` template: "The payment did not go through. No money was taken." with a button to try again. The same link works until the price hold ends. | Payment status `failed`, attempt counted, no policy. |
 | **Owner pays the next day** | The receipt and the policy arrive as templates even though the 24-hour window has closed. | Section 4.3. |
 | **Owner pays twice** | The payment page says "already paid". A double click on Pay sends the form once; if a second request still arrives, it too gets "already paid", never an error. The page says "Your policy is in the chat" only when a policy was issued; for a payment that was confirmed after its renewal was closed it says that no policy has been issued and that a member of the team will be in touch. | One policy per renewal, enforced by a unique provider reference and a unique policy per renewal. |
@@ -289,7 +289,7 @@ The assistant never claims to be a person.
 | **Remind me later** | A short list: Remind me in 3 days · I already renewed · I sold the car · Stop reminders. | "In 3 days" stores the date and the reminder gate refuses sends before it. The two closures close the renewal with the reason, push a status to v2.0 and are not counted as failures in the funnel. |
 | **Change cover** | One choice in the first build: the same prices without zero depreciation, and back. The card states the difference. If the expiring policy has no zero depreciation, the card says there is nothing to change and offers a person. | Code re-prices; a new choose tap is needed. |
 | **Help me choose** | One fixed card with the computed facts: lowest premium, which options are cashless at the dealer's workshop, highest share of claims paid, the current insurer. It ends "The choice is yours." | No re-sorting, no question. |
-| **Tap on a price whose hold has ended** | "That price is no longer held. Tap See renewal options for today's prices." | Nothing changes. The hold is 7 days in the demo, so this does not come up live. |
+| **Tap on a price whose hold has ended** | "That price is no longer held. Tap View policy details for today's prices." | Nothing changes. The hold is 7 days in the demo, so this does not come up live. |
 | **An insurer returns no price** | The card says "8 of 10 insurers returned a price" and "lowest of the insurers that answered". | Used for the high-value luxury model in the demo data. |
 | **Message while a person has taken over** | Typed text: nothing from the assistant. A tap: the one fixed "buttons are paused" line of section 4.8, so a button never looks dead. | Stored and shown on the console. No card is sent and nothing moves until the person hands back. |
 | **No AI key, or the model fails** | Same journey; replies carry a "Simulated assistant" label. | Rule-based replies; figures still from tools. The console header says which assistant answered last and why (section 6). |
@@ -522,13 +522,13 @@ Priority: **P0** needed for the demo call, **P1** should have, **Later** not in 
 | FR-3 | The schedule is data. The console's Send reminder sends exactly the next step. There is no background scheduler. | Editing the JSON changes the next step; one press creates exactly one message. | P0 |
 | FR-4 | Quiet hours are a setting, off by default in the demo. When set, they block business-started messages; replies to the owner are never delayed; the refusal names the setting. | Clock-controlled test with the setting on; a send at 22:00 with the default succeeds. | P1 |
 | FR-5 | "Remind me later" offers one snooze (3 days), "I already renewed", "I sold the car" and "Stop reminders". "Not my car" closes the renewal and shows no policy details. | One test per case; closures push a status to the adapter. | P1 |
-| FR-6 | A lapsed renewal gets the lapsed template with the days left to keep the bonus (from code) and is handed to a person when the owner taps See renewal options. | Kabir Sample's walkthrough. | P1 |
+| FR-6 | A lapsed renewal gets the lapsed template with the days left to keep the bonus (from code) and is handed to a person when the owner taps View policy details. | Kabir Sample's walkthrough. | P1 |
 
 ### The journey
 
 | # | Requirement | Check | Pri |
 |---|---|---|---|
-| FR-7 | Tapping "See renewal options" sends the prices card: record facts used, the four-option shortlist, the disclosed rule, the price-hold time, the "sample prices" label. State becomes `quotes_shown`. | Engine test on Rohan's record. | P0 |
+| FR-7 | Tapping "View policy details" sends the prices card: record facts used, the four-option shortlist, the disclosed rule, the price-hold time, the "sample prices" label. State becomes `quotes_shown`. | Engine test on Rohan's record. | P0 |
 | FR-8 | An insurer is chosen only by a tap. Typed text naming an insurer re-shows the list and changes no state. | "I choose SBI General" leaves state `quotes_shown`. | P0 |
 | FR-9 | The summary shows car, cover, insured value, bonus, period, premium with GST and the price-hold time. A payment link is created only after the "Confirm and pay" tap. | Typed "confirm" creates no payment row; the tap creates one. | P0 |
 | FR-10 | The pay link carries a signed, expiring token. The page shows insurer, vehicle, masked registration and amount under a "no money moves" label. Amount and insurer are read from the database, never from the URL. | Tampered and expired tokens are refused. | P0 |
@@ -776,7 +776,7 @@ Fixed here so that tasks can be built in parallel. Types live in `app/models.py`
 |---|---|---|
 | `due` | reminder sent -> `reminded` | console |
 | `reminded` | any inbound -> `engaged` | owner |
-| `engaged` | the standard price card is sent -> `quotes_shown` | code: the See renewal options tap, or the engine acting on the model's `show_options` request (rule R-1) |
+| `engaged` | the standard price card is sent -> `quotes_shown` | code: the View policy details tap, or the engine acting on the model's `show_options` request (rule R-1) |
 | `quotes_shown` | tap `choose:<quote_id>` -> `insurer_chosen` | owner tap only |
 | `insurer_chosen` | tap `confirm_pay` -> `payment_pending` (payment and link created); tap `change` -> `quotes_shown` | owner tap only |
 | `payment_pending` | verified event `paid` -> `paid`; `failed` -> stays, retry offered | payment provider only |
@@ -961,7 +961,7 @@ Before the call (the founder): run `python scripts/demo_check.py` and `python sc
 | 0:00 | Console header and the **This renewal** strip | "You said the portal is not for you, and the WhatsApp renewal is. So this is only that. It sits next to v2.0 and replaces nothing. You asked how this brings your TAT down. This strip is a stopwatch from the reminder to the policy; watch it. What is that time today, in your process?" Types their answer into **Your process today**. | They listened. They are going to measure the thing I asked about, against my number. |
 | 0:45 | Console: renewal book | Shows renewals due, by dealer. Points at "Source: v2.0 adapter (mock file)" and at the row "No consent, not contacted". "These rows come out of your system. We do not create leads. Your customers are already there." | Our data, our dealers, our structure. |
 | 1:30 | Console: Rohan's row | Opens Rohan Mehta (Tata Nexon, DL3CAB1234, ends in 30 days). Shows the reminder text and the consent record. Presses **Send reminder**. The strip starts ticking. | Messages are templated, consented and logged. |
-| 2:00 | Phone | The reminder arrives. Rohan taps **See renewal options**. The card shows his current insurer and the three lowest prices, with the rule stated. | Fast, and it looks like the channel customers already use. |
+| 2:00 | Phone | The reminder arrives. Rohan taps **View policy details**. The card shows his current insurer and the three lowest prices, with the rule stated. | Fast, and it looks like the channel customers already use. |
 | 3:00 | Phone: free text (**moment 1**) | Types "why is SBI General cheaper, what do I lose?" Then "which one should I take?" The assistant lays out the trade-off, including which insurers are cashless at his dealer's workshop, and says it gives information, not advice. "Ask it anything you like." | This is the "guide the customer" he asked for. It explains without pushing, and it knows our dealers. |
 | 4:30 | Console: message detail | Clicks the answer. The tool results behind it are shown. "The model never produces a number. Prices, bonus and insured value come from code and data. It can ask for the standard price card or for a person. It cannot choose, confirm, pay, issue, opt out or change a price." | The AI cannot invent a premium. Compliance can live with this. |
 | 5:15 | Phone | Opens the list, taps **Choose SBI General**, checks the summary, taps **Confirm and pay**. The link appears. | Choice is explicit and recorded. |
