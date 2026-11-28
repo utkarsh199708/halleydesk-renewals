@@ -29,6 +29,7 @@ from typing import Any, Mapping
 from app import audit, clock, db
 from app.channel import templates
 from app.config import ROOT, get_settings
+from app.engine import rm_route
 from app.engine import send as outbound
 from app.engine import state
 from app.models import SendResult
@@ -119,7 +120,8 @@ def snooze_end(value: str | None) -> datetime | None:
 def blocked(renewal_row: Mapping[str, Any], now: datetime | None = None) -> str | None:
     """Every check of the gate except quiet hours: the reason a reminder may not be sent, or None.
 
-    Checks, in order: a phone number and a recorded consent; no opt-out; the renewal is not
+    Checks, in order: a phone number and a recorded consent; no opt-out; the premium hold (RR-80: a premium
+    owner who has had no message is left to the relationship manager); the renewal is not
     paid, issued or closed; no person holds the conversation; the owner has not replied (a reply
     stops the schedule, unless the owner asked to be reminded later and has not yet chosen an
     insurer); the reminder cap; a "remind me later" date; no reminder in the last minute.
@@ -132,6 +134,10 @@ def blocked(renewal_row: Mapping[str, Any], now: datetime | None = None) -> str 
         return NO_CONSENT
     if renewal_row["opted_out_at"]:
         return OPTED_OUT
+
+    held, held_reason = rm_route.can_send_automated(renewal_row)  # RR-80: after consent and opt-out
+    if not held:
+        return held_reason
 
     current = renewal_row["state"]
     if current == "closed":
@@ -297,7 +303,9 @@ def send_reminder(renewal_id: int, actor: str = "operator") -> SendResult:
     the reason. With the scheduler on (RENEWALS_SCHEDULER), a reminder that only quiet hours hold
     back is not refused: it is queued (audited ``reminder_queued``) and the scheduler sends it when
     quiet hours end, unless the owner has replied, chosen, paid or opted out, or a person has taken
-    over, by then. The result then has ``sent`` false and a reason that says when it goes out.
+    over, by then. The result then has ``sent`` false and a reason that says when it goes out. While
+    a stop condition pauses sending nothing is queued: the reminder is refused with the pause as the
+    reason, in quiet hours as outside them.
     """
     if actor not in state.ACTORS_FOR["reminder_sent"]:
         raise ValueError("A reminder is sent by 'operator' (the console) or 'system' (the scheduler, the seeder).")
@@ -314,6 +322,13 @@ def send_reminder(renewal_id: int, actor: str = "operator") -> SendResult:
                 ok, reason = False, "Every reminder in the schedule has been sent"
             if not ok:
                 if step is not None and get_settings().scheduler and held_by_quiet_hours(renewal, now):
+                    from app.engine import pause
+
+                    stopped = pause.current(conn)
+                    if stopped is not None:
+                        # Sending is paused by a stop condition (RR-25). Nothing would go out when quiet hours
+                        # end, so the answer is the pause, as it is outside quiet hours, and nothing is queued.
+                        return _refused(conn, renewal_id, actor, pause.refusal_reason(stopped), step)
                     return _queue(conn, renewal, step, actor, reason or "Quiet hours", now)
                 return _refused(conn, renewal_id, actor, reason or "Refused", step)
             return deliver(conn, renewal, step, actor, now=now)
