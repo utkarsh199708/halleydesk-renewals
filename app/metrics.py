@@ -423,6 +423,8 @@ def money_timing(conn: sqlite3.Connection, dealer: str | None = None) -> dict[st
         "issued": figures["issued"],
         "currency": "INR",
         "label": MONEY_LABEL,
+    }
+
 
 # --------------------------------------------------------------------------
 # Cost telemetry (RR-100): estimates from list prices, numbers only
