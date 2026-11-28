@@ -705,7 +705,10 @@ _IS_NOT_CURRENT = re.compile(
 _NOT_WITH = re.compile(
     r"\b(?:you(?:'re|’re|\s+are)\s+(?:not|no\s+longer)|you\s+aren['’]t)\s+(?:currently\s+|now\s+)?(?:insured\s+)?with\s+(?:the\s+)?$"
     # "Your current insurer isn't HDFC ERGO"
-    r"|\byour\s+(?:current|existing|present)\s+insurer\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$", re.I,
+    r"|\byour\s+(?:current|existing|present)\s+insurer\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$"
+    # "Your insurer right now isn't HDFC ERGO", "Your insurer today is not HDFC ERGO"
+    r"|\byour\s+insurer\s+(?:right\s+now|now|today|currently|at\s+the\s+moment|at\s+present)\s+(?:is\s+not|isn['’]t|is\s+no\s+longer)\s+$",
+    re.I,
 )
 _HI_CURRENT_IS = re.compile(
     r"\baapk[aei]\s+(?:abhi\s+k[aei]|abhi\s+wal[aei]|filhaal\s+k[aei]|maujooda|current|existing)\s+insurer\s+(?:hai\s+)?$", re.I,
@@ -957,7 +960,7 @@ _RUN_VERSUS = re.compile(
     r"\s*(?:\([^)]*\)\s*)?,?\s*(?:vs\.?|versus|against|and|aur|ke\s+mukable(?:\s+mein)?|compared\s+(?:with|to))\s+", re.I
 )
 _RUN_MOVES = re.compile(
-    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:to|se|in\s+place\s+of|instead\s+of|rather\s+than|ki\s+jagah|se\s+badhkar|se\s+ghatkar|down\s+to|up\s+to)\s+", re.I
+    r"\s*(?:\([^)]*\)\s*)?,?\s*(?:to|se|in\s+place\s+of|instead\s+of|rather\s+than|as\s+opposed\s+to|ki\s+jagah|se\s+badhkar|se\s+ghatkar|down\s+to|up\s+to)\s+", re.I
 )
 # "the lowest premium is ₹x", "lowest premium on this panel for the same cover: ₹x", "sabse kam premium ₹x hai"
 _LOWEST_IS = re.compile(
@@ -1365,7 +1368,7 @@ def _in_spoken_order(sentence: _Sentence, figure: Figure, reply: _Reply) -> bool
     run, kind = _run(sentence, figure)
     if kind not in ("versus", "moves") or len(run) < 2:
         return None
-    if kind == "moves" and not re.search(r"\b(?:instead\s+of|in\s+place\s+of|rather\s+than)\b", sentence.text, re.I):
+    if kind == "moves" and not re.search(r"\b(?:instead\s+of|in\s+place\s+of|rather\s+than|as\s+opposed\s+to)\b", sentence.text, re.I):
         return None  # "from ₹18,729 to ₹15,508" is one thing at two times; "97.1% instead of 99.5%" sets two side by side
     positions = {id(item): position for position, item, _ in sentence.items}
     # The owner's own insurer is known without being named: "Switching to SBI General, you give up: 97.1% instead of
