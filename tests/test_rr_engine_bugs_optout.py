@@ -15,6 +15,24 @@ specs and the compliance register together, with the templates submitted to Meta
 
 RR-128: on a closed renewal "STOP for now, message me next week" is no longer swallowed by the closed line: the
 owner gets the confirm card (no policy details), and only the tap acts. A plain STOP is still honoured.
+
+Decisions given by the orchestrator in this task (recorded here because the tests below pin them):
+
+* RR-103: "the code stays as it is, the PRD follows the code". The eight phrases PRD 4.8 listed as unclear
+  ("stop ?", "remove my number ?", "Unsubscribe?", "Stop sending messages?", "band karo kya?", "stop messaging
+  me before I report you", "don't message me unless I ask", "do not contact me until I say so") opt out at once:
+  the owner has told us to stop, a confirm card is one more unwanted message, and a wrong opt-out is undone by
+  START (audited). The writer was allowed to move them to outcome 1 in docs/PRD.md 4.8, to update R-6 and 20.4
+  where they repeat the list, and to update the existing docs/KNOWN_ISSUES.md item that names them (item 22).
+  Pinned by the EIGHT tests.
+* RR-106: an opted-out owner who asks for a person (typed, or the Talk to a person tap) gets a console-only
+  handoff ("owner is opted out and asked for a person"), at most one open at a time; nothing is sent to the owner
+  beyond the one stopped line, word for word; the opt-out stays and START still restores the messages. Pinned by
+  the rr106 tests.
+
+Recorded for later, not changed here: the wish to renew is read clause by clause, so "dont send me reminders but
+I will renew now" (no punctuation between the clauses) opts out at once, which fails safe; and only the two
+confirm-card rows are checked for the kind of tap (button or list), every other row by its id alone.
 """
 
 from __future__ import annotations
