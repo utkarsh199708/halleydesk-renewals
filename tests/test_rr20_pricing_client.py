@@ -13,15 +13,15 @@ from typing import Any, Callable
 import pytest
 
 from app import audit, clock
-from app.quotes import pricing
+from app.quotes import catalog, pricing
 from app.v2 import pricing_client
 from app.v2.pricing_client import (
     SOURCE_SAMPLE,
     SOURCE_V2,
     DemoRateCard,
     V2PricingClient,
-    V2Unavailable,
 )
+from app.v2.client import TransientError
 from app.v2.transport_stub import CannedTransport
 
 FIXTURES = Path(__file__).parent / "fixtures" / "v2_contract"
@@ -55,7 +55,7 @@ def test_the_recorded_response_becomes_a_quote_set_with_source_and_as_of(renewal
 
     assert transport.calls == [("get_renewal_quotes", fixture("pricing_get_renewal_quotes_request.json"))]
     assert [q.insurer_code for q in priced.quotes] == ["HDFC_ERGO", "SBI_GENERAL", "ICICI_LOMBARD"]
-    assert priced.unanswered == ["DIGIT_GENERAL"]
+    assert priced.unanswered == ["DIGIT_GENERAL", "BAJAJ_ALLIANZ", "TATA_AIG", "ROYAL_SUNDARAM", "CHOLA_MS", "NEW_INDIA", "IFFCO_TOKIO"]
     assert priced.idv == 743750 and priced.cover_type == "comprehensive"
     assert priced.addons == ["zero_dep", "roadside_assistance"]
     assert priced.price_source == SOURCE_V2
@@ -87,10 +87,11 @@ def test_the_extra_fields_survive_a_json_round_trip_so_the_store_keeps_them(rene
 def test_every_insurer_unanswered_is_an_honest_empty_set(renewal_record):
     body = quotes_response()
     body["quotes"] = []
-    body["unanswered"] = ["HDFC_ERGO", "SBI_GENERAL"]
+    everyone = [row["code"] for row in catalog.insurers()]
+    body["unanswered"] = everyone
     client, _ = client_for(body)
     priced = client.price_renewal(renewal_record())
-    assert priced.quotes == [] and priced.unanswered == ["HDFC_ERGO", "SBI_GENERAL"]
+    assert priced.quotes == [] and priced.unanswered == everyone
     assert priced.price_source == SOURCE_V2
 
 
@@ -141,7 +142,7 @@ BROKEN = {
     "other_renewal": _set("renewal_id", "V2-RNW-000002"),
     "priced_at_missing": _set("priced_at", KeyError),
     "priced_at_in_the_future": _set("priced_at", "2026-11-25T11:00:00+05:30"),
-    "unanswered_also_quoted": _set("unanswered", ["DIGIT_GENERAL", "SBI_GENERAL"]),
+    "unanswered_also_quoted": _set("unanswered.0", "SBI_GENERAL"),
     "unanswered_unknown": _set("unanswered", ["NOT_ON_PANEL"]),
     "quotes_not_a_list": _set("quotes", {"HDFC_ERGO": 1}),
     "bonus_out_of_range": _set("quotes.1.ncb_percent", 140),
@@ -196,7 +197,7 @@ def test_a_body_that_is_not_an_object_is_refused(body, conn, make_renewal, renew
 
 def test_with_v2_down_the_sample_rate_card_is_used_and_labelled_as_such(conn, make_renewal, renewal_record):
     renewal = make_renewal()
-    transport = CannedTransport({"get_renewal_quotes": V2Unavailable("get_renewal_quotes", "not reached")})
+    transport = CannedTransport({"get_renewal_quotes": TransientError("v2.0 did not answer (simulated)")})
     priced = V2PricingClient(transport=transport).price_renewal(renewal_record(), conn=conn)
 
     demo = pricing.price_renewal(renewal_record(), today=clock.today())

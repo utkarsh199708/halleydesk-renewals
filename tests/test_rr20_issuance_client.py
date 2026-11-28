@@ -21,7 +21,8 @@ from app.quotes import store
 from app.v2 import issuance_client
 from app.v2.issuance_client import DemoIssuer, V2IssuanceClient
 from app.v2.payment_link_client import V2PaymentLinkClient
-from app.v2.pricing_client import V2Config, V2PricingClient, V2Unavailable
+from app.v2.client import TransientError
+from app.v2.pricing_client import V2Config, V2PricingClient
 from app.v2.transport_stub import CannedTransport, sign_v2_event, store_quote_set
 
 FIXTURES = Path(__file__).parent / "fixtures" / "v2_contract"
@@ -153,7 +154,7 @@ def test_a_result_that_does_not_validate_is_refused_audited_and_records_nothing(
 
 
 def test_with_v2_down_no_policy_is_recorded_and_the_reason_is_true(conn, paid_v2):
-    client, _ = issuer(V2Unavailable("get_issuance_result", "not reached"))
+    client, _ = issuer(TransientError("v2.0 did not answer (simulated)"))
     with pytest.raises(PolicyRefused, match="v2.0 could not be reached"):
         client.issue_policy(conn, paid_v2["id"])
     assert policies(conn) == []

@@ -22,7 +22,8 @@ from app.payments.service import apply_event, create_payment, get_payment
 from app.quotes import store
 from app.v2 import payment_link_client
 from app.v2.payment_link_client import V2PaymentLinkClient, idempotency_key_for
-from app.v2.pricing_client import V2Config, V2PricingClient, V2ResponseRefused, V2Unavailable
+from app.v2.client import TransientError, V2Unavailable
+from app.v2.pricing_client import V2Config, V2PricingClient, V2ResponseRefused
 from app.v2.transport_stub import CannedTransport, sign_v2_event, store_quote_set
 
 FIXTURES = Path(__file__).parent / "fixtures" / "v2_contract"
@@ -149,7 +150,7 @@ def test_a_second_answer_with_another_reference_breaks_idempotency_and_is_refuse
 
 
 def test_with_v2_down_a_v2_price_never_gets_a_simulated_link(conn, v2_payment):
-    client, _ = link_client(V2Unavailable("request_issuance", "not reached"))
+    client, _ = link_client(TransientError("v2.0 did not answer (simulated)"))
     with pytest.raises(V2Unavailable):
         client.create_link(v2_payment["id"], conn=conn)
     assert [r["detail"]["call"] for r in audit.list(conn, action="v2_unavailable")] == ["request_issuance"]
@@ -193,12 +194,15 @@ def test_a_signed_v2_result_becomes_a_payment_event_the_service_applies(conn, v2
     assert get_payment(conn, 1)["status"] == "paid"
 
 
-def test_a_wrong_amount_in_the_result_is_rejected_by_the_payment_rules(conn, v2_payment, callback_secret):
+def test_a_wrong_amount_in_the_result_is_refused_before_it_becomes_an_event(conn, v2_payment, callback_secret):
+    client, _ = link_client(fixture("pricing_request_issuance_response.json"))
+    client.create_link(v2_payment["id"], conn=conn)
     body = fixture("pricing_issuance_result_paid.json")
     body["amount"] = 1
     headers, raw = sign_v2_event(callback_secret, body)
-    event = V2PaymentLinkClient(transport=CannedTransport({}), config=CONFIG).verify_callback(headers, raw)
-    assert apply_event(conn, event)["reason"] == "amount_mismatch"
+    with pytest.raises(CallbackRejected) as refused:
+        client.verify_callback(headers, raw, conn=conn)
+    assert refused.value.code == "does_not_match"
     assert get_payment(conn, 1)["status"] == "pending"
 
 

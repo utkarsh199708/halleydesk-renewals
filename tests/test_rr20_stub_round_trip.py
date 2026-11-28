@@ -19,12 +19,12 @@ from app.v2.payment_link_client import V2PaymentLinkClient
 from app.v2.pricing_client import (
     SOURCE_SAMPLE,
     SOURCE_V2,
-    HttpJsonTransport,
     V2Config,
     V2PricingClient,
     V2ResponseRefused,
-    V2Unavailable,
+    transport_for,
 )
+from app.v2.client import HttpTransport, PermanentError, TransientError
 from app.v2.transport_stub import STUB_PORTS, ProposedCallsServer, ProposedCallsStub, sign_v2_event, store_quote_set
 
 
@@ -73,7 +73,7 @@ def test_the_stub_binds_only_loopback_and_only_its_port_range(renewal_record):
 
 def test_the_whole_journey_over_http(conn, make_renewal, renewal_record, served, callback_secret):
     stub, config = served
-    transport = HttpJsonTransport(config)
+    transport = transport_for(config)
     renewal = make_renewal(state="insurer_chosen")
 
     # 1. Prices, with a source and an as-of time.
@@ -120,19 +120,19 @@ def test_the_whole_journey_over_http(conn, make_renewal, renewal_record, served,
 def test_with_the_stub_down_prices_fall_back_and_nothing_false_is_said(conn, make_renewal, renewal_record):
     port = _free_port_in_range()  # nothing listens here
     config = V2Config(base_url=f"http://127.0.0.1:{port}", timeout_seconds=0.5, link_max_minutes=30)
-    transport = HttpJsonTransport(config)
+    transport = transport_for(config)
     make_renewal()
     priced = V2PricingClient(transport=transport, config=config).price_renewal(renewal_record(), conn=conn)
     assert priced.price_source == SOURCE_SAMPLE and priced.fallback_reason == "v2_unavailable"
     assert all(q.price_source == SOURCE_SAMPLE and getattr(q, "v2_quote_ref", None) is None for q in priced.quotes)
-    assert audit.list(conn, action="v2_unavailable")[0]["detail"]["reason"] == "not reached"
+    assert "did not answer" in audit.list(conn, action="v2_unavailable")[0]["detail"]["reason"]
 
 
 def test_a_server_error_is_unavailable_and_a_non_json_body_is_refused(conn, renewal_record, served):
     stub, config = served
-    transport = HttpJsonTransport(config)
+    transport = transport_for(config)
     stub.fail_next = (503, b'{"error": "busy"}')
-    with pytest.raises(V2Unavailable, match="503"):
+    with pytest.raises(TransientError, match="503"):
         transport.call("get_renewal_quotes", {"renewal_id": "V2-RNW-000001", "cover_type": "comprehensive", "addons": []})
     stub.fail_next = (200, b"<html>not json</html>")
     with pytest.raises(V2ResponseRefused):
@@ -141,8 +141,8 @@ def test_a_server_error_is_unavailable_and_a_non_json_body_is_refused(conn, rene
 
 def test_an_unknown_renewal_is_a_refusal_the_stub_explains(served):
     _, config = served
-    with pytest.raises(V2ResponseRefused, match="UNKNOWN_RENEWAL"):
-        HttpJsonTransport(config).call("get_renewal_quotes", {"renewal_id": "V2-RNW-999999", "cover_type": "comprehensive", "addons": []})
+    with pytest.raises(PermanentError, match="HTTP 404"):
+        transport_for(config).call("get_renewal_quotes", {"renewal_id": "V2-RNW-999999", "cover_type": "comprehensive", "addons": []})
 
 
 @pytest.mark.parametrize("url", ["https://v2.example.com", "http://10.0.0.5:4650", "ftp://127.0.0.1:4650", "127.0.0.1:4650"])
@@ -159,7 +159,7 @@ def test_v2_selected_without_an_address_falls_back_to_the_sample_card(conn, make
     make_renewal()
     priced = get_pricer().price_renewal(renewal_record(), conn=conn)
     assert priced.price_source == SOURCE_SAMPLE
-    assert audit.list(conn, action="v2_unavailable")[0]["detail"]["reason"] == "not configured"
+    assert "not configured" in audit.list(conn, action="v2_unavailable")[0]["detail"]["reason"]
 
 
 def test_the_settings_come_from_variable_names_with_placeholder_defaults(monkeypatch):
