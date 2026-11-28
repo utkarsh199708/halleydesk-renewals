@@ -89,7 +89,8 @@ def test_page_contract():
 
 def test_duration_rules_are_written_as_the_task_says():
     detail = _text(JS[1])
-    assert "min ${total % 60} s" in detail          # under an hour: "4 min 12 s"
+    # under an hour: "4 min 12 s", seconds padded to two digits ("0 min 09 s") so a live tick keeps its width (RR-24)
+    assert 'min ${String(total % 60).padStart(2, "0")} s' in detail
     assert "h ${Math.floor((total % 3600) / 60)} min" in detail  # under two days: "5 h 20 min"
     assert "toFixed(1)" in detail                   # otherwise days with one decimal
 

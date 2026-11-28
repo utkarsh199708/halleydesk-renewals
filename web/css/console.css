@@ -224,10 +224,16 @@
   color: var(--ink);
 }
 
+/* fixed width ("59 min 59 s" is 11 characters) so the tick never shoves the line or the strip (RR-24) */
 .strip-tick {
+  display: inline-block;
+  min-width: 11ch;
   font-family: var(--font-mono);
   font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
 }
 
 .strip-total {
