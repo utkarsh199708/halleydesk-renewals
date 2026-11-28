@@ -1,12 +1,12 @@
 # Going live on WhatsApp: what the pilot needs
 
-This note is for the technology team on both sides. The demo uses a simulated channel. In the pilot the same engine talks to WhatsApp through the WhatsApp Business Cloud API. Nothing in the first build maps messages to that API (decision D-16); this note says what that work is, so it can be planned.
+This note is for the technology team on both sides. The demo uses a simulated channel. RR-18 adds a direct WhatsApp Business Cloud API adapter and webhook behind the existing channel interface. Cloud mode is opt-in through environment settings; no BSP is used and the demo remains simulated by default.
 
-**How to read this note.** Everything below about how Meta's service behaves is written from memory of its documentation and is marked **to confirm**. Nobody has checked it against the current documentation yet. Do that before any date is promised.
+**How to read this note.** The adapter maps the message and webhook shapes described below. Details marked **to confirm** still need verification against the broker's approved templates and the current Meta configuration before a live pilot.
 
 ## 1. Why the swap is small
 
-The engine sends and receives only through the channel interface (`app/channel/`, `Channel.send`). It does not import the simulator. A real channel is one more class with the same `send` method, returned by `get_channel()`. The engine, the cards, the templates and the tests do not change.
+The engine sends through the channel interface (`app/channel/`, `Channel.send`). `get_channel()` returns the simulator unless `RENEWALS_WHATSAPP_MODE=cloud` is explicitly set. The Cloud adapter stores Meta's message id for delivery/read updates. The webhook verifies the raw body before passing supported text and taps to the existing consent and conversation rules.
 
 What the simulator already enforces, so the demo promises nothing the real channel cannot do:
 
@@ -33,7 +33,7 @@ Messages that break a limit raise `ChannelLimitError`. A session message outside
 
 ## 3. The webhook
 
-Meta sends two kinds of request to one address. The pilot adds a route for them (not built in the first build).
+Meta sends two kinds of request to one address. RR-18 serves both at `/webhooks/whatsapp` when Cloud mode is explicitly configured.
 
 **Verification (GET).** When the webhook is set up, Meta sends a GET with a mode, a challenge and a verify token. The route checks that the token equals the one we chose and returns the challenge as plain text, otherwise refuses. To confirm: parameter names and the exact reply.
 
@@ -117,11 +117,10 @@ The rule that a confirmed payment is never undone by a refused message (R-13) ho
 
 ## 9. Work list for the pilot
 
-1. A `WhatsAppChannel` class with `send`, using the mapping in section 4.
-2. The webhook route: verification, signature check, repeat protection, mapping inbound messages to `InboundMessage`.
-3. Template submission and a table of approved names, languages and parameter order.
-4. A switch (a setting) that chooses the simulator or the real channel in `get_channel()`.
-5. A sandbox run with a test number before any owner is contacted.
-6. Walk through every **to confirm** above with the current documentation and update this note.
+1. Configure `RENEWALS_WHATSAPP_MODE=cloud`, phone number id, access token, app secret, verify token, API version and public base URL in the deployment environment. Keep credential values in a secret manager.
+2. Submit and approve templates whose body parameters match `app/channel/templates.py`; configure `RENEWALS_WHATSAPP_TEMPLATE_URL_PREFIX` for any template URL button.
+3. Verify the webhook URL and supported template languages against the live business account.
+4. Run a sandbox test with a broker-owned test number before any owner is contacted.
+5. Walk through every **to confirm** above with the broker and current Meta configuration before a live pilot.
 
 Nothing here uses any chat app's logo, colours or artwork. The demo phone page is a plain, generic chat look.

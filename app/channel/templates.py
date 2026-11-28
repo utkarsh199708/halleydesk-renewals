@@ -162,20 +162,23 @@ def _intro(facts: _Facts, lead: str) -> str:
     return f"Hi {facts.first_name}, {lead}, the automated renewal assistant of {facts.partner}."
 
 
-def _message(name: str, text: str, **fields: Any) -> OutboundMessage:
+def _message(name: str, text: str, *, template_params: list[str] | None = None, **fields: Any) -> OutboundMessage:
     return OutboundMessage(
         kind="template",
         category="template",
         text=text,
+        template_params=template_params or [],
         meta=MessageMeta(answered_by="system", template_name=name),
         **fields,
     )
 
 
-def _reminder(name: str, text: str, marketing: bool = False) -> OutboundMessage:
+def _reminder(
+    name: str, text: str, marketing: bool = False, *, template_params: list[str] | None = None
+) -> OutboundMessage:
     source = MARKETING_REMINDER_BUTTONS if marketing else REMINDER_BUTTONS
     buttons = [Button(id=button_id, title=title) for button_id, title in source]
-    return _message(name, text, buttons=buttons)
+    return _message(name, text, template_params=template_params, buttons=buttons)
 
 
 def _ends_phrase(facts: _Facts, days_left: int) -> str:
@@ -206,7 +209,10 @@ def _renewal_first_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_first", text, marketing=True)
+    return _reminder(
+        "renewal_first", text, marketing=True,
+        template_params=[facts.first_name, facts.vehicle_masked, format_date(facts.expiry), str(days_left), facts.dealer_name],
+    )
 
 
 def _renewal_followup_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -219,7 +225,10 @@ def _renewal_followup_marketing(facts: _Facts, **params: Any) -> OutboundMessage
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_followup", text, marketing=True)
+    return _reminder(
+        "renewal_followup", text, marketing=True,
+        template_params=[facts.first_name, facts.vehicle_masked, format_date(facts.expiry), str(days_left)],
+    )
 
 
 def _renewal_last_week_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -234,7 +243,10 @@ def _renewal_last_week_marketing(facts: _Facts, **params: Any) -> OutboundMessag
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_last_week", text, marketing=True)
+    return _reminder(
+        "renewal_last_week", text, marketing=True,
+        template_params=[facts.first_name, facts.vehicle_masked, format_date(facts.expiry), str(days_left), str(grace)],
+    )
 
 
 def _renewal_lapsed_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -255,7 +267,10 @@ def _renewal_lapsed_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
         lines.append(f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept.")
     lines.append("I can help you with the next step.")
     lines.append(STOP_LINE)
-    return _reminder("renewal_lapsed", "\n".join(lines), marketing=True)
+    return _reminder(
+        "renewal_lapsed", "\n".join(lines), marketing=True,
+        template_params=[facts.first_name, facts.vehicle_masked, format_date(facts.expiry), str(ncb), str(grace)],
+    )
 
 
 # --------------------------------------------------------------------------
@@ -275,7 +290,10 @@ def _renewal_first(facts: _Facts, **params: Any) -> OutboundMessage:
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_first", text)
+    return _reminder(
+        "renewal_first", text,
+        template_params=[facts.first_name, facts.vehicle_masked, format_date(facts.expiry), str(days_left), facts.dealer_name],
+    )
 
 
 def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -289,7 +307,10 @@ def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_followup", text)
+    return _reminder(
+        "renewal_followup", text,
+        template_params=[facts.first_name, facts.vehicle_masked, format_date(facts.expiry), str(days_left)],
+    )
 
 
 def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -304,7 +325,10 @@ def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
             STOP_LINE,
         ]
     )
-    return _reminder("renewal_last_week", text)
+    return _reminder(
+        "renewal_last_week", text,
+        template_params=[facts.first_name, facts.vehicle_masked, format_date(facts.expiry), str(days_left), str(grace)],
+    )
 
 
 def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -324,7 +348,10 @@ def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
         )
     lines.append("The buttons below show your policy details.")
     lines.append(STOP_LINE)
-    return _reminder("renewal_lapsed", "\n".join(lines))
+    return _reminder(
+        "renewal_lapsed", "\n".join(lines),
+        template_params=[facts.first_name, facts.vehicle_masked, format_date(facts.expiry), str(ncb), str(grace)],
+    )
 
 
 # --------------------------------------------------------------------------
@@ -336,7 +363,7 @@ def _payment_received(facts: _Facts, **params: Any) -> OutboundMessage:
     amount = params.get("amount", facts.premium_total or 0)
     reference = params.get("provider_ref", SAMPLE_PROVIDER_REF)
     text = f"Payment of {rupees(amount)} received. Reference {reference}. (Demo: simulated payment.)"
-    return _message("payment_received", text)
+    return _message("payment_received", text, template_params=[rupees(amount), str(reference)])
 
 
 def _policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -361,7 +388,11 @@ def _policy_issued(facts: _Facts, **params: Any) -> OutboundMessage:
     if document_url:
         fields["document_url"] = document_url
         fields["document_name"] = params.get("document_name") or f"{number}.pdf"
-    return _message("policy_issued", text, **fields)
+    return _message(
+        "policy_issued", text,
+        template_params=[insurer, str(number), format_date(start), format_date(end), facts.dealer_name],
+        **fields,
+    )
 
 
 def _payment_failed(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -369,6 +400,7 @@ def _payment_failed(facts: _Facts, **params: Any) -> OutboundMessage:
     return _message(
         "payment_failed",
         text,
+        template_params=[],
         link_title=params.get("link_title") or "Try payment again",
         link_url=params.get("pay_url") or params.get("link_url"),
     )
@@ -379,7 +411,7 @@ def _person_followup(facts: _Facts, **params: Any) -> OutboundMessage:
         f"Hi {facts.first_name}, a member of the {facts.partner} team has an update on the renewal "
         f"of your {facts.vehicle}. Reply here to continue."
     )
-    return _message("person_followup", text)
+    return _message("person_followup", text, template_params=[facts.first_name, facts.partner, facts.vehicle])
 
 
 _MARKETING_REGISTRY: dict[str, Callable[..., OutboundMessage]] = {

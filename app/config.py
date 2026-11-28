@@ -92,6 +92,14 @@ class Settings:
     reminder_style: str = "utility"
     bsp_markup_inr: float = 0.0
     usd_inr: float = 88.0
+    whatsapp_mode: str = "simulated"
+    whatsapp_phone_number_id: str | None = None
+    whatsapp_access_token: str | None = field(default=None, repr=False)
+    whatsapp_app_secret: str | None = field(default=None, repr=False)
+    whatsapp_verify_token: str | None = field(default=None, repr=False)
+    whatsapp_graph_api_version: str = "v23.0"
+    whatsapp_api_base_url: str = "https://graph.facebook.com"
+    whatsapp_template_url_prefix: str | None = None
 
     @property
     def var_dir(self) -> Path:
@@ -226,6 +234,27 @@ def get_settings() -> Settings:
 
     public = _text("RENEWALS_PUBLIC_BASE_URL")
 
+    whatsapp_mode = (_text("RENEWALS_WHATSAPP_MODE") or "simulated").lower()
+    if whatsapp_mode not in ("simulated", "cloud"):
+        raise ConfigError("RENEWALS_WHATSAPP_MODE must be simulated or cloud.")
+    graph_version = (_text("RENEWALS_WHATSAPP_GRAPH_API_VERSION") or "v23.0").strip("/")
+    if not re.fullmatch(r"v[0-9]+\.0", graph_version):
+        raise ConfigError("RENEWALS_WHATSAPP_GRAPH_API_VERSION must look like v23.0.")
+    api_base = (_text("RENEWALS_WHATSAPP_API_BASE_URL") or "https://graph.facebook.com").rstrip("/")
+    template_url_prefix = _text("RENEWALS_WHATSAPP_TEMPLATE_URL_PREFIX")
+    phone_number_id = _text("RENEWALS_WHATSAPP_PHONE_NUMBER_ID")
+    whatsapp_access_token = _text("RENEWALS_WHATSAPP_ACCESS_TOKEN")
+    whatsapp_app_secret = _text("RENEWALS_WHATSAPP_APP_SECRET")
+    whatsapp_verify_token = _text("RENEWALS_WHATSAPP_VERIFY_TOKEN")
+    if whatsapp_mode == "cloud" and not all(
+        (phone_number_id, whatsapp_access_token, whatsapp_app_secret, whatsapp_verify_token)
+    ):
+        raise ConfigError(
+            "Cloud WhatsApp mode needs RENEWALS_WHATSAPP_PHONE_NUMBER_ID, "
+            "RENEWALS_WHATSAPP_ACCESS_TOKEN, RENEWALS_WHATSAPP_APP_SECRET and "
+            "RENEWALS_WHATSAPP_VERIFY_TOKEN."
+        )
+
     return Settings(
         has_api_key=_text("ANTHROPIC_API_KEY") is not None,
         llm=llm,
@@ -247,6 +276,14 @@ def get_settings() -> Settings:
         reminder_style=style,
         bsp_markup_inr=_non_negative_float("RENEWALS_BSP_MARKUP_INR", 0.0),
         usd_inr=_non_negative_float("RENEWALS_USD_INR", 88.0, minimum=1.0),
+        whatsapp_mode=whatsapp_mode,
+        whatsapp_phone_number_id=phone_number_id,
+        whatsapp_access_token=whatsapp_access_token,
+        whatsapp_app_secret=whatsapp_app_secret,
+        whatsapp_verify_token=whatsapp_verify_token,
+        whatsapp_graph_api_version=graph_version,
+        whatsapp_api_base_url=api_base,
+        whatsapp_template_url_prefix=template_url_prefix,
     )
 
 

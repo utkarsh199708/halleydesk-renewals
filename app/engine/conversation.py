@@ -38,6 +38,7 @@ import asyncio
 import logging
 import sqlite3
 import weakref
+from contextvars import ContextVar
 from datetime import timedelta
 from typing import Any
 
@@ -49,6 +50,7 @@ from app.models import AssistantReply, InboundMessage, MessageMeta, OutboundMess
 from app.quotes import catalog
 
 log = logging.getLogger("renewals.engine")
+_cloud_provider_message_id: ContextVar[str | None] = ContextVar("cloud_provider_message_id", default=None)
 
 WINDOW_HOURS = 24
 STOP_TAP_ID = "stop_reminders"
@@ -368,9 +370,9 @@ def _confirm_card_is_last(conn: sqlite3.Connection, renewal_id: int) -> bool:
 
 def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage) -> int:
     cursor = conn.execute(
-        "INSERT INTO messages (renewal_id, direction, kind, category, body, answered_by, status, at)"
-        " VALUES (?, 'in', ?, NULL, ?, 'owner', 'received', ?)",
-        (renewal_id, inbound.kind, db.to_json(inbound.body()), clock.iso()),
+        "INSERT INTO messages (renewal_id, direction, kind, category, body, answered_by, status, at, provider_message_id)"
+        " VALUES (?, 'in', ?, NULL, ?, 'owner', 'received', ?, ?)",
+        (renewal_id, inbound.kind, db.to_json(inbound.body()), clock.iso(), _cloud_provider_message_id.get()),
     )
     message_id = int(cursor.lastrowid)
     detail: dict[str, Any] = {"message_id": message_id, "kind": inbound.kind}
@@ -606,6 +608,15 @@ async def handle_inbound(
             return outbound.outbound_after(conn, renewal_id, inbound_id)
         finally:
             conn.close()
+
+
+async def handle_cloud_inbound(renewal_id: int, inbound: InboundMessage, provider_message_id: str) -> list[dict[str, Any]]:
+    """Handle a verified Cloud webhook while preserving ``handle_inbound``'s public interface."""
+    token = _cloud_provider_message_id.set(provider_message_id)
+    try:
+        return await handle_inbound(renewal_id, inbound)
+    finally:
+        _cloud_provider_message_id.reset(token)
 
 
 # --------------------------------------------------------------------------

@@ -394,6 +394,7 @@ class OutboundMessage(_Closed):
     link_url: str | None = None
     document_name: str | None = None
     document_url: str | None = None
+    template_params: list[str] = Field(default_factory=list)
     meta: MessageMeta = Field(default_factory=MessageMeta)
 
     @model_validator(mode="after")
@@ -404,7 +405,9 @@ class OutboundMessage(_Closed):
 
     def body(self) -> dict[str, Any]:
         """What is stored in ``messages.body``: the content, without the meta block."""
-        return self.model_dump(mode="json", exclude={"kind", "category", "meta"}, exclude_defaults=True)
+        return self.model_dump(
+            mode="json", exclude={"kind", "category", "meta", "template_params"}, exclude_defaults=True
+        )
 
 
 class InboundMessage(_Closed):
