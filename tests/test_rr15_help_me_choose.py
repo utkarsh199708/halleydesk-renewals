@@ -176,3 +176,32 @@ async def test_question_then_sort_taps_change_no_state(conn, make_renewal):
         assert BANNED.search(text) is None
     after = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone())
     assert before == after
+
+
+# ---- the row on the prices card (default off: the card and the demo script stay as they are)
+
+
+async def _rows_after_see_options(conn, make_renewal):
+    from app.engine.reminders import send_reminder
+
+    renewal_id = make_renewal()["id"]
+    send_reminder(renewal_id, "operator")
+    sent = await handle_inbound(renewal_id, _tap("see_options"), assistant=_Stub())
+    return renewal_id, [(r["id"], r["title"]) for r in sent[-1]["body"]["rows"]]
+
+
+async def test_prices_card_is_unchanged_by_default(conn, make_renewal, monkeypatch):
+    monkeypatch.delenv("RENEWALS_HELP_ME_CHOOSE_ROW", raising=False)
+    _, rows = await _rows_after_see_options(conn, make_renewal)
+    assert "choose_for" not in [i for i, _ in rows] and len(rows) == 10
+
+
+async def test_prices_card_gets_the_row_when_switched_on(conn, make_renewal, monkeypatch):
+    monkeypatch.setenv("RENEWALS_HELP_ME_CHOOSE_ROW", "true")
+    renewal_id, rows = await _rows_after_see_options(conn, make_renewal)
+    ids = [i for i, _ in rows]
+    assert len(rows) == 10 and "choose_for" in ids and ids.count("help_me_choose") == 1
+    assert dict(rows)["choose_for"] == "What matters most?"
+    assert sum(i.startswith("choose:") for i in ids) == 4 and ids[-1] == "talk_to_person"
+    sent = await handle_inbound(renewal_id, _tap("choose_for"), assistant=_Stub())
+    assert [b["id"] for b in sent[0]["body"]["buttons"]] == ["sort:price", "sort:claims", "sort:garages"]
