@@ -2,7 +2,9 @@
 
 * a reason log of which insurers were shown and why (audit ``quotes_shown`` joined to the decision log);
 * the running share of group-insurer placements against the cap in the rule file (25%: Insurance Brokers
-  Regulations 2018, Reg 37, to confirm with compliance);
+  Regulations 2018, Reg 37, to confirm with compliance). Orchestrator's rules: monitoring and alerting only
+  (never re-ranking), policies counted (not premium), a rolling 12 months with a financial-year view in the
+  report, sample-history policies left out;
 * the next-best option from outside the broker's group, shown when a group insurer leads;
 * a monthly export for audit (``scripts/neutrality_export.py`` and ``GET /api/ranking/export``).
 """
@@ -146,9 +148,9 @@ def test_the_full_list_marks_the_next_best_too(group_rules, rohan_set):
 # ---------------------------------------------------------------- placements and the share
 
 
-def place(conn, make_renewal, insurer_code: str, total: int, issued_at: str) -> None:
+def place(conn, make_renewal, insurer_code: str, total: int, issued_at: str, sample: bool = False) -> None:
     """A renewal with an issued policy from ``insurer_code`` at ``issued_at`` (direct rows; the engine is tested elsewhere)."""
-    renewal = make_renewal(state="issued")
+    renewal = make_renewal(state="issued", is_sample_history=1 if sample else 0)
     set_id = conn.execute(
         "INSERT INTO quote_sets (renewal_id, inputs, quotes, valid_until, created_at) VALUES (?, '{}', '[]', ?, ?)",
         (renewal["id"], issued_at, issued_at),
@@ -165,34 +167,75 @@ def place(conn, make_renewal, insurer_code: str, total: int, issued_at: str) -> 
     )
 
 
-def test_the_running_share_counts_this_financial_year(group_rules, conn, make_renewal):
+def test_the_running_share_is_a_rolling_twelve_months_of_policies(group_rules, conn, make_renewal):
     group_rules(["SBI_GENERAL"])
-    place(conn, make_renewal, "SBI_GENERAL", 30000, "2026-03-31T12:00:00+05:30")  # last financial year
-    place(conn, make_renewal, "SBI_GENERAL", 10000, "2026-06-10T12:00:00+05:30")
+    place(conn, make_renewal, "SBI_GENERAL", 30000, "2025-11-25T12:00:00+05:30")  # 12 months and a day ago: out
+    place(conn, make_renewal, "SBI_GENERAL", 10000, "2025-11-26T12:00:00+05:30")  # last financial year, in the window
     place(conn, make_renewal, "HDFC_ERGO", 20000, "2026-07-10T12:00:00+05:30")
     place(conn, make_renewal, "BAJAJ_ALLIANZ", 30000, "2026-11-02T12:00:00+05:30")
     place(conn, make_renewal, "TATA_AIG", 40000, "2026-11-20T12:00:00+05:30")
     share = neutrality.running_share(conn)
-    assert share["from"] == "2026-04-01" and share["to"] == "2026-11-25"
+    assert share["period"] == "rolling 12 months"
+    assert share["from"] == "2025-11-26" and share["to"] == "2026-11-25"
     assert share["placements"] == 4 and share["group_placements"] == 1
     assert share["count_share_percent"] == 25.0
-    assert share["premium_total"] == 100000 and share["group_premium"] == 10000
-    assert share["premium_share_percent"] == 10.0
     assert share["cap_percent"] == 25.0 and share["status"] == "near the cap"
+    assert share["measured_on"] == "policies issued (count), not premium"
     assert "Reg 37" in share["regulation"] and "to confirm with compliance" in share["regulation"]
 
 
-def test_over_the_cap_and_within_it(group_rules, conn, make_renewal):
+def test_the_financial_year_view_starts_on_1_april(group_rules, conn, make_renewal):
+    group_rules(["SBI_GENERAL"])
+    place(conn, make_renewal, "SBI_GENERAL", 10000, "2026-03-31T12:00:00+05:30")  # last financial year
+    place(conn, make_renewal, "HDFC_ERGO", 10000, "2026-04-01T00:00:00+05:30")
+    share = neutrality.financial_year_share(conn)
+    assert share["period"] == "financial year to date"
+    assert (share["from"], share["to"], share["placements"], share["group_placements"]) == ("2026-04-01", "2026-11-25", 1, 0)
+    assert neutrality.running_share(conn)["group_placements"] == 1
+
+
+def test_the_cap_counts_policies_not_premium(group_rules, conn, make_renewal):
+    group_rules(["SBI_GENERAL"])
+    place(conn, make_renewal, "SBI_GENERAL", 90000, "2026-11-02T12:00:00+05:30")  # 90% of premium, 1 policy in 10
+    for _ in range(9):
+        place(conn, make_renewal, "HDFC_ERGO", 1000, "2026-11-03T12:00:00+05:30")
+    share = neutrality.running_share(conn)
+    assert share["count_share_percent"] == 10.0 and share["status"] == "within the cap" and share["alert"] is None
+    assert "premium_share_percent" not in share
+
+
+def test_over_the_cap_raises_an_alert_and_changes_nothing_shown(group_rules, conn, make_renewal, rohan_set):
     group_rules(["SBI_GENERAL"])
     place(conn, make_renewal, "SBI_GENERAL", 10000, "2026-11-02T12:00:00+05:30")
     place(conn, make_renewal, "HDFC_ERGO", 10000, "2026-11-03T12:00:00+05:30")
-    assert neutrality.running_share(conn)["status"] == "over the cap"
+    share = neutrality.running_share(conn)
+    assert share["status"] == "over the cap"
+    assert share["alert"]["level"] == "over" and "50.0%" in share["alert"]["message"]
+    assert "25" in share["alert"]["message"] and "nothing shown to owners changes" in share["alert"]["message"]
+    assert codes(compare.shortlist(rohan_set, "HDFC_ERGO")) == DEMO_SHORTLIST  # monitoring only: no re-ranking
+
+
+def test_near_the_cap_alerts_and_within_it_does_not(group_rules, conn, make_renewal):
+    group_rules(["SBI_GENERAL"])
+    place(conn, make_renewal, "SBI_GENERAL", 10000, "2026-11-02T12:00:00+05:30")
     for _ in range(3):
         place(conn, make_renewal, "HDFC_ERGO", 10000, "2026-11-04T12:00:00+05:30")
-    for _ in range(5):
+    assert neutrality.running_share(conn)["alert"]["level"] == "near"
+    for _ in range(6):
         place(conn, make_renewal, "TATA_AIG", 10000, "2026-11-05T12:00:00+05:30")
     share = neutrality.running_share(conn)
-    assert share["count_share_percent"] == 10.0 and share["status"] == "within the cap"
+    assert share["count_share_percent"] == 10.0 and share["status"] == "within the cap" and share["alert"] is None
+
+
+def test_sample_history_policies_are_left_out(group_rules, conn, make_renewal):
+    group_rules(["SBI_GENERAL"])
+    for _ in range(3):
+        place(conn, make_renewal, "SBI_GENERAL", 10000, "2026-11-02T12:00:00+05:30", sample=True)
+    place(conn, make_renewal, "HDFC_ERGO", 10000, "2026-11-03T12:00:00+05:30")
+    share = neutrality.running_share(conn)
+    assert share["placements"] == 1 and share["group_placements"] == 0
+    assert share["sample_history_left_out"] == 3 and share["status"] == "within the cap"
+    assert [row["insurer_code"] for row in neutrality.placements(conn, date(2026, 11, 1), date(2026, 12, 1))] == ["HDFC_ERGO"]
 
 
 def test_the_cap_and_warning_come_from_the_rule_file(group_rules, conn, make_renewal):
@@ -204,8 +247,9 @@ def test_the_cap_and_warning_come_from_the_rule_file(group_rules, conn, make_ren
 
 
 def test_no_group_insurer_and_no_placements(conn, make_renewal):
-    assert neutrality.running_share(conn)["status"] == "no group insurer named in the rule file"
-    assert neutrality.running_share(conn)["count_share_percent"] is None
+    share = neutrality.running_share(conn)
+    assert share["status"] == "no group insurer named in the rule file"
+    assert share["count_share_percent"] is None and share["alert"] is None
 
 
 def test_a_month_share(group_rules, conn, make_renewal):
@@ -276,11 +320,16 @@ async def test_the_monthly_export_writes_json_and_csv_and_is_audited(conn, make_
     group_rules(["SBI_GENERAL"])
     renewal = await show_prices(conn, make_renewal)
     place(conn, make_renewal, "SBI_GENERAL", 10000, "2026-11-02T12:00:00+05:30")
+    place(conn, make_renewal, "SBI_GENERAL", 10000, "2026-11-03T12:00:00+05:30", sample=True)
     out = tmp_path / "exports"
     assert load_script().main(["--month", "2026-11", "--out", str(out)]) == 0
     doc = json.loads((out / "neutrality-2026-11.json").read_text(encoding="utf-8"))
     assert doc["month"] == "2026-11" and doc["broker"] == "Demo Motors Insurance Broking"
-    assert doc["month_share"]["group_placements"] == 1 and doc["year_to_date_share"]["placements"] == 1
+    assert doc["month_share"]["group_placements"] == 1 and doc["month_share"]["sample_history_left_out"] == 1
+    assert doc["rolling_12_months_share"]["placements"] == 1 and doc["rolling_12_months_share"]["from"] == "2025-11-26"
+    assert doc["financial_year_share"]["from"] == "2026-04-01" and doc["financial_year_share"]["to"] == "2026-11-25"
+    assert doc["rolling_12_months_share"]["alert"]["level"] == "over"
+    assert len(doc["placements"]) == 1
     assert [event["renewal_id"] for event in doc["shown"]] == [renewal["id"]]
     assert doc["rules"]["versions"][0]["approval"]["approved_by"] == "Compliance officer (sample)"
     assert doc["placements"][0]["insurer_code"] == "SBI_GENERAL" and doc["placements"][0]["group_insurer"] is True
@@ -292,7 +341,7 @@ async def test_the_monthly_export_writes_json_and_csv_and_is_audited(conn, make_
     assert rows[0]["rule_version"] == "1"
     [made] = audit.list(conn, action="neutrality_export_made")
     assert made["detail"]["month"] == "2026-11" and made["detail"]["shown_events"] == 1
-    assert made["actor"] == "system"
+    assert made["actor"] == "system" and made["detail"]["alert"] == "over"
 
 
 def test_the_export_defaults_to_last_month_and_refuses_a_bad_month(tmp_path, conn, capsys):
@@ -317,7 +366,8 @@ async def test_the_neutrality_endpoints(client, conn, make_renewal, group_rules)
     await show_prices(conn, make_renewal)
     place(conn, make_renewal, "HDFC_ERGO", 10000, "2026-11-02T12:00:00+05:30")
     body = client.get("/api/ranking/neutrality").json()
-    assert body["year_to_date"]["placements"] == 1 and body["year_to_date"]["status"] == "within the cap"
+    assert body["rolling_12_months"]["placements"] == 1 and body["rolling_12_months"]["status"] == "within the cap"
+    assert body["rolling_12_months"]["alert"] is None and body["financial_year_to_date"]["from"] == "2026-04-01"
     assert body["month"]["from"] == "2026-11-01" and body["group_insurer_codes"] == ["SBI_GENERAL"]
     log = client.get("/api/ranking/log", params={"month": "2026-11"}).json()
     assert len(log["shown"]) == 1 and log["shown"][0]["shown"][1]["group_insurer"] is True
