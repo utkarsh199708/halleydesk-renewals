@@ -13,6 +13,7 @@ from typing import Any
 from app import audit, clock
 from app.db import from_json
 from app.models import PaymentEvent, Quote, parse_quote_id
+from app.quotes.store import hold_ended
 
 ACTOR = "payment_provider"
 
@@ -42,12 +43,32 @@ def create_payment(
     total = (data.get("premium") or {}).get("total")
     if not isinstance(total, int) or total <= 0:
         raise ValueError("The quote has no premium to pay.")
+    if hold_ended(link_expires_at):
+        raise ValueError("The price hold has ended; no payment is created on it (FR-14).")
     cursor = conn.execute(
         "INSERT INTO payments (renewal_id, quote_set_id, quote_id, insurer_code, amount, status, attempts,"
         " link_expires_at, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
         (renewal_id, quote_set_id, quote_id, data["insurer_code"], total, clock.iso(link_expires_at), clock.iso()),
     )
     return get_payment(conn, int(cursor.lastrowid))  # type: ignore[return-value]
+
+
+def link_refusal(conn: sqlite3.Connection, payment: dict[str, Any]) -> str | None:
+    """Why this unpaid payment's link cannot take a payment now, or None when it can (FR-14).
+
+    ``expired``: its link time or the hold of its quote set has ended (``app.quotes.store.hold_ended``,
+    so the pay page and the chat agree on the last second). ``superseded``: a newer payment of the same
+    renewal exists, so only the latest link in the chat is valid. A paid payment is never refused here.
+    """
+    if payment["status"] == "paid":
+        return None
+    quote_set = conn.execute("SELECT valid_until FROM quote_sets WHERE id = ?", (payment["quote_set_id"],)).fetchone()
+    if hold_ended(payment["link_expires_at"]) or quote_set is None or hold_ended(quote_set["valid_until"]):
+        return "expired"
+    newer = conn.execute(
+        "SELECT 1 FROM payments WHERE renewal_id = ? AND id > ? LIMIT 1", (payment["renewal_id"], payment["id"])
+    ).fetchone()
+    return "superseded" if newer is not None else None
 
 
 def _reject(
