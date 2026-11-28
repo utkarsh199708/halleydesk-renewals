@@ -35,6 +35,8 @@ confirm card, its two rows, the reply to "No, keep them" and the replies to STAR
 
 # The ids of the controls these cards carry.
 SNOOZE_3D = "snooze:3d"
+SNOOZE_7D = "snooze:7d"
+SNOOZE_DAY_BEFORE = "snooze:day_before"
 COVER_NO_ZERO_DEP = "cover:no_zero_dep"
 COVER_SAME = "cover:same"
 
@@ -45,11 +47,15 @@ COVER_SAME = "cover:same"
 ENGLISH: dict[str, str] = {
     "list.remind_button": "Choose one",
     "row.snooze_3d": "Remind me in 3 days",
+    "row.snooze_7d": "Remind me in 7 days",
+    "row.snooze_day_before": "A day before it ends",
     "row.renewed_elsewhere": "I already renewed",
     "row.sold": "I sold the car",
     "row.stop_reminders": "Stop reminders",
     "remind.ask": "No problem. What would you like to do?",
+    "remind.ask_again": "That reminder date has already passed. What would you like to do?",
     "remind.snoozed": "Okay, I will remind you again on {date}. Your policy on {registration} still ends on {expiry}.",
+    "remind.snoozed_lapsed": "Okay, I will remind you again on {date}. Your policy on {registration} ended on {expiry}.",
     "button.without_zero_dep": "Without zero dep",
     "button.keep_cover": "Keep as is",
     "cover.ask": (
@@ -271,11 +277,17 @@ HINGLISH_TABLE: dict[str, str] = {
     # The extra cards
     "list.remind_button": "Ek chunein",
     "row.snooze_3d": "3 din baad yaad dilayein",
+    "row.snooze_7d": "7 din baad yaad dilayein",
+    "row.snooze_day_before": "Khatam se 1 din pehle",
     "row.renewed_elsewhere": "Renewal ho chuka hai",
     "row.sold": "Maine car bech di",
     "row.stop_reminders": "Reminders band karein",
     "remind.ask": "Theek hai. Aap kya karna chahenge?",
+    "remind.ask_again": "Woh reminder ki tareekh nikal chuki hai. Aap kya karna chahenge?",
     "remind.snoozed": "Theek hai, main aapko {date} ko dobara yaad dilaungi. {registration} par aapki policy {expiry} ko khatam hogi.",
+    "remind.snoozed_lapsed": (
+        "Theek hai, main aapko {date} ko dobara yaad dilaungi. {registration} par aapki policy {expiry} ko khatam ho chuki hai."
+    ),
     "button.without_zero_dep": "Bina zero dep",
     "button.keep_cover": "Jaisa hai waisa",
     "cover.ask": (
@@ -323,25 +335,38 @@ register()
 # --------------------------------------------------------------------------
 
 
-def remind_later_card(lang: str = DEFAULT_LANGUAGE) -> list[OutboundMessage]:
-    """The four-row list under 'Remind me later' (PRD 4.9)."""
+def remind_later_card(
+    lang: str = DEFAULT_LANGUAGE, *, day_before: bool = True, date_passed: bool = False
+) -> list[OutboundMessage]:
+    """The list under 'Remind me later' (PRD 4.9): three snooze choices, the two closures, Stop reminders.
+
+    ``day_before`` is False once the day before the policy ends is no longer ahead: that row is
+    then left out, so the list never offers a date that has passed. ``date_passed`` is the wording
+    for a tap on that row from an older list.
+    """
     rows = [
         ListRow(id=SNOOZE_3D, title=cards._title("row.snooze_3d", lang, MAX_ROW_TITLE)),
+        ListRow(id=SNOOZE_7D, title=cards._title("row.snooze_7d", lang, MAX_ROW_TITLE)),
+    ]
+    if day_before:
+        rows.append(ListRow(id=SNOOZE_DAY_BEFORE, title=cards._title("row.snooze_day_before", lang, MAX_ROW_TITLE)))
+    rows += [
         ListRow(id="renewed_elsewhere", title=cards._title("row.renewed_elsewhere", lang, MAX_ROW_TITLE)),
         ListRow(id="sold", title=cards._title("row.sold", lang, MAX_ROW_TITLE)),
         ListRow(id="stop_reminders", title=cards._title("row.stop_reminders", lang, MAX_ROW_TITLE)),
     ]
     return cards._messages(
-        [text_for("remind.ask", lang)], rows=rows,
+        [text_for("remind.ask_again" if date_passed else "remind.ask", lang)], rows=rows,
         list_button=cards._title("list.remind_button", lang, MAX_BUTTON_TITLE),
     )
 
 
 def snoozed_line(renewal_row: Mapping[str, Any], until: date, lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
-    """The one-line confirmation of 'Remind me in 3 days'."""
+    """The one-line confirmation of a snooze choice: the date of the reminder, and the fact of the end date."""
     facts = cards.Facts(renewal_row)
     text = text_for(
-        "remind.snoozed", lang, date=format_date(until), registration=facts.registration, expiry=format_date(facts.expiry)
+        "remind.snoozed_lapsed" if facts.lapsed else "remind.snoozed", lang,
+        date=format_date(until), registration=facts.registration, expiry=format_date(facts.expiry),
     )
     return cards._messages([text])[0]
 
