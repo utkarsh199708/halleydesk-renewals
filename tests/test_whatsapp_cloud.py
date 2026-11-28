@@ -18,7 +18,7 @@ from app import clock, db
 from app.channel import get_channel
 from app.channel.simulator import SimulatorChannel
 from app.channel.templates import render
-from app.channel.whatsapp_cloud import WhatsAppCloudChannel
+from app.channel.whatsapp_cloud import WhatsAppCloudChannel, deliver_pending
 from app.config import ConfigError, get_settings
 from app.interfaces import ChannelRefused
 from app.models import Button, InboundMessage, ListRow, OutboundMessage
@@ -116,6 +116,8 @@ def test_settings_never_reveal_cloud_credentials(mock_cloud) -> None:
 def test_session_message_uses_direct_api_and_stores_provider_id(conn, make_renewal, mock_cloud) -> None:
     renewal = make_renewal(window_expires_at=clock.iso(clock.now() + timedelta(hours=1)))
     message_id = get_channel().send(conn, renewal["id"], OutboundMessage(text="A sample update."))
+    assert mock_cloud["captured"] == []  # queued only: the request goes out after the step commits
+    deliver_pending()
 
     row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
     request = mock_cloud["captured"][0]
@@ -143,6 +145,7 @@ def test_session_buttons_and_lists_use_interactive_cloud_payloads(conn, make_ren
         renewal["id"],
         OutboundMessage(kind="list", text="Choose one", list_button="Options", rows=[ListRow(id="one", title="One")]),
     )
+    deliver_pending()
 
     button_payload, list_payload = [request["body"] for request in mock_cloud["captured"]]
     assert button_payload["interactive"]["action"]["buttons"][0]["reply"] == {"id": "yes", "title": "Continue"}
@@ -154,6 +157,7 @@ def test_template_message_is_allowed_when_window_is_closed(conn, make_renewal, m
     renewal = make_renewal()
     message = render("payment_received", renewal, amount=14210, provider_ref="SAMPLE-RECEIPT")
     get_channel().send(conn, renewal["id"], message)
+    deliver_pending()
 
     payload = mock_cloud["captured"][0]["body"]
     assert payload["type"] == "template"
@@ -169,6 +173,7 @@ def test_template_url_button_sends_only_the_dynamic_suffix(conn, make_renewal, m
     renewal = make_renewal()
     message = render("payment_failed", renewal, pay_url="https://sample.example/pay/sample-link")
     get_channel().send(conn, renewal["id"], message)
+    deliver_pending()
 
     component = mock_cloud["captured"][0]["body"]["template"]["components"][0]
     assert component["type"] == "button" and component["sub_type"] == "url"
@@ -183,16 +188,16 @@ def test_session_outside_window_is_refused_before_local_http_call(conn, make_ren
     assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
 
 
-def test_cloud_failure_does_not_store_message_or_expose_credentials(conn, make_renewal, mock_cloud) -> None:
-    from app.channel.whatsapp_cloud import WhatsAppDeliveryError
-
+def test_cloud_failure_marks_the_message_failed_and_exposes_no_credentials(conn, make_renewal, mock_cloud) -> None:
     mock_cloud["response_status"]["value"] = 502
     renewal = make_renewal(window_expires_at=clock.iso(clock.now() + timedelta(hours=1)))
     credentials = get_settings().whatsapp_access_token
-    with pytest.raises(WhatsAppDeliveryError) as caught:
-        get_channel().send(conn, renewal["id"], OutboundMessage(text="Sample request."))
-    assert credentials not in str(caught.value)
-    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+    message_id = get_channel().send(conn, renewal["id"], OutboundMessage(text="Sample request."))
+    assert deliver_pending() == 0
+    row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+    assert row["status"] == "failed" and row["provider_message_id"] is None
+    audited = " ".join(item["detail"] for item in conn.execute("SELECT detail FROM audit_log"))
+    assert credentials not in audited and "Sample request." not in audited
 
 
 def test_webhook_get_challenge_requires_the_configured_verify_token(client, mock_cloud) -> None:

@@ -35,6 +35,8 @@ Messages that break a limit raise `ChannelLimitError`. A session message outside
 
 Meta sends two kinds of request to one address. RR-18 serves both at `/webhooks/whatsapp` when Cloud mode is explicitly configured.
 
+**Access code and delivery.** The route is the one path besides `/healthz`, `/login`, the pay page and signed document links that the access-code gate lets through, because Meta cannot hold a cookie; the route checks the verify token (GET) and the body signature (POST) itself. Replies are queued as `queued` messages inside the engine's transaction and sent after it commits (by the webhook, and by a background dispatcher for reminders and payment messages), so no network call runs inside a write transaction or on the event loop. A send Meta refuses becomes a `failed` message with a `send_refused` audit row. Demo seeding always uses the simulator, and `POST /api/demo/reset` answers 409 in cloud mode.
+
 **Verification (GET).** When the webhook is set up, Meta sends a GET with a mode, a challenge and a verify token. The route checks that the token equals the one we chose and returns the challenge as plain text, otherwise refuses. To confirm: parameter names and the exact reply.
 
 **Messages and status (POST).**

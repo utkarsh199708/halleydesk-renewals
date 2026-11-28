@@ -26,6 +26,7 @@ on every run.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import threading
@@ -72,7 +73,9 @@ def _run(coro: Awaitable[Any]) -> Any:
         except BaseException as error:  # handed back to the caller below
             box["error"] = error
 
-    thread = threading.Thread(target=work, name="seed-cast")
+    # A new thread starts with an empty context; hand it ours so ``simulated_only`` holds there too.
+    context = contextvars.copy_context()
+    thread = threading.Thread(target=lambda: context.run(work), name="seed-cast")
     thread.start()
     thread.join()
     if "error" in box:
@@ -415,6 +418,14 @@ def builds() -> int:
 
 def _build(*, empty_first: bool) -> dict[str, Any]:
     """Empty (when asked), import, write the background, drive the cast, restore the clock, audit the reset."""
+    from app.channel import simulated_only
+
+    # Sample owners, sample numbers: in cloud mode too, nothing the seeder says may reach the Graph API.
+    with simulated_only():
+        return _build_demo(empty_first=empty_first)
+
+
+def _build_demo(*, empty_first: bool) -> dict[str, Any]:
     global _builds
     from app import ai
     from app.v2.importer import import_due

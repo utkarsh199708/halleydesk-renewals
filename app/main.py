@@ -20,7 +20,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, db
-from app.config import WEB_DIR, check_startable
+from app.config import WEB_DIR, check_startable, get_settings
 from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware
 
 log = logging.getLogger("renewals")
@@ -140,9 +140,17 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
 
             ai.enable_warm_up()
             ai.request_warm_up()
+        dispatcher = None
+        if get_settings().whatsapp_mode == "cloud":
+            # Messages are queued inside the engine's transactions and sent here, after they commit.
+            from app.channel.whatsapp_cloud import Dispatcher
+
+            dispatcher = Dispatcher().start()
         try:
             yield
         finally:
+            if dispatcher is not None:
+                await asyncio.to_thread(dispatcher.stop)
             if warm_assistant:
                 from app import ai
 

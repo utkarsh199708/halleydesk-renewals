@@ -10,12 +10,13 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 from typing import Any
 from urllib.parse import urljoin
 
 import httpx
 
-from app import clock
+from app import audit, clock, db
 from app.channel.limits import validate
 from app.channel.simulator import WINDOW_CLOSED_REASON, _window_open
 from app.config import ConfigError, Settings, get_settings
@@ -31,7 +32,12 @@ class WhatsAppDeliveryError(RuntimeError):
 
 
 class WhatsAppCloudChannel:
-    """Send messages directly to the Meta Graph API and store the provider message id."""
+    """Queue messages for the Meta Graph API; ``deliver_pending`` sends them once their step has committed.
+
+    ``send`` runs inside the engine's write transaction, so it makes no network call there: it checks
+    the rules, builds the request and stores the message as ``queued``. The message and the request
+    stand or fall with the step that wrote them. A step that rolls back sends nothing.
+    """
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
@@ -39,7 +45,7 @@ class WhatsAppCloudChannel:
             raise ConfigError("Set RENEWALS_WHATSAPP_MODE=cloud before creating this channel.")
 
     def send(self, conn: sqlite3.Connection, renewal_id: int, message: OutboundMessage) -> int:
-        """Enforce the shared channel rules, send once, and store the accepted Meta message."""
+        """Enforce the shared channel rules and queue the message. Never commits, never calls the network."""
         validate(message)
         row = conn.execute(
             "SELECT mobile, language, window_expires_at FROM renewals WHERE id = ?", (renewal_id,)
@@ -53,12 +59,11 @@ class WhatsAppCloudChannel:
         if not recipient:
             raise WhatsAppDeliveryError("The renewal has no usable mobile number.")
         payload = build_payload(message, recipient, row["language"] or "en", self.settings)
-        provider_id = _post_message(self.settings, payload)
         meta = message.meta
         cursor = conn.execute(
             "INSERT INTO messages (renewal_id, direction, kind, category, body, answered_by, template_name,"
-            " tool_calls, sources, status, at, provider_message_id)"
-            " VALUES (?, 'out', ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?)",
+            " tool_calls, sources, status, at, cloud_payload)"
+            " VALUES (?, 'out', ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
             (
                 renewal_id,
                 message.kind,
@@ -69,10 +74,115 @@ class WhatsAppCloudChannel:
                 to_json(meta.tool_calls),
                 to_json(meta.sources),
                 clock.iso(),
-                provider_id,
+                to_json(payload),
             ),
         )
         return int(cursor.lastrowid)
+
+
+_dispatch_lock = threading.Lock()
+"""One delivery pass at a time, so messages leave in the order they were queued."""
+_MAX_PER_PASS = 200
+
+
+def deliver_pending() -> int:
+    """Send every queued message, oldest first, and return how many the Graph API accepted.
+
+    Call it with no transaction open (it uses its own connection). A message is claimed
+    (``queued`` -> ``sending``) before the request, so it can never be sent twice. An accepted one becomes
+    ``sent`` with Meta's message id; a refused or failed one becomes ``failed`` and is audited as
+    ``send_refused`` (the reason carries no credentials and no message text).
+    """
+    settings = get_settings()
+    if settings.whatsapp_mode != "cloud":
+        return 0
+    accepted = 0
+    with _dispatch_lock:
+        conn = db.connect()
+        try:
+            for _ in range(_MAX_PER_PASS):
+                row = conn.execute(
+                    "SELECT id, renewal_id, kind, category, template_name, cloud_payload FROM messages"
+                    " WHERE direction = 'out' AND status = 'queued' ORDER BY id LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    break
+                claimed = conn.execute(
+                    "UPDATE messages SET status = 'sending' WHERE id = ? AND status = 'queued'", (row["id"],)
+                ).rowcount
+                if not claimed:
+                    continue
+                try:
+                    provider_id = _post_message(settings, json.loads(row["cloud_payload"]))
+                except Exception as error:
+                    log.warning("Cloud message %s was not sent (%s).", row["id"], type(error).__name__)
+                    _fail(conn, row, f"The channel failed ({type(error).__name__}).")
+                    continue
+                conn.execute(
+                    "UPDATE messages SET status = 'sent', provider_message_id = ?, cloud_payload = NULL"
+                    " WHERE id = ?",
+                    (provider_id, row["id"]),
+                )
+                accepted += 1
+        finally:
+            conn.close()
+    return accepted
+
+
+def recover_interrupted() -> int:
+    """At start-up: a message left ``sending`` by a crash may or may not have reached Meta.
+
+    It is marked ``failed`` and never sent again, so the owner is never messaged twice. Returns how many.
+    """
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, renewal_id, kind, category, template_name FROM messages"
+            " WHERE direction = 'out' AND status = 'sending'"
+        ).fetchall()
+        for row in rows:
+            _fail(conn, row, "The send was interrupted before it was confirmed, so it was not repeated.")
+        return len(rows)
+    finally:
+        conn.close()
+
+
+def _fail(conn: sqlite3.Connection, row: sqlite3.Row, reason: str) -> None:
+    """Mark one claimed message failed and audit it, in one transaction."""
+    detail: dict[str, Any] = {"reason": reason, "message_id": row["id"], "kind": row["kind"], "category": row["category"]}
+    if row["template_name"]:
+        detail["template_name"] = row["template_name"]
+    with db.transaction(conn):
+        conn.execute("UPDATE messages SET status = 'failed', cloud_payload = NULL WHERE id = ?", (row["id"],))
+        audit.record(conn, row["renewal_id"], "system", "send_refused", detail)
+
+
+class Dispatcher:
+    """A background thread that delivers whatever other steps queued (reminders, payments, the console)."""
+
+    def __init__(self, interval: float = 1.0) -> None:
+        self._interval = interval
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="whatsapp-dispatch", daemon=True)
+
+    def start(self) -> "Dispatcher":
+        try:
+            recover_interrupted()
+        except Exception:
+            log.exception("Interrupted Cloud messages could not be cleaned up.")
+        self._thread.start()
+        return self
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=15)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._interval):
+            try:
+                deliver_pending()
+            except Exception:
+                log.exception("Delivering queued WhatsApp messages failed.")
 
 
 def _digits(value: str) -> str:

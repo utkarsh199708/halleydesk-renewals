@@ -103,7 +103,8 @@ CREATE TABLE IF NOT EXISTS messages (
     sources       TEXT,
     status        TEXT    NOT NULL DEFAULT 'sent',
     at            TEXT    NOT NULL,
-    provider_message_id TEXT
+    provider_message_id TEXT,
+    cloud_payload TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_messages_renewal ON messages (renewal_id, id);
 
@@ -214,6 +215,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(messages)")}
     if "provider_message_id" not in columns:
         conn.execute("ALTER TABLE messages ADD COLUMN provider_message_id TEXT")
+    if "cloud_payload" not in columns:
+        # The Graph API request of a queued Cloud message. Cleared once the message is sent or has failed.
+        conn.execute("ALTER TABLE messages ADD COLUMN cloud_payload TEXT")
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_provider_id "
         "ON messages (provider_message_id) WHERE provider_message_id IS NOT NULL"

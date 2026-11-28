@@ -172,7 +172,11 @@ def hmac_verify(raw_body: bytes, signature: str | None, purpose: str = "event") 
 # The access code (FR-52, D-19)
 # --------------------------------------------------------------------------
 
-_OPEN_EXACT = frozenset({"/healthz", LOGIN_PATH})
+WHATSAPP_WEBHOOK_PATH = "/webhooks/whatsapp"
+"""Meta's callback. It cannot hold an access cookie; the route checks the verify token (GET) and the
+HMAC signature of the raw body (POST) itself, and answers 404 unless cloud mode is on."""
+
+_OPEN_EXACT = frozenset({"/healthz", LOGIN_PATH, WHATSAPP_WEBHOOK_PATH})
 _OPEN_PDF = re.compile(r"^/api/policies/[^/]+/pdf$")
 
 _failed_logins: deque[float] = deque(maxlen=64)
@@ -180,9 +184,10 @@ _FAILED_LOGIN_LIMIT = 10  # wrong codes allowed per minute, across all visitors
 
 
 def is_open_path(path: str) -> bool:
-    """Paths that need no access code: health, login, the pay page, signed document links.
+    """Paths that need no access code: health, login, the pay page, signed document links, Meta's webhook.
 
-    The pay page and the document links carry their own signed token.
+    The pay page and the document links carry their own signed token; the webhook checks Meta's
+    verify token or body signature in its own route.
     """
     if ".." in path or "\\" in path or "//" in path:
         return False
@@ -429,7 +434,7 @@ class BodyLimitMiddleware:
 class AccessGateMiddleware:
     """When an access code is set, every page and API needs the access cookie.
 
-    Open without it: /healthz, /login, the pay page and signed document links.
+    Open without it: /healthz, /login, the pay page, signed document links and Meta's webhook.
     A page request without the cookie is sent to /login; an API call gets 401.
     With no access code set (a run on this machine only) the gate does nothing.
     """
