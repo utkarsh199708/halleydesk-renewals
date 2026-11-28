@@ -99,3 +99,30 @@ def test_deepseek_model_names_are_refused_whatever_the_provider():
         ep.MockClient("deepseek-chat", "openai", {})
     with pytest.raises(ValueError):
         ep.real_client("deepseek-chat")
+
+
+@pytest.mark.parametrize("model,key_env", [
+    ("gpt-6-luna", "RENEWALS_BAKEOFF_KEY_OPENAI"),
+    ("gemini-2.5-flash-lite", "RENEWALS_BAKEOFF_KEY_GEMINI"),
+    ("sarvam-105b", "RENEWALS_BAKEOFF_KEY_SARVAM"),
+])
+def test_founder_yes_gate_fails_closed_for_every_challenger(monkeypatch, model, key_env):
+    """REAL flag and the provider key are set, the founder yes is not: no client is built and no provider is reached."""
+    import types
+
+    reached = []
+    fake = types.ModuleType("litellm")
+    fake.completion = lambda **kw: reached.append(kw)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", fake)
+    monkeypatch.setenv(ep.REAL_RUN_FLAG, "1")
+    monkeypatch.delenv(ep.FOUNDER_YES_FLAG, raising=False)
+    monkeypatch.setenv(key_env, "dummy-not-a-key")
+    with pytest.raises(ep.RealRunDisabled) as exc:
+        ep.real_client(model)
+    assert ep.FOUNDER_YES_FLAG in str(exc.value)
+    assert "dummy-not-a-key" not in str(exc.value)
+    assert reached == []
+    # and with the yes it does build, still without any call
+    monkeypatch.setenv(ep.FOUNDER_YES_FLAG, "1")
+    assert ep.real_client(model).model == model
+    assert reached == []
