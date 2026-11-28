@@ -7,7 +7,7 @@ are enough for any regulator is **not confirmed** (see `open-items.md`).
 |---|---|---|
 | 1 | The assistant introduces itself as the automated renewal assistant of the partner; it is not presented as a person. A person's messages are marked as such. | `app/channel/templates.py` (`_intro`); PRD FR-34 |
 | 2 | Information, not advice. It never tells the owner to take an insurer and never picks for them. | `app/ai/prompt.py`; PRD R-1, R-9 |
-| 3 | Words it never writes: best, recommended, top pick, should buy, guaranteed, last chance, hurry, only today, and their Hindi equivalents. | `app/ai/prompt.py` (an instruction to the model; whether any code check backs it is not confirmed here) |
+| 3 | Words it never writes: best, recommended, top pick, should buy, guaranteed, last chance, hurry, only today, their Hindi equivalents, and everyday ways of picking for the owner or pressing them. A reply that contains one fails the check. | Instruction in `app/ai/prompt.py`; code check: `BANNED_WORDS` in `app/ai/render.py` and the wording check in `app/ai/grounding.py` (`ADVICE_AND_PRESSURE`); PRD FR-19 and the advice-and-wording paragraph |
 | 4 | Every figure comes from a tool result and is written by code, not typed by the model. No rounding, no "about". | PRD R-5, FR-18; `app/ai/figures.py`, `grounding.py`, `binding.py` |
 | 5 | No rates or rules quoted from memory (GST, bonus slabs, day counts). | `app/ai/prompt.py` |
 | 6 | Nothing about an insurer that the data does not hold: no opinions on service, no claim predictions, nothing about commission. | `app/ai/prompt.py`; PRD R-9 (shortlist and order take no commission input) |
