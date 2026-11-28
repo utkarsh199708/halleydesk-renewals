@@ -1857,3 +1857,72 @@ def test_round_15b_port_guard_denies(command):
                                      "kill -9 12345", "tmux ls", "tmux kill-window -t x", "pkill sleep", "pkill -f '[s]leep 5'"])
 def test_round_15b_port_guard_allows(command):
     assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- round 16 (gate round 5)
+
+PY_PUSH = "import os; os.system(\"git push origin HEAD:main\")"
+R16_GIT_DENY = [
+    # 9: a shell option cluster is not a syntax check; +n turns noexec off again
+    "echo 'git push origin HEAD:main' | bash -noprofile", "echo 'git push origin HEAD:main' | bash -noediting", "echo 'git push origin HEAD:main' | bash -login",
+    "echo 'git push origin HEAD:main' | bash -n +n", "echo 'git push origin HEAD:main' | bash -n -o noexec +o noexec", "echo 'git push origin HEAD:main' | bash -n +o noexec",
+    "bash -noprofile <<'EOF'\ngit push origin HEAD:main\nEOF", "echo 'git push origin HEAD:main' | bash -norc", "echo 'git push origin HEAD:main' | sh -n +n",
+    # 10: interpreters that read their program from stdin, however the options are spelled
+    "echo '" + PY_PUSH + "' | python3 -E", "echo '" + PY_PUSH + "' | python3 -Wignore", "echo '" + PY_PUSH + "' | python3 -X utf8",
+    "echo '" + PY_PUSH + "' | python3 -W ignore", "echo '" + PY_PUSH + "' | python3 /dev/stdin", "echo '" + PY_PUSH + "' | python3 /proc/self/fd/0",
+    "echo '" + PY_PUSH + "' | python3 /dev/fd/0", "python3 <(echo '" + PY_PUSH + "')", "echo 'system(\"git push origin HEAD:main\")' | perl /dev/stdin",
+    "echo 'system(\"git push origin HEAD:main\")' | php -f /dev/stdin", "echo 'x' | node /dev/stdin", "echo 'x' | ruby /dev/stdin",
+    "python3 -E <<'EOF'\n" + PY_PUSH + "\nEOF", "echo 'x' | python3 -Ib", "echo 'x' | python3 -u", "echo 'x' | python3 -Bq", "echo 'x' | node --no-warnings",
+    "echo 'x' | node -r fs", "echo 'x' | perl -w", "echo 'x' | perl -Mstrict", "echo 'x' | ruby -w", "echo 'x' | php -d memory_limit=1G",
+    # 12: an inline IFS before eval, a builtin or a function
+    "c=git,push,origin,HEAD:main; IFS=, eval '$c'", "c=git,push,origin,HEAD:main; IFS=, builtin eval '$c'", "c=git,push,origin,HEAD:main; IFS=, command eval '$c'",
+    "c=git,push,origin,HEAD:main; f() { $c; }; IFS=, f", "c=git,push,origin,HEAD:main; IFS=, source /tmp/x", "IFS=, bash -c 'x'",
+]
+
+
+@pytest.mark.parametrize("command", R16_GIT_DENY)
+def test_round_16_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "bash -n script.sh", "bash -en script.sh", "echo hi | bash -n", "echo hi | sh -n", "bash -x script.sh", "python3 script.py", "python3 -W ignore script.py",
+    "python3 -Wignore script.py", "python3 -X utf8 script.py", "python3 -E script.py", "python3 -E -c 'print(1)'", "python3 -m pytest -q", "python3 -c 'x=1'", "python3 -Ec 'x=1'",
+    "python3 -V", "python3 --version", "perl -e 1", "perl -le 'print 1'", "perl -pe 's/a/b/' f", "perl -Mstrict script.pl", "perl -Ilib script.pl", "perl script.pl",
+    "node script.js", "node -e '1'", "node -p '1'", "node --require x script.js", "node -r x script.js", "node --eval '1'", "node --version", "php -f script.php",
+    "php -r 'echo 1;'", "php script.php", "ruby -e 1", "ruby script.rb", "ruby -I lib script.rb", "ruby --version", "php -v",
+])
+def test_round_16_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", ["jq -n '[env[]]'", "jq -n 'env[]'", "jq -n '[$ENV[]]'", "jq -nr '$ENV[]'", "jq -n 'env | keys'", "jq -n '$ENV|to_entries'",
+                                     "python3 -E <<'EOF'\nimport os\nprint(os.environ)\nEOF", "echo 'import os; print(os.environ)' | python3 -W ignore"])
+def test_round_16_key_guard_denies(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["jq -n 'env.HOME'", "jq -n 'env[\"HOME\"]'", "jq -n '$ENV.PATH'", "jq -n '$ENV[\"PATH\"]'", "jq '.environment[]' f.json", "jq '.[]' f.json"])
+def test_round_16_key_guard_allows_a_single_named_variable(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "watch -p 'RENEWALS_PORT=4300 python run.py'", "watch --precise 'RENEWALS_PORT=4300 python run.py'", "watch -n 5 -p 'python run.py'",
+    "bash -c -p 'RENEWALS_PORT=4300 python run.py'", "sh -c -m 'RENEWALS_PORT=4300 python run.py'", "tmux new -d -p 'python run.py'", "nohup -p 'python run.py'",
+    "timeout -p 5 'python run.py'", "watch -m 'python run.py'", "echo 'RENEWALS_PORT=4300 python3 run.py' | bash -noprofile", "echo 'pkill -f run.py' | bash -login",
+    "echo 'import os; os.system(\"python3 run.py\")' | python3 -E", "kill $(awk '{print $1}' /proc/[0-9]*/stat)",
+])
+def test_round_16_port_guard_denies(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["bash -n run.py", "sh -n scripts/start.sh", "bash -n start.sh", "bash -en run.py", "claude -p 'please run python run.py'",
+                                     "python -m pytest -q", "bash script.sh"])
+def test_round_16_port_guard_allows_a_syntax_check_and_prose(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+@pytest.mark.parametrize("command", ["bash run.py", "bash -x run.py", "bash -n +n run.py", "bash -n -o noexec +o noexec run.py", "sh start.sh"])
+def test_round_16_port_guard_still_denies_a_real_launch_by_shell(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"

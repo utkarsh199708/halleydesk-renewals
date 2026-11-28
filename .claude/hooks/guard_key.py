@@ -94,7 +94,7 @@ INTERPRETER_ENV_DUMPS = {
     "perl": r"%\{?\s*\$?(?:(?:main)?::)?ENV\b|\\%ENV",
     "node": r"process\.env(?![.\[\w])|process\[\s*[\"']env[\"']\s*\]|\{[^}]*\benv\b[^}]*\}\s*=\s*process\b",
     "nodejs": r"process\.env(?![.\[\w])|process\[\s*[\"']env[\"']\s*\]|\{[^}]*\benv\b[^}]*\}\s*=\s*process\b",
-    "jq": r"(?<![.\w])env\b(?!\s*[.\[])|\$ENV\b(?!\s*[.\[])",
+    "jq": r"(?<![.\w])env\b(?!\s*(?:\.[A-Za-z_]|\[\s*[\"']))|\$ENV\b(?!\s*(?:\.[A-Za-z_]|\[\s*[\"']))",
     "ruby": r"\bENV\b(?!\s*\[|\.fetch|\.key\?|\.dig)", "php": r"getenv\(\s*\)|\$_ENV(?!\s*\[)|\$_SERVER(?!\s*\[)|phpinfo\(",
 }
 

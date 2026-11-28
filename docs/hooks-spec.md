@@ -235,6 +235,15 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - `git restore -sREV` (attached) and clusters such as `-WsREV` count as a source revision. `tar -x` after `git archive` is allowed only with a `-C` / `--directory` that points outside every checkout.
 - Key listings: `find -H/-L/-P/-D/-O` options are skipped when finding the start points; `ls` over a glob that may match `secrets/`, and a listing substituted into a reader's operands or a `for` list (`cat $(find /workspace ...)`), or piped to `xargs`, `parallel` or a `read` loop, are denied.
 
+### 4.o Round 16 rules
+
+- A syntax check is only `-n` alone or in a bundle of known single letters, or `-o noexec`, and only if no later `+n` or `+o noexec` turns it off. `bash -noprofile`, `-noediting`, `-login`, `-norc` and any unknown long option are not syntax checks: with no script operand they read stdin and are unsure. `bash -n run.py` is a syntax check of the launcher, not a launch.
+- Interpreters (python, perl, node, ruby, php) are read with a table of their own code options (python `-c` `-m`; perl `-e` `-E`; node `-e` `-p` `--eval` `--print`; ruby `-e`; php `-r`), the options whose value is the next word (python `-W` `-X`, node `-r`, php `-d`) or the rest of the word (perl `-I` `-M`), and the script-file option (php `-f`). A program with no code option and no script file, or whose script file is `-`, `/dev/stdin`, `/dev/fd/N`, `/proc/.../fd/N` or a process substitution, reads stdin and is unsure. `python3 -E`, `-Wignore`, `-X utf8` are therefore stdin readers, and `python3 -W ignore script.py` is not.
+- A process substitution `<(...)` / `>(...)` is read as a `/dev/fd/63` word (its body is still judged on its own), so `python3 <(echo '...')` and `source <(...)` are stdin readers.
+- `jq` `env[]`, `$ENV[]` and `env | keys` iterate or dump the environment; only a single named variable (`env.HOME`, `env["HOME"]`, `$ENV.PATH`) is allowed.
+- The prose skip (the value of `-p`, `-m`, `--message` ... is not a command line) does not apply to programs that run a command line: `watch -p '...'`, shells, `tmux`, `screen`, `nohup`, `timeout`, `sudo`, `ssh` and the wrappers. A quoted line given to `watch`, `su` and the like may start with `NAME=value`; only `sudo` and `doas` read such a word as an assignment.
+- `kill $(awk ... /proc/...)` and similar: `/proc` counts as a pid finder.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:

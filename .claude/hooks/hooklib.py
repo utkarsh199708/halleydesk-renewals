@@ -174,6 +174,8 @@ def split_segments(command: str) -> list[list[str]]:
     text = strip_comments(strip_heredocs(command)).replace("\n", " ; ")
     # an extended glob inside a word (HEAD:@(main), x+(a|b)) is a pattern, not a subshell: make it a bracket glob so it stays one word
     text = re.sub(r"(?<!\$)([@+!?*])\(([^()]*)\)", r"\1[\2]", text)
+    # a process substitution <(...) / >(...) is a /dev/fd path as an argument; its body is judged separately (see substitutions())
+    text = re.sub(r"(?<![<>&\d])[<>]\((?:[^()'\"]|'[^']*'|\"[^\"]*\")*\)", " /dev/fd/63 ", text)
     try:
         lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
@@ -364,6 +366,16 @@ def embedded(cmd, wanted, skip=()):
 FRESH_ENV_RUNNERS = {"tmux", "screen"}  # a running tmux or screen server does not hand its client's exported variables on
 NO_DESCENT = NON_RUNNERS | {"git", "gh", "cd", "pushd", "popd", "export", "declare", "typeset", "readonly", "pytest", "curl", "wget",
                             "jq", "node", "perl", "ruby", "php", "claude", "codex", "gemini", "aider", "llm", "sgpt"}
+RUNNER_NAMES = {"tmux", "screen", "parallel", "ssh", "su", "sudo", "doas", "env", "script", "docker", "podman", "kubectl", "nsenter", "chroot",
+                "fakeroot", "firejail", "proxychains", "sshpass", "xargs", "nohup", "timeout", "watch", "flock", "runuser", "unbuffer", "setsid"}
+
+
+def runs_commands(cmd) -> bool:
+    """True when the program (or a wrapper in front of it) runs the command line it is given, so -p / -m are not prose there."""
+    lead = next((os.path.basename(t) for t in cmd.tokens if not ASSIGN.match(t)), "")
+    return lead in RUNNER_NAMES or lead in WRAPPER_SPECS or lead in SHELLS or cmd.name in RUNNER_NAMES or cmd.name in SHELLS
+
+
 PROSE_OPTIONS = {"-p", "--prompt", "-m", "--message", "--body", "--title", "--description", "--text", "--subject", "--comment", "--notes"}
 
 
@@ -463,11 +475,32 @@ SHELL_KNOWN_LONG = {"--norc", "--noprofile", "--posix", "--login", "--verbose", 
                     "--dump-strings", "--dump-po-strings", "--rpm-requires"}
 
 
+def shell_noexec(args: list) -> bool:
+    """True when the shell is told only to check syntax: -n (alone or in a bundle of known letters) or -o noexec, and not turned off
+    again by a later +n or +o noexec."""
+    noexec, i = False, 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-o", "+o") and i + 1 < len(args):
+            if args[i + 1] == "noexec":
+                noexec = a == "-o"
+            i += 2
+            continue
+        if a.startswith(("-", "+")) and not a.startswith("--") and len(a) > 1:
+            body = a[1:]
+            letters = body[:-1] if body[-1:] in ("o", "O") else body
+            if letters and all(ch in SHELL_KNOWN_SHORT for ch in letters) and "n" in letters:
+                noexec = a[0] == "-"
+        i += 1
+    return noexec
+
+
 def shell_reads_stdin(args: list) -> bool:
     """True when a shell (sh, bash ...) with these arguments takes its commands from stdin: no script operand, a script operand
-    that is /dev/stdin, /dev/fd/N or /proc/.../fd/N, or -s, or an option the hook does not know (bash -norc is an ordinary
-    flag cluster to the reader above but not to bash). The values of -o, -O, +o, --rcfile and --init-file are not scripts."""
-    skip = has_c = noexec = False
+    that is /dev/stdin, /dev/fd/N or /proc/.../fd/N, or -s, or an option the hook does not know (bash -norc, -noprofile, -login: bash
+    reads a single dash as a bundle of letters, but these are long options). The values of -o, -O, +o, --rcfile and --init-file are not
+    scripts. A syntax check (-n, -o noexec) runs nothing, unless a later +n turns it off."""
+    skip = has_c = False
     for a in args:
         if skip:
             skip = False
@@ -486,19 +519,77 @@ def shell_reads_stdin(args: list) -> bool:
         if a.startswith(("-", "+")):
             body = a[1:]
             letters = body[:-1] if body[-1:] in ("o", "O") else body
-            if not letters or any(ch not in SHELL_KNOWN_SHORT for ch in letters):
-                return True  # -norc, -noprofile and other clusters bash reads differently
+            if not letters and body not in ("o", "O"):
+                return True
+            if any(ch not in SHELL_KNOWN_SHORT for ch in letters):
+                return True
             if body[-1:] in ("o", "O"):
                 skip = True
-            if "s" in letters:
+            if "s" in letters and a.startswith("-"):
                 return True
-            has_c = has_c or "c" in letters
-            noexec = noexec or "n" in letters
+            has_c = has_c or ("c" in letters and a.startswith("-"))
             continue
-        if has_c or noexec:
+        return False if (has_c or shell_noexec(args)) else bool(STDIN_SCRIPT.match(a))
+    return not (has_c or shell_noexec(args))
+
+
+# Interpreters that run a program from stdin when they are given no code and no script file. Per interpreter: the option letters that
+# take code on the command line, the letters whose value is the next word (or the rest of the word), the letters whose value is the
+# rest of the word, a script-file option, and the flags that only print a version or help.
+INTERPRETER_SPECS = {
+    "python": {"code": "cm", "valued": "WXQ", "attached": "", "file": "", "long_code": (), "long_valued": (), "version": ("-V", "--version", "-h", "--help", "-?")},
+    "perl": {"code": "eE", "valued": "", "attached": "IMmCDFVx", "file": "", "long_code": (), "long_valued": (), "version": ("-v", "-V", "--version", "-h")},
+    "node": {"code": "ep", "valued": "rC", "attached": "", "file": "", "long_code": ("--eval", "--print"),
+             "long_valued": ("--require", "--import", "--input-type", "--conditions", "--loader", "--experimental-loader"),
+             "version": ("-v", "--version", "-h", "--help")},
+    "ruby": {"code": "e", "valued": "rIC", "attached": "", "file": "", "long_code": (), "long_valued": (), "version": ("-v", "--version", "-h", "--help")},
+    "php": {"code": "r", "valued": "dc", "attached": "", "file": "f", "long_code": (), "long_valued": (), "version": ("-v", "--version", "-h", "--help", "-i", "-m")},
+}
+
+
+def interpreter_reads_stdin(kind: str, args: list) -> bool:
+    """True when the interpreter would run a program that comes from stdin: no code option, no script file, or a script file that is
+    - or /dev/stdin or /dev/fd/N or /proc/.../fd/N (also what a process substitution becomes). The values of options such as
+    python -W and -X, node -r and php -d are not script files."""
+    spec = INTERPRETER_SPECS[kind]
+    script, i = None, 0
+    while i < len(args):
+        a = args[i]
+        if a in spec["version"]:
             return False
-        return bool(STDIN_SCRIPT.match(a))
-    return not (has_c or noexec)
+        if a == "-":
+            return True
+        if a == "--":
+            script = args[i + 1] if i + 1 < len(args) else None
+            break
+        if a.startswith("--"):
+            name = a.split("=", 1)[0]
+            if name in spec["long_code"]:
+                return False
+            i += 2 if (name in spec["long_valued"] and "=" not in a) else 1
+            continue
+        if a.startswith("-"):
+            body, step = a[1:], 1
+            for j, ch in enumerate(body):
+                rest = body[j + 1:]
+                if ch in spec["code"]:
+                    return False
+                if ch in spec["file"]:
+                    script = rest or (args[i + 1] if i + 1 < len(args) else None)
+                    break
+                if ch in spec["attached"]:
+                    break
+                if ch in spec["valued"]:
+                    if not rest:
+                        step = 2
+                    break
+            if script is not None:
+                break
+            i += step
+            continue
+        script = a
+        break
+    return script is None or bool(STDIN_SCRIPT.match(script))
 
 
 class Cmd:
@@ -557,21 +648,13 @@ class Cmd:
                 self.unsure = True
             if self.stdin_args and self.args and re.fullmatch(r"-[A-Za-z]*c", self.args[-1]):
                 self.unsure = True  # xargs sh -c: the command string comes from stdin
-        if re.fullmatch(r"python[\d.]*|node|nodejs|perl|ruby|php", name or "") and self._interpreter_reads_stdin():
+        kind = "python" if re.fullmatch(r"python[\d.]*", name or "") else ("node" if name in ("node", "nodejs") else name)
+        if kind in INTERPRETER_SPECS and interpreter_reads_stdin(kind, self.args):
             self.unsure = True  # python / node / perl ... with no code and no script file runs what is piped or heredoc'd into it
         if name == "script" and not any(re.fullmatch(r"-[A-Za-z]*c|--command(?:=.*)?", a) for a in self.args):
             self.unsure = True  # script starts $SHELL, which reads the pipe
         if name in ("source", ".") and any(a.startswith(("/dev/", "/proc/")) for a in self.args):
             self.unsure = True
-
-    def _interpreter_reads_stdin(self) -> bool:
-        args = self.args
-        if any(a in ("-V", "--version", "-v", "-h", "--help", "-?", "--eval", "--print") for a in args):
-            return False
-        if any(re.fullmatch(r"-[A-Za-z]*[cemEprC]", a) for a in args):
-            return False  # -c, -e, -m, -E, -p, -r: code is on the command line
-        positional = [a for a in args if not a.startswith("-")]
-        return not positional or "-" in args
 
     def _parse(self, tokens: list[str]) -> None:
         self.assigns: dict[str, str] = {}
@@ -681,7 +764,7 @@ class Cmd:
                     self.assigns = {k: v for k, v in self.assigns.items() if k in self.keep_env}
                 if base in STDIN_ARG_RUNNERS:
                     self.stdin_args = True
-                if i < n and re.search(r"\s", tokens[i]) and not ASSIGN.match(tokens[i]):
+                if i < n and re.search(r"\s", tokens[i]) and not (ASSIGN.match(tokens[i]) and base in ("sudo", "doas")):
                     self._delegate(tokens[i], tokens[i + 1:])  # watch 'git push ...': the word is itself a command line
                     return
                 if base in SHELL_STRING_OPTS and i + 1 < n:
@@ -988,7 +1071,7 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
         if _depth < 3 and cmd.name not in NO_DESCENT and not cmd.name.startswith("python"):
             start = _runner_dir(cmd, cwd)
             for index, tok in enumerate(cmd.tokens[1:], 1):
-                if cmd.tokens[index - 1] in PROSE_OPTIONS:
+                if cmd.tokens[index - 1] in PROSE_OPTIONS and not runs_commands(cmd):
                     continue  # the value of --prompt, --message, --body ... is prose, not a command line
                 if re.search(r"\s", tok) and not tok.startswith("-"):
                     for inner, inner_dir in walk(tok, start, _depth + 1, variables, _ifs):

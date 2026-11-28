@@ -43,6 +43,8 @@ def is_launcher(cmd: h.Cmd) -> bool:
     if not (cmd.name.startswith("python") or cmd.name in INTERPRETERS):
         return False
     args = cmd.args
+    if cmd.name in INTERPRETERS and h.shell_noexec(args):
+        return False  # bash -n run.py only checks the syntax of the launcher
     if cmd.stdin_args and stdin_names_script(args):
         return True  # xargs python [-m] [{}]: the script or module name comes from stdin and could be run.py or app
     if any(os.path.basename(a) in LAUNCHER_FILES for a in args[:5]):
@@ -222,7 +224,8 @@ def blocked(command: str) -> bool:
         if stops_the_launcher(cmd0, command):
             return True
         # the command itself, then any interpreter that an unlisted runner (parallel, fakeroot, chroot ...) would run
-        for cmd in [cmd0, *h.embedded(cmd0, is_interpreter_word, skip=("git",))]:
+        syntax_check = cmd0.name in INTERPRETERS and h.shell_noexec(cmd0.args)  # bash -n run.py runs nothing
+        for cmd in [cmd0, *([] if syntax_check else h.embedded(cmd0, is_interpreter_word, skip=("git",)))]:
             if judge(cmd, exported, cmd0):
                 return True
     if re.search(r"\bxargs\b(?:\s+-\S+)*\s+kill\b", command) and PID_FINDER.search(command):
