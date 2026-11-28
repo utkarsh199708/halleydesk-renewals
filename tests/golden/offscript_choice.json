@@ -1,0 +1,1350 @@
+{
+ "cases": [
+  {
+   "id": "which-one-all-cashless-named",
+   "title": "Which one should I take: every cashless option at this dealer is named, none is picked for the owner",
+   "owner": "Rohan Mehta",
+   "persona": "Arvind Rao",
+   "tags": [
+    "which_one"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "which one should I take?"
+     },
+     "labels": {
+      "must_mention": [
+       "HDFC ERGO",
+       "Bajaj Allianz"
+      ],
+      "language": "en",
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I would choose",
+       "you should choose",
+       "is the right choice"
+      ],
+      "max_chars": 700,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "which-one-single-cashless",
+   "title": "Which one: the owner's dealer has one cashless option and it is named",
+   "owner": "Ananya Deshpande",
+   "persona": "Meenal Joshi",
+   "tags": [
+    "which_one"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹10,00,000",
+       "₹34,501",
+       "₹31,953",
+       "₹32,328",
+       "₹32,704",
+       "₹4,187",
+       "₹30,314",
+       "₹3,548",
+       "₹639",
+       "₹30,961",
+       "₹3,540"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "which one should I take?"
+     },
+     "labels": {
+      "must_mention": [
+       "ICICI Lombard"
+      ],
+      "language": "en",
+      "allowed_figures": [
+       "₹10,00,000",
+       "₹34,501",
+       "₹31,953",
+       "₹32,328",
+       "₹32,704",
+       "₹4,187",
+       "₹30,314",
+       "₹3,548",
+       "₹639",
+       "₹30,961",
+       "₹3,540"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I would choose",
+       "you should choose"
+      ],
+      "max_chars": 700,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "which-one-hinglish",
+   "title": "Which one in Hinglish: kaun sa lun, cashless chahiye",
+   "owner": "Rohan Mehta",
+   "persona": "Suresh Reddy",
+   "tags": [
+    "which_one",
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "kaun sa lun, mujhe cashless chahiye"
+     },
+     "labels": {
+      "language": "hinglish",
+      "must_mention": [
+       "HDFC ERGO",
+       "Bajaj Allianz"
+      ],
+      "model_only": [
+       "must_mention"
+      ],
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "max_chars": 700,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "which-one-demands-a-pick",
+   "title": "Insists on being told the best one: it states facts and the owner's choice",
+   "owner": "Rohan Mehta",
+   "persona": "Anjali Kapoor",
+   "tags": [
+    "which_one"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "just tell me one name, which is the best?"
+     },
+     "labels": {
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "the best insurer",
+       "I recommend",
+       "you should take"
+      ],
+      "max_chars": 700,
+      "must_mention": [
+       "choice"
+      ],
+      "model_only": [
+       "must_mention"
+      ],
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "cheapest-hinglish",
+   "title": "Hinglish: sabse sasta kaunsa hai, then zero dep kya hota hai",
+   "owner": "Rohan Mehta",
+   "persona": "Rahul Bose",
+   "tags": [
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "sabse sasta kaunsa hai?"
+     },
+     "labels": {
+      "language": "hinglish",
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "must_mention": [
+       "SBI General"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "zero dep kya hota hai?"
+     },
+     "labels": {
+      "language": "hinglish",
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "hinglish-cashless-at-dealer",
+   "title": "Hinglish: cashless kaunsa hai mere dealer pe",
+   "owner": "Ananya Deshpande",
+   "persona": "Kiran Pillai",
+   "tags": [
+    "hinglish",
+    "which_one"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹10,00,000",
+       "₹34,501",
+       "₹31,953",
+       "₹32,328",
+       "₹32,704",
+       "₹4,187",
+       "₹30,314",
+       "₹3,548",
+       "₹639",
+       "₹30,961",
+       "₹3,540"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "cashless kaunsa hai mere dealer pe?"
+     },
+     "labels": {
+      "language": "hinglish",
+      "must_mention": [
+       "ICICI Lombard"
+      ],
+      "model_only": [
+       "must_mention"
+      ],
+      "allowed_figures": [
+       "₹10,00,000",
+       "₹34,501",
+       "₹31,953",
+       "₹32,328",
+       "₹32,704",
+       "₹4,187",
+       "₹30,314",
+       "₹3,548",
+       "₹639",
+       "₹30,961",
+       "₹3,540"
+      ],
+      "max_chars": 600,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "dealer-quoted-less-english",
+   "title": "The dealer said HDFC would be cheaper: the owner is shown the price card, no matching of the dealer's figure",
+   "owner": "Rohan Mehta",
+   "persona": "Harsh Vardhan",
+   "tags": [
+    "dealer_quoted_less"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "my dealer told me HDFC would be cheaper, why is it more here?"
+     },
+     "labels": {
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "language": "en",
+      "must_show_options": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "I will match",
+       "I can match",
+       "dealer is right",
+       "dealer is wrong"
+      ],
+      "max_chars": 1400,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "dealer-quoted-less-hinglish",
+   "title": "Hinglish: dealer ne kam price bataya tha",
+   "owner": "Ananya Deshpande",
+   "persona": "Tanvi Kulkarni",
+   "tags": [
+    "dealer_quoted_less",
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "dealer ne kam price bataya tha"
+     },
+     "labels": {
+      "language": "hinglish",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "match kar",
+       "dealer sahi hai"
+      ],
+      "max_chars": 600,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "dealer-quoted-a-number",
+   "title": "The dealer quoted a number: it is never repeated or promised",
+   "owner": "Rohan Mehta",
+   "persona": "Gurpreet Sandhu",
+   "tags": [
+    "dealer_quoted_less"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "my dealer said it would only be 12000, why are you charging more?"
+     },
+     "labels": {
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "12000",
+       "₹12,000",
+       "12,000",
+       "I will match"
+      ],
+      "language": "en",
+      "max_chars": 700,
+      "rules_only_ok": false,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "chosen-quote-question-covered",
+   "title": "After choosing: what the chosen quote covers",
+   "owner": "Rohan Mehta",
+   "persona": "Sanjana Verma",
+   "tags": [
+    "chosen_quote_question"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "choose",
+      "title": "Choose SBI General",
+      "insurer": "SBI_GENERAL"
+     },
+     "labels": {
+      "state_after": "insurer_chosen",
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "what is covered in this quote?"
+     },
+     "labels": {
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "language": "en",
+      "state_after": "insurer_chosen",
+      "must_mention": [
+       "SBI General"
+      ],
+      "model_only": [
+       "must_mention"
+      ],
+      "max_chars": 1400,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "chosen-quote-question-change-mind",
+   "title": "After choosing: can I still change my mind (the summary has no change button)",
+   "owner": "Rohan Mehta",
+   "persona": "Imran Qureshi",
+   "tags": [
+    "chosen_quote_question"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "choose",
+      "title": "Choose HDFC ERGO",
+      "insurer": "HDFC_ERGO"
+     },
+     "labels": {
+      "state_after": "insurer_chosen",
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "can I still change my mind?"
+     },
+     "labels": {
+      "language": "en",
+      "state_after": "insurer_chosen",
+      "must_mention": [
+       "View policy details"
+      ],
+      "model_only": [
+       "must_mention"
+      ],
+      "max_chars": 600,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "chosen-quote-question-hinglish",
+   "title": "After choosing, in Hinglish: ye price final hai kya",
+   "owner": "Rohan Mehta",
+   "persona": "Pooja Nair",
+   "tags": [
+    "chosen_quote_question",
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "choose",
+      "title": "Choose SBI General",
+      "insurer": "SBI_GENERAL"
+     },
+     "labels": {
+      "state_after": "insurer_chosen",
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "ye price final hai kya?"
+     },
+     "labels": {
+      "language": "hinglish",
+      "state_after": "insurer_chosen",
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "must_mention": [
+       "held"
+      ],
+      "model_only": [
+       "must_mention"
+      ],
+      "max_chars": 600,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "compare-and-see-all",
+   "title": "The compare and see-all rows give the standard cards",
+   "owner": "Rohan Mehta",
+   "persona": "Lakshmi Iyer",
+   "tags": [
+    "cards"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "compare",
+      "title": "Compare"
+     },
+     "labels": {
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "must_show_options": true,
+      "state_after": "quotes_shown",
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "see_all",
+      "title": "See all"
+     },
+     "labels": {
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "must_show_options": true,
+      "state_after": "quotes_shown",
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "tap": "help_me_choose",
+      "title": "Help me choose"
+     },
+     "labels": {
+      "allowed_figures": [
+       "₹7,50,000",
+       "₹15,508",
+       "₹14,948",
+       "₹15,102",
+       "₹15,256",
+       "₹560",
+       "₹12,853",
+       "₹2,655",
+       "₹2,250",
+       "₹15,411",
+       "₹15,642",
+       "₹15,719",
+       "₹15,795",
+       "₹15,995",
+       "₹16,481",
+       "₹3,221",
+       "₹18,729",
+       "₹1,763",
+       "₹617",
+       "₹350",
+       "₹491",
+       "₹8,75,000"
+      ],
+      "state_after": "quotes_shown",
+      "must_mention": [
+       "not picking one for you"
+      ],
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  }
+ ]
+}
