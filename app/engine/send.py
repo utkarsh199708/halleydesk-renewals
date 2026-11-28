@@ -216,7 +216,7 @@ def _combined_receipt(
         found = conn.execute("SELECT id FROM policies WHERE payment_id = ?", (payment["id"],)).fetchone() if payment else None
         if payment is None or found is None:
             return None
-        from app.engine.conversation import _document_link  # the one that makes the signed link
+        from app.api.policy import pdf_link  # the signed document link, as the policy message makes it
         from app.policy.issue import get_policy
 
         policy = get_policy(conn, found["id"])
@@ -227,7 +227,7 @@ def _combined_receipt(
             COMBINED_TEMPLATE, renewal, amount=payment["amount"], provider_ref=reference,
             insurer=policy["insurer_code"], policy_number=policy["policy_number"],
             period_start=policy["start_date"], period_end=policy["end_date"],
-            document_url=_document_link(policy["id"]), document_name=f"{policy['policy_number']}.pdf",
+            document_url=str(pdf_link(policy["id"])), document_name=f"{policy['policy_number']}.pdf",
         )
         if not combined.text.startswith(message.text):  # the receipt must be there word for word
             return None
