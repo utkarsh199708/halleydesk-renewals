@@ -323,7 +323,7 @@ async def test_a_payment_held_for_a_person_keeps_the_receipt_and_the_policy_apar
     assert COMBINED not in names(conn, renewal_id)
 
 
-async def test_if_the_combined_message_is_refused_the_policy_message_still_goes(conn, make_renewal, monkeypatch) -> None:
+async def test_if_the_combined_message_is_refused_the_receipt_and_then_the_policy_message_still_go(conn, make_renewal, monkeypatch) -> None:
     renewal_id = await drive_to_payment_pending(conn, make_renewal)
     real = outbound.get_channel()
 
@@ -335,8 +335,27 @@ async def test_if_the_combined_message_is_refused_the_policy_message_still_goes(
 
     monkeypatch.setattr(outbound, "get_channel", lambda: RefuseCombined())
     await handle_payment_event(paid_event(conn, renewal_id))
-    assert names(conn, renewal_id)[-1] == "policy_issued"
+    # The receipt is owed whatever else happens (R-13, FR-61): it goes alone, then the policy message.
+    assert names(conn, renewal_id)[-2:] == ["payment_received", "policy_issued"]
+    assert COMBINED not in names(conn, renewal_id)
     assert audit.list(conn, renewal_id, action="send_refused")[-1]["detail"]["template_name"] == COMBINED
+
+
+async def test_the_receipt_survives_a_channel_that_refuses_any_message_with_a_document(conn, make_renewal, monkeypatch) -> None:
+    renewal_id = await drive_to_payment_pending(conn, make_renewal)
+    real = outbound.get_channel()
+
+    class NoDocuments:
+        def send(self, conn_, rid, message):
+            if message.document_url:
+                raise ChannelRefused("the document could not be attached")
+            return real.send(conn_, rid, message)
+
+    monkeypatch.setattr(outbound, "get_channel", lambda: NoDocuments())
+    await handle_payment_event(paid_event(conn, renewal_id))
+    assert names(conn, renewal_id)[-1] == "payment_received"  # as before RR-96: only the policy message is lost
+    refused = [item["detail"]["template_name"] for item in audit.list(conn, renewal_id, action="send_refused")]
+    assert refused == [COMBINED, "policy_issued"]
 
 
 async def test_the_policy_message_alone_is_not_sent_again_after_the_combined_one(conn, make_renewal) -> None:
@@ -380,7 +399,7 @@ def test_the_counting_script_tallies_templates_and_session_messages() -> None:
     assert module.billable(counts) == 1
 
 
-def test_the_demo_journey_sends_the_combined_message_and_two_fewer_templates_than_before() -> None:
+def test_the_demo_journey_sends_the_combined_message_one_message_and_one_template_fewer_than_before() -> None:
     import json
     import os
     import subprocess
@@ -398,7 +417,12 @@ def test_the_demo_journey_sends_the_combined_message_and_two_fewer_templates_tha
     counts = result["demo_journey"]
     assert counts.get(f"template:{COMBINED}") == 1
     assert "template:payment_received" not in counts and "template:policy_issued" not in counts
-    assert result["demo_total"] == 9 and result["demo_billable"] == 2  # was 10 and 3 before RR-96
+    # Was 10 messages and 3 billable templates before RR-96: one fewer of each. The answer-and-card merge saves
+    # nothing here (the demo's pair is 1,220 characters, over the 1,024 of an interactive message).
+    assert result["demo_total"] == 9 and result["demo_billable"] == 2
+    assert result["demo_all_outbound_before_rr96"] - result["demo_total"] == 1
+    on = result["merge_answer_card_on"]
+    assert on["demo_total"] == 9  # the flag changes nothing in the demo journey
 
 
 def test_the_counting_script_finds_the_answer_and_card_pairs_that_would_fit() -> None:
@@ -418,3 +442,107 @@ def test_the_counting_script_finds_the_answer_and_card_pairs_that_would_fit() ->
             out("text", "system", 10), out("buttons", "system", 10),
             out("text", "simulated", 100), owner, out("buttons", "system", 100)]  # the owner tapped in between
     assert module.answer_card_pairs(chat) == (2, 1)
+
+
+# ------------------------------------------------------------------ long text is never broken inside a sentence
+
+
+def test_a_3500_character_sentence_is_never_given_a_line_break() -> None:
+    from app.models import Button
+
+    sentence = " ".join(f"word{n}" for n in range(700))  # one sentence, no full stop, about 3,900 characters
+    sentence = sentence[:3500].rsplit(" ", 1)[0] + "."
+    assert 3400 < len(sentence) <= 3500
+    messages = cards._messages([sentence], buttons=[Button(id="a", title="A")])
+    assert len(messages) == 2 and [m.kind for m in messages] == ["text", "buttons"]
+    assert all("\n" not in m.text for m in messages)  # no line break inside the sentence
+    assert " ".join(m.text for m in messages) == sentence
+    assert len(messages[0].text) <= MAX_TEXT and len(messages[1].text) <= MAX_BODY
+    plain = cards._messages([sentence])
+    assert len(plain) == 1 and plain[0].text == sentence
+
+
+def test_a_long_card_breaks_lines_only_between_its_paragraphs() -> None:
+    from app.models import Button
+
+    paragraphs = [sentence_text(14) for _ in range(5)]
+    messages = cards._messages(paragraphs, buttons=[Button(id="a", title="A")])
+    lines = [line for m in messages for line in m.text.split("\n")]
+    assert lines == paragraphs  # every line is one whole paragraph, so no break falls inside one
+
+
+def test_pieces_of_one_oversized_paragraph_are_not_joined_by_a_line_break() -> None:
+    sentence = " ".join(f"word{n}" for n in range(1200))
+    texts = cards._pack([sentence, "Closing line."], MAX_BODY)
+    assert len(texts) >= 2 and all(len(t) <= MAX_BODY for t in texts)
+    assert not any("\n" in t.replace("\nClosing line.", "") for t in texts)  # only the paragraph break is a line break
+    assert words(" ".join(texts)) == words(sentence) + ["Closing", "line."]
+
+
+# ------------------------------------------------------------------ the answer and the card, behind the flag
+
+
+async def asked_with_options(conn, make_renewal, answer_text: str) -> list[dict]:
+    renewal_id = await opened_window(conn, make_renewal)
+
+    class WithCard:
+        async def reply(self, ctx: Any) -> AssistantReply:
+            return AssistantReply(text=answer_text, answered_by="simulated", show_options=True)
+
+    return await handle_inbound(renewal_id, InboundMessage(kind="text", text="what are my options?"), assistant=WithCard())
+
+
+async def test_the_flag_is_off_by_default_and_the_answer_and_the_card_go_as_two_messages(conn, make_renewal) -> None:
+    assert outbound.merge_answer_card_enabled() is False
+    sent = await asked_with_options(conn, make_renewal, "Sure.")
+    assert [item["kind"] for item in sent] == ["text", "list"] and sent[0]["body"]["text"] == "Sure."
+
+
+@pytest.mark.parametrize("value", ["1", "true", "YES", "on"])
+async def test_with_the_flag_on_a_short_answer_and_the_card_go_as_one_message(conn, make_renewal, monkeypatch, value) -> None:
+    monkeypatch.setenv("RENEWALS_MERGE_ANSWER_CARD", value)
+    assert outbound.merge_answer_card_enabled() is True
+    sent = await asked_with_options(conn, make_renewal, "Sure.")
+    assert [item["kind"] for item in sent] == ["list"]
+    assert sent[0]["body"]["text"].startswith("Sure.\nHere is what I have on record")
+    assert sent[0]["answered_by"] == "simulated" and sent[0]["body"]["rows"]
+    row = conn.execute("SELECT state FROM renewals WHERE id = ?", (sent[0]["renewal_id"],)).fetchone()
+    assert row["state"] == "quotes_shown"
+
+
+async def test_with_the_flag_on_an_answer_that_does_not_fit_still_goes_first_and_alone(conn, make_renewal, monkeypatch) -> None:
+    monkeypatch.setenv("RENEWALS_MERGE_ANSWER_CARD", "1")
+    answer_text = sentence_text(8)
+    sent = await asked_with_options(conn, make_renewal, answer_text)
+    assert [item["kind"] for item in sent] == ["text", "list"] and sent[0]["body"]["text"] == answer_text
+
+
+async def test_with_the_flag_on_an_answer_that_asks_for_a_person_is_not_held(conn, make_renewal, monkeypatch) -> None:
+    monkeypatch.setenv("RENEWALS_MERGE_ANSWER_CARD", "1")
+    renewal_id = await opened_window(conn, make_renewal)
+
+    class Handoff:
+        async def reply(self, ctx: Any) -> AssistantReply:
+            return AssistantReply(text="I will ask a person.", answered_by="simulated", handoff_reason="owner asked")
+
+    sent = await handle_inbound(renewal_id, InboundMessage(kind="text", text="I am not sure about the price"), assistant=Handoff())
+    assert sent[0]["body"]["text"] == "I will ask a person." or "I will ask a person." in [i["body"]["text"] for i in sent]
+    assert [i["kind"] for i in sent if i["body"]["text"] == "I will ask a person."] == ["text"]  # not folded into a card
+
+
+def test_the_counting_script_reports_the_flag_off_and_on() -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RENEWALS_") and k != "ANTHROPIC_API_KEY"}
+    done = subprocess.run(
+        [sys.executable, str(root / "scripts" / "message_count.py")],
+        cwd=root, env=env, capture_output=True, text=True, timeout=300,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "RENEWALS_MERGE_ANSWER_CARD off" in done.stdout and "RENEWALS_MERGE_ANSWER_CARD on" in done.stdout
+    assert "session messages" in done.stdout and "template messages" in done.stdout

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import os
 import sqlite3
 from contextlib import contextmanager
 from typing import Any, Iterator
@@ -41,6 +42,15 @@ MESSAGES_STOPPED = "messages_stopped"
 COMBINED_TEMPLATE = "payment_received_policy_issued"
 PAYMENT_TEMPLATES = ("payment_received", "policy_issued", COMBINED_TEMPLATE)
 """Templates that still go to an opted-out owner, and only for a confirmed payment."""
+
+MERGE_ANSWER_CARD_FLAG = "RENEWALS_MERGE_ANSWER_CARD"
+
+
+def merge_answer_card_enabled() -> bool:
+    """Is the assistant's answer sent in the same message as the prices card that follows it? Off unless the
+    environment variable ``RENEWALS_MERGE_ANSWER_CARD`` is 1, true, yes or on. Read at each use, so it can change."""
+    return os.environ.get(MERGE_ANSWER_CARD_FLAG, "").strip().lower() in ("1", "true", "yes", "on")
+
 
 INSTANT_ISSUE_SECONDS = 60
 """A policy issued within this many seconds of the payment confirmation counts as issued at once."""
@@ -177,17 +187,6 @@ def _refuse(
 # --------------------------------------------------------------------------
 
 
-def _document_link(policy_id: int) -> str | None:
-    """A signed link to the policy PDF, or None when the document route is not available."""
-    try:
-        from app.api.policy import pdf_link
-
-        return str(pdf_link(policy_id))
-    except Exception:
-        log.exception("No document link could be made for policy %s.", policy_id)
-        return None
-
-
 def _seconds_apart(first: str | None, second: str | None) -> float | None:
     a, b = clock.parse(first), clock.parse(second)
     return abs((b - a).total_seconds()) if a is not None and b is not None else None
@@ -215,6 +214,7 @@ def _combined_receipt(
         found = conn.execute("SELECT id FROM policies WHERE payment_id = ?", (payment["id"],)).fetchone() if payment else None
         if payment is None or found is None:
             return None
+        from app.engine.conversation import _document_link  # the one that makes the signed link
         from app.policy.issue import get_policy
 
         policy = get_policy(conn, found["id"])
@@ -317,7 +317,20 @@ def send(
         return skipped
     combined = _combined_receipt(conn, renewal, message, detail)
     if combined is not None:
-        message, detail = combined
+        outcome = _deliver(conn, renewal, combined[0], purpose, combined[1])
+        if outcome.ok:
+            return outcome
+        # The combined message carries the document and a button, so it can be refused when the receipt alone
+        # would not be. The receipt is owed whatever else happens (R-13, FR-61): send it alone, then the policy.
+    return _deliver(conn, renewal, message, purpose, detail)
+
+
+def _deliver(
+    conn: sqlite3.Connection, renewal: dict[str, Any], message: OutboundMessage, purpose: str | None,
+    detail: dict[str, Any] | None,
+) -> SendOutcome:
+    """The opt-out check, the channel, the audit row: one message, one result."""
+    renewal_id = renewal["id"]
     actor = _ACTOR_FOR.get(message.meta.answered_by, "system")
     if renewal["opted_out_at"] and not _allowed_after_opt_out(conn, renewal, message, purpose):
         return _refuse(conn, renewal_id, actor, message, OPTED_OUT_REASON, purpose, detail)

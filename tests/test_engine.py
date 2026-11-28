@@ -597,8 +597,11 @@ async def test_a_channel_that_refuses_every_send_cannot_undo_a_payment(conn, jou
     assert count(conn, "policies") == 1 and dict(conn.execute("SELECT * FROM payments").fetchone())["status"] == "paid"
     assert count(conn, "messages") == sent_before  # nothing could be stored
     refused = audit.list(conn, renewal["id"], action="send_refused")
-    # The combined message was refused; the policy message was then tried on its own and refused too.
-    assert [item["detail"]["template_name"] for item in refused] == ["payment_received_policy_issued", "policy_issued"]
+    # The combined message was refused; the receipt was then tried on its own (it is owed whatever else happens),
+    # and the policy message after it. A channel that refuses everything refuses all three.
+    assert [item["detail"]["template_name"] for item in refused] == [
+        "payment_received_policy_issued", "payment_received", "policy_issued",
+    ]
     assert all(item["detail"]["reason"] for item in refused)
     assert statuses(conn, renewal["id"])[-2:] == ["paid", "issued"]  # the platform still hears about it
     assert count(conn, "v2_outbox") == 8

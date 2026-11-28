@@ -394,14 +394,18 @@ def split_text(text: str, limit: int = MAX_TEXT) -> list[str]:
 
 
 def _pack(paragraphs: Sequence[str], limit: int = MAX_BODY) -> list[str]:
-    """Join paragraphs with line breaks into as few texts of at most ``limit`` characters as possible."""
+    """Join paragraphs with line breaks into as few texts of at most ``limit`` characters as possible.
+
+    A line break is put only between two paragraphs. A paragraph longer than ``limit`` is cut at a sentence or
+    word end into pieces that each start a message of their own, so no line break is ever added inside one.
+    """
     texts: list[str] = []
     current = ""
     for paragraph in paragraphs:
-        for piece in split_text(paragraph, limit):
+        for index, piece in enumerate(split_text(paragraph, limit)):
             if not current:
                 current = piece
-            elif len(current) + 1 + len(piece) <= limit:
+            elif index == 0 and len(current) + 1 + len(piece) <= limit:
                 current = f"{current}\n{piece}"
             else:
                 texts.append(current)
@@ -416,21 +420,26 @@ def _text_pieces(paragraphs: Sequence[str]) -> list[str]:
 
     A card that fits in one message, or in two of 1,024 characters, is packed as it always was. A longer
     one puts its closing paragraphs in the last message (it carries the controls, so 1,024 characters at
-    most) and everything before them in plain text messages of up to 4,096 characters each.
+    most) and everything before them in plain text messages of up to 4,096 characters each. Lines are
+    joined only between paragraphs; when the closing paragraph is itself too long, its first part is
+    put back together with spaces, as it was written, and the last 1,024 characters or fewer stay with the controls.
     """
     packed = _pack(paragraphs, MAX_BODY) or [""]
     if len(packed) <= 2:
         return packed
-    pieces = [piece for paragraph in paragraphs for piece in split_text(paragraph, MAX_BODY)]
+    head = [paragraph for paragraph in paragraphs if paragraph and paragraph.strip()]
+    last = head.pop()
     tail: list[str] = []
-    used = 0
-    for piece in reversed(pieces):
-        size = len(piece) + (1 if tail else 0)
-        if used + size > MAX_BODY:
-            break
-        tail.insert(0, piece)
-        used += size
-    head = pieces[: len(pieces) - len(tail)]
+    if len(last) > MAX_BODY:
+        pieces = split_text(last, MAX_BODY)
+        tail = [pieces[-1]]
+        head.append(" ".join(pieces[:-1]))
+    else:
+        tail = [last]
+        size = len(last)
+        while head and size + 1 + len(head[-1]) <= MAX_BODY:
+            size += 1 + len(head[-1])
+            tail.insert(0, head.pop())
     texts = _pack(head, MAX_TEXT) + ["\n".join(tail)]
     return texts if len(texts) < len(packed) else packed
 

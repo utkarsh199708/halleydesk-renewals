@@ -140,16 +140,81 @@ def golden_set() -> tuple[Counter[str], int, tuple[int, int]] | None:
 
 
 def format_table(title: str, counts: Counter[str], conversations: int = 1, pairs: tuple[int, int] | None = None) -> str:
-    lines = [f"{title}", f"{'message':<34}{'count':>7}"]
+    lines = [f"{title}", f"{'message':<38}{'count':>7}"]
     for label in sorted(counts):
-        lines.append(f"{label:<34}{counts[label]:>7}")
-    lines.append(f"{'all outbound messages':<34}{sum(counts.values()):>7}")
-    lines.append(f"{'billable (utility/marketing)':<34}{billable(counts):>7}")
+        lines.append(f"{label:<38}{counts[label]:>7}")
+    templates_sent = billable(counts)
+    total = sum(counts.values())
+    lines.append(f"{'all outbound messages':<38}{total:>7}")
+    lines.append(f"{'template messages (always billed)':<38}{templates_sent:>7}")
+    lines.append(f"{'session messages (billed after 1,000/month)':<38}{total - templates_sent:>7}")
     if pairs is not None:
-        lines.append(f"{'answer + card pairs / fitting one':<34}{pairs[0]:>3} / {pairs[1]}")
+        lines.append(f"{'answer + card pairs / fitting one':<38}{pairs[0]:>3} / {pairs[1]}")
     if conversations > 1:
-        per = sum(counts.values()) / conversations
-        lines.append(f"{'per conversation (mean)':<34}{per:>7.2f}")
+        lines.append(f"{'per conversation (mean)':<38}{total / conversations:>7.2f}")
+    return "\n".join(lines)
+
+
+BEFORE_RR96 = {"demo_total": 10, "demo_billable": 3, "golden_total": 224, "golden_billable": 63}
+"""Measured with this script on rr-16-scheduler (1f30cdb), before RR-96: all outbound / template messages."""
+
+
+def measure(with_golden: bool) -> dict[str, Any]:
+    """One full measurement with the current value of RENEWALS_MERGE_ANSWER_CARD."""
+    _fix_clock()
+    demo, chat = demo_journey()
+    pairs = answer_card_pairs(chat)
+    result: dict[str, Any] = {
+        "demo_journey": dict(demo), "demo_total": sum(demo.values()), "demo_billable": billable(demo),
+        "demo_answer_card_pairs": list(pairs), "demo_all_outbound_before_rr96": BEFORE_RR96["demo_total"],
+        "_demo_counts": demo, "_demo_pairs": pairs,
+    }
+    if with_golden:
+        found = golden_set()
+        if found is None:
+            result["golden"] = None
+        else:
+            counts, cases, golden_pairs = found
+            result["golden"] = {
+                "conversations": cases, "counts": dict(counts), "total": sum(counts.values()),
+                "billable": billable(counts), "answer_card_pairs": list(golden_pairs),
+            }
+            result["_golden_counts"], result["_golden_pairs"] = counts, golden_pairs
+    return result
+
+
+def render(result: dict[str, Any], flag: str) -> str:
+    sections = [format_table(f"Demo journey (Rohan Mehta, 15 steps of demo_check.py), RENEWALS_MERGE_ANSWER_CARD {flag}",
+                             result["_demo_counts"], pairs=result["_demo_pairs"])]
+    if "golden" in result:
+        if result["golden"] is None:
+            sections.append("Golden set: tests/golden is not in this checkout, so nothing was counted.")
+        else:
+            sections.append(format_table(
+                f"Golden set ({result['golden']['conversations']} conversations), RENEWALS_MERGE_ANSWER_CARD {flag}",
+                result["_golden_counts"], result["golden"]["conversations"], result["_golden_pairs"]))
+    return "\n\n".join(sections)
+
+
+def _public(result: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in result.items() if not key.startswith("_")}
+
+
+def summary(off: dict[str, Any], on: dict[str, Any]) -> str:
+    lines = ["Saving against before RR-96 (all outbound messages / template messages):"]
+    for name, now_off, now_on, before in (
+        ("demo journey", off, on, (BEFORE_RR96["demo_total"], BEFORE_RR96["demo_billable"])),
+    ):
+        lines.append(
+            f"  {name}: flag off {before[0] - now_off['demo_total']} / {before[1] - now_off['demo_billable']}, "
+            f"flag on {before[0] - now_on['demo_total']} / {before[1] - now_on['demo_billable']}"
+        )
+    if off.get("golden") and on.get("golden"):
+        lines.append(
+            f"  golden set: flag off {BEFORE_RR96['golden_total'] - off['golden']['total']} / "
+            f"{BEFORE_RR96['golden_billable'] - off['golden']['billable']}, flag on "
+            f"{BEFORE_RR96['golden_total'] - on['golden']['total']} / {BEFORE_RR96['golden_billable'] - on['golden']['billable']}"
+        )
     return "\n".join(lines)
 
 
@@ -161,25 +226,16 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory() as workdir:
         _prepare_environment(workdir)
-        _fix_clock()
-        demo, chat = demo_journey()
-        pairs = answer_card_pairs(chat)
-        result: dict[str, Any] = {
-            "demo_journey": dict(demo), "demo_total": sum(demo.values()), "demo_billable": billable(demo),
-            "demo_answer_card_pairs": list(pairs),
-        }
-        sections = [format_table("Demo journey (Rohan Mehta, 15 steps of demo_check.py)", demo, pairs=pairs)]
-        if args.golden:
-            found = golden_set()
-            if found is None:
-                sections.append("Golden set: tests/golden is not in this checkout, so nothing was counted.")
-                result["golden"] = None
-            else:
-                counts, cases, golden_pairs = found
-                result["golden"] = {"conversations": cases, "counts": dict(counts), "total": sum(counts.values()),
-                                    "billable": billable(counts), "answer_card_pairs": list(golden_pairs)}
-                sections.append(format_table(f"Golden set ({cases} conversations)", counts, cases, golden_pairs))
-    print(json.dumps(result, indent=2, sort_keys=True) if args.json else "\n\n".join(sections))
+        off = measure(args.golden)  # the product as it ships: the flag is off
+        os.environ["RENEWALS_MERGE_ANSWER_CARD"] = "1"
+        try:
+            on = measure(args.golden)
+        finally:
+            del os.environ["RENEWALS_MERGE_ANSWER_CARD"]
+    if args.json:
+        print(json.dumps({**_public(off), "merge_answer_card_on": _public(on)}, indent=2, sort_keys=True))
+    else:
+        print("\n\n".join([render(off, "off"), render(on, "on"), summary(off, on)]))
     return 0
 
 

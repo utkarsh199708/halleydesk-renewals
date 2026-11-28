@@ -35,6 +35,7 @@ and so does an opt-out: after "Not my car" the number may belong to someone else
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import sqlite3
 import weakref
@@ -575,13 +576,21 @@ def _after_the_assistant(conn: sqlite3.Connection, renewal_id: int, text: str, r
         audit.record(conn, renewal_id, actor, "reply_blocked", {"reason": "a person holds the conversation"})
         return
 
-    for index, piece in enumerate(cards.split_text(reply.text)):
+    pieces = cards.split_text(reply.text)
+    # RR-96, behind RENEWALS_MERGE_ANSWER_CARD (off): the last piece waits for the prices card to go in one message.
+    holds = outbound.merge_answer_card_enabled() and reply.show_options and not reply.handoff_reason
+    lead: OutboundMessage | None = None
+    for index, piece in enumerate(pieces):
         meta = MessageMeta(
             answered_by=reply.answered_by,
             tool_calls=reply.tool_calls if index == 0 else [],
             sources=reply.sources if index == 0 else [],
         )
-        outbound.send(conn, renewal_id, OutboundMessage(kind="text", category="session", text=piece, meta=meta))
+        message = OutboundMessage(kind="text", category="session", text=piece, meta=meta)
+        if holds and index == len(pieces) - 1:
+            lead = message
+        else:
+            outbound.send(conn, renewal_id, message)
 
     # The only two things the assistant can ask for (rule R-1).
     if reply.handoff_reason:
@@ -589,7 +598,8 @@ def _after_the_assistant(conn: sqlite3.Connection, renewal_id: int, text: str, r
     elif reply.show_options:
         from app.engine import handlers
 
-        handlers.show_options(conn, renewal_id, via="assistant", actor=actor, also=catalog.insurer_by_alias(text))
+        with outbound.lead_with(conn, renewal_id, lead) if lead is not None else contextlib.nullcontext():
+            handlers.show_options(conn, renewal_id, via="assistant", actor=actor, also=catalog.insurer_by_alias(text))
 
 
 async def handle_inbound(
