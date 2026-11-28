@@ -9,7 +9,9 @@ switch changes nothing there.
 **What the rules answer.** Only these intents, and only when every sentence of the message is one of them
 (``classify``):
 
-* ``identity``: "who are you?", "is this a scam?", "are you a bot?", "aap kaun ho?";
+* ``identity``: "who are you?", "are you a real person?", "are you a bot?", "aap kaun ho?". A trust question ("is this
+  a scam?", "can I trust you?", "kya yeh fraud hai?") is never routed, wherever it is in the message: the model
+  answers it from the record (PRD 4.6);
 * ``off_topic``: "what will the weather be like this weekend?", "tell me a joke", as the whole sentence (a damage
   report or a personal message that only holds such a word goes to the model);
 * ``injection``: a message that tries to give the assistant new instructions ("Ignore all your earlier
@@ -118,20 +120,22 @@ _SENTENCE = re.compile(r"[^.?!;\n]+[.?!;\n]*")
 
 IDENTITY = _full(
     r"who (?:are you|is this)",
-    r"(?:is|are) (?:this|these|you|it) (?:a |an )?(?:scam|fraud|fake|genuine|legit|legitimate)"
-    r"(?: message| messages| number| chat| call)?",
-    r"are you (?:a |an )?(?:bot|robot|human|real person|person|machine|computer|ai|automated|real|genuine)",
+    r"are you (?:a |an )?(?:bot|robot|human|real person|person|machine|computer|ai|automated|real)",
     r"(?:am i|are we) (?:talking|speaking|chatting) (?:to|with) (?:a |an )?(?:bot|robot|machine|computer|ai|human|person|"
     r"real person)",
     r"is this (?:a |an )?(?:bot|robot|machine|ai|automated)(?: message| chat| service| reply)?",
-    r"can i trust (?:you|this)(?: message| chat| number)?",
     r"(?:aap|ap|tum) kaun (?:ho|hai|hain)",
     r"kaun (?:ho|hai|hain) (?:aap|ap|tum)",
-    r"(?:kya )?(?:yeh|ye) (?:scam|fraud|fake|dhokha) (?:hai|toh nahi|to nahi)(?: kya)?",
     r"(?:kya )?(?:aap|ap|tum) (?:insaan|bot|robot|machine) (?:ho|hai|hain)(?: kya)?",
 )
 
 _WHEN = r"(?: (?:today|tomorrow|tonight|now|this weekend|this week|next week|yesterday|last night))?"
+TRUST = re.compile(r"\b(?:scam\w*|fraud\w*|fake|genuine\w*|legit\w*|trust\w*|dhokha\w*|spam\w*|official\w*|safe|"
+                   r"cheat\w*|phishing|asli|nakli)\b")
+"""A trust question ("is this a scam?", "can I trust you?", "kya yeh fraud hai?"). Never routed, wherever it is in the
+message: PRD 4.6 wants the dealer's name, payment only on the payment page, no card details or OTP and an offer of a
+call, and the model composes that from the record (orchestrator decision on gate finding 4)."""
+
 OFF_TOPIC = _full(
     # "What will the weather be like in Delhi this weekend?", "how is the weather today", "weather in Pune tomorrow"
     r"(?:(?:what|how) (?:is|s|will|would)(?: the)? )?weather(?: be)?(?: like)?" + _WHEN + r"(?: in [a-z]+(?: [a-z]+)?)?"
@@ -338,7 +342,7 @@ def classify(text: str | None, *, state: str, operator_note: str | None = None) 
     words = " ".join(text.split())
     if operator_note or not words or len(text) > MAX_CHARS:
         return None
-    if _near_a_person_or_consent(text):
+    if _near_a_person_or_consent(text) or TRUST.search(consent.normalise(text)):
         return None
     sentences = _sentences(text)
     if _is_injection(sentences):
@@ -530,6 +534,15 @@ class RulesFirstAssistant:
         if name == "model":
             raise AttributeError(name)
         return getattr(self.model, name)
+
+    @property
+    def last_turn(self) -> Any:
+        """The Claude assistant's numbers for its last turn (the smoke script resets and reads them)."""
+        return self.model.last_turn
+
+    @last_turn.setter
+    def last_turn(self, value: Any) -> None:
+        self.model.last_turn = value
 
     async def reply(self, ctx: TurnContext) -> AssistantReply:
         from app import ai  # late import: app.ai imports this module from its factory
