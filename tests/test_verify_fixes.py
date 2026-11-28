@@ -529,9 +529,11 @@ STILL_AN_OPT_OUT = [
     "STOP", "stop", "Stop please", "unsubscribe", "I want to opt out", "do not message me again", "remove my number",
     "do not message me", "don't text me", "no more messages", "leave me alone", "message mat karo", "band karo",
     "mat bhejo", "Please stop sending me messages.", "Can you stop messaging me?", "please unsubscribe me, thanks",
-    "why do you keep sending these, stop sending me messages", "I want to unsubscribe, how do I do that?",
+    "why do you keep sending these, stop sending me messages",
     "don't message me I am not interested", "do not message me. I am not interested",
 ]
+# A wish and a question in one sentence. Until RR-23 this opted the owner out; now the confirm card asks.
+ASKED_ABOUT = ["I want to unsubscribe, how do I do that?"]
 
 
 @pytest.mark.parametrize("words", NOT_AN_OPT_OUT)
@@ -544,6 +546,11 @@ def test_a_real_opt_out_is_still_matched(words) -> None:
     assert consent.is_opt_out(words) is True
 
 
+@pytest.mark.parametrize("words", ASKED_ABOUT)
+def test_a_wish_with_a_question_in_the_same_sentence_gets_the_confirm_card(words) -> None:
+    assert consent.is_opt_out(words) is False and consent.needs_opt_out_confirm(words) is True
+
+
 @pytest.mark.parametrize("words", NOT_AN_OPT_OUT[:11])
 def test_the_owner_who_asks_about_stopping_keeps_getting_messages(phone, conn, rohan, words) -> None:
     """Over HTTP, as the gates checker drove it. Before the fix each of these got "Done. You will not get
@@ -554,7 +561,10 @@ def test_the_owner_who_asks_about_stopping_keeps_getting_messages(phone, conn, r
     after = row(conn, rohan)
     assert after["opted_out_at"] is None and audit.list(conn, rohan, action="opted_out") == []
     assert all("You will not get renewal messages" not in body for body in texts(replies))
-    assert replies and replies[0]["answered_by"] == "simulated" and after["handled_by"] == "assistant"
+    # A wish for a break ("Do not message me before Friday ...") is answered in code since RR-23; the rest by the assistant.
+    by = "system" if consent.wants_a_break(words) else "simulated"
+    assert replies and replies[0]["answered_by"] == by and after["handled_by"] == "assistant"
+    assert "rows" not in replies[0]["body"], "no confirm card for a question or a wish to keep"
     assert "didn't follow" not in replies[0]["body"]["text"], replies[0]["body"]["text"]
 
 
@@ -587,7 +597,7 @@ def test_stop_after_a_closure_repeats_nothing_about_the_policy(phone, conn, roha
     )
     clock.advance(minutes=1)
     (again,) = phone.say(rohan, "hello?")
-    assert again["body"]["text"] == f"Messages are stopped for this number. To start them again, contact {PARTNER}."
+    assert again["body"]["text"] == f"Messages are stopped for this number. To start them again, reply START or contact {PARTNER}."
     for said in (confirmation["body"]["text"], again["body"]["text"]):
         for detail in ("DL3CAB1234", "DL3C", "Dec 2026", "Dwarka", "HDFC", "Nexon", "Rohan"):
             assert detail not in said
@@ -995,3 +1005,20 @@ def test_moving_to_another_tab_closes_the_detail_panel_and_the_script_says_when_
     script = (ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
     (pay_row,) = [line for line in script.splitlines() if line.startswith("| 6:30 |")]
     assert "press **Close** on Rohan's panel" in pay_row and pay_row.index("**Close**") < pay_row.index("funnel")
+
+
+def test_a_link_token_that_looks_like_a_field_name_is_not_an_internal_name() -> None:
+    from app.ai.grounding import find_internal_names
+    link = "https://example.com/policies/3/pdf?t=ab12ek3_i3xyz&sig=q_w9"
+    assert find_internal_names(f"Here is the document: {link}") == []
+    assert find_internal_names(f"See ({link}).") == []
+    status = _issued_status(3)
+    book = build_ledger([status], today=clock.now())
+    real = status["result"]["policy"]["document_link"]
+    assert verify(f"Here is the document: {real}", book, language="en").banned == []
+
+
+def test_a_bare_internal_name_outside_a_link_is_still_caught() -> None:
+    from app.ai.grounding import find_internal_names
+    text = "The difference_vs_current is shown at https://example.com/a?t=ek3_i3 for you."
+    assert find_internal_names(text) == ["difference_vs_current"]

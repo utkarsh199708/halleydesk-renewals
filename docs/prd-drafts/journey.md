@@ -85,11 +85,11 @@ The simulator must respect real WhatsApp limits so the demo promises nothing the
 > You bought this policy through Demo Motors, Dwarka.
 > Reply STOP at any time to stop these messages.
 
-Buttons: **See renewal options** · **Remind me later** · **Not my car**
+Buttons: **View policy details** · **Remind me later** · **Not my car**
 
 The registration is partly masked until the owner engages, in case the number has changed hands.
 
-**Message 2. Check the record.** (Owner tapped "See renewal options".)
+**Message 2. Check the record.** (Owner tapped "View policy details".)
 
 > Thanks, Rohan. Please check what I have on record:
 > • Car: Tata Nexon 1.2 petrol, 2023, DL3CAB1234
@@ -165,7 +165,7 @@ Buttons: **Check again** · **Open payment link** · **Talk to a person**
 
 | Step | Needs a tap | Free text is for |
 |---|---|---|
-| Start | See renewal options, Remind me later, Not my car | "STOP", questions |
+| Start | View policy details, Remind me later, Not my car | "STOP", questions |
 | Check record | Yes, correct / I had a claim / Something is wrong | Describing what is wrong (passed to a person) |
 | Prices | Compare, See all, Help me choose | Any question; "show me X insurer"; "third party only" |
 | Change cover | Each add-on on or off; insured value from offered steps | Asking what an add-on is |
@@ -268,7 +268,7 @@ The person replies in the same thread; their messages are marked as from a perso
 > You can still renew. If you renew within 78 days, you keep your 25% No Claim Bonus.
 > Reply STOP at any time to stop these messages.
 
-Buttons: **See renewal options** · **Remind me later** · **Not my car**
+Buttons: **View policy details** · **Remind me later** · **Not my car**
 
 Differences from the main journey:
 

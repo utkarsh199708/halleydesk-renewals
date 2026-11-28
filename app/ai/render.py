@@ -203,7 +203,7 @@ def not_understood_twice(partner: str, language: str) -> str:
 def safe_fallback(language: str) -> str:
     """A reply with no figures at all, used if a drafted reply ever fails the figure check."""
     return _pick(language,
-                 "I can show you the renewal prices, compare insurers or explain a term. Tap See renewal options, or ask me.",
+                 "I can show you the renewal prices, compare insurers or explain a term. Tap View policy details, or ask me.",
                  "Main renewal prices dikha sakti hoon, insurers compare kar sakti hoon ya koi term samjha sakti hoon.")
 
 
@@ -456,10 +456,10 @@ def how_to_pay(state: str, status: dict[str, Any], language: str, *, list_follow
                      "kholiye aur Choose tap kijiye. Phir summary par \"Confirm aur pay\" tap karne se payment link banta "
                      "hai. Likhe hue message se main payment nahi le sakti.")
     return _pick(language,
-                 "You pay on a payment page, through a link in this chat. First tap See renewal options and choose an "
+                 "You pay on a payment page, through a link in this chat. First tap View policy details and choose an "
                  "insurer on the price card. Then Confirm and pay on the summary creates the payment link. I can't take "
                  "a payment from a typed message.",
-                 "Payment is chat ke link se, payment page par hota hai. Pehle See renewal options tap kijiye aur price card "
+                 "Payment is chat ke link se, payment page par hota hai. Pehle View policy details tap kijiye aur price card "
                  "par insurer chuniye. Phir summary par \"Confirm aur pay\" tap karne se payment link banta hai. Likhe hue "
                  "message se main payment nahi le sakti.")
 
@@ -917,7 +917,7 @@ def status(st: dict[str, Any], language: str) -> str:
                      f"Aapne {chosen['insurer_name']} chuna hai, {inr(chosen['premium'])}. Abhi tak koi payment nahi hua; "
                      f"jab chahein summary par Confirm and pay tap kijiye.")
     return _pick(language,
-                 "I don't see a payment for this renewal: nothing has been chosen or paid in this chat yet. Tap See "
-                 "renewal options to see today's prices.",
+                 "I don't see a payment for this renewal: nothing has been chosen or paid in this chat yet. Tap View "
+                 "policy details to see today's prices.",
                  "Is renewal par mujhe koi payment nahi dikh raha: is chat mein abhi tak kuch chuna ya pay nahi hua hai. "
-                 "Aaj ke prices ke liye See renewal options tap kijiye.")
+                 "Aaj ke prices ke liye View policy details tap kijiye.")
