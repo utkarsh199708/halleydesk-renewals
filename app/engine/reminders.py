@@ -113,7 +113,6 @@ def snooze_end(value: str | None) -> datetime | None:
     return clock.parse(value)
 
 
-
 def blocked(renewal_row: Mapping[str, Any], now: datetime | None = None) -> str | None:
     """Every check of the gate except quiet hours: the reason a reminder may not be sent, or None.
 
