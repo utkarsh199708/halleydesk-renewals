@@ -22,6 +22,7 @@ from typing import Any, Mapping
 from app import audit, clock, db
 from app.channel import templates
 from app.config import ROOT, get_settings
+from app.engine import rm_route
 from app.engine import send as outbound
 from app.engine import state
 from app.models import SendResult
@@ -90,6 +91,10 @@ def can_send(renewal_row: Mapping[str, Any], now: datetime | None = None) -> tup
         return False, NO_CONSENT
     if renewal_row["opted_out_at"]:
         return False, OPTED_OUT
+
+    held, held_reason = rm_route.can_send_automated(renewal_row)  # RR-80: after consent and opt-out
+    if not held:
+        return False, held_reason
 
     current = renewal_row["state"]
     if current == "closed":

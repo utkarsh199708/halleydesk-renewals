@@ -13,16 +13,32 @@ premium and still not messaged first, and the console says no manager is named.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import sqlite3
 from typing import Any, Mapping
 
 from app import audit, db
 from app.policy import segment
+from app.policy.posp import _readable, _visible
 
 ACTION = "rm_notified"
 KIND = "premium_rm_first"
 HELD = "Premium owner: the relationship manager makes the first contact, not the automated reminder"
+
+
+_SEEDING: contextvars.ContextVar[bool] = contextvars.ContextVar("rm_route_seeding", default=False)
+
+
+@contextlib.contextmanager
+def history_seeding():
+    """The demo seeder writes sample history through the real engine: inside this block the hold is off."""
+    token = _SEEDING.set(True)
+    try:
+        yield
+    finally:
+        _SEEDING.reset(token)
 
 
 def _record(value: Any) -> dict[str, Any]:
@@ -44,8 +60,10 @@ def manager_for(record: Any) -> dict[str, str] | None:
     if not segment.is_premium(record):
         return None
     block = record.get("relationship_manager")
-    if isinstance(block, Mapping) and " ".join(str(block.get("name") or "").split()):
-        return {"name": " ".join(str(block["name"]).split()), "phone_e164": str(block.get("phone_e164") or "")}
+    if isinstance(block, Mapping):
+        name = _visible(block.get("name"))
+        if _readable(name):  # a name with no visible letter or digit is no name: ask the v2.0 list
+            return {"name": name, "phone_e164": _visible(block.get("phone_e164")).replace(" ", "")}
     from app.v2 import get_adapter
 
     found = get_adapter().relationship_manager_for((record.get("dealer") or {}).get("dealer_code"))
@@ -60,33 +78,46 @@ def case_view(record: Any) -> dict[str, Any]:
 
 
 def can_send_automated(renewal_row: Mapping[str, Any]) -> tuple[bool, str | None]:
-    """May the automated reminder go first? A premium case that has had no message is held for its manager."""
+    """The premium hold: a premium case that is due and has had no message is not sent the automated reminder.
+
+    This is only the hold. ``reminders.can_send`` runs the consent and opt-out checks first and calls this one.
+    """
+    if _SEEDING.get():
+        return True, None
     if isinstance(renewal_row, sqlite3.Row):
         renewal_row = dict(renewal_row)
     if not segment.is_premium(_record(renewal_row)):
         return True, None
-    if int(renewal_row.get("reminders_sent") or 0) > 0 or renewal_row.get("state") not in ("due", None):
+    if int(renewal_row.get("reminders_sent") or 0) > 0 or renewal_row.get("state") != "due":
         return True, None  # the owner is already in the flow (history, or they wrote first)
     return False, HELD
 
 
-def notify_first(conn: sqlite3.Connection, renewal_id: int) -> bool:
-    """Make the console notification entry for a premium renewal, once. Never commits.
+def hold_applies(renewal_row: Mapping[str, Any]) -> bool:
+    """True when the hold is what stops the first reminder: consented, not opted out, premium, due, none sent."""
+    if isinstance(renewal_row, sqlite3.Row):
+        renewal_row = dict(renewal_row)
+    consented = renewal_row.get("consent_opted_in") and renewal_row.get("consent_at") and renewal_row.get("consent_source")
+    if not consented or not renewal_row.get("mobile") or renewal_row.get("opted_out_at"):
+        return False
+    return not can_send_automated(renewal_row)[0]
 
-    Returns True when an entry was made now, False when the case is not premium or was notified before.
+
+def notify_first(conn: sqlite3.Connection, renewal_id: int) -> bool:
+    """Make the console notification entry for a held premium renewal, once. Never commits.
+
+    Returns True when an entry was made now. False when the hold does not apply (not premium, opted out,
+    no consent, already past the first message) or the manager was notified before.
     """
-    row = conn.execute("SELECT record FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
-    if row is None:
+    row = conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
+    if row is None or not hold_applies(row):
         return False
     record = _record(row["record"])
-    why = segment.reason(record)
-    if why is None:
-        return False
     if conn.execute(
         "SELECT 1 FROM audit_log WHERE renewal_id = ? AND action = ? LIMIT 1", (renewal_id, ACTION)
     ).fetchone():
         return False
-    audit.record(conn, renewal_id, "system", ACTION, {"kind": KIND, "reason": why, "manager": manager_for(record)})
+    audit.record(conn, renewal_id, "system", ACTION, {"kind": KIND, "reason": segment.reason(record), "manager": manager_for(record)})
     return True
 
 

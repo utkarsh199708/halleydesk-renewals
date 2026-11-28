@@ -11,7 +11,9 @@ from __future__ import annotations
 import os
 from typing import Any, Mapping
 
-PREMIUM_MAKES: tuple[str, ...] = ("Land Rover", "Jaguar")
+from app.policy.posp import _visible
+
+PREMIUM_MAKES: tuple[str, ...] = ("Land Rover", "Jaguar", "Jaguar Land Rover", "JLR")
 """Makes whose owners go to a relationship manager (the demo's synthetic list)."""
 
 PREMIUM_MODELS: tuple[tuple[str, str], ...] = ()
@@ -21,7 +23,8 @@ VIP_REASON = "VIP owner"
 
 
 def _norm(value: Any) -> str:
-    return " ".join(str(value or "").split()).casefold()
+    """Case-folded, invisible characters dropped, every space removed: ``Land\u200b Rover`` is ``landrover``."""
+    return "".join(_visible(value).split()).casefold()
 
 
 def _makes() -> set[str]:
@@ -41,11 +44,11 @@ def reason(record: Any) -> str | None:
     vehicle = _section(record, "vehicle")
     make = _norm(vehicle.get("make"))
     if make and make in _makes():
-        return " ".join(str(vehicle["make"]).split())
+        return _visible(vehicle["make"])
     model = _norm(vehicle.get("model"))
     for listed_make, listed_model in PREMIUM_MODELS:
         if make and make == _norm(listed_make) and model == _norm(listed_model):
-            return f"{' '.join(str(vehicle['make']).split())} {' '.join(str(vehicle['model']).split())}"
+            return f"{_visible(vehicle['make'])} {_visible(vehicle['model'])}"
     return None
 
 

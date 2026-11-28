@@ -381,6 +381,18 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
         conn.close()
 
 
+def _notify_if_held(renewal_id: int, reason: str | None) -> None:
+    """RR-80: a reminder refused by the premium hold makes the manager's console entry (once). Other refusals make none."""
+    if reason != rm_route.HELD:
+        return
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            rm_route.notify_first(conn, renewal_id)
+    finally:
+        conn.close()
+
+
 @router.get("/rm-notifications")
 def rm_notifications() -> dict[str, Any]:
     """Premium owners whose relationship manager was notified first (RR-80)."""
@@ -396,15 +408,11 @@ def remind(renewal_id: RenewalId) -> dict[str, Any]:
     """Send the next reminder as the operator. A refusal is a normal answer: ``sent`` false with the reason."""
     conn = db.connect()
     try:
-        row = _require(conn, renewal_id)
-        ok, why = rm_route.can_send_automated(row)  # RR-80: a premium owner is not sent the automated reminder first
-        if not ok:
-            with db.transaction(conn):
-                rm_route.notify_first(conn, renewal_id)
-            return _scrub({"sent": False, "reason": why, "step": None, "relationship_manager": rm_route.case_view(row["record"])})
+        _require(conn, renewal_id)
     finally:
         conn.close()
     result = reminders.send_reminder(renewal_id, "operator")
+    _notify_if_held(renewal_id, result.reason)
     if result.sent:
         from app import ai
 
@@ -518,6 +526,7 @@ def remind_bulk(body: BulkRemindBody) -> dict[str, Any]:
             results.append({"renewal_id": renewal_id, "owner_name": None, "sent": False, "reason": "There is no such renewal."})
             continue
         outcome = reminders.send_reminder(renewal_id, "operator")
+        _notify_if_held(renewal_id, outcome.reason)
         results.append(
             {"renewal_id": renewal_id, "owner_name": found["owner_name"], "sent": bool(outcome.sent), "reason": outcome.reason}
         )

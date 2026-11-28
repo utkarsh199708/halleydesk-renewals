@@ -414,6 +414,13 @@ def builds() -> int:
 
 
 def _build(*, empty_first: bool) -> dict[str, Any]:
+    from app.engine import rm_route
+
+    with rm_route.history_seeding():  # RR-80: sample history goes through the engine, so the premium hold is off
+        return _build_inner(empty_first=empty_first)
+
+
+def _build_inner(*, empty_first: bool) -> dict[str, Any]:
     """Empty (when asked), import, write the background, drive the cast, restore the clock, audit the reset."""
     global _builds
     from app import ai
