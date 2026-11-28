@@ -26,7 +26,7 @@ Answer values: **In place**, **Partly in place**, **Planned**, **TBD**.
 | Q09 | Are security headers set? | In place | nosniff, no-referrer, SAMEORIGIN framing, no-store caching, and a content security policy with hashed inline scripts on every page (`app/security.py`, `SecurityHeadersMiddleware`) |
 | Q10 | Is request size limited? | In place | Bodies over 64 KB are refused (`app/security.py`, `BodyLimitMiddleware`) |
 | Q11 | Are dependencies pinned? | In place | Exact versions (`requirements.txt`). Automated vulnerability scanning of dependencies is Planned |
-| Q12 | Does the container run as a non-root user? | In place | User `renewals`, uid 10001 (`Dockerfile`) |
+| Q12 | Does the container run as a non-root user? | In place | User renewals, uid 10001 (`Dockerfile`) |
 | Q13 | Independent penetration testing? | Planned | CERT-In-empanelled firm every 6 months (`vapt-plan.md`); none run yet |
 | Q14 | Is there automated testing of security checks? | In place | Test suite under `tests/`, including the product rules through the HTTP API (`tests/test_enforcement.py`), consent (`tests/test_consent.py`) and repository hygiene (`tests/test_hygiene.py`) |
 
@@ -36,16 +36,16 @@ Answer values: **In place**, **Partly in place**, **Planned**, **TBD**.
 |---|---|---|---|
 | Q15 | How are secrets stored? | In place | Read from environment variables; the signing secret falls back to a file created with owner-only permissions; settings never hold the AI key itself (`app/config.py`, `app/security.py`) |
 | Q16 | Are secrets kept out of logs and source control? | In place | The security module never logs or returns the secret, access code or a token (`app/security.py`); a test scans the repository for key-shaped strings (`tests/test_hygiene.py`) |
-| Q17 | Secret rotation? | Partly in place | Changing `RENEWALS_SECRET` voids all links and changing `RENEWALS_ACCESS_CODE` ends all sessions (`app/security.py`). A scheduled rotation process is Planned |
+| Q17 | Secret rotation? | Partly in place | Changing RENEWALS_SECRET voids all links and changing RENEWALS_ACCESS_CODE ends all sessions (`app/security.py`). A scheduled rotation process is Planned |
 
 ## Data protection
 
 | # | Question | Answer | Detail and evidence |
 |---|---|---|---|
-| Q18 | Is owner consent checked before contacting an owner? | In place | No reminder without a consent flag, date and source, and none after an opt-out (`app/engine/consent.py`, `can_send`) |
+| Q18 | Is owner consent checked before contacting an owner? | In place | No reminder without a consent flag, date and source, and none after an opt-out (`app/engine/reminders.py`, `can_send`) |
 | Q19 | Can owners opt out by message? | In place | STOP and similar instructions are recognised and stop messages (`app/engine/consent.py`, `opt_out_intent`) |
-| Q20 | Is personal data minimised in messages? | Partly in place | Registration numbers are masked in reminder templates (`app/channel/templates.py`, `mask_registration`). A full review of what is sent to the AI provider is part of OPEN DECISION 1 |
-| Q21 | Encryption in transit? | Partly in place | The AI client uses HTTPS (`requirements.txt`, `anthropic`); the app sets Secure cookies behind HTTPS (`app/api/auth.py`). TLS for the app itself is provided by hosting, TBD (OPEN DECISION 2) |
+| Q20 | Is personal data minimised in messages? | Partly in place | Registration numbers are masked in reminder templates (`app/channel/templates.py`, `mask_registration`). They are not masked for the AI: its tool results carry the owner's first name and the full registration number, never the mobile number or email (`app/ai/tools.py`, `get_renewal`). A full review of what is sent to the AI provider is part of OPEN DECISION 1 |
+| Q21 | Encryption in transit? | Partly in place | The AI client uses HTTPS (the anthropic client, `requirements.txt`); the app sets Secure cookies behind HTTPS (`app/api/auth.py`). TLS for the app itself is provided by hosting, TBD (OPEN DECISION 2) |
 | Q22 | Encryption at rest? | TBD | The database is a SQLite file (`app/db.py`); encryption at rest depends on hosting (OPEN DECISION 2) |
 | Q23 | Data residency? | TBD | OPEN DECISION 1 (AI) and OPEN DECISION 2 (hosting), `open-decisions.md` |
 | Q24 | Retention and deletion? | TBD | No automatic deletion today; periods are OPEN DECISION 3 |

@@ -38,9 +38,10 @@ flowchart LR
 | 1, 9 | Message text, owner's number | Yes, via the channel provider (pilot) | Pilot: HTTPS and signed webhook (Planned, `docs/whatsapp-go-live.md`). Today: simulated, in-process |
 | 2 | Inbound message | No | Request body capped at 64 KB (`app/security.py`) |
 | 3 | Message, renewal record | No | Stored in SQLite on the host; encryption at rest depends on hosting (TBD) |
-| 4 | Owner's message and the facts needed to answer (vehicle, quotes, dates) | Yes, to the AI provider, only when a key is set | HTTPS by the provider's client library; key read only from an environment variable (`app/config.py`). Registration numbers in reminder templates are masked (`app/channel/templates.py`) |
+| 4 | Owner's message and the assistant's tool results: the owner's first name, the full registration number, vehicle, insurer, quotes and dates; never the mobile number or email (`app/ai/tools.py`, module docstring and `get_renewal`) | Yes, to the AI provider, only when a key is set | HTTPS by the provider's client library; key read only from an environment variable (`app/config.py`). Tools are bound to the one renewal in the conversation (`app/ai/tools.py`) |
 | 5, 6 | Draft and checked reply | No | Figures and insurer claims are checked against engine facts before sending (`app/ai/`) |
 | 7 | Actor, action, time, detail | No | Append-only: no update or delete function (`app/audit.py`) |
+| 8 (reminders) | Reminder templates to the owner | Yes, via the channel provider (pilot) | Registration numbers are masked in reminder templates (`app/channel/templates.py`, `mask_registration`) |
 | Pay link | Signed token with ids only, no personal details | Yes, to the owner | HMAC-SHA256 signed with expiry (`app/security.py`) |
 | Console | Funnel, timelines, records | To the broker's staff | Access-code gate, rate-limited login, security headers (`app/security.py`) |
 
