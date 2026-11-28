@@ -19,6 +19,10 @@ bans. They are recognised by the SHA-256 of the lower-cased token instead (``_HA
 Two patterns add evidence, each with a guard: a verb stem before "do / de / dijiye" ("bhej do", "hata do"; an English
 do-question such as "What does Bata do?" is not one), and a verb ending (-ao, -ega, -egi) on a word of five letters or more that is
 not a known English word or name (mega, Omega, Vega, Rao).
+
+``direction_slips`` is a separate check on a Hinglish (or English) reply, not part of ``detect``: a verb that goes against the two
+amounts it joins ("₹3,548 se badhkar ₹0", RR-127). Nothing in ``app/`` calls it yet: the reply check (``app.ai.grounding``) belongs
+to another branch, and the one-line hook is described in the RR-127 report.
 """
 from __future__ import annotations
 
@@ -139,6 +143,86 @@ def detect(text: str | None) -> str:
     return "hinglish" if hinglish_evidence(text) else "en"
 
 
+# A verb that goes the wrong way (RR-127): "NCB discount ₹3,548 se badhkar ₹0 ho gaya" says the discount rose to zero. For a pair
+# of amounts joined by "se" ("from"), the verb between them must go the way the amounts go. Only the verb stems that cannot mean
+# the other thing in a sentence about an amount are listed; a verb that is neither ("se ₹0 ho gaya") is not checked.
+_AMOUNT = r"(?:(?:₹|\brs\.?|\binr)\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?%)"
+# "badhiya" (good) and "ghatiya" (poor) are not the verbs: only the verb forms are listed
+_RISE_WORDS = r"badh(?:kar|ke|akar|a|ta|ti|te|i|na|ne)?|zyada\s*ho\w*|upar\s*ja\w*|chadh\w*|increas\w*|rose|ris\w+|raised"
+_FALL_WORDS = r"ghat(?:kar|ke|akar|a|ta|ti|te|i|na|ne)?|kam\s*ho\w*|neeche\s*ja\w*|gir\w*|utar\w*|decreas\w*|fell|fallen|drop\w*|reduc\w*"
+_RISES = rf"(?:{_RISE_WORDS}|(?:went|goes|go|came|come)\s+up)"
+_FALLS = rf"(?:{_FALL_WORDS}|(?:went|goes|go|came|come)\s+down)"
+_HI_FROM_TO = re.compile(rf"({_AMOUNT})\s+se\s+((?:\w+\s?){{1,3}}?)\s*({_AMOUNT})", re.I)
+_EN_FROM_TO = re.compile(rf"\b({_RISES}|{_FALLS})\s+from\s+({_AMOUNT})\s+to\s+({_AMOUNT})", re.I)
+_VERB = {"rise": re.compile(rf"^(?:\w+\s+)?{_RISES}\b", re.I), "fall": re.compile(rf"^(?:\w+\s+)?{_FALLS}\b", re.I)}
+
+
+def _value(amount: str) -> float:
+    """The number in an amount: "₹3,548" and "Rs. 9,000" are 3548 and 9000 (the point of "Rs." is not a decimal point)."""
+    number = re.sub(r"^\s*(?:₹|rs\.?|inr)\s*", "", amount, flags=re.I)
+    return float(re.sub(r"[^\d.]", "", number))
+
+
+def direction_slips(text: str | None) -> list[str]:
+    """The places where a verb of rising or falling goes against the two amounts it joins: "₹3,548 se badhkar ₹0" (rose, but
+    fell), "₹14,948 se ghatkar ₹15,508" (fell, but rose); the same for "rose from ₹3,548 to ₹0". Each is the snippet that holds
+    it. An empty list means nothing was found: a verb the check does not know, or amounts that are not paired, are not checked."""
+    found: list[str] = []
+    for match in _HI_FROM_TO.finditer(text or ""):
+        start, verb, end = match.group(1), match.group(2).strip(), match.group(3)
+        rises, falls = bool(_VERB["rise"].match(verb)), bool(_VERB["fall"].match(verb))
+        if rises == falls:                   # no known verb, or both: nothing to say
+            continue
+        before, after = _value(start), _value(end)
+        if (rises and after < before) or (falls and after > before):
+            found.append(match.group(0))
+    for match in _EN_FROM_TO.finditer(text or ""):
+        verb, start, end = match.group(1), match.group(2), match.group(3)
+        rises = bool(_VERB["rise"].match(verb))
+        before, after = _value(start), _value(end)
+        if before != after and (after < before if rises else after > before):
+            found.append(match.group(0))
+    return found
+
+
 def pick(language: str | None, en: str, hi: str) -> str:
     """The English or the Hinglish copy of an owner-visible string."""
     return hi if language == "hinglish" else en
+
+
+# --------------------------------------------------------------------------
+# RR-74: Hindi and Marathi. ``detect`` above is unchanged (Devanagari still means a Roman-script Hinglish reply);
+# these two helpers only tell the engine which Devanagari language it read, and whether the owner asked for one.
+# --------------------------------------------------------------------------
+
+# Marathi function words that Hindi does not use (Hindi has है/हैं/मुझे/नहीं/क्या/आप).
+_MARATHI_MARKERS = {"आहे", "आहेत", "मला", "तुम्ही", "नाही", "काय", "करायचे", "करायची", "हवे", "हवी", "तुमची", "तुमचा", "माझी", "माझा", "आणि", "होते", "मध्ये"}
+_HINDI_MARKERS = {"है", "हैं", "मुझे", "नहीं", "क्या", "आप", "करना", "चाहिए", "और", "मेरी", "मेरा", "में", "हूँ", "करें"}
+_ASKS = (("mr", re.compile(r"\bmarathi\b|मराठी")), ("hi", re.compile(r"\bhindi\b|हिंदी|हिन्दी")))
+
+
+def devanagari_language(text: str | None) -> str | None:
+    """'mr' or 'hi' for a message written in Devanagari (Marathi when it holds a Marathi-only word); None for any other text."""
+    if not is_devanagari(text):
+        return None
+    words = set(re.findall(r"[ऀ-ॿ]+", text or ""))
+    return "mr" if words & _MARATHI_MARKERS and len(words & _MARATHI_MARKERS) >= len(words & _HINDI_MARKERS) else "hi"
+
+
+def requested_language(text: str | None) -> str | None:
+    """'hi' or 'mr' when the owner names the language they want ("reply in Hindi", "मराठी मध्ये बोला"); otherwise None."""
+    lowered = (text or "").lower()
+    for code, pattern in _ASKS:
+        if pattern.search(lowered):
+            return code
+    return None
+
+
+_ASKS_FOR_CHOICE = re.compile(r"\b(?:hindi|marathi|language|languages|bhasha|bhasa|bhaasha)\b|भाषा|हिंदी|हिन्दी|मराठी")
+
+
+def asks_for_language_choice(text: str | None) -> bool:
+    """True for a short typed request such as 'hindi', 'marathi', 'language', 'bhasha', 'भाषा' or 'हिंदी में'. A longer
+    message that merely mentions a language ('which language is the policy document in?') is not a request."""
+    lowered = (text or "").strip().lower()
+    return bool(lowered) and len(lowered.split()) <= 4 and bool(_ASKS_FOR_CHOICE.search(lowered))

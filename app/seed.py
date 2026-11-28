@@ -34,6 +34,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Awaitable
 
 from app import audit, clock, db
+from app.channel import simulator_only  # RR-18: seeding never reaches a real channel
 from app.config import get_settings
 from app.models import InboundMessage
 
@@ -464,7 +465,7 @@ def _build(*, empty_first: bool) -> dict[str, Any]:
 
 def reset() -> dict[str, Any]:
     """Empty every table and build the demo again. Returns ``{renewals, cast, background, reset_at}``."""
-    with _lock:
+    with _lock, simulator_only():
         if get_settings().tenant_id != "demo":
             return _build_synthetic_tenant(empty_first=True)
         return _build(empty_first=True)
@@ -472,7 +473,7 @@ def reset() -> dict[str, Any]:
 
 def seed_if_empty() -> bool:
     """Build the demo when the book has no renewals. Returns True when it was built."""
-    with _lock:
+    with _lock, simulator_only():
         conn = db.connect()
         try:
             has_rows = conn.execute("SELECT 1 FROM renewals LIMIT 1").fetchone() is not None

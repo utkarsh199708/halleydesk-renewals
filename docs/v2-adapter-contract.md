@@ -24,7 +24,7 @@ Dates are ISO dates (`2026-12-25`). Times are ISO date-times with an offset, in 
 
 ## 2. Renewals due, IN: `RenewalDue`
 
-Unknown extra fields are accepted and ignored. Every field below is written in dotted form, for example `policy.idv` is the `idv` field inside the `policy` object.
+Unknown extra fields are accepted, kept and listed: they are stored with the record and named back to you (section 8), never refused. Every field below is written in dotted form, for example `policy.idv` is the `idv` field inside the `policy` object.
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
@@ -59,9 +59,20 @@ Unknown extra fields are accepted and ignored. Every field below is written in d
 | `dealer.brand_tier` | string | no | `passenger` or `luxury`. |
 | `dealer.workshop_cashless_insurers` | string[] | no | Panel codes of insurers with a cashless tie-up at this dealer's workshop. Absent means "not known" and the fact is not shown. |
 | `kyc.status` | string | no | `on_record` or `needed`. |
+| `qualified_person.person_id`, `qualified_person.name`, `qualified_person.role` | string | no, but no policy is issued without it | The responsible qualified person for this sale: `role` is `POSP` or `BQP`. See the note below. |
 | `_demo` | object | no | **Mock-only.** See below. |
 
 **The `_demo` block is mock-only.** The sample file may carry a `_demo` block per item (`expires_in_days`, `scenario`, `state_at_reset`, `history`). It exists so that dates in the demo are always relative to today. It is not part of the contract: v2.0 does not send it and we do not need it.
+
+**The qualified person (RR-68).** Every renewed policy names the responsible qualified person, a POSP (Point of Sales Person) or BQP (Broker Qualified Person), with their registration id and name. We take the person from `qualified_person` on the item; only when an item carries no block at all (absent, null, or every value blank) do we ask v2.0 for the dealer's person, through the optional call described below. A block that is present but incomplete (a missing or blank id or name, a role other than `POSP` or `BQP`, or an id or name made only of invisible characters, or a placeholder such as `N/A`, `None`, `null`, `TBD` or `Unknown`) is never replaced by the dealer's person. A block of the wrong type (a number for the id is read as text; a string, list or other value in place of the object) never stops the import: it is kept and judged when the policy is issued. If no complete, readable person is found this way, the policy is **not issued**: the engine brings in a person from the operations team instead, and nobody is made up. The person is printed on the policy document and written back in `RenewedPolicy.qualified_person`.
+
+**The dealer lookup is an optional fourth call, proposed, not one of the three above.** In the demo the mock adapter answers `qualified_person_for(dealer_code) -> {person_id, name, role} or null`. It is not part of the `PlatformAdapter` interface yet. An adapter without it is safe: every item that comes without a `qualified_person` block is refused at issue. So a real v2.0 should send the block on every item, and offer the call only as a fallback.
+
+**Fixing a refused renewal.** The import adds new renewals and never re-reads one already in the book. When a renewal was refused because its block was incomplete, correcting the person in v2.0 alone does not reach it: a person corrects it in v2.0 and on the renewal's stored record, then issues the policy. A renewal refused because no block came at all picks the fix up through the dealer lookup. Re-reading changed records from v2.0 is an open item.
+
+The rule is reported to apply from 1 January 2027 under the Insurance Intermediaries Amendment Regulations 2026. **To confirm with compliance:** the Gazette text, the exact start date, which role (POSP, BQP or both) must be named, and the id format. The demo applies the rule to every policy now.
+
+In the demo the persons are synthetic (ids such as `POSP-DEMO-0001`, names ending `(sample POSP)` or `(sample BQP)`), one per sample dealer. **Mock-only:** the sample file keeps the shape of the table above without this block, and the mock adapter adds each dealer's person to the items it serves.
 
 Sample item (shortened to the required fields):
 
@@ -105,6 +116,11 @@ Sample item (shortened to the required fields):
     "dealer_code": "DLR-001",
     "dealer_name": "Demo Motors North (sample dealer)",
     "city": "Sample City"
+  },
+  "qualified_person": {
+    "person_id": "POSP-DEMO-0001",
+    "name": "Sample Person (sample POSP)",
+    "role": "POSP"
   }
 }
 ```
@@ -144,6 +160,7 @@ The key is built as `<renewal_id>-<event>-<n>`, where `n` counts how often that 
 | `renewal_id`, `idempotency_key` | string | |
 | `previous_policy_number` | string | The expiring policy from the IN record. |
 | `dealer_code` | string | So the dealer keeps the credit. |
+| `qualified_person.person_id`, `qualified_person.name`, `qualified_person.role` | string | The responsible POSP or BQP, as printed on the policy. Always sent; a policy without one is never issued (to confirm with compliance: the rule reported from 1 January 2027). |
 | `new_policy.policy_number` | string | Demo format `DEMO-<INSURER_CODE>-<YEAR>-<6 digits>`. |
 | `new_policy.insurer_code`, `new_policy.cover_type` | string | |
 | `new_policy.start_date`, `new_policy.end_date` | date | |
@@ -165,6 +182,7 @@ Sample:
   "idempotency_key": "V2-RNW-000123-renewed_policy-1",
   "previous_policy_number": "DEMO-INSURER_A-2025-123456",
   "dealer_code": "DLR-001",
+  "qualified_person": {"person_id": "POSP-DEMO-0001", "name": "Sample Person (sample POSP)", "role": "POSP"},
   "new_policy": {
     "policy_number": "DEMO-INSURER_B-2026-654321",
     "insurer_code": "INSURER_B",
@@ -174,7 +192,7 @@ Sample:
     "idv": 780000,
     "ncb_percent": 35,
     "addons": ["zero_dep"],
-    "premium": {"own_damage": 12000, "ncb_discount": -3000, "addons": 2500,
+    "premium": {"own_damage": 12000, "ncb_discount": 3000, "addons": 2500,
                 "third_party": 7000, "net": 18500, "gst": 3330, "total": 21830}
   },
   "payment": {
@@ -222,7 +240,7 @@ Refused:
 
 ## 6. Idempotency and retries
 
-Every push carries an `idempotency_key`. The same key sent twice is stored once: the second answer is `accepted: false` with code `DUPLICATE`, which a sender treats as "already done". Keys are unique across both kinds of push. OUT calls go through an outbox with retry, so a v2.0 outage never blocks an owner. The demo records to the same table without a retry worker.
+Every push carries an `idempotency_key`. The same key sent twice is stored once: the second answer is `accepted: false` with code `DUPLICATE`, which a sender treats as "already done". Keys are unique across both kinds of push. OUT calls go through an outbox with retry, so a v2.0 outage never blocks an owner. The demo records to the same table without a retry worker; the real-transport adapter of section 8 retries with backoff and keeps an unanswered push in the outbox until it is acknowledged.
 
 ## 7. How the calls travel
 
@@ -287,3 +305,192 @@ request_issuance(renewal_id, v2_quote_ref, idempotency_key) ->
 ### What we never do
 
 In every option we never connect to insurers, never hold money and never issue a policy. Prices, the payment page and the issued policy all come from v2.0.
+
+## 8. The real-transport adapter (built against a contract stub)
+
+**Simulated: no real v2.0 is called.** The adapter for the pilot is built and tested, but only against a *contract stub*: a stand-in for v2.0 that binds 127.0.0.1 on a port from 4650 to 4699 and serves synthetic records (`tests/fixtures/v2_contract`). The demo still uses the mock of sections 1 to 7, and nothing in the demo changes until the customer's transport choice is known.
+
+| Part | File |
+|---|---|
+| Strict checks of every record and payload, both directions | `app/v2/validate.py` |
+| The client (`V2Client`) and the three transports | `app/v2/client.py` |
+| The contract stub, its servers and the fixture loaders | `app/v2/transport_stub.py` |
+| The importer, which can take the client instead of the mock | `app/v2/importer.py` (`import_due(conn, adapter=...)`, `import_due_report`) |
+
+### 8.1 One interface, three transports
+
+Section 7 lists three ways the calls can travel. All three are built behind one small interface (`fetch_page` and `send`), so the choice changes one setting and no product code.
+
+| Option | Transport | IN (renewals due) | OUT (status, renewed policy) |
+|---|---|---|---|
+| 1. An API we call | `HttpTransport` | `GET /v2/renewals-due?due_from=&due_to=&cursor=&limit=` | `POST /v2/status`, `POST /v2/renewed-policy` |
+| 2. A webhook they call | `WebhookTransport` + `WebhookInbox` | v2.0 posts `{"items": [...]}` to `POST /v2/webhook/renewals-due` on our side, signed | `POST` to v2.0's own address, as in option 1 |
+| 3. A scheduled file | `FileTransport` | `renewals_due_<YYYYMMDD>.json` in a folder; a later file wins for a renewal sent twice; a file still being written (any other name, such as `.part`) is not read | one JSON line per push in `v2_out_<YYYYMMDD>.jsonl`; v2.0's answers come back in `v2_acks_<YYYYMMDD>.json` |
+
+Paths and header names above are the stub's. They are placeholders for v2.0's own, which go in one table in `app/v2/client.py`.
+
+**Webhook signing.** Each delivery carries `X-V2-Timestamp` (an ISO date-time with an offset), `X-V2-Delivery` (unique per delivery) and `X-V2-Signature: sha256=<HMAC-SHA256 of "<timestamp>.<body>">`. A delivery with a wrong signature, no secret set on our side, or a timestamp more than five minutes away is refused with 401. A repeated delivery id is answered as a duplicate and stored once. The answer lists how many records were taken, the records set aside and the extra fields found. **Open item for the real webhook:** the signature covers the timestamp and the body but not `X-V2-Delivery`, so within the five minutes a captured delivery could be replayed under a new id and, since the newest copy of a renewal wins, overwrite a newer one. The real receiver should sign the delivery id as well (`<timestamp>.<delivery>.<body>`), or keep the newest copy by v2.0's own record time.
+
+**Settings are environment variable names only.** No value is written in the repository.
+
+| Name | Used for |
+|---|---|
+| `RENEWALS_V2_TRANSPORT` | `http`, `webhook` or `file`. Unset or `mock` keeps the demo's mock. |
+| `RENEWALS_V2_BASE_URL` | Option 1: v2.0's address. |
+| `RENEWALS_V2_OUTBOUND_URL` | Option 2: v2.0's address for our pushes. |
+| `RENEWALS_V2_API_TOKEN` | The bearer token we send (`Authorization: Bearer ...`), read at each call. |
+| `RENEWALS_V2_WEBHOOK_SECRET` | The shared secret that signs v2.0's deliveries to us, read at each delivery. |
+| `RENEWALS_V2_FILE_IN`, `RENEWALS_V2_FILE_OUT` | Option 3: the two folders. |
+| `RENEWALS_V2_TIMEOUT_SECONDS`, `RENEWALS_V2_MAX_ATTEMPTS`, `RENEWALS_V2_BASE_DELAY_SECONDS` | Call timeout and retry settings. |
+
+**Local only in this build.** `HttpTransport` refuses any address that is not on this machine (127.0.0.1, `localhost`, `::1`) and the demo's own port, and ignores proxy settings, so no call can leave the machine. Lifting that guard is a deliberate code change for the pilot, made once the customer names the transport and the address.
+
+### 8.2 Idempotency, retries and backoff
+
+* **Every outbound call carries its idempotency key**, in the payload and, over HTTP, in the `Idempotency-Key` header, and the same key on every attempt.
+* **Transient failures are retried with backoff**: a timeout, a dropped connection, HTTP 408, 425, 429 or 5xx. The wait after attempt *n* is `base_delay × 2^(n−1)` seconds, capped at `max_delay`; a `Retry-After` from v2.0 replaces it, still capped. The whole call never waits more than its time budget. The default is 4 attempts, 1 s base, 30 s cap and 60 s budget. The clock is injectable, so the tests name every wait without sleeping.
+* **Refusals are not retried**: HTTP 400, 401, 403, 404 and the like, an unreadable file, and v2.0's own `VALIDATION` or `UNKNOWN_RENEWAL` answers.
+* **Redirects are not followed.** A 3xx answer is a refusal: the address it names was never checked, and the token would go with it.
+* **A `Retry-After` that is not a plain number of seconds** (an HTTP date, `nan`, a negative number) is ignored, and the computed backoff is used.
+* **A refused push stays refused.** It is settled in the outbox with the refusal and `retry_pending()` does not send it again. After the cause is fixed (for example an expired token behind an HTTP 401), a person pushes it again with a new key.
+* **A feed that repeats a cursor, or does not end within 10,000 pages, stops the import** with an error that names the problem. Nothing is read for ever.
+* **Nothing is sent twice.** The `v2_outbox` row for a key is the ledger:
+  * a key already acknowledged is answered from the ledger and not sent again;
+  * a `DUPLICATE` answer means an earlier attempt got through (for example the answer was lost on the way back): the push counts as delivered, stored once;
+  * a key used again with a different payload is refused before sending;
+  * a push that runs out of attempts stays in the outbox with no answer, and `retry_pending()` sends it again later with the same key. An answered row is never sent again;
+  * an answer that does not match the `Ack` table is not taken as proof of storage: the push stays pending.
+* In the file option the outbound files are the ledger: a key already written is not written again, even from a fresh process with an empty outbox. A line cut off by a crash (even inside a multi-byte character) is skipped as unconfirmed and closed off, so later pushes carry on and `retry_pending()` writes that key again, once. **Open item before the file option is chosen:** a file push is settled as accepted when it is written; v2.0's ack file is read by `read_acks()` but not yet applied to the outbox, so a refusal there (for example `VALIDATION`) does not reach the ledger. Reconciling the ack file into the outbox is to be built with the file option.
+
+**Pilot note.** Today a push runs inside the engine's database transaction. With a real network, the pilot should send from a background outbox worker (`retry_pending()`) and keep the in-line retry budget short, so a slow v2.0 never holds the database.
+
+### 8.3 Strict checks, and fields we do not know (`extra_fields`)
+
+The data models of the demo are lenient on purpose. The adapter is not: it checks the raw JSON field by field against the tables of sections 2 to 5 before anything else.
+
+* **Dates** must be ISO calendar dates, `YYYY-MM-DD`: no day-first dates, no `20261225`, no date-times, no 30 February. A policy must end after it starts.
+* **Times** must be ISO date-times **with** an offset.
+* **Money must be whole rupees, written as a JSON integer.** `450000.5`, `450000.0`, `"450000"` and `true` are all refused. No amount may be negative: the bonus discount `ncb_discount` is a positive amount taken off (`net = own_damage - ncb_discount + addons + third_party`), in both directions, so a negative line is refused rather than read the wrong way round.
+* **Consent fields**: `customer.whatsapp_opt_in` must be a boolean; when it is `true`, `customer.opt_in_at` and `customer.opt_in_source` must both be there. A record without its consent record is not imported.
+* **Unknown extra fields are accepted, kept and listed**, in every object of the record, inside `qualified_person` too, and on the page itself (listed as `page.<name>`). They are stored with the record, listed per page as `extra_fields` (dotted paths) and per renewal in the `record_imported` audit row, and returned in the webhook answer. They are never refused. One placement differs: `policy.premium_breakdown` has a fixed set of lines, so an unknown line there (a cess, a cover we do not price) is kept beside it, in `policy.premium_breakdown_extra`, and listed under its own path, for example `policy.premium_breakdown.cess`. It is not added into any total.
+* A record that fails is **set aside and listed** (`rejected`: the renewal id, and each field path with a problem code: `missing`, `type`, `bad_date`, `bad_datetime`, `not_whole_rupees`, `bad_value`, `consent`, `order`). It is never half-imported, and a refusal names fields, never their values.
+* OUT payloads get the same checks before they leave. A status or renewed policy that breaks the contract is answered `VALIDATION` locally and nothing is sent.
+
+## 9. Open items: fields v2.0 may or may not hold
+
+The adapter assumes every field below. Each row has the question to settle with the broker's technology team. Until they are answered, the adapter is tested only against the contract stub and synthetic fixtures.
+
+Decided for this build, until v2.0's team answers (the more conservative choice each time):
+
+* **The bonus discount is a positive amount taken off**, in and out, as the rest of the product reads it. A negative `ncb_discount` is refused and listed, never read the wrong way round.
+* **The renewed policy is still sent** with `push_renewed_policy` as in section 4. If v2.0 issues the policy itself in the pilot, the call can be dropped then (see "In the pilot"); sending a record v2.0 does not need is safer than losing the dealer code and the journey times.
+* **The demo keeps the mock.** Nothing selects the real-transport client until the customer names the transport.
+* **The qualified person (RR-68) is taken in any shape and required going out.** A `qualified_person` block coming in is never refused by the strict check, whatever its shape: it is kept and judged when the policy is issued, where an incomplete one stops the issue (fail closed). A renewed policy without a complete person (`person_id`, `name`, `role` `POSP` or `BQP`) never leaves.
+
+| Field | Record | Adapter assumes | Question for v2.0's team |
+|---|---|---|---|
+| `renewal_id` | RenewalDue | string, required | Is there one stable id per renewal that never changes when the record is corrected? |
+| `policy` | RenewalDue | object, required | Does every renewal carry exactly one expiring policy? |
+| `policy.policy_number` | RenewalDue | string, required | Is the policy number unique across insurers, or only within one insurer? |
+| `policy.insurer_code` | RenewalDue | string, required | Which code list do you use for insurers, and can we have it? |
+| `policy.cover_type` | RenewalDue | string, one of `comprehensive`, `own_damage`, `third_party`, required | What are your own names for comprehensive, own damage only and third party only? |
+| `policy.start_date` | RenewalDue | date, required | Is the start date held as a calendar date, or as a date-time we must convert? |
+| `policy.expiry_date` | RenewalDue | date, required | Is the expiry date the last day of cover (inclusive), and held as a calendar date? |
+| `policy.idv` | RenewalDue | money, whole rupees, not negative, required | Is the insured value held in whole rupees, or in paise or with decimals? |
+| `policy.premium_total` | RenewalDue | money, whole rupees, not negative, optional | Do you hold last year's total premium including GST, in whole rupees? |
+| `policy.premium_breakdown` | RenewalDue | object, optional | Do you hold last year's premium line by line, or only the total? |
+| `policy.premium_breakdown.own_damage` | RenewalDue | money, whole rupees, not negative, optional | Is the own-damage line held separately, in whole rupees? |
+| `policy.premium_breakdown.ncb_discount` | RenewalDue | money, whole rupees, not negative, optional | Is the bonus discount held as a positive amount taken off, or as a negative line? |
+| `policy.premium_breakdown.addons` | RenewalDue | money, whole rupees, not negative, optional | Are add-on premiums held as one line or per add-on? |
+| `policy.premium_breakdown.third_party` | RenewalDue | money, whole rupees, not negative, optional | Is the third-party line held separately, in whole rupees? |
+| `policy.premium_breakdown.gst` | RenewalDue | money, whole rupees, not negative, optional | Is GST held as its own line, in whole rupees? |
+| `policy.ncb_percent` | RenewalDue | integer, 0 to 100, required | Is the no-claim bonus held as a whole percent on the expiring policy? |
+| `policy.addons` | RenewalDue | string[], required | Which add-on codes do you use, and can we have the list? |
+| `policy.claims_in_term` | RenewalDue | integer, 0 to, required | Do you hold the number of claims in the expiring term, or only a yes/no? |
+| `policy.last_claim_month` | RenewalDue | string, `YYYY-MM`, optional | Do you hold when the last claim was made, and to what precision? |
+| `policy.financier` | RenewalDue | string, optional | Do you hold the bank named on the policy (hypothecation), and when is it empty? |
+| `vehicle` | RenewalDue | object, required | Is the vehicle always present on the renewal record? |
+| `vehicle.registration_number` | RenewalDue | string, required | Is the registration number held without spaces, in capitals? |
+| `vehicle.make` | RenewalDue | string, required | Do you hold the make as free text or as a code from a list? |
+| `vehicle.model` | RenewalDue | string, required | Do you hold the model as free text or as a code from a list? |
+| `vehicle.variant` | RenewalDue | string, required | Do you hold the variant for every vehicle? |
+| `vehicle.fuel` | RenewalDue | string, required | Which fuel values do you use (petrol, diesel, CNG, electric, hybrid)? |
+| `vehicle.cubic_capacity` | RenewalDue | integer, 0 to, required | Is cubic capacity held for every vehicle, and as 0 for electric? |
+| `vehicle.manufacture_year` | RenewalDue | integer, 1950 to 2100, required | Do you hold the year of manufacture as a full year, such as 2022? |
+| `vehicle.registration_date` | RenewalDue | date, required | Is the registration date held as a calendar date? |
+| `vehicle.rto_code` | RenewalDue | string, required | Do you hold the registering office code, and in which shape? |
+| `vehicle.ex_showroom_price` | RenewalDue | money, whole rupees, not negative, optional | Do you hold an ex-showroom price at all (the demo rate card uses it; the pilot need not)? |
+| `customer` | RenewalDue | object, required | Is the owner always present on the renewal record, or only a customer id? |
+| `customer.customer_id` | RenewalDue | string, required | Is the customer id stable across policies and vehicles of one owner? |
+| `customer.full_name` | RenewalDue | string, required | Is the name held as one field, or as first and last name? |
+| `customer.mobile_e164` | RenewalDue | string, `+` and 8 to 15 numerals, required | Is the mobile held with the country code, and is it the number the consent was given for? |
+| `customer.email` | RenewalDue | string, optional | Do you hold an email, and may we show it to the operations team? |
+| `customer.preferred_language` | RenewalDue | string, one of `en`, `hi`, optional | Do you hold a preferred language, and with which codes? |
+| `customer.whatsapp_opt_in` | RenewalDue | boolean, required | Do you hold a yes/no messaging consent per owner, and is a missing value a no? |
+| `customer.opt_in_at` | RenewalDue | datetime, required when `customer.whatsapp_opt_in` is true | Do you hold when the consent was given, with the time zone? |
+| `customer.opt_in_source` | RenewalDue | string, required when `customer.whatsapp_opt_in` is true | Do you hold where the consent was given (form, call, app)? |
+| `dealer` | RenewalDue | object, required | Is the selling dealer always present on the renewal record? |
+| `dealer.dealer_code` | RenewalDue | string, required | Is the dealer code the one your commission and credit reports use? |
+| `dealer.dealer_name` | RenewalDue | string, required | Is the dealer name held as the name the owner knows? |
+| `dealer.city` | RenewalDue | string, required | Do you hold the dealer's city? |
+| `dealer.brand_tier` | RenewalDue | string, one of `passenger`, `luxury`, optional | Do you mark dealers as passenger or luxury, or should we not assume it? |
+| `dealer.workshop_cashless_insurers` | RenewalDue | string[], optional | Do you hold which insurers have a cashless tie-up at the dealer's workshop? |
+| `kyc` | RenewalDue | object, optional | Do you hold the owner's KYC state on the renewal record? |
+| `kyc.status` | RenewalDue | string, one of `on_record`, `needed`, optional | Which KYC states do you use, and is "on record" enough to renew without asking again? |
+| `qualified_person` | RenewalDue | any shape, judged at issue, optional | Do you hold the responsible POSP or BQP on every renewal, or only per dealer? |
+| `qualified_person.person_id` | RenewalDue | any shape, judged at issue, optional | Which registration id do you hold for the person, and in which format? |
+| `qualified_person.name` | RenewalDue | any shape, judged at issue, optional | Is the person's name held as registered? |
+| `qualified_person.role` | RenewalDue | any shape, judged at issue, optional | Do you mark the person as POSP or BQP, and with which values? |
+| `items` | Page | list of RenewalDue, required | Can you return renewals due as pages, in expiry order? |
+| `next_cursor` | Page | string, null on the last page, and the key is always there, optional | Do you page with an opaque cursor, a page number or an offset, and is it null on the last page? |
+| `renewal_id` | StatusUpdate | string, required | Will you take our status back against your own renewal id? |
+| `event` | StatusUpdate | string, one of `reminded`, `replied`, `quote_viewed`, `insurer_chosen`, `payment_pending`, `paid`, `issued`, `opted_out`, `opted_in`, `needs_person`, `closed`, required | Which of these events do you want, and do you have names of your own for them? |
+| `occurred_at` | StatusUpdate | datetime, required | Do you take times with an offset, or only in India time without one? |
+| `channel` | StatusUpdate | string, one of `whatsapp`, required | Do you record the channel of each step, and with which value for this chat? |
+| `detail` | StatusUpdate | free object, optional | Which details do you want with each event (reason, insurer code, premium)? |
+| `idempotency_key` | StatusUpdate | string, required | Do you de-duplicate on a key we send, and for how long do you remember keys? |
+| `renewal_id` | RenewedPolicy | string, required | Will you take the renewed policy against your own renewal id? |
+| `idempotency_key` | RenewedPolicy | string, required | Do you de-duplicate renewed policies on the same key as statuses? |
+| `previous_policy_number` | RenewedPolicy | string, required | Do you link the new policy to the expiring one by policy number? |
+| `dealer_code` | RenewedPolicy | string, required | Is the dealer code on the renewed policy what keeps the dealer's credit? |
+| `qualified_person` | RenewedPolicy | object, required | Do you need the responsible person back on the renewed policy, or do you already hold it? |
+| `qualified_person.person_id` | RenewedPolicy | string, required | Do you take the person's registration id in the same format you send? |
+| `qualified_person.name` | RenewedPolicy | string, required | Do you take the person's name as printed on the policy? |
+| `qualified_person.role` | RenewedPolicy | string, one of `POSP`, `BQP`, required | Do you take the role as POSP or BQP? |
+| `new_policy` | RenewedPolicy | object, required | When v2.0 issues the policy itself, do you still want this record from us at all? |
+| `new_policy.policy_number` | RenewedPolicy | string, required | Which policy number shape do your insurers issue? |
+| `new_policy.insurer_code` | RenewedPolicy | string, required | Is the insurer code the same list as on the renewal due? |
+| `new_policy.cover_type` | RenewedPolicy | string, one of `comprehensive`, `own_damage`, `third_party`, required | Is the cover type the same list as on the renewal due? |
+| `new_policy.start_date` | RenewedPolicy | date, required | Is the new start date the day after the old expiry, always? |
+| `new_policy.end_date` | RenewedPolicy | date, required | Is the end date the last day of cover (inclusive)? |
+| `new_policy.idv` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the new insured value in whole rupees? |
+| `new_policy.ncb_percent` | RenewedPolicy | integer, 0 to 100, required | Do you take the new bonus as a whole percent? |
+| `new_policy.addons` | RenewedPolicy | string[], optional | Do you take add-ons as the same codes as on the renewal due? |
+| `new_policy.premium` | RenewedPolicy | object, required | Do you take the premium line by line, or only the total? |
+| `new_policy.premium.own_damage` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the own-damage line in whole rupees? |
+| `new_policy.premium.ncb_discount` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the bonus discount as a positive amount or a negative line? |
+| `new_policy.premium.addons` | RenewedPolicy | money, whole rupees, not negative, required | Do you take add-on premiums as one line? |
+| `new_policy.premium.third_party` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the third-party line in whole rupees? |
+| `new_policy.premium.net` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the net premium, or work it out yourselves? |
+| `new_policy.premium.gst` | RenewedPolicy | money, whole rupees, not negative, required | Do you take GST as its own line, in whole rupees? |
+| `new_policy.premium.total` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the total, and must it equal the payment amount? |
+| `payment` | RenewedPolicy | object, required | When v2.0 runs the payment, do you still want the payment block from us? |
+| `payment.provider_ref` | RenewedPolicy | string, required | Which payment reference do you reconcile on? |
+| `payment.amount` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the amount in whole rupees, or in paise? |
+| `payment.paid_at` | RenewedPolicy | datetime, required | Do you take the payment time with an offset? |
+| `payment.method` | RenewedPolicy | string, required | Which payment method values do you use? |
+| `documents` | RenewedPolicy | object, optional | Do you want a link to the policy document, or the document itself? |
+| `documents.policy_pdf_url` | RenewedPolicy | string, optional | May a signed, expiring link be stored on your side, and for how long is it read? |
+| `documents.url_expires_at` | RenewedPolicy | datetime, optional | Do you need the link's expiry time? |
+| `journey` | RenewedPolicy | object, required | Do you want the journey times at all, or only the statuses? |
+| `journey.first_reminder_at` | RenewedPolicy | datetime, optional | Do you want the time of the first reminder? |
+| `journey.first_reply_at` | RenewedPolicy | datetime, optional | Do you want the time of the owner's first reply? |
+| `journey.issued_at` | RenewedPolicy | datetime, required | Is the issue time ours to send, or yours to tell us? |
+| `journey.tat_seconds` | RenewedPolicy | integer, optional | Do you measure turnaround in seconds, and from which moment? |
+| `journey.engaged_tat_seconds` | RenewedPolicy | integer, optional | Do you want the turnaround from the owner's first reply as well? |
+| `journey.assisted_by_person` | RenewedPolicy | boolean, required | Do you track whether a person from operations took part? |
+| `accepted` | Ack | boolean, required | Does every answer of yours say plainly whether the push was stored? |
+| `v2_reference` | Ack | string, optional | Do you give back a reference of your own for each stored push? |
+| `received_at` | Ack | datetime, optional | Do you give back when you stored it, with an offset? |
+| `code` | Ack | string, one of `DUPLICATE`, `VALIDATION`, `UNKNOWN_RENEWAL`, optional | Which refusal codes do you use, and is a repeated key answered as a duplicate rather than an error? |
+| `message` | Ack | string, optional | Are your refusal messages free of personal data, so we may log them? |
