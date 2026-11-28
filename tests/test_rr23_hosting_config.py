@@ -226,3 +226,44 @@ def test_the_hosting_readme_links_every_doc():
     for p in DOCS.glob("*.md"):
         if p.name != "README.md":
             assert p.name in readme, p.name
+
+
+def test_the_probe_does_not_follow_a_redirect():
+    """A loopback server answering 30x must not send the probe anywhere else."""
+    hits = []
+
+    class Target(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            hits.append(self.path)
+            body = json.dumps({"status": "ok"}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    target_port = _free_port()
+    target = HTTPServer(("127.0.0.1", target_port), Target)
+
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target_port}/healthz")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    redirect_port = _free_port()
+    redirect = HTTPServer(("127.0.0.1", redirect_port), Redirect)
+    for server in (target, redirect):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        result = subprocess.run([sys.executable, str(MON / "probe.py"), f"http://127.0.0.1:{redirect_port}"],
+                                capture_output=True, text=True, timeout=60)
+    finally:
+        target.shutdown()
+        redirect.shutdown()
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert hits == [], "the probe followed the redirect"

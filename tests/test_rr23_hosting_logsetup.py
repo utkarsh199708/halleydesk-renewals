@@ -147,3 +147,56 @@ def test_uvicorn_loggers_are_routed_through_the_same_formatter(capture):
     [line] = _lines(buf)
     assert line["logger"] == "uvicorn.error"
     _assert_clean(json.dumps(line))
+
+
+# ------------------------------------------------------------------------------------------- gate round 1 (RR-23)
+
+@pytest.mark.parametrize("call", [
+    lambda log: log.info("sent to %s", "00000-00117"),
+    lambda log: log.info("sent to %s", "00000.00117"),
+    lambda log: log.info("x", extra={"owner": "00000-00117"}),
+    lambda log: log.info("owner 00000 00117 replied"),
+    lambda log: log.info("owner (+91) 00000 00117"),
+    lambda log: log.info("owner 91 00000 00117"),
+    lambda log: log.info("owner 0 00000-00117"),
+    lambda log: log.info("owner (00000) 00117"),
+])
+def test_phone_numbers_split_by_spaces_hyphens_dots_or_brackets_are_masked(capture, call):
+    log, buf = capture
+    call(log)
+    out = buf.getvalue()
+    assert "00117" not in out and "00000" not in out, out
+    assert logsetup.PHONE_MASK in out
+
+
+def test_dates_times_and_counts_are_not_mistaken_for_phones(capture):
+    log, buf = capture
+    log.info("due %s at %s, %d of %d, took %.2f s", "2026-11-25", "10:00", 3, 5, 1.25)
+    assert json.loads(buf.getvalue())["msg"] == "due 2026-11-25 at 10:00, 3 of 5, took 1.25 s"
+
+
+@pytest.mark.parametrize("value", ["Nahi", "Haan", "Rohan", "owner@mail.example.com", "a.b@example.com"])
+def test_one_word_replies_names_and_emails_are_withheld(capture, value):
+    log, buf = capture
+    log.info("got %s", value)
+    log.info("x", extra={"owner_message": value, "customer_name": value, "state": value})
+    out = buf.getvalue()
+    assert value not in out, out
+
+
+def test_a_non_string_log_message_is_withheld(capture):
+    log, buf = capture
+    log.info({"text": OWNER_TEXT, "phone": OWNER_PHONE})
+    [line] = _lines(buf)
+    assert line["msg"] == logsetup.WITHHELD
+
+
+def test_credentials_in_connection_strings_are_masked(capture, monkeypatch: pytest.MonkeyPatch):
+    log, buf = capture
+    dsn = "postgres://renewals:planted-db-pw-0003@db.example.com/renewals"
+    monkeypatch.setenv("RENEWALS_DATABASE_URL", "postgres://renewals:planted-db-pw-0004@db.example.com/r")
+    log.info("connecting to %s", dsn)
+    log.info("db is " + dsn)
+    log.info("env db is " + "postgres://renewals:planted-db-pw-0004@db.example.com/r")
+    out = buf.getvalue()
+    assert "planted-db-pw" not in out, out

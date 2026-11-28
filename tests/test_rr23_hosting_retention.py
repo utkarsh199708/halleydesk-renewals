@@ -132,3 +132,12 @@ def test_an_unknown_class_or_missing_root_is_an_error(tmp_path: Path):
     missing = _run("--root", str(tmp_path / "missing"), "--class", "app-logs")
     assert unknown.returncode == 2 and "unknown class" in unknown.stderr
     assert missing.returncode == 2 and "not an existing folder" in missing.stderr
+
+
+def test_a_future_now_cannot_defeat_the_180_day_floor(tmp_path: Path):
+    """--now later than the real clock would make a young file look old; it is refused."""
+    now = time.time()
+    young = _make(tmp_path, "app-2026-11-27.log", 1, now)
+    result = _run("--root", str(tmp_path), "--class", "app-logs", "--now", "99999999999", "--apply")
+    assert result.returncode == 2 and "--now" in result.stderr
+    assert young.exists()
