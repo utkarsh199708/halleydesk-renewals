@@ -207,3 +207,43 @@ def test_tools_files_are_served(client) -> None:
     assert client.get("/js/console-tools.js").status_code == 200
     assert client.get("/css/console-tools.css").status_code == 200
     assert 'id="bulk-tools"' in client.get("/console").text
+
+
+# ------------------------------------------------------------ gate round 1
+
+HUGE = 2**63  # one past SQLite's largest integer
+
+
+def test_ids_beyond_sqlite_range_are_422_not_500(client, book) -> None:
+    for huge in (HUGE, 10**30):
+        assert client.post("/api/console/reminders/bulk", json={"renewal_ids": [huge]}).status_code == 422
+        assert client.get(f"/api/console/audit.csv?renewal_id={huge}").status_code == 422
+        assert client.get(f"/api/console/audit?renewal_id={huge}").status_code == 422
+        assert client.get(f"/api/console/renewals/{huge}").status_code == 422
+        assert client.post(f"/api/console/renewals/{huge}/remind").status_code == 422
+        assert client.post(f"/api/console/conversations/{huge}/takeover").status_code == 422
+        assert client.get(f"/api/console/messages/{huge}").status_code == 422
+    assert client.post("/api/console/reminders/bulk", json={"renewal_ids": [0]}).status_code == 422
+    assert client.get("/api/console/renewals/999999").status_code == 404  # an in-range unknown id is still a 404
+
+
+def test_bulk_ids_must_be_strict_integers(client, book) -> None:
+    for bad in (True, "1", 1.0, 1.5, None):
+        assert client.post("/api/console/reminders/bulk", json={"renewal_ids": [bad]}).status_code == 422, bad
+
+
+def test_audit_export_says_it_is_capped(client, book) -> None:
+    response = client.get("/api/console/audit.csv")
+    assert str(console.AUDIT_MAX_LIMIT) in response.headers["x-export-note"]
+    assert "newest" in response.headers["x-export-note"].lower()
+
+
+def test_gated_exports_and_bulk_work_once_logged_in(monkeypatch, app) -> None:
+    monkeypatch.setenv("RENEWALS_BIND_HOST", "0.0.0.0")
+    monkeypatch.setenv("RENEWALS_ACCESS_CODE", "test-access-code")
+    with TestClient(app, follow_redirects=False) as gated:
+        assert gated.get("/api/console/renewals.csv").status_code in (303, 401)
+        gated.post("/login", data={"code": "test-access-code"})
+        for path in ("/api/console/renewals.csv", "/api/console/audit.csv", "/api/console/dealers"):
+            assert gated.get(path).status_code == 200, path
+        assert gated.post("/api/console/reminders/bulk", json={"renewal_ids": []}).status_code == 422
