@@ -73,7 +73,7 @@ def parse_week(text: str) -> tuple[str, date]:
         monday = date.fromisocalendar(year, week, 1)
     except ValueError:
         raise ValueError(f"{year} has no ISO week {week}.") from None
-    return f"{year}-W{week:02d}", monday
+    return f"{year:04d}-W{week:02d}", monday
 
 
 def last_complete_week(now: datetime | None = None) -> str:
@@ -83,7 +83,7 @@ def last_complete_week(now: datetime | None = None) -> str:
         year, week, _ = (today - timedelta(days=7)).isocalendar()
     except (OverflowError, ValueError):
         raise ValueError("That day is outside the range this tool can read.") from None
-    return f"{year}-W{week:02d}"
+    return f"{year:04d}-W{week:02d}"
 
 
 def _window(week: str | None, now: datetime | None) -> tuple[str, date, date, str, str]:

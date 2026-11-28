@@ -24,13 +24,17 @@ sales calls. Part 2, the approved answer library, comes after RR-93 and is not b
 | The figures each tool returned (scalar values, by key) | Tool-result keys that name a prompt, system text, key, token, secret, history or signature |
 | | Signed pay links (cut to `/pay/(signed link hidden)`), `t=`/`token=`/`sig=` values, key-shaped strings |
 
-Phone numbers written inside any text are masked the same way, however they are grouped: a chain of
-digit groups joined by single spaces, dashes or dots, with or without `+91`, `91`, `0`, `00`, `(+91)`
-or `(0)`, is a phone number once it holds 10 digits or more (`00000 00195`, `000-000-0194`,
-`000.000.0193`, `+91 (0) 00000 00195`, `wa.me/910000000101`, `tel:+91-00000-00102`). Several numbers
-in a row are masked one by one. Dates and times (`2026-12-16`, `16/11/2026 10:30`), rupee amounts
-(`₹1,08,00,000`), decimals, and ids glued to a word (`DEMO-HDFC_ERGO-2025-100101`, `HR26DM0404`) are
-left as they are.
+Phone numbers written inside any text are masked the same way, however they are written. Masking is
+the default: a chain of digit groups joined by single spaces, dashes, dots, slashes or underscores,
+with or without `+91`, `91`, `0`, `00`, `(+91)` or `(0)`, is masked once it holds 10 digits or more,
+whatever letters stand around it (`00000 00195`, `000-000-0194`, `00000/00195`, `+91 (0) 00000 00195`,
+`MOB NO-0000000182`, `PH-+910000000181`, `WA-910000000179`, `0000000180pls`, `wa.me/910000000101`,
+`tel:+91-00000-00102`). Several numbers in a row are masked one by one. Only three things are left as
+they are: amounts after a currency sign or word (`₹1,08,00,000`, `Rs. 1200000000`, `INR 1200000000`),
+dates and times (`2026-12-16`, `16/11/2026 10:30`), and the product's own ids (`DEMO-HDFC_ERGO-2025-100101`,
+`DEMO-PAY-0A1B2C`, `V2-RNW-000101`, `q-1-SBI_GENERAL`, registrations such as `HR26DM0404`). Any other
+long number, for example another firm's reference, is masked too: hiding a number that was not a phone
+is the safe mistake.
 
 CSV is formula-safe: a cell that starts with `=`, `+`, `-`, `@`, a tab, carriage return or newline
 (also after leading spaces, and the full-width forms) gets a leading apostrophe. The masked mobile

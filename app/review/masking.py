@@ -14,23 +14,30 @@ from typing import Any
 
 MASK = "•"
 
-# Phone numbers. A number is a chain of digit groups joined by single separators (a space, a dash, a dot)
-# with an optional + or a bracketed country code, and "(0)" as a group: 00000 00195, 000-000-0194,
-# +91 (0) 00000 00195, (+91) 00000 00191, wa.me/910000000101. A chain of 10 or more digits is masked.
+# Phone numbers. A number is a chain of digit groups joined by single separators (a space, a dash, a dot,
+# a slash or an underscore) with an optional + or a bracketed country code, and "(0)" as a group:
+# 00000 00195, 000-000-0194, 00000/00195, +91 (0) 00000 00195, (+91) 00000 00191, wa.me/910000000101.
+# A chain of 10 or more digits is masked wherever it stands: after a label (MOB NO-, PH-+91, WA-),
+# glued to letters (ph0000000195, 0000000195pls), anywhere. The only exceptions are a rupee or other
+# amount, a date or time, and the product's own ids, which are set aside first (_KEEP).
 _GROUP = r"(?:\(\s?\+?\s?\d{1,4}\s?\)|\d+)"
-_SEP = r"(?:[ \u00a0]*[\-\u2010-\u2015][ \u00a0]*|\.|[ \u00a0]+)"
+_SEP = r"(?:[ \u00a0]*[\-\u2010-\u2015][ \u00a0]*|[./_]|[ \u00a0]+)"
 _CHAIN = re.compile(rf"\+?{_GROUP}(?:{_SEP}?{_GROUP})*")
 _ONE_GROUP = re.compile(_GROUP)
 _MIN_PHONE_DIGITS = 10
 _MAX_PHONE_DIGITS = 15
-# Dates and times are set aside first, so they are never read as part of a phone number.
-_DATE_TIME = re.compile(
-    r"(?<!\d)(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?)?"
+# Set aside before phone numbers are looked for: the product's own ids (policy numbers, payment refs,
+# v2.0 ids, quote ids, registration numbers), then dates and times.
+_KEEP = re.compile(
+    r"\bDEMO-[A-Z_]+-\d{4}-\d{6}\b|\bDEMO-PAY-[0-9A-F]{6}\b|\bV2-[A-Z]{3}-\d{6}\b|\bq-\d+-[A-Z_]+\b"
+    r"|\b[A-Z]{2}\d{1,2}[A-Z]{1,3}\d{4}\b"
+    r"|(?<!\d)(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:[+-]\d{2}:\d{2}|Z)?)?"
     r"|\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?"
     r"|\d{1,2}:\d{2}(?::\d{2})?)(?!\d)"
 )
+# An amount: a currency sign or word right before the digits (₹1200000000, Rs. 1200000000, INR 1200000000).
+_CURRENCY_BEFORE = re.compile(r"(?:[₹$€£]|(?<![A-Za-z])(?:[Rr][Ss]\.?|INR|inr))[ \u00a0]*$")
 _HOLD = "\ue000"  # a private-use character: not a letter or digit, never in real text we keep
-_CURRENCY = "₹$€£"
 _PAY_LINK = re.compile(r"(/pay/)[A-Za-z0-9_\-.%]+")
 _TOKEN_QUERY = re.compile(r"([?&])(t|token|sig|signature|key)=[^&\s\"']*")
 _KEYS = (
@@ -62,25 +69,9 @@ def scrub_text(text: str) -> str:
     return mask_phones_in(text)
 
 
-def _is_word(ch: str) -> bool:
-    return ch.isalnum() or ch == "_"
-
-
-def _part_of_something_else(text: str, start: int, end: int) -> bool:
-    """True when the digits at ``text[start:end]`` belong to an id, an amount or a decimal, not a phone."""
-    before = text[start - 1] if start > 0 else ""
-    before2 = text[start - 2] if start > 1 else ""
-    after = text[end] if end < len(text) else ""
-    after2 = text[end + 1] if end + 1 < len(text) else ""
-    if before and (_is_word(before) or before in _CURRENCY):
-        return True  # glued to a word (HR26DM0404) or an amount (₹1200000000)
-    if before and before in ".," and before2.isdigit():
-        return True  # the end of an amount or a decimal
-    if before and before in "-_" and (before2.isdigit() or before2.isupper() or before2 == "_"):
-        return True  # the tail of an id such as DEMO-HDFC_ERGO-2025-100101
-    if after and _is_word(after):
-        return True
-    return bool(after) and after in ".," and after2.isdigit()
+def _is_amount(text: str, start: int) -> bool:
+    """True when the digits starting at ``text[start]`` follow a currency sign or word."""
+    return bool(_CURRENCY_BEFORE.search(text[max(0, start - 8):start]))
 
 
 def _mask_chain(chain: str) -> str:
@@ -115,21 +106,24 @@ def _mask_chain(chain: str) -> str:
 
 
 def mask_phones_in(text: str) -> str:
-    """Every phone number inside ``text`` masked to its last two digits; dates, times, amounts and ids kept."""
+    """Every phone number inside ``text`` masked to its last two digits; dates, times, amounts and our ids kept.
+
+    Masking is the default: any chain of ten or more digits is hidden, whatever letters stand around it.
+    """
     held: list[str] = []
 
     def hold(found: re.Match[str]) -> str:
         held.append(found.group(0))
         return _HOLD
 
-    protected = _DATE_TIME.sub(hold, text.replace(_HOLD, ""))
+    protected = _KEEP.sub(hold, text.replace(_HOLD, ""))
     pieces = []
     cursor = 0
     for found in _CHAIN.finditer(protected):
         chain = found.group(0)
         if sum(ch.isdigit() for ch in chain) < _MIN_PHONE_DIGITS:
             continue
-        if _part_of_something_else(protected, found.start(), found.end()):
+        if _is_amount(protected, found.start()):
             continue
         pieces.append(protected[cursor:found.start()])
         pieces.append(_mask_chain(chain))
