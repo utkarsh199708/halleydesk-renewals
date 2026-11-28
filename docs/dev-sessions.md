@@ -14,7 +14,7 @@ Claude Code sessions run on the founder's Claude login, so the cost is plan limi
 
 ## Rules
 
-1. **Turn cap.** Every session is launched with a turn cap (for example `--max-turns`). After repeated failures of the same step (two is the default), the session must stop and report instead of working around the problem.
+1. **Turn cap.** Every session is launched with a turn cap (for example `--max-turns`). After repeated failures of the same step, the session must stop and report instead of working around the problem.
 2. **Targeted tests while iterating.** Run only the tests for the files being changed. Run one full suite run before the gate, not after every edit (the suite is large and the machine is often busy).
 3. **Reuse worktree venvs.** Create the virtualenv once per worktree and reuse it; do not reinstall per session.
 4. **Stable brief first.** Put the stable part of the brief (rules, setup, parallel-work rules) first in every prompt and the task-specific part last, so Claude Code's prompt cache hits.
