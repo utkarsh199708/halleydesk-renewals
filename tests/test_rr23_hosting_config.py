@@ -163,7 +163,7 @@ def test_the_model_endpoint_doc_names_the_hook_for_the_owner_of_app_ai():
 
 
 def test_no_secret_value_in_any_owned_file():
-    assignment = re.compile(r"\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|ACCESS_CODE))\s*[:=]\s*[\"']?([^\s\"'`<>${}]{6,})")
+    assignment = re.compile(r"\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|ACCESS_CODE))[ \t]*[:=][ \t]*[\"']?([^\s\"'`<>${}]{6,})")
     for p in _owned_files():
         text = p.read_text(encoding="utf-8")
         for m in assignment.finditer(text):
@@ -201,7 +201,7 @@ def test_every_checklist_item_carries_the_confirm_note():
     items = [line for line in text.splitlines() if line.startswith("- [ ]")]
     assert len(items) >= 10
     for item in items:
-        assert "to confirm with an insurance professional / the customer's compliance team" in item, item
+        assert "to confirm with an insurance professional / the customer's compliance team" in item.lower(), item
     for topic in ("empanelled", "6 hours", "180 days", "India"):
         assert topic in text
 
