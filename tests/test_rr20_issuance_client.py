@@ -110,10 +110,13 @@ def test_a_signed_confirmation_is_recorded_once_and_then_needs_no_call(conn, pai
 # ------------------------------------------------------------------------------------- not confirmed: nothing recorded
 
 
-@pytest.mark.parametrize("answer", ["pricing_issuance_result_pending.json", "pricing_issuance_result_failed.json"])
-def test_without_a_confirmation_no_policy_is_recorded(answer, conn, paid_v2):
+@pytest.mark.parametrize("answer, said", [
+    ("pricing_issuance_result_pending.json", "v2.0 has not confirmed"),
+    ("pricing_issuance_result_failed.json", "reports this payment as failed"),  # paid here: a disagreement
+])
+def test_without_a_confirmation_no_policy_is_recorded(answer, said, conn, paid_v2):
     client, _ = issuer(fixture(answer))
-    with pytest.raises(PolicyRefused, match="v2.0 has not confirmed"):
+    with pytest.raises(PolicyRefused, match=said):
         client.issue_policy(conn, paid_v2["id"])
     assert policies(conn) == [] and audit.list(conn, action="policy_issued") == []
 

@@ -186,3 +186,10 @@ def test_the_contract_document_names_every_setting_and_lists_the_open_items():
         assert f"`{name}`" in section, name
     assert "### Open items for the broker's technology team" in section
     assert "get_issuance_result" in section and "Proposed, not in this demo" in section
+    assert "### Wiring into the product: what is still needed" in section
+    for hook in ("app/payments/__init__.py:get_provider", "app/config.py:check_startable", "app/quotes/store.py",
+                 "app/engine/handlers.py:confirm_pay", "app/engine/conversation.py:_on_paid", "app/api/pay.py"):
+        assert hook in section, hook
+    for assumption in ("ncb_discount", "HMAC-SHA256", "30 minutes", "get_issuance_result(renewal_id, payment_ref)",
+                       "same host as the calls", "<renewal_id>-payment-<n>"):
+        assert assumption in section.split("### Open items for the broker's technology team", 1)[1], assumption

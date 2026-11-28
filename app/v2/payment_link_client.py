@@ -34,24 +34,25 @@ from app.interfaces import PaymentProvider
 from app.models import PaymentEvent
 from app.payments.provider import CallbackRejected, SimulatedProvider
 from app.payments.service import get_payment, stored_quote
-from app.v2.client import sign
+from app.v2.client import LOOPBACK_HOSTS, PermanentError, sign
 from app.v2.pricing_client import (
     ACTOR,
     CALLBACK_SECRET_ENV,
-    LOOPBACK_HOSTS,
-    HttpJsonTransport,
-    Transport,
-    V2CallError,
+    UNAVAILABLE,
+    ProposedCalls,
     V2Config,
     V2ResponseRefused,
     _Answer,
+    as_unavailable,
     host_of,
     problems_of,
     record_failure,
+    transport_for,
     v2_selected,
 )
 
 CALL = "request_issuance"
+EVENT_CALL = "issuance_result_event"  # the name a refused signed result is audited under
 V2_SIGNATURE_HEADER = "X-V2-Signature"
 V2_TIMESTAMP_HEADER = "X-V2-Timestamp"
 MAX_EVENT_AGE_SECONDS = 5 * 60
@@ -76,6 +77,8 @@ def payment_id_from_key(key: str) -> int | None:
 
 def _web_address(url: str) -> bool:
     parts = urlsplit(url)
+    if parts.username is not None or parts.password is not None:
+        return False  # no user or password in a link we hand to an owner
     if parts.scheme == "https":
         return bool(parts.hostname)
     return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS  # plain http only for the local stub
@@ -189,6 +192,23 @@ def is_v2_priced(quote: Mapping[str, Any] | None) -> bool:
     return bool(quote and quote.get("v2_quote_ref"))
 
 
+def result_problems(
+    conn: sqlite3.Connection, result: V2IssuanceResult, payment_id: int
+) -> tuple[int | None, list[str]]:
+    """(renewals.id, problems) for a v2.0 result against payment ``payment_id``. No problems: it belongs."""
+    payment = get_payment(conn, payment_id)
+    if payment is None:
+        return None, ["idempotency_key: names no payment here"]
+    if not is_v2_priced(stored_quote(conn, payment)):
+        return payment["renewal_id"], ["payment: priced by the sample rate card, not by v2.0"]
+    link = link_details(conn, payment_id)
+    if link is None:
+        return payment["renewal_id"], ["payment: no v2.0 link on record"]
+    renewal = conn.execute("SELECT v2_renewal_id FROM renewals WHERE id = ?", (payment["renewal_id"],)).fetchone()
+    v2_renewal_id = renewal["v2_renewal_id"] if renewal is not None else ""
+    return payment["renewal_id"], check_result(result, v2_renewal_id=v2_renewal_id, payment=payment, link=link)
+
+
 # ----------------------------------------------------------------------------------------------------------- client
 
 
@@ -196,11 +216,11 @@ class V2PaymentLinkClient:
     """Implements ``PaymentProvider``: v2.0's link for a v2.0 price, the simulated page for a sample price."""
 
     def __init__(
-        self, transport: Transport | None = None, config: V2Config | None = None,
+        self, transport: ProposedCalls | None = None, config: V2Config | None = None,
         simulator: SimulatedProvider | None = None,
     ) -> None:
         self.config = config or V2Config.from_env()
-        self.transport = transport or HttpJsonTransport(self.config)
+        self.transport = transport or transport_for(self.config)
         self.simulator = simulator or SimulatedProvider()
 
     def create_link(self, payment_id: int, *, conn: sqlite3.Connection | None = None) -> str:
@@ -242,8 +262,11 @@ class V2PaymentLinkClient:
                 raise V2ResponseRefused(
                     CALL, "the answer breaks idempotency", ["payment_ref: differs from the first answer for this key"]
                 )
-        except V2CallError as error:
-            record_failure(conn, payment["renewal_id"], error)
+        except UNAVAILABLE as error:
+            record_failure(conn, payment["renewal_id"], CALL, error)
+            raise as_unavailable(CALL, error) from None
+        except PermanentError as error:
+            record_failure(conn, payment["renewal_id"], CALL, error)
             raise
         detail = {
             "payment_id": payment_id,
@@ -284,10 +307,16 @@ class V2PaymentLinkClient:
             raise V2ResponseRefused(CALL, "the answer does not validate", problems)
         return answer
 
-    def verify_callback(self, headers: Mapping[str, str], raw_body: bytes) -> PaymentEvent:
+    def verify_callback(
+        self, headers: Mapping[str, str], raw_body: bytes, *, conn: sqlite3.Connection | None = None
+    ) -> PaymentEvent:
         """A v2.0 result event (paid or failed) as a ``PaymentEvent``; the simulator's own events as today.
 
-        Raises ``CallbackRejected``. A result that is not final (``pending``) is not a payment event.
+        Raises ``CallbackRejected``. A result that is not final (``pending``) is not a payment event. A
+        signed result becomes an event only when it belongs to a payment made on v2.0's link: a payment
+        priced by v2.0, with its link on record, and the same renewal, key, reference, amount and insurer.
+        Anything else is refused (``does_not_match``) and audited as ``v2_response_refused``. Reads with
+        ``conn`` (and writes only that audit row, never committing), or opens its own connection.
         """
         if V2_SIGNATURE_HEADER.lower() not in {str(name).lower() for name in headers}:
             return self.simulator.verify_callback(headers, raw_body)
@@ -295,6 +324,19 @@ class V2PaymentLinkClient:
         payment_id = payment_id_from_key(result.idempotency_key)
         if result.status == "pending" or payment_id is None:
             raise CallbackRejected("malformed", "The event is not a final payment result.")
+        own = conn is None
+        if own:
+            conn = db.connect()
+        try:
+            renewal_id, problems = result_problems(conn, result, payment_id)
+            if problems:
+                record_failure(conn, renewal_id, EVENT_CALL, V2ResponseRefused(
+                    EVENT_CALL, "the event does not belong to a payment made on v2.0's link", problems
+                ))
+                raise CallbackRejected("does_not_match", "The event does not belong to a payment made on v2.0's link.")
+        finally:
+            if own:
+                conn.close()
         return PaymentEvent(
             payment_id=payment_id, provider_ref=result.payment_ref, status=result.status, amount=result.amount,
             occurred_at=result.occurred_at, method=METHOD, event_id=result.event_id,

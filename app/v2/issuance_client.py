@@ -24,7 +24,9 @@ from app.payments.provider import CallbackRejected
 from app.payments.service import get_payment, stored_quote
 from app.policy import issue
 from app.policy.issue import PREMIUM_LINES, PolicyRefused
+from app.v2.client import PermanentError
 from app.v2.payment_link_client import (
+    METHOD,
     V2IssuanceResult,
     check_result,
     is_v2_priced,
@@ -36,13 +38,13 @@ from app.v2.payment_link_client import (
 from app.v2.pricing_client import (
     ACTOR,
     SOURCE_V2,
-    HttpJsonTransport,
-    Transport,
+    UNAVAILABLE,
+    ProposedCalls,
     V2Config,
     V2ResponseRefused,
-    V2Unavailable,
     problems_of,
     record_failure,
+    transport_for,
     v2_selected,
 )
 
@@ -51,6 +53,10 @@ CONFIRMED_ACTION = "v2_issuance_confirmed"
 NOT_CONFIRMED = "v2.0 has not confirmed the policy for this payment yet. Nothing was recorded."
 NOT_REACHED = "v2.0 could not be reached to confirm the policy. Nothing was recorded."
 NOT_VALID = "v2.0's answer about the policy does not validate. Nothing was recorded."
+DISAGREES = "v2.0 reports this payment as failed, but it is paid here. Nothing was recorded; a person must check."
+NOT_V2_MONEY = "This payment is marked as taken by v2.0, but its price did not come from v2.0. Nothing was recorded."
+OTHER_REFERENCE = "This payment was settled under a reference v2.0 did not give for its link. Nothing was recorded."
+DISAGREES_ACTION = "v2_status_disagrees"
 
 
 @runtime_checkable
@@ -79,9 +85,9 @@ def _stored_confirmation(conn: sqlite3.Connection, payment_id: int) -> dict[str,
 class V2IssuanceClient:
     """Records the policy v2.0 issued, and only once v2.0 has confirmed it."""
 
-    def __init__(self, transport: Transport | None = None, config: V2Config | None = None) -> None:
+    def __init__(self, transport: ProposedCalls | None = None, config: V2Config | None = None) -> None:
         self.config = config or V2Config.from_env()
-        self.transport = transport or HttpJsonTransport(self.config)
+        self.transport = transport or transport_for(self.config)
 
     # ------------------------------------------------------------------------------------------- issue_policy
 
@@ -98,6 +104,10 @@ class V2IssuanceClient:
             raise PolicyRefused("A policy is issued only for a payment that is paid.")
         quote = stored_quote(conn, payment)
         if not is_v2_priced(quote):
+            if payment["method"] == METHOD:
+                # A v2.0 event can never be accepted for a sample price; if one got in, issue nothing.
+                _refuse(conn, payment, "payment", ["payment: settled by v2.0 but priced by the sample rate card"])
+                raise PolicyRefused(NOT_V2_MONEY)
             return issue.issue_policy(conn, payment["id"])  # a sample price: the simulator, as today
 
         existing = conn.execute("SELECT id FROM policies WHERE renewal_id = ?", (payment["renewal_id"],)).fetchone()
@@ -106,9 +116,16 @@ class V2IssuanceClient:
         link = link_details(conn, payment["id"])
         if link is None:
             raise PolicyRefused("No v2.0 payment link is on record for this payment. Nothing was recorded.")
+        if payment["provider_ref"] != link["payment_ref"]:
+            _refuse(conn, payment, "payment", ["provider_ref: not the reference v2.0 gave for this payment's link"])
+            raise PolicyRefused(OTHER_REFERENCE)
         confirmation = _stored_confirmation(conn, payment["id"])
         if confirmation is None:
             result = self._poll(conn, payment, link)
+            if result.status == "failed":
+                audit.record(conn, payment["renewal_id"], ACTOR, DISAGREES_ACTION,
+                             {"call": CALL, "payment_id": payment["id"], "here": payment["status"], "v2": "failed"})
+                raise PolicyRefused(DISAGREES)
             if not result.confirms_issuance:
                 raise PolicyRefused(NOT_CONFIRMED)
             confirmation = _store_confirmation(conn, payment, result)
@@ -128,11 +145,11 @@ class V2IssuanceClient:
             problems = check_result(result, v2_renewal_id=v2_renewal_id, payment=payment, link=link)
             if problems:
                 raise V2ResponseRefused(CALL, "the answer does not belong to this payment", problems)
-        except V2Unavailable as error:
-            record_failure(conn, payment["renewal_id"], error)
+        except UNAVAILABLE as error:
+            record_failure(conn, payment["renewal_id"], CALL, error)
             raise PolicyRefused(NOT_REACHED) from None
-        except V2ResponseRefused as error:
-            record_failure(conn, payment["renewal_id"], error)
+        except PermanentError as error:
+            record_failure(conn, payment["renewal_id"], CALL, error)
             raise PolicyRefused(NOT_VALID) from None
         return result
 
@@ -158,7 +175,7 @@ class V2IssuanceClient:
             result, v2_renewal_id=_v2_renewal_id(conn, payment["renewal_id"]), payment=payment, link=link
         )
         if problems:
-            record_failure(conn, payment["renewal_id"], V2ResponseRefused("issuance_result_event", "the event does not belong to this payment", problems))
+            _refuse(conn, payment, "issuance_result_event", problems)
             return {"outcome": "rejected", "reason": "does_not_match"}
         if not result.confirms_issuance:
             return {"outcome": "not_final", "reason": result.status}
@@ -166,12 +183,14 @@ class V2IssuanceClient:
         if stored is not None:
             if stored["policy_number"] == result.policy_number:
                 return {"outcome": "duplicate", "reason": None}
-            record_failure(conn, payment["renewal_id"], V2ResponseRefused(
-                "issuance_result_event", "a second policy for the same payment", ["policy_number: differs from the one on record"]
-            ))
+            _refuse(conn, payment, "issuance_result_event", ["policy_number: differs from the one on record"])
             return {"outcome": "rejected", "reason": "conflicting_policy"}
         _store_confirmation(conn, payment, result)
         return {"outcome": "recorded", "reason": None}
+
+
+def _refuse(conn: sqlite3.Connection, payment: Mapping[str, Any], call: str, problems: list[str]) -> None:
+    record_failure(conn, payment["renewal_id"], call, V2ResponseRefused(call, "does not belong to this payment", problems))
 
 
 def _v2_renewal_id(conn: sqlite3.Connection, renewal_id: int) -> str:

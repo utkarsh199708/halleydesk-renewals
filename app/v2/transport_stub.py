@@ -501,7 +501,6 @@ from app.config import get_settings  # noqa: E402
 from app.models import QuoteSet, make_quote_id  # noqa: E402
 from app.quotes import pricing  # noqa: E402
 from app.v2.payment_link_client import V2_SIGNATURE_HEADER, V2_TIMESTAMP_HEADER  # noqa: E402
-from app.v2.pricing_client import V2ResponseRefused, V2Unavailable  # noqa: E402
 
 STUB_LABEL = "Local v2.0 stub of the proposed calls. Sample prices. No real system called."
 STUB_PORTS = range(PORT_RANGE[0], PORT_RANGE[1] + 1)
@@ -678,61 +677,31 @@ class ProposedCallsStub:
 # ------------------------------------------------------------------------------------------------------ HTTP server
 
 
-class ProposedCallsServer:
-    """Serves a ``ProposedCallsStub`` on 127.0.0.1, on a port from 4650 to 4699 only."""
+class ProposedCallsServer(_Running):
+    """Serves a ``ProposedCallsStub`` over HTTP with RR-19's binding: 127.0.0.1, a port from 4650 to 4699 only.
+
+    ``POST /v2/<call>`` for the proposed calls. ``start``/``stop``, or use it as a context manager.
+    """
 
     def __init__(self, stub: ProposedCallsStub, port: int | None = None) -> None:
-        if port is not None and port not in STUB_PORTS:
-            raise ValueError("The v2.0 stub uses only ports 4650-4699 on 127.0.0.1.")
         self.stub = stub
-        self.port = port
-        self._server: ThreadingHTTPServer | None = None
-        self._thread: threading.Thread | None = None
+        self.server = _bind(_handler_for(stub), port)  # RR-19's: refuses a port outside 4650-4699
+        self.stub.base_url = self.base_url
 
     @property
     def address(self) -> tuple[str, int]:
-        if self._server is None:
-            raise RuntimeError("The stub server is not running.")
-        return self._server.server_address[0], self._server.server_address[1]
-
-    @property
-    def base_url(self) -> str:
-        host, port = self.address
-        return f"http://{host}:{port}"
+        return self.host, self.port
 
     def start(self) -> "ProposedCallsServer":
-        handler = _handler_for(self.stub)
-        ports = [self.port] if self.port is not None else list(STUB_PORTS)
-        for port in ports:
-            try:
-                self._server = ThreadingHTTPServer((HOST, port), handler)
-                break
-            except OSError:
-                continue
-        if self._server is None:
-            raise OSError("No free port from 4650 to 4699 on 127.0.0.1.")
-        self._server.daemon_threads = True
-        self.stub.base_url = self.base_url
-        self._thread = threading.Thread(target=self._server.serve_forever, name="v2-proposed-calls-stub", daemon=True)
-        self._thread.start()
-        return self
+        return self.__enter__()
 
     def stop(self) -> None:
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
-            self._server = None
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-            self._thread = None
+        self.__exit__(None, None, None)
 
 
 def _handler_for(stub: ProposedCallsStub) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args: Any) -> None:  # quiet: nothing about requests is printed
-            return
-
-        def _send(self, status: int, raw: bytes) -> None:
+    class Handler(_QuietHandler):
+        def _raw(self, status: int, raw: bytes) -> None:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
@@ -740,28 +709,25 @@ def _handler_for(stub: ProposedCallsStub) -> type[BaseHTTPRequestHandler]:
             self.wfile.write(raw)
 
         def do_GET(self) -> None:  # noqa: N802 - http.server names
-            self._send(404, b'{"error": {"code": "UNKNOWN_CALL"}}')
+            self._json(404, {"error": {"code": "UNKNOWN_CALL"}})
 
         def do_POST(self) -> None:  # noqa: N802 - http.server names
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_REQUEST_BYTES:
-                self._send(413, b'{"error": {"code": "TOO_LARGE"}}')
-                return
-            raw = self.rfile.read(length)
+            if int(self.headers.get("Content-Length") or 0) > MAX_REQUEST_BYTES:
+                self.close_connection = True
+                return self._json(413, {"error": {"code": "TOO_LARGE"}})
+            raw = self._body()
             if stub.fail_next is not None:
                 status, body = stub.fail_next
                 stub.fail_next = None
-                self._send(status, body)
-                return
+                return self._raw(status, body)
             if not self.path.startswith("/v2/"):
-                self._send(404, b'{"error": {"code": "UNKNOWN_CALL"}}')
-                return
+                return self._json(404, {"error": {"code": "UNKNOWN_CALL"}})
             try:
                 payload = json.loads(raw or b"null")
             except ValueError:
                 payload = None
             status, body = stub.handle(self.path[len("/v2/"):], payload)
-            self._send(status, json.dumps(body).encode("utf-8"))
+            return self._json(status, body)
 
     return Handler
 
@@ -797,7 +763,7 @@ class CannedTransport:
 
 
 class ProposedCallsTransport:
-    """Calls a ``ProposedCallsStub`` directly. ``down = True`` plays v2.0 being unreachable."""
+    """Calls a ``ProposedCallsStub`` directly, raising RR-19's errors. ``down = True`` plays v2.0 being unreachable."""
 
     def __init__(self, stub: ProposedCallsStub) -> None:
         self.stub = stub
@@ -807,10 +773,10 @@ class ProposedCallsTransport:
     def call(self, operation: str, payload: dict[str, Any]) -> Any:
         self.calls.append((operation, copy.deepcopy(payload)))
         if self.down:
-            raise V2Unavailable(operation, "not reached")
+            raise TransientError(f"v2.0 did not answer the {operation} call (simulated outage).")
         status, body = self.stub.handle(operation, copy.deepcopy(payload))
         if status != 200:
-            raise V2ResponseRefused(operation, f"v2.0 refused the call ({status} {body['error']['code']})")
+            raise PermanentError(f"v2.0 refused the {operation} call with HTTP {status} ({body['error']['code']}).")
         return body
 
 
