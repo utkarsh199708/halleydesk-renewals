@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import importlib
@@ -14,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import ValidationError
 
-from app import db
+from app import audit, db
 from app.config import ConfigError, get_settings
 from app.models import InboundMessage
 
@@ -35,12 +36,22 @@ def _settings():
     return settings
 
 
+def _same(left: str, right: str) -> bool:
+    """Constant-time text compare. Bytes, so a non-ASCII value is a mismatch, never a TypeError."""
+    return hmac.compare_digest(left.encode("utf-8", "replace"), right.encode("utf-8", "replace"))
+
+
+def _items(value: Any) -> list[Any]:
+    """A webhook list field, or an empty list when Meta (or a signed but odd payload) sends another shape."""
+    return value if isinstance(value, list) else []
+
+
 def _verify_signature(secret: str, raw_body: bytes, signature: str | None) -> bool:
     """Validate Meta's SHA-256 HMAC over the exact body bytes."""
     if not signature or not signature.startswith("sha256="):
         return False
     expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature)
+    return _same(expected, signature)
 
 
 @router.get("/webhooks/whatsapp")
@@ -50,7 +61,7 @@ def verify_webhook(request: Request) -> PlainTextResponse:
     mode = request.query_params.get("hub.mode", "")
     token = request.query_params.get("hub.verify_token", "")
     challenge = request.query_params.get("hub.challenge", "")
-    if mode != "subscribe" or not hmac.compare_digest(token, settings.whatsapp_verify_token or ""):
+    if mode != "subscribe" or not _same(token, settings.whatsapp_verify_token or ""):
         raise HTTPException(status_code=403, detail="Webhook verification failed.")
     return PlainTextResponse(challenge)
 
@@ -82,10 +93,10 @@ async def receive_webhook(request: Request) -> JSONResponse:
             if webhook_phone_id != configured_phone_id:
                 ignored += 1
                 continue
-            for status in value.get("statuses") or []:
+            for status in _items(value.get("statuses")):
                 if isinstance(status, dict) and _apply_status(conn, status):
                     status_updates += 1
-            for message in value.get("messages") or []:
+            for message in _items(value.get("messages")):
                 if not isinstance(message, dict):
                     ignored += 1
                     continue
@@ -98,18 +109,32 @@ async def receive_webhook(request: Request) -> JSONResponse:
                     ignored += 1
     finally:
         conn.close()
+        # Replies were only queued inside the engine's transactions. Send them now that those have
+        # committed (also after an error: what did commit is owed), in a worker thread so a slow
+        # Graph API never stalls the event loop.
+        await asyncio.to_thread(_deliver_queued)
     return JSONResponse(
         {"processed": processed, "duplicates": duplicates, "status_updates": status_updates, "ignored": ignored}
     )
 
 
+def _deliver_queued() -> None:
+    """Send the replies the engine queued for this webhook. A failure is recorded on the message, not raised."""
+    from app.channel.whatsapp_cloud import deliver_pending
+
+    try:
+        deliver_pending()
+    except Exception:
+        log.exception("Delivering queued WhatsApp replies failed.")
+
+
 def _changes(payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Flatten the entry/change envelope while ignoring unrelated webhook fields."""
     changes: list[dict[str, Any]] = []
-    for entry in payload.get("entry") or []:
+    for entry in _items(payload.get("entry")):
         if not isinstance(entry, dict):
             continue
-        for change in entry.get("changes") or []:
+        for change in _items(entry.get("changes")):
             if isinstance(change, dict):
                 changes.append(change)
     return changes
@@ -186,14 +211,20 @@ async def _handle_inbound(conn: sqlite3.Connection, payload: dict[str, Any]) -> 
     provider_id = payload.get("id")
     if not isinstance(provider_id, str) or not provider_id or len(provider_id) > 512:
         return "ignored"
+    renewal_id = _renewal_for_sender(conn, payload.get("from"))
+    if renewal_id is None:
+        return "ignored"
     try:
         message = _inbound_message(payload)
     except ValidationError:
+        # For example a text longer than the engine accepts. It is not processed, but it is not silent either.
+        with db.transaction(conn):
+            audit.record(
+                conn, renewal_id, "owner", "message_in",
+                {"rejected": True, "reason": "unreadable", "provider_message_id": provider_id[:120]},
+            )
         return "ignored"
     if message is None:
-        return "ignored"
-    renewal_id = _renewal_for_sender(conn, payload.get("from"))
-    if renewal_id is None:
         return "ignored"
     if conn.execute("SELECT 1 FROM messages WHERE provider_message_id = ?", (provider_id,)).fetchone():
         return "duplicate"

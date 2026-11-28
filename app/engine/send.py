@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator
 
 from app import audit
-from app.channel import get_channel
+from app.channel import get_channel, opt_out_exception
 from app.db import from_json, transaction
 from app.engine import cards
 from app.interfaces import ChannelLimitError, ChannelRefused
@@ -186,7 +186,9 @@ def send(
         return _refuse(conn, renewal_id, actor, message, OPTED_OUT_REASON, purpose, detail)
 
     try:
-        with savepoint(conn):
+        # Past the gate above with an opt-out on record means this is one of its exceptions: tell a
+        # channel that sends later, so that it re-checks consent and lets only these through.
+        with savepoint(conn), opt_out_exception(bool(renewal["opted_out_at"])):
             message_id = get_channel().send(conn, renewal_id, message)
     except ChannelRefused as error:
         return _refuse(conn, renewal_id, actor, message, getattr(error, "reason", None) or str(error), purpose, detail)

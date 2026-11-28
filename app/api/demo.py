@@ -22,7 +22,15 @@ NO_STORE = {"Cache-Control": "no-store"}
 def reset_demo() -> JSONResponse:
     """Reset the demo. Returns the counts of renewals built."""
     from app import seed
+    from app.config import get_settings
 
+    if get_settings().whatsapp_mode == "cloud":
+        # A reset empties every table, and a live deployment holds real conversations and provider ids.
+        return JSONResponse(
+            {"detail": "The demo reset is switched off while WhatsApp runs in cloud mode."},
+            status_code=409,
+            headers=NO_STORE,
+        )
     try:
         summary = seed.reset()
     except Exception:
