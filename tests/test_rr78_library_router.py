@@ -1,0 +1,306 @@
+"""RR-78 (P-08) part 2: the answer library behind the rules-first router (``app.ai.router``, RR-93).
+
+With ``RENEWALS_RULES_FIRST=on`` the router sends a turn the rules do not answer to the model as before; when the
+owner's message is one of the library's common questions, ``approved.bound`` then checks the model's reply against
+that topic's bounds. Inside, the reply goes out unchanged. Outside, it fails closed: the library's answer for the topic
+goes out instead (with the owner's own figure when the turn's tool results hold it), labelled as rule-written
+(``answered_by='simulated'``), audited as ``reply_blocked`` with the answer's id and version, and added to the
+model's history so a later turn knows what the owner was told.
+
+With the switch off (the default) nothing here runs and every reply is byte-identical to the parent branch.
+
+No key and no network: the Claude assistant runs on the scripted fake client of ``tests/test_agent.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+import pytest
+
+import app.ai as ai
+from app import clock
+from app.ai import approved, router
+from app.ai.agent import ClaudeAssistant
+from app.ai.language import detect
+from app.ai.simulated import SimulatedAssistant
+from app.engine.conversation import handle_inbound
+from app.models import AssistantReply, InboundMessage, TurnContext
+from tests.test_agent import FakeClient, message, text as text_block, use
+from tests.test_rr93_rules_first import DEMO_SCRIPT, RULES_OK
+
+OUTSIDE_NCB = "The No Claim Bonus is a discount on your whole premium for every year without a claim."
+INSIDE_NCB = "The No Claim Bonus is a discount on the own-damage part of your premium for each claim-free year."
+
+
+def run(coro: Any) -> Any:
+    return asyncio.run(coro)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_counts() -> Any:
+    router.reset_rules_status()
+    approved.reset_library_status()
+    yield
+    router.reset_rules_status()
+    approved.reset_library_status()
+
+
+@pytest.fixture
+def claude_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+
+
+@pytest.fixture
+def switched_on(claude_mode: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RENEWALS_RULES_FIRST", "on")
+
+
+def fake_model(monkeypatch: pytest.MonkeyPatch, *responses: Any) -> FakeClient:
+    client = FakeClient(*responses)
+    monkeypatch.setattr("app.ai.agent.default_client_factory", lambda: client)
+    return client
+
+
+def engine_turn(renewal_id: int, words: str) -> list[dict[str, Any]]:
+    return run(handle_inbound(renewal_id, InboundMessage(text=words)))
+
+
+def texts(sent: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [m for m in sent if m["direction"] == "out" and m["kind"] == "text"]
+
+
+def audit_rows(conn: Any, renewal_id: int, action: str) -> list[dict[str, Any]]:
+    rows = conn.execute("SELECT detail FROM audit_log WHERE renewal_id = ? AND action = ? ORDER BY id",
+                        (renewal_id, action)).fetchall()
+    return [json.loads(row["detail"]) for row in rows]
+
+
+def ctx_for(conn: Any, renewal: dict[str, Any], words: str, state: str = "quotes_shown") -> TurnContext:
+    return TurnContext(renewal_id=renewal["id"], text=words, language=detect(words), state=state, now=clock.now(),
+                       conn=conn)
+
+
+# ------------------------------------------------------------------ switched off: byte-identical
+
+
+def test_switched_off_the_library_is_never_asked_and_the_model_reply_goes_out_as_written(
+        conn, make_renewal, claude_mode, monkeypatch) -> None:
+    fake_model(monkeypatch, message(text_block(OUTSIDE_NCB)))
+
+    def must_not_run(*_: Any, **__: Any) -> Any:
+        raise AssertionError("the answer library ran while the switch is off")
+
+    monkeypatch.setattr(approved, "bound", must_not_run)
+    monkeypatch.setattr(approved, "topic_for", must_not_run)
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
+
+    assert reply["answered_by"] == "model"
+    assert reply["body"]["text"] == OUTSIDE_NCB
+    assert type(ai.get_assistant()) is ClaudeAssistant
+    assert approved.library_status()["checked"] == 0
+
+
+@pytest.mark.parametrize("value", [None, "on"])
+def test_simulated_mode_never_reaches_the_library(conn, make_renewal, monkeypatch, value) -> None:
+    if value is not None:
+        monkeypatch.setenv("RENEWALS_RULES_FIRST", value)
+
+    def must_not_run(*_: Any, **__: Any) -> Any:
+        raise AssertionError("the answer library ran in simulated mode")
+
+    monkeypatch.setattr(approved, "bound", must_not_run)
+    renewal = make_renewal(state="quotes_shown")
+    assert type(ai.get_assistant()) is SimulatedAssistant
+    reply = run(ai.get_assistant().reply(ctx_for(conn, renewal, "how does NCB work?")))
+    assert reply.answered_by == "simulated"
+
+
+# ------------------------------------------------------------------ switched on: inside the bounds
+
+
+def test_a_model_reply_inside_the_bounds_goes_out_unchanged(conn, make_renewal, switched_on, monkeypatch) -> None:
+    client = fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
+
+    assert len(client.requests) == 1
+    assert reply["answered_by"] == "model"
+    assert reply["body"]["text"] == INSIDE_NCB
+    assert audit_rows(conn, renewal["id"], "reply_blocked") == []
+    status = approved.library_status()
+    assert status["checked"] == 1 and status["inside"] == 1 and status["replaced"] == 0
+    assert status["by_topic"] == {"ncb": {"inside": 1, "replaced": 0}}
+
+
+def test_a_model_reply_off_the_library_topics_is_never_checked(conn, make_renewal, switched_on, monkeypatch) -> None:
+    words = "The options differ on cover; each is on the price card."
+    fake_model(monkeypatch, message(text_block(words)))
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], "which one should I take?"))
+    assert reply["body"]["text"] == words and reply["answered_by"] == "model"
+    assert approved.library_status()["checked"] == 0
+
+
+# ------------------------------------------------------------------ switched on: outside the bounds, fail closed
+
+
+def test_a_model_reply_outside_the_bounds_is_replaced_by_the_library_answer(conn, make_renewal, switched_on,
+                                                                           monkeypatch) -> None:
+    fake_model(monkeypatch, message(text_block(OUTSIDE_NCB)))
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
+
+    expected, _ = approved.answer_text(approved.library()["ncb"], "en", [], today=clock.now())
+    assert reply["body"]["text"] == expected
+    assert OUTSIDE_NCB not in reply["body"]["text"]
+    # Rule-written, never labelled as the model's.
+    assert reply["answered_by"] == "simulated"
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["reason"] == approved.AUDIT_REASON
+    assert detail["answer_id"] == "AA-NCB" and detail["version"] == approved.library()["ncb"].version
+    assert detail["status"] == "draft" and detail["approver"] == approved.PENDING
+    assert "unapproved_claim" in detail["problems"] and "missing_disclosure" in detail["problems"]
+    assert OUTSIDE_NCB not in json.dumps(detail)  # the audit row holds kinds of problem, never the text
+    status = approved.library_status()
+    assert status["replaced"] == 1 and status["by_topic"]["ncb"]["replaced"] == 1
+    assert status["last"] == {"topic": "ncb", "answer_id": "AA-NCB", "inside": False}
+
+
+def test_the_replacement_carries_the_owners_own_figure_from_the_turns_tool_results(conn, make_renewal, switched_on,
+                                                                                  monkeypatch) -> None:
+    fake_model(monkeypatch,
+               message(use("get_renewal"), stop="tool_use"),
+               message(text_block("Your NCB is {{get_renewal.ncb_percent_now}}, a discount on your entire premium.")))
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "how does my NCB work?"))
+
+    assert reply["answered_by"] == "simulated"
+    text = reply["body"]["text"]
+    assert "entire premium" not in text
+    assert "25%" in text and "35%" in text
+    assert text.startswith(approved.library()["ncb"].answer["en"][:40])
+
+
+def test_a_hinglish_turn_gets_the_hinglish_answer(conn, make_renewal, switched_on, monkeypatch) -> None:
+    fake_model(monkeypatch, message(text_block("Cashless mein aapko kuch nahi dena padta, koi bhi garage chalega.")))
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "cashless garage kaise kaam karta hai?"))
+
+    expected, _ = approved.answer_text(approved.library()["cashless"], "hinglish", [], today=clock.now())
+    assert reply["body"]["text"] == expected
+    assert detect(reply["body"]["text"]) == "hinglish"
+
+
+def test_the_model_history_learns_what_the_owner_was_told(conn, make_renewal, switched_on, monkeypatch) -> None:
+    client = fake_model(monkeypatch, message(text_block(OUTSIDE_NCB)), message(text_block("Happy to help.")))
+    renewal = make_renewal(state="quotes_shown")
+
+    (first,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
+    engine_turn(renewal["id"], "and what should I do next?")
+
+    sent_before = [m for m in client.requests[1]["messages"] if m["role"] in ("user", "assistant")]
+    told = [m for m in sent_before if m["role"] == "assistant"]
+    assert told[-1]["content"][0]["text"] == first["body"]["text"]
+    assert any(m["role"] == "user" and approved.HISTORY_NOTE in str(m["content"]) for m in sent_before)
+
+
+@pytest.mark.parametrize("words,model_text,topic", [
+    ("do you get commission on this?", "We earn no commission at all on this policy.", "commission"),
+    ("who settles my claim?", "We settle your claim for you, no paperwork needed.", "claims_handler"),
+    ("how do I complain?", "Complain to the insurer and you will get compensation for the trouble.", "grievance"),
+    ("what happens if my policy lapses?", "Nothing happens: you are still covered during the grace period.", "lapse"),
+    ("is this message genuine, can I trust it?", "Yes, I am a real person from the team.", "identity"),
+])
+def test_fail_closed_on_each_kind_of_topic(conn, make_renewal, switched_on, monkeypatch, words, model_text,
+                                           topic) -> None:
+    assert approved.topic_for(words) == topic
+    fake_model(monkeypatch, message(text_block(model_text)))
+    renewal = make_renewal(state="quotes_shown")
+    replies = texts(engine_turn(renewal["id"], words))
+    assert replies, words
+    assert all(model_text not in r["body"]["text"] for r in replies)
+    assert approved.library_status()["by_topic"][topic]["replaced"] == 1
+
+
+# ------------------------------------------------------------------ what the library never touches
+
+
+def test_a_reply_that_asks_for_a_person_is_never_replaced(conn, make_renewal, switched_on, monkeypatch) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    ctx = ctx_for(conn, renewal, "how do I complain?")
+    reply = AssistantReply(text="I've asked a person to call you.", language="en", answered_by="model",
+                           handoff_reason="owner asked for a person")
+    assert approved.bound(ctx, reply) is reply
+
+
+def test_a_rule_written_reply_is_never_replaced(conn, make_renewal) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    ctx = ctx_for(conn, renewal, "how does NCB work?")
+    reply = AssistantReply(text=OUTSIDE_NCB, language="en", answered_by="simulated")
+    assert approved.bound(ctx, reply) is reply
+
+
+def test_a_note_from_a_person_leaves_the_reply_alone(conn, make_renewal) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    ctx = ctx_for(conn, renewal, "how does NCB work?").model_copy(update={"operator_note": "Calling you at 5"})
+    reply = AssistantReply(text=OUTSIDE_NCB, language="en", answered_by="model")
+    assert approved.bound(ctx, reply) is reply
+
+
+@pytest.mark.parametrize("words,state", DEMO_SCRIPT)
+def test_switched_on_the_demo_script_replies_are_never_checked(conn, make_renewal, switched_on, monkeypatch, words,
+                                                               state) -> None:
+    async def model_reply(self: Any, ctx: TurnContext) -> AssistantReply:
+        return AssistantReply(text="model words, as written", language=ctx.language, answered_by="model")
+
+    monkeypatch.setattr(ClaudeAssistant, "reply", model_reply)
+    renewal = make_renewal(state=state)
+    reply = run(ai.get_assistant().reply(ctx_for(conn, renewal, words, state)))
+    assert reply.text == "model words, as written" and reply.answered_by == "model"
+    assert approved.library_status()["checked"] == 0
+
+
+@pytest.mark.parametrize("words,state,intent", RULES_OK[:6] + RULES_OK[-4:])
+def test_switched_on_the_rules_replies_of_rr93_are_unchanged(conn, make_renewal, switched_on, monkeypatch, words,
+                                                            state, intent) -> None:
+    client = fake_model(monkeypatch)
+    renewal = make_renewal(state=state)
+    reply = run(ai.get_assistant().reply(ctx_for(conn, renewal, words, state)))
+    simulated = run(SimulatedAssistant().reply(ctx_for(conn, renewal, words, state)))
+    assert client.requests == []
+    assert reply.text == simulated.text
+    assert approved.library_status()["checked"] == 0
+
+
+def test_a_library_error_never_ends_the_turn(conn, make_renewal, switched_on, monkeypatch) -> None:
+    fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("library broke")
+
+    monkeypatch.setattr(approved, "topic_for", broken)
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
+    assert reply["body"]["text"] == INSIDE_NCB and reply["answered_by"] == "model"
+
+
+def test_a_check_that_fails_to_run_fails_closed(conn, make_renewal, switched_on, monkeypatch) -> None:
+    fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("check broke")
+
+    monkeypatch.setattr(approved.bounds, "check", broken)
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
+    expected, _ = approved.answer_text(approved.library()["ncb"], "en", [], today=clock.now())
+    assert reply["body"]["text"] == expected and reply["answered_by"] == "simulated"
