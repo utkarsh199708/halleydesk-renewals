@@ -300,3 +300,15 @@ def test_group_names_and_invisible_characters_are_still_premium(renewal_record, 
     record = renewal_record()
     record["vehicle"]["make"] = make
     assert segment.is_premium(record) is True
+
+
+def test_the_seeder_works_when_called_with_an_event_loop_running(conn):
+    """seed._run drives the cast in a thread when a loop is running; the premium hold switch must follow it there."""
+    from app import seed
+
+    async def inside_a_loop():
+        return seed.reset()
+
+    result = asyncio.run(inside_a_loop())
+    assert result["renewals"] == 60
+    assert conn.execute("SELECT COUNT(*) FROM renewals").fetchone()[0] == 60
