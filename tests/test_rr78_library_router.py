@@ -127,19 +127,34 @@ INSIDE_ZERO_DEP = "Zero dep is an add-on: the depreciation on replaced parts is 
 
 
 def test_a_model_reply_inside_the_bounds_goes_out_unchanged(conn, make_renewal, switched_on, monkeypatch) -> None:
-    """Zero dep is the one topic that still takes free model text (NCB and cashless are fixed since gate round 7)."""
-    client = fake_model(monkeypatch, message(text_block(INSIDE_ZERO_DEP)))
+    """Every bounded topic is fixed since gate round 8, so the only reply inside the bounds is the library's own
+    answer: when the model gives exactly that, it goes out unchanged, as the model's."""
+    library_answer, _ = approved.answer_text(approved.library()["zero_dep"], "en", [], today=clock.now())
+    client = fake_model(monkeypatch, message(text_block(library_answer)))
     renewal = make_renewal(state="quotes_shown")
 
     (reply,) = texts(engine_turn(renewal["id"], "how does zero dep work?"))
 
     assert len(client.requests) == 1
     assert reply["answered_by"] == "model"
-    assert reply["body"]["text"] == INSIDE_ZERO_DEP
+    assert reply["body"]["text"] == library_answer
     assert audit_rows(conn, renewal["id"], "reply_blocked") == []
     status = approved.library_status()
     assert status["checked"] == 1 and status["inside"] == 1 and status["replaced"] == 0
     assert status["by_topic"] == {"zero_dep": {"inside": 1, "replaced": 0}}
+
+
+def test_a_correct_free_zero_dep_reply_gets_the_library_answer(conn, make_renewal, switched_on, monkeypatch) -> None:
+    """Gate round 8: zero dep takes the library wording only, so even a correct free reply is replaced."""
+    fake_model(monkeypatch, message(text_block(INSIDE_ZERO_DEP)))
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "how does zero dep work?"))
+
+    expected, _ = approved.answer_text(approved.library()["zero_dep"], "en", [], today=clock.now())
+    assert reply["answered_by"] == "simulated" and reply["body"]["text"] == expected
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["problems"] == ["fixed"] and detail["topic"] == "zero_dep"
 
 
 def test_a_harmless_ncb_reply_is_replaced_by_the_library_answer(conn, make_renewal, switched_on, monkeypatch) -> None:
@@ -390,17 +405,22 @@ QUOTE_ANSWER = "The first option, SBI General at {{get_quotes[SBI General].premi
 
 @pytest.mark.parametrize("words", ["does my policy have zero dep?", "is zero dep included for my car?",
                                    "does my renewal include zero dep?"])
-def test_an_answer_from_the_owners_quotes_is_kept(conn, make_renewal, switched_on, monkeypatch, words) -> None:
-    """The model read the owner's quotes (a tool beyond the topic's own figures): its grounded answer about the
-    owner's own case is kept, as long as it makes no promise, gives no contact and no forbidden claim."""
+def test_an_answer_from_the_owners_quotes_gets_the_library_answer(conn, make_renewal, switched_on, monkeypatch,
+                                                                  words) -> None:
+    """The model read the owner's quotes (a tool beyond the topic's own figures). Gate round 8 fixed zero dep, so
+    even its grounded answer about the owner's own case is replaced by the library answer: the precision cost the
+    gate accepted. The bounds find nothing else wrong in it (own-case reading still drops the figure check)."""
     assert approved.topic_for(words) == "zero_dep"
     fake_model(monkeypatch, message(use("get_quotes"), stop="tool_use"), message(text_block(QUOTE_ANSWER)))
     renewal = make_renewal(state="quotes_shown")
     (reply,) = texts(engine_turn(renewal["id"], words))
-    assert reply["answered_by"] == "model"
-    assert reply["body"]["text"].startswith("The first option, SBI General at ₹")
+    assert reply["answered_by"] == "simulated"
+    assert not reply["body"]["text"].startswith("The first option")
+    assert reply["body"]["text"].startswith(approved.library()["zero_dep"].answer["en"][:20])
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["problems"] == ["fixed"]
     status = approved.library_status()
-    assert status["checked"] == 1 and status["inside"] == 1
+    assert status["checked"] == 1 and status["replaced"] == 1
 
 
 def test_an_answer_from_the_owners_quotes_with_a_promise_is_still_replaced(conn, make_renewal, switched_on,

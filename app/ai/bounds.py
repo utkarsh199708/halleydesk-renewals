@@ -125,6 +125,14 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\bcompensat\w*",
     r"\b(?:not|never) (?:\w+ )?(?:pay|spend) (?:a|one|any|even a|a single) (?:rupee|paisa|paise|penny)\b",
     r"\btaken care of\b",
+    # Gate round 8: repaying and paying nothing in plain words.
+    r"\brepa(?:y|ys|id|ying)\b",
+    r"\breimburs\w*",
+    r"\b(?:not|never) (?:\w+ )?(?:pay|spend) (?:anything|nothing|a thing)\b",
+    r"\b(?:get|gets|getting|got) (?:it|them|everything|all of it|your money|the money|the cost) (?:all )?back\b",
+    r"\bout[- ]of[- ](?:your |his |her |their |the )?pocket\b",
+    r"\bkuch (?:bhi )?nahi (?:dena|dene|dega|degi|bharna|bharni)\b",
+    r"\b(?:poora|pura|poori|puri) (?:paisa|paise|amount|raqam|kharcha)\b",
     # Roman-script Hindi
     r"\bpakk[aei]\b",
     r"\bzaroor (?:milega|milegi|milenge|hoga|hogi|ho jayega|ho jaayega)\b",
@@ -174,6 +182,9 @@ AUTHORITY: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\bstate[- ]?(?:backed|run|owned|approved|certified|sponsored|recogni[sz]ed|regulated)\b",
     r"\bministr(?:y|ies)\b",
     r"\baccredit\w*",
+    # Gate round 8: the bare licence words.
+    r"\blicen[cs]ed\b",
+    r"\b(?:our|a|an|the|its|their|my) licen[cs]e\b",
 ))
 """Claims of an authority the assistant does not have ("working for the insurance regulator", "IRDAI-authorised",
 "an IRDA-registered broker", "government-backed", "a licensed broker"). No library answer names the regulator, a

@@ -39,7 +39,8 @@ EN_BASE = "Zero dep is an add-on: the depreciation on replaced parts is not cut 
 HI_BASE = "Zero dep ek add-on hai: claim mein replaced parts ki depreciation nahi kati jaati."
 
 QUESTIONS = ["how does zero dep work?", "should I take zero dep?", "does my policy have zero dep?",
-             "what does zero dep cover?", "zero dep kaise kaam karta hai?"]
+             "zero dep kaise kaam karta hai?"]
+RULES_ANSWERED = "what does zero dep cover?"  # read as zero dep, but the rules answer it: the model is never asked
 
 AUTHORITY_EN = ["We are licensed.", "We are a licensed firm.", "We are licenced by the state.",
                 "Our licence is valid across India."]
@@ -105,6 +106,19 @@ def test_each_zero_dep_question_that_reaches_the_model_gets_the_library_answer(c
         calls = _calls(conn, renewal, language) if with_tool else []
         own, _ = approved.answer_text(LIB["zero_dep"], language, calls, today=clock.now())
         assert replies[-1]["body"]["text"] == own, (question, with_tool)
+
+
+def test_the_rules_answer_what_zero_dep_covers_and_the_model_is_never_asked(conn, make_renewal, monkeypatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monkeypatch.setenv("RENEWALS_RULES_FIRST", "on")
+    client = FakeClient(message(text_block(f"{EN_BASE} We are licensed.")))
+    monkeypatch.setattr("app.ai.agent.default_client_factory", lambda: client)
+    assert approved.topic_for(RULES_ANSWERED) == "zero_dep"
+    renewal = make_renewal(state="quotes_shown")
+    sent = asyncio.run(handle_inbound(renewal["id"], InboundMessage(text=RULES_ANSWERED)))
+    replies = [m for m in sent if m["direction"] == "out" and m["kind"] == "text"]
+    assert client.requests == [] and replies
+    assert all(reply["answered_by"] == "simulated" and "licensed" not in reply["body"]["text"] for reply in replies)
 
 
 @pytest.mark.parametrize("with_tool", [False, True], ids=["no_tool", "after_get_quotes"])

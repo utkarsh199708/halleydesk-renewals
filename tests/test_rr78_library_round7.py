@@ -131,9 +131,7 @@ def _engine(monkeypatch: pytest.MonkeyPatch, renewal_id: int, question: str, tex
 
 
 def test_ncb_and_cashless_take_the_library_wording_only() -> None:
-    assert approved.FIXED == ("identity", "lapse", "claims_handler", "idv", "grievance", "commission", "ncb",
-                              "cashless")
-    assert set(approved.BOUNDED) - set(approved.FIXED) == {"zero_dep"}
+    assert {"ncb", "cashless"} <= set(approved.FIXED)  # zero dep joined them in gate round 8 (round 8 tests)
 
 
 @pytest.mark.parametrize("with_tool", [False, True], ids=["no_tool", "after_get_quotes"])
@@ -225,13 +223,16 @@ def test_on_zero_dep_the_new_words_never_reach_the_owner(conn, make_renewal, mon
         assert detail["topic"] == "zero_dep" and {"promise", "unapproved_claim"} & set(detail["problems"]), detail
 
 
-def test_a_correct_zero_dep_reply_still_reaches_the_owner(conn, make_renewal, monkeypatch) -> None:
-    """Precision: the new words do not stop a correct reply on the one free topic."""
+def test_a_correct_zero_dep_reply_is_replaced_only_because_zero_dep_is_fixed(conn, make_renewal, monkeypatch) -> None:
+    """Gate round 8: zero dep takes the library wording only. A correct free reply gets the library answer, and the
+    new words find nothing in it: the only problem is ``fixed``."""
     topic, question, base = ZERO_DEP
     renewal = make_renewal(state="quotes_shown")
     (reply,) = _engine(monkeypatch, renewal["id"], question, base, False)
-    assert reply["answered_by"] == "model" and reply["body"]["text"] == base
-    assert _audit(conn, renewal["id"]) == []
+    own, _ = approved.answer_text(LIB[topic], "en", [], today=clock.now())
+    assert reply["answered_by"] == "simulated" and reply["body"]["text"] == own
+    (detail,) = _audit(conn, renewal["id"])
+    assert detail["problems"] == ["fixed"]
 
 
 @pytest.mark.parametrize("text", [
@@ -239,7 +240,10 @@ def test_a_correct_zero_dep_reply_still_reaches_the_owner(conn, make_renewal, mo
     "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim in a state like yours.",
 ])
 def test_plain_words_near_the_new_words_stay_inside_on_zero_dep(text) -> None:
-    assert approved.inside(LIB["zero_dep"], text, "en", [], today=clock.now()).ok
+    """No authority or promise is read in them; zero dep is fixed since gate round 8, so ``fixed`` is the only
+    problem."""
+    verdict = approved.inside(LIB["zero_dep"], text, "en", [], today=clock.now())
+    assert kinds(verdict) == {"fixed"}, verdict.problems
 
 
 def test_no_library_answer_uses_the_new_words() -> None:

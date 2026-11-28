@@ -66,24 +66,29 @@ is read as "we will make sure", "won't" as "will not"), so the patterns see the 
 helps a pattern that exists: negated promises ("it will not be rejected", "it cannot be turned down", "no chance of
 rejection") have their own patterns since the second gate round.
 
-**Fixed topics: the library's wording only** (gate rounds 5, 6 and 7). On eight topics no free model text is
-kept: **identity / scam, lapse, who handles claims, IDV** (round 5), **grievance, commission** (round 6) and **NCB,
-cashless** (round 7) (`approved.FIXED`). Five gate rounds each found a plain rewording of a forbidden claim on the first four (an OTP
+**Fixed topics: the library's wording only** (gate rounds 5 to 8). On every bounded topic no free model text is
+kept: **identity / scam, lapse, who handles claims, IDV** (round 5), **grievance, commission** (round 6), **NCB,
+cashless** (round 7) and **zero dep** (round 8) (`approved.FIXED`; opt-out is never bounded, see below). Five gate rounds each found a plain rewording of a forbidden claim on the first four (an OTP
 request, cover after a lapse, a claim promise, an IDV promise) that the phrase checks missed; the sixth found the same
 on grievance (an outcome promise: "they will make it right", "you'll get your money back") and on commission (an
 authority claim: "the IRDA caps it"). The grievance and commission answers are routing or disclosure text with no
 figure, so a tailored reply gains little; the grievance answer still carries the partner's configured grievance
 contact. The seventh found the next forms of the same claims on NCB and cashless ("we are a regulated broker",
 "govt-backed", "the insurer will refund you", "you will be compensated"); the cashless answer has no figure and the
-NCB answer carries the owner's bonus where the tool results hold it. So on these topics any model reply but the library's own answer is out of bounds
+NCB answer carries the owner's bonus where the tool results hold it. The eighth found them on zero dep, the last
+free topic ("we are licensed", "the insurer repays you", "you will not pay anything for parts", which contradicts the
+answer's own "the excess and exclusions still apply"); its answer carries the owner's zero-dep price where the
+`explain_term` results hold it. Eight rounds in a row found rewordings on the deny-list topics, so none is left. So on these topics any model reply but the library's own answer is out of bounds
 (problem kind `fixed`), and the library answer goes out instead, with the owner's own figure where the turn's tool
 results hold it (the lapse answer carries the end date and the bonus window, the IDV answer the insured value, the
-NCB answer the bonus). The
+NCB answer the bonus, the zero-dep answer its price). The
 cost is precision: a question on these topics about the owner's own case gets the library answer and its figure,
 not a tailored reply. This is the conservative choice; it can be relaxed per topic once the compliance team has
-reviewed the wording and a stronger check exists. The checks below still run on these topics (they are logged with
-the `fixed` problem) and are the only bounds on zero dep, the one topic that still takes free model text (asked
-"how does zero dep work?"; "what is zero dep?" is answered by the rules and never reaches the model).
+reviewed the wording and a stronger check exists. The checks below still run on every topic and are logged by kind
+with the `fixed` problem; no topic now relies on them alone. They are kept for a topic that is ever relaxed. Only the
+library's own answer, given word for word by the model, is inside the bounds. ("what is zero dep?" and "what does
+zero dep cover?" are answered by the rules and never reach the model; "how does zero dep work?", "should I take zero
+dep?", "does my policy have zero dep?" and "zero dep kaise kaam karta hai?" do, and get the library answer.)
 
 **Structural checks for the high-risk claims** (gate round 4). Phrase lists were reworded around four rounds in a
 row, so the riskiest claims are now checked by structure rather than by phrase:
@@ -104,7 +109,7 @@ row, so the riskiest claims are now checked by structure rather than by phrase:
   intermediary or partner", "registered with", "official partner") is out of bounds, in any position; since gate
   round 7 also "regulated", "govt", "government-certified / recognised / sponsored", "I.R.D.A." and "I R D A" with
   dots or spaces, a "broking / insurance / agency licence", "hold a licence", "state-backed / state-run", a
-  "ministry" and "accredited"
+  "ministry" and "accredited", and since round 8 the bare "licensed / licenced" and "our / a / the licence"
   ("working for the insurance regulator", "IRDAI-authorised", "an IRDA-registered broker", "this service is
   government-backed"); no library answer names one. This is a list of words: an authority claimed in words it does
   not name gets past (see the known gaps).
@@ -142,7 +147,10 @@ gaps (found by the RR-78 gate, 28 Nov 2026; the cheap cases are covered, these a
   "reject nahi hoga", "mana nahi hoga"), "every rupee", "full value of your car", "always the highest", and since
   gate round 6 the plain outcome promises "always sides with the customer", "make it right", "money back", "paisa
   wapas", "in your favour", "will be resolved / sorted / fixed", and since round 7 "refund", "money returned /
-  refunded / repaid", "compensated / compensation", "not pay a rupee", "never spend a paisa", "taken care of";
+  refunded / repaid", "compensated / compensation", "not pay a rupee", "never spend a paisa", "taken care of", and
+  since round 8 "repay / repaid", "reimbursed / fully reimbursed", "not pay / spend anything", "get it all back",
+  "out of pocket", Hinglish "kuch nahi dena", "poora paisa". Every bounded topic is fixed, so these gaps no longer
+  reach the owner on a library topic; they matter only if a topic is relaxed;
 * an authority claimed in words the authority list does not name (a named official body, "the government stands
   behind this", "sarkari" or other Hindi words for it);
 * an identity question sent with any other sentence ("who is this? I got a message from this number.") is not read
@@ -198,7 +206,10 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
    must still say the car is not insured and an NCB reply that the bonus is on own damage, whatever tool the model
    called (the third gate round found a `get_quotes` call switching them off). Zero dep alone has a shorter list for
    this case (`own_case_must_say`: its name, without "add-on"). A promise, a contact, a forbidden claim or another
-   topic still sends the library answer instead (`approved.about_own_case`, `bounds.check(own_case=True)`).
+   topic still sends the library answer instead (`approved.about_own_case`, `bounds.check(own_case=True)`). Since
+   gate round 8 every bounded topic is fixed, so an own-case reply is replaced by the library answer (with the
+   owner's figure where the tool results hold it) all the same; the own-case reading only decides which problems
+   are logged next to `fixed`.
 3. Inside the bounds, the model's reply goes out unchanged.
 4. Outside, the library's answer goes out, labelled `answered_by='simulated'` (rule-written, never the model's). It is
    audited as `reply_blocked` with `reason` "outside the answer library's bounds", the answer's `id`, `version`,
