@@ -401,3 +401,88 @@ def test_the_default_importer_still_reads_the_mock(conn):
     from app.v2.importer import import_due
 
     assert import_due(conn) == 60
+
+
+# ------------------------------------------------------------------ gate findings: redirects, bad Retry-After
+
+
+class _RedirectingServer:
+    """A loopback server that answers every request with a redirect off the machine (never followed here)."""
+
+    def __init__(self, location: str) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler
+
+        from app.v2.transport_stub import _bind
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                return
+
+            def _redirect(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(302)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST = _redirect
+
+        self.server = _bind(Handler, None)
+        self._thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def redirects_built(monkeypatch):
+    """Record any redirected request urllib would build, and build none (so no packet can leave)."""
+    import urllib.request
+
+    built = []
+
+    def record(self, req, fp, code, msg, headers, newurl):
+        built.append({"url": newurl, "authorization": req.get_header("Authorization")})
+        return None
+
+    monkeypatch.setattr(urllib.request.HTTPRedirectHandler, "redirect_request", record)
+    return built
+
+
+def test_a_redirect_off_the_machine_is_refused_and_the_token_never_follows(conn, make_renewal, token, redirects_built):
+    make_renewal(renewal_id=V2_ID)
+    with _RedirectingServer("http://192.0.2.1:9/steal") as base_url:  # a documentation address, never reached
+        fake = FakeClock()
+        v2 = _client(HttpTransport(base_url, timeout=2.0), fake)
+        with pytest.raises(PermanentError) as caught:
+            v2.fetch_renewals_due(*WIDE)
+        assert "redirect" in str(caught.value).lower()
+        ack = v2.push_status(conn, _status())
+    assert ack.accepted is False and "redirect" in ack.message.lower()
+    assert redirects_built == []  # no redirected request was even built, so the token went nowhere
+    assert fake.sleeps == []  # and a redirect is not retried
+    assert token not in str(caught.value) and token not in ack.message
+
+
+def test_a_redirect_even_to_loopback_is_not_followed(redirects_built, token):
+    with _RedirectingServer("http://127.0.0.1:4651/v2/renewals-due") as base_url:
+        with pytest.raises(PermanentError):
+            HttpTransport(base_url, timeout=2.0).fetch_page(*WIDE, None, 10)
+    assert redirects_built == []
+
+
+@pytest.mark.parametrize("value", ["nan", "NaN", "inf", "-inf", "-5", "Wed, 21 Oct 2026 07:28:00 GMT", "soon"])
+def test_an_unreadable_retry_after_falls_back_to_the_computed_backoff(conn, make_renewal, server, stub, value):
+    make_renewal(renewal_id=V2_ID)
+    fake = FakeClock()
+    v2 = _client(HttpTransport(server.base_url, timeout=2.0), fake)
+    stub.fail_next(1, "rate_limited", retry_after=value)
+    assert v2.push_status(conn, _status()).accepted
+    assert fake.sleeps == [0.5]  # base delay for attempt 1: the header was ignored
+    assert stub.stored_count(f"{V2_ID}-insurer_chosen-1") == 1

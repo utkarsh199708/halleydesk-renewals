@@ -102,8 +102,12 @@ class ContractStub:
 
     # -------------------------------------------------- scripting failures
 
-    def fail_next(self, count: int = 1, how: str = "unavailable", retry_after: float | None = None) -> None:
-        """Make the next ``count`` calls (fetch or push) fail in this way. See ``FAILURES``."""
+    def fail_next(self, count: int = 1, how: str = "unavailable", retry_after: float | str | None = None) -> None:
+        """Make the next ``count`` calls (fetch or push) fail in this way. See ``FAILURES``.
+
+        ``retry_after`` given as text is sent as the ``Retry-After`` header exactly as written (``"nan"``, a date),
+        so a test can send what a misbehaving platform might.
+        """
         if how not in FAILURES:
             raise ValueError(f"how must be one of {', '.join(FAILURES)}")
         with self._lock:
@@ -182,6 +186,10 @@ class InProcessTransport:
             raise PermanentError("v2.0 refused the request with HTTP 400.")
         if how == "lose_ack" and after is not None:
             after()  # v2.0 did the work; the answer is lost on the way back
+        if how == "rate_limited" and isinstance(retry_after, str):
+            from app.v2.client import parse_retry_after
+
+            retry_after = parse_retry_after(retry_after)
         raise TransientError(f"simulated {how}", retry_after if how == "rate_limited" else None)
 
     def fetch_page(self, due_from: date, due_to: date, cursor: str | None, limit: int) -> dict[str, Any]:
@@ -320,7 +328,7 @@ class StubServer(_Running):
                     self._json(503, {"error": "simulated outage"})
                 elif how == "rate_limited":
                     self._note(429, body)
-                    self._json(429, {"error": "simulated rate limit"}, {"Retry-After": str(int(retry_after or 1))})
+                    self._json(429, {"error": "simulated rate limit"}, {"Retry-After": retry_after if isinstance(retry_after, str) else str(int(retry_after or 1))})
                 elif how == "bad_request":
                     self._note(400, body)
                     self._json(400, {"error": "simulated refusal"})

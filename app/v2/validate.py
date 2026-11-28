@@ -334,7 +334,7 @@ def _type_problem(spec: FieldSpec, value: Any) -> str | None:
             return TYPE
     if spec.enum is not None and value not in spec.enum:
         return BAD_VALUE
-    if spec.pattern is not None and not re.match(spec.pattern, value):
+    if spec.pattern is not None and not re.fullmatch(spec.pattern, value):  # no trailing newline slips past `$`
         return BAD_VALUE
     if _is_int(value) and kind in (INT, MONEY):
         if spec.minimum is not None and value < spec.minimum:

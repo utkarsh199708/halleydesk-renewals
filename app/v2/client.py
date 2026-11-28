@@ -31,6 +31,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -113,7 +114,9 @@ class SystemClock:
         return time.monotonic()
 
     def sleep(self, seconds: float) -> None:
-        time.sleep(seconds)
+        """Sleep; a non-finite or negative wait is taken as no wait (``time.sleep`` would raise on NaN)."""
+        seconds = float(seconds)
+        time.sleep(seconds if math.isfinite(seconds) and seconds > 0 else 0.0)
 
 
 @dataclass(frozen=True)
@@ -132,7 +135,9 @@ class RetryPolicy:
 
     def delay(self, attempt: int, retry_after: float | None = None) -> float:
         """The wait after failed attempt number ``attempt`` (1-based)."""
-        wait = float(retry_after) if retry_after is not None else self.base_delay * self.multiplier ** (attempt - 1)
+        computed = self.base_delay * self.multiplier ** (attempt - 1)
+        usable = retry_after is not None and math.isfinite(float(retry_after)) and float(retry_after) >= 0
+        wait = float(retry_after) if usable else computed  # a non-finite or negative Retry-After is ignored
         return float(min(max(wait, 0.0), self.max_delay))
 
 
@@ -204,17 +209,38 @@ def check_local_url(url: str) -> urllib.parse.ParseResult:
     return parsed
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: the address it names was not checked, and the token would go with it.
+
+    Replaces urllib's default redirect handler. A 3xx answer then surfaces as an HTTPError, which
+    ``HttpTransport`` turns into a PermanentError.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401 - urllib's name
+        return None
+
+
 def no_proxy_opener() -> urllib.request.OpenerDirector:
-    """An opener that ignores proxy settings, so a loopback call never leaves the machine."""
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    """An opener that ignores proxy settings and follows no redirect, so a call never leaves the machine."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Seconds from a ``Retry-After`` header, or None when it is absent, not a number, not finite or negative.
+
+    An HTTP-date form is not read either: the computed backoff is used instead, which is the safe side.
+    """
+    if value is None:
+        return None
+    try:
+        seconds = float(str(value).strip())
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
 def _retry_after(headers: Mapping[str, str] | None) -> float | None:
-    value = (headers or {}).get("Retry-After") if headers is not None else None
-    try:
-        return float(value) if value is not None else None
-    except ValueError:
-        return None
+    return parse_retry_after(headers.get("Retry-After")) if headers is not None else None
 
 
 class HttpTransport:
@@ -248,6 +274,10 @@ class HttpTransport:
         except urllib.error.HTTPError as error:
             body = error.read()
             status = error.code
+            if 300 <= status < 400:
+                raise PermanentError(
+                    f"v2.0 answered {what} with a redirect (HTTP {status}). Redirects are not followed, "
+                    "so nothing was sent to another address.") from None
             if status in (408, 425, 429) or status >= 500:
                 raise TransientError(f"v2.0 answered {what} with HTTP {status}.", _retry_after(error.headers)) from None
             parsed = _json_or_none(body)
@@ -691,5 +721,6 @@ __all__ = [
     "API_TOKEN_ENV", "BASE_URL_ENV", "ContractError", "FileTransport", "HttpTransport", "PermanentError",
     "RetryClock", "RetryPolicy", "SystemClock", "TRANSPORT_ENV", "Transport", "TransientError", "V2Client",
     "V2Unavailable", "WEBHOOK_SECRET_ENV", "WebhookInbox", "WebhookTransport", "check_local_url", "client_from_env",
+    "no_proxy_opener", "parse_retry_after",
     "sign", "transport_from_env",
 ]

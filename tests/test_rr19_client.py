@@ -293,3 +293,28 @@ def test_the_engine_push_path_works_with_the_client(conn, renewal, stub, v2, mon
     assert send.push_status(conn, renewal["id"], "replied", {"kind": "text"}) is True
     assert stub.deliveries[-1] == ("status", f"{V2_ID}-replied-2")
     assert stub.stored_count(f"{V2_ID}-replied-1") == stub.stored_count(f"{V2_ID}-replied-2") == 1
+
+
+# ------------------------------------------------------------------ gate finding: a non-finite wait never reaches sleep
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_non_finite_retry_after_is_ignored(value):
+    import math
+
+    policy = RetryPolicy(max_attempts=4, base_delay=1.0, max_delay=30.0)
+    assert policy.delay(2, retry_after=value) == 2.0
+    assert math.isfinite(policy.delay(1, retry_after=value))
+
+
+def test_the_system_clock_never_sleeps_a_non_finite_time(monkeypatch):
+    import time
+
+    from app.v2.client import SystemClock
+
+    slept = []
+    monkeypatch.setattr(time, "sleep", lambda seconds: slept.append(seconds))
+    SystemClock().sleep(float("nan"))
+    SystemClock().sleep(-1)
+    SystemClock().sleep(0.25)
+    assert slept == [0.0, 0.0, 0.25]

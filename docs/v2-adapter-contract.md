@@ -332,6 +332,10 @@ Paths and header names above are the stub's. They are placeholders for v2.0's ow
 * **Every outbound call carries its idempotency key**, in the payload and, over HTTP, in the `Idempotency-Key` header, and the same key on every attempt.
 * **Transient failures are retried with backoff**: a timeout, a dropped connection, HTTP 408, 425, 429 or 5xx. The wait after attempt *n* is `base_delay × 2^(n−1)` seconds, capped at `max_delay`; a `Retry-After` from v2.0 replaces it, still capped. The whole call never waits more than its time budget. The default is 4 attempts, 1 s base, 30 s cap and 60 s budget. The clock is injectable, so the tests name every wait without sleeping.
 * **Refusals are not retried**: HTTP 400, 401, 403, 404 and the like, an unreadable file, and v2.0's own `VALIDATION` or `UNKNOWN_RENEWAL` answers.
+* **Redirects are not followed.** A 3xx answer is a refusal: the address it names was never checked, and the token would go with it.
+* **A `Retry-After` that is not a plain number of seconds** (an HTTP date, `nan`, a negative number) is ignored, and the computed backoff is used.
+* **A refused push stays refused.** It is settled in the outbox with the refusal and `retry_pending()` does not send it again. After the cause is fixed (for example an expired token behind an HTTP 401), a person pushes it again with a new key.
+* **A feed that repeats a cursor, or does not end within 10,000 pages, stops the import** with an error that names the problem. Nothing is read for ever.
 * **Nothing is sent twice.** The `v2_outbox` row for a key is the ledger:
   * a key already acknowledged is answered from the ledger and not sent again;
   * a `DUPLICATE` answer means an earlier attempt got through (for example the answer was lost on the way back): the push counts as delivered, stored once;

@@ -225,3 +225,12 @@ def test_a_negative_bonus_discount_never_leaves():
     payload["new_policy"]["premium"]["ncb_discount"] = -3000
     found = {(p.path, p.code) for p in validate.check_renewed_policy(payload).problems}
     assert ("new_policy.premium.ncb_discount", "bad_value") in found
+
+
+def test_a_trailing_newline_does_not_pass_a_shape_check():
+    raw = copy.deepcopy(_items()[0])
+    raw["customer"]["mobile_e164"] = raw["customer"]["mobile_e164"] + "\n"
+    raw["policy"]["last_claim_month"] = "2026-05\n"
+    found = {(p.path, p.code) for p in validate.check_renewal_due(raw).problems}
+    assert ("customer.mobile_e164", "bad_value") in found
+    assert ("policy.last_claim_month", "bad_value") in found
