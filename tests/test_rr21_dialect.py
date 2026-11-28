@@ -352,3 +352,38 @@ def test_a_rolled_back_empty_realigns_the_ids_again(wrapped: PgConnection, fake:
     wrapped.execute("DELETE FROM renewals WHERE id = ?", (3,))  # a partial delete never restarts ids
     wrapped.execute("DELETE FROM settings")  # no id column: nothing to restart
     assert len([sql for sql in _sql(fake) if "setval" in sql]) == before
+
+
+# ---------------------------------------------------------------- gate round 1: refuse rather than mistranslate
+
+
+@pytest.mark.parametrize("text", ["SELECT * FROM t WHERE a = ?1", "SELECT * FROM t WHERE a = ?12 AND b = ?",
+                                  "SELECT * FROM t WHERE a = :name", "SELECT * FROM t WHERE a = @name",
+                                  "SELECT * FROM t WHERE a = $name"])
+def test_numbered_and_named_placeholders_are_refused(text: str) -> None:
+    with pytest.raises(dialect.UnsupportedSQL):
+        pg(text)
+
+
+def test_colons_and_dollars_inside_literals_are_fine() -> None:
+    assert pg("SELECT '10:30', 'a$b', 'x@y' FROM t WHERE a = ?") == "SELECT '10:30', 'a$b', 'x@y' FROM t WHERE a = %s"
+
+
+@pytest.mark.parametrize("text", ["PRAGMA table_info('outbox')", 'PRAGMA table_info("outbox")',
+                                  "PRAGMA table_info(outbox)", "pragma TABLE_INFO ( 'Outbox' )"])
+def test_table_info_in_every_quoting(text: str) -> None:
+    out = pg(text)
+    assert out is not None and "information_schema.columns" in out and "table_name = 'outbox'" in out
+
+
+def test_other_table_info_forms_are_refused() -> None:
+    with pytest.raises(dialect.UnsupportedSQL):
+        pg("PRAGMA table_info(main.outbox)")
+    with pytest.raises(dialect.UnsupportedSQL):
+        pg("PRAGMA table_info('out''box')")
+
+
+@pytest.mark.parametrize("text", ["SELECT 1 WHERE a IS?", "SELECT 1 WHERE a IS NOT?", "SELECT 1 WHERE a IS\n?"])
+def test_is_with_a_parameter_without_a_space(text: str) -> None:
+    out = pg(text)
+    assert "DISTINCT FROM %s" in out and "IS%s" not in out

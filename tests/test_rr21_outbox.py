@@ -451,3 +451,28 @@ def test_default_settings_still_work(conn) -> None:
     runtime.set(conn, "note", None)
     assert runtime.get(conn, "note", "gone") == "gone"
     assert get_settings().db_path.exists()
+
+
+# ---------------------------------------------------------------- gate round 1: clear refusals
+
+
+@pytest.mark.parametrize("attempts", [0, -1])
+def test_max_attempts_below_one_is_refused(conn, tick, attempts: int) -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        runtime.enqueue(conn, "reminder", {}, f"k{attempts}", now=tick(), max_attempts=attempts)
+
+
+def test_max_attempts_none_means_the_default(conn, tick) -> None:
+    runtime.enqueue(conn, "reminder", {}, "kd", now=tick(), max_attempts=None)
+    assert _row(conn, "kd")["max_attempts"] == runtime.DEFAULT_MAX_ATTEMPTS
+
+
+@pytest.mark.parametrize("delay", [float("inf"), float("-inf"), float("nan"), 1e30])
+def test_a_non_finite_or_huge_delay_is_refused_clearly(conn, tick, delay: float) -> None:
+    with pytest.raises(ValueError, match="delay_seconds"):
+        runtime.enqueue(conn, "reminder", {}, "kinf", now=tick(), delay_seconds=delay)
+
+
+def test_a_negative_delay_is_refused(conn, tick) -> None:
+    with pytest.raises(ValueError, match="delay_seconds"):
+        runtime.enqueue(conn, "reminder", {}, "kneg", now=tick(), delay_seconds=-5)

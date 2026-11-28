@@ -122,3 +122,39 @@ def test_describe_names_backend_and_redacted_target(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv(storage.DATABASE_URL_ENV, "postgresql://app:pw@localhost/renewals")
     text = storage.get_backend().describe()
     assert text.startswith("postgresql ") and "pw@" not in text
+
+
+# ---------------------------------------------------------------- gate round 1: fail closed on odd passwords
+
+
+@pytest.mark.parametrize("secret", ["pa/ss", "pa?ss", "pa#ss", "p/a?s#s", "pa@ss", "pa:ss"])
+def test_redact_hides_passwords_with_url_special_characters(secret: str) -> None:
+    url = f"postgresql://gate:{secret}@localhost:4699/nope"
+    shown = storage.redact(url)
+    assert secret not in shown and "ss@" not in shown
+    assert shown in ("postgresql://gate:***@localhost:4699/nope", "<database URL hidden>")
+
+
+def test_redact_without_a_password_keeps_the_user() -> None:
+    assert storage.redact("postgresql://gate@localhost/nope") == "postgresql://gate@localhost/nope"
+
+
+def test_redact_fails_closed_on_an_unreadable_url() -> None:
+    assert storage.redact("postgresql://gate:pw@[::1") == "<database URL hidden>"
+    assert storage.redact("not a url with: secret@") == "<database URL hidden>"
+
+
+def test_connect_error_never_shows_a_slashed_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.storage import postgres
+
+    class Driver:
+        @staticmethod
+        def connect(url, **_):
+            raise OSError(f"could not connect to {url}")
+
+    monkeypatch.setattr(postgres, "_import_driver", lambda: Driver)
+    backend = storage.backend_for_url("postgresql://gate:pa/ss@localhost:4699/nope")
+    with pytest.raises(storage.StorageError) as caught:
+        backend.connect()
+    assert "pa/ss" not in str(caught.value) and "pa/ss" not in backend.describe()
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__

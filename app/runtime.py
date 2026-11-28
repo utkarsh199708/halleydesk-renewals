@@ -57,6 +57,7 @@ def set(conn: sqlite3.Connection, key: str, value: str | None) -> None:  # noqa:
 
 import argparse  # noqa: E402
 import logging  # noqa: E402
+import math  # noqa: E402
 import os  # noqa: E402
 import secrets  # noqa: E402
 import signal  # noqa: E402
@@ -74,6 +75,7 @@ log = logging.getLogger("renewals.worker")
 OUTBOX_TOPICS = ("reminder", "v2_status", "v2_renewed_policy")
 DEFAULT_MAX_ATTEMPTS = 8
 DEFAULT_LEASE_SECONDS = 300
+MAX_DELAY_SECONDS = 366 * 24 * 3600  # a year: anything later is a mistake in the caller
 _ERROR_LIMIT = 500
 
 
@@ -188,9 +190,15 @@ def enqueue(conn: Any, topic: str, payload: Any, key: str, *, now: datetime | No
         raise ValueError(f"Unknown outbox topic {topic!r}. Use one of: {', '.join(OUTBOX_TOPICS)}.")
     if not isinstance(key, str) or not key.strip():
         raise ValueError("An outbox row needs a non-empty idempotency key.")
-    attempts = int(max_attempts or DEFAULT_MAX_ATTEMPTS)
+    attempts = DEFAULT_MAX_ATTEMPTS if max_attempts is None else int(max_attempts)
     if attempts < 1:
         raise ValueError("max_attempts must be at least 1.")
+    try:
+        delay = float(delay_seconds)
+    except (TypeError, ValueError):
+        raise ValueError("delay_seconds must be a number of seconds.") from None
+    if not math.isfinite(delay) or not 0 <= delay <= MAX_DELAY_SECONDS:
+        raise ValueError(f"delay_seconds must be a finite number of seconds from 0 to {MAX_DELAY_SECONDS}.")
     moment = clock.to_ist(now) if now is not None else clock.now()
     body = db.to_json(payload)
     with db.transaction(conn):
@@ -198,7 +206,7 @@ def enqueue(conn: Any, topic: str, payload: Any, key: str, *, now: datetime | No
         conn.execute(
             "INSERT INTO outbox (topic, idempotency_key, payload, status, attempts, max_attempts, available_at,"
             " created_at) VALUES (?, ?, ?, 'pending', 0, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING",
-            (topic, key, body, attempts, clock.iso(moment + timedelta(seconds=float(delay_seconds))),
+            (topic, key, body, attempts, clock.iso(moment + timedelta(seconds=delay)),
              clock.iso(moment)),
         )
         row = conn.execute("SELECT id, topic, payload FROM outbox WHERE idempotency_key = ?", (key,)).fetchone()

@@ -135,3 +135,9 @@ def test_the_script_never_prints_a_password() -> None:
 def test_the_script_takes_no_url_argument() -> None:
     done = _run_script("--database-url", "postgresql://localhost/x")
     assert done.returncode != 0  # connection strings come from the environment only
+
+
+def test_the_script_hides_a_password_with_a_slash() -> None:
+    done = _run_script("--status", env_extra={"RENEWALS_DATABASE_URL": "postgresql://gate:pa/ss@localhost:1/nope"})
+    assert "pa/ss" not in done.stdout + done.stderr
+    assert done.returncode != 0

@@ -29,7 +29,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Mapping, Protocol
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from app.db import transaction
 
@@ -67,31 +67,39 @@ def database_url(env: Mapping[str, str] | None = None) -> str | None:
     return value or None
 
 
-_SECRET_PARAMS = {"password", "sslpassword", "passfile", "sslkey"}
+HIDDEN = "<database URL hidden>"
+_URL_HEAD = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*)://")
+_SECRET_QUERY = re.compile(r"([?&](?:password|sslpassword|passfile|sslkey)=)[^&#]*", re.IGNORECASE)
 
 
 def redact(url: str) -> str:
-    """The URL with any password (in the user part or a query parameter) replaced by ``***``."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return "<unreadable database URL>"
-    netloc, changed = parts.netloc, False
-    if "@" in netloc:
-        userinfo, _, hostport = netloc.rpartition("@")
+    """The URL with any password replaced by ``***``. Fails closed: when in doubt, nothing of it is shown.
+
+    The raw text is used, not a URL parser: a generated password often holds ``/``, ``?``, ``#`` or ``@``, which
+    a parser would read as the path, query or fragment and leave in view. So when the text after ``scheme://``
+    holds an ``@``, everything from the first ``:`` after ``://`` up to the LAST ``@`` is masked. Secret query
+    parameters (``password=`` and the like) are masked too. Text that is not ``scheme://...``, or that does not
+    parse after masking, comes back as ``<database URL hidden>``.
+    """
+    if not isinstance(url, str):
+        return HIDDEN
+    text = url.strip()
+    head = _URL_HEAD.match(text)
+    if head is None:
+        return HIDDEN
+    rest = text[head.end():]
+    if "@" in rest:
+        userinfo, hostpart = rest[: rest.rindex("@")], rest[rest.rindex("@"):]
         if ":" in userinfo:
-            user = userinfo.split(":", 1)[0]
-            netloc, changed = f"{user}:***@{hostport}", True
-    query = parts.query
-    if query:
-        pairs = parse_qsl(query, keep_blank_values=True)
-        if any(key.lower() in _SECRET_PARAMS for key, _ in pairs):
-            query = urlencode([(key, "***" if key.lower() in _SECRET_PARAMS else value) for key, value in pairs],
-                              safe="*")
-            changed = True
-    if not changed:
-        return url
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+            rest = userinfo[: userinfo.index(":")] + ":***" + hostpart
+    rest = _SECRET_QUERY.sub(r"\1***", rest)
+    shown = head.group(0) + rest
+    try:
+        parts = urlsplit(shown)
+        parts.port  # noqa: B018 - raises ValueError on a malformed port
+    except ValueError:
+        return HIDDEN
+    return shown
 
 
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):")
