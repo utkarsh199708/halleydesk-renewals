@@ -589,6 +589,8 @@ def test_the_simulated_assistant_says_how_to_stop_and_that_nothing_is_stopped(ph
 def test_stop_after_a_closure_repeats_nothing_about_the_policy(phone, conn, rohan, tap_id) -> None:
     assert phone.remind(rohan)["sent"] is True
     clock.advance(minutes=1)
+    if tap_id != "not_my_car":  # RR-102: sold and renewed_elsewhere are rows of the Remind me later list
+        phone.tap(rohan, "remind_later")
     phone.tap(rohan, tap_id)
     clock.advance(minutes=1)
     (confirmation,) = phone.say(rohan, "STOP")
@@ -619,7 +621,7 @@ def test_stop_on_an_open_renewal_keeps_the_fixed_wording_of_the_specification(ph
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("how", ["something_wrong", "call me", "takeover"])
+@pytest.mark.parametrize("how", ["talk_to_person", "call me", "takeover"])  # RR-102: a tap any card allows
 def test_the_pay_link_is_on_hold_while_a_person_holds_the_conversation(phone, conn, client, rohan, how) -> None:
     """PRD 4.8: a handoff may be about the record itself, and neither a tap nor the link may carry the owner
     past the person to a payment. Before the fix the page took the payment and a policy was issued on the
@@ -632,7 +634,7 @@ def test_the_pay_link_is_on_hold_while_a_person_holds_the_conversation(phone, co
     if how == "takeover":
         assert client.post(f"/api/console/conversations/{rohan}/takeover").json()["handled_by"] == "operator"
     else:
-        handed = phone.tap(rohan, how) if how == "something_wrong" else phone.say(rohan, how)
+        handed = phone.tap(rohan, how) if how == "talk_to_person" else phone.say(rohan, how)
         assert texts(handed)[-1].endswith(
             "I'll stay quiet until they hand back. The payment link is paused until then; nothing can be charged on it."
         )
@@ -688,11 +690,13 @@ def test_with_the_hold_over_compare_and_see_all_show_no_old_prices(phone, conn, 
         assert "HDFC ERGO" not in reply["body"]["text"] and "rows" not in reply["body"]
 
 
-def test_compare_still_answers_while_the_link_is_good(phone, rohan) -> None:
+def test_compare_from_an_older_card_names_the_open_link_while_it_is_good(phone, rohan) -> None:
+    """RR-102: Compare was on the prices card, not on the payment link message, so it is refused; the fixed
+    answer still says what is true (the link is open), not a dead end."""
     phone.drive_to(rohan, "payment_pending")
     clock.advance(days=1)
     replies = phone.tap(rohan, "compare")
-    assert texts(replies)[0].startswith("The cover is the same in all 4.")
+    assert any("is already open" in text for text in texts(replies))
 
 
 def test_i_have_paid_with_the_hold_over_does_not_say_to_wait(phone, conn, rohan) -> None:
@@ -790,6 +794,10 @@ def test_pay_and_ok_pay_on_the_summary_name_the_button_and_never_hand_off(phone,
     assert audit.list(conn, rohan, action="handoff_raised") == []
     assert conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_id = ?", (rohan,)).fetchone()[0] == 0
     clock.advance(minutes=1)
+    # RR-102: the list came again after "option 2", so the summary is no longer the last card. Choose again
+    # (a Choose row counts from any list, PRD 4.5), then Confirm and pay on the summary.
+    rows = [item["id"] for item in replies[-1]["body"]["rows"] if item["id"].endswith("-SBI_GENERAL")]
+    phone.tap(rohan, rows[0])
     (link,) = phone.tap(rohan, "confirm_pay")
     assert link["kind"] == "link_button" and row(conn, rohan)["state"] == "payment_pending"
 

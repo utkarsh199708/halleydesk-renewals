@@ -1175,7 +1175,8 @@ async def test_change_goes_back_to_the_list_and_clears_the_choice(conn, journey)
     (reply,) = await handle_inbound(renewal["id"], tap("confirm_pay"), assistant=StubAssistant())
     assert row(conn, renewal["id"])["state"] == "quotes_shown" and count(conn, "payments") == 0
     assert "not available" in reply["body"]["text"]
-    assert audit.list(conn, renewal["id"], action="transition_rejected")[-1]["detail"]["event"] == "confirm_pay"
+    # RR-102: Confirm and pay was on the summary, not on the list that replaced it, so the tap is refused
+    assert audit.list(conn, renewal["id"], action="unknown_tap")[-1]["detail"]["tap_id"] == "confirm_pay"
 
 
 async def test_a_new_choose_tap_replaces_the_earlier_choice(conn, journey) -> None:
@@ -1242,6 +1243,8 @@ async def test_a_tap_on_an_expired_price_changes_nothing(conn, journey) -> None:
 )
 async def test_the_three_closures(conn, journey, tap_id, sentence) -> None:
     renewal = await journey("reminded")
+    if tap_id != "not_my_car":  # RR-102: sold and renewed_elsewhere are rows of the Remind me later list
+        await handle_inbound(renewal["id"], tap("remind_later"), assistant=StubAssistant())
     (reply,) = await handle_inbound(renewal["id"], tap(tap_id), assistant=StubAssistant())
 
     assert reply["body"]["text"].startswith(sentence) and "\n" not in reply["body"]["text"]
@@ -1314,6 +1317,9 @@ async def test_a_handler_that_fails_leaves_nothing_half_done(conn, journey, monk
         raise RuntimeError("a handler broke")
 
     monkeypatch.setitem(registry._exact, "broken", broken)
+    from tests.test_rr_engine_bugs_optout import offer_card
+
+    offer_card(renewal["id"], "broken", kind="buttons")  # RR-102: the tap must be on the last card to reach its handler
     stored = count(conn, "messages")
     with pytest.raises(RuntimeError):
         await handle_inbound(renewal["id"], tap("broken"), assistant=StubAssistant())

@@ -515,12 +515,20 @@ def starts_with_stop(text: str | None) -> bool:
 # "I will renew now", "I want to renew", "I'll renew today", "renew karna hai": the owner says, in the first
 # person, that they mean to renew. "will renewing cost more?" asks about it; "stop messages until I renew" is a
 # stretch of time (a break, read above), not a wish to renew now.
+# The whole clause must be the wish and nothing else (an allowlist, RR-119 gate): "I will renew now", "I want to
+# renew", "I'll renew it today", "I will renew with you", "renew karna hai". Anything more ("via policybazaar",
+# "at the bank", "next year", "online", "in March") may name another channel or another time, so the stop
+# next to it stays a stop.
 _WANTS_TO_RENEW = re.compile(
-    r"\b(?:i (?:will|ll|shall|want to|wanna|would like to|d like to|am going to|m going to|am|m|need to|have to)"
-    r"(?: (?:just|definitely|surely|probably|also))? renew(?:ing)?(?: it| the policy| my policy| now| today|$| |\b)"
-    r"|(?:let me|please|pls|plz|i can) renew\b"
-    r"|renew (?:it |the policy |my policy )?(?:right now|now|today|abhi)\b"
-    r"|renew (?:karna|karunga|karungi|karenge|kar dena|kar do|karwana)\b)"
+    r"^(?:(?:but|and|so|ok|okay|actually|instead|please|pls) )*"
+    r"(?:"
+    r"i (?:will|ll|shall|want to|wanna|would like to|d like to|am going to|m going to|am|m|need to)"
+    r"(?: (?:just|definitely|surely|also))? renew(?:ing)?"
+    r"(?: (?:it|this|the policy|my policy|the renewal|now|right now|today|abhi|asap|here|with you|with u|with ria"
+    r"|please|pls|plz|then))*"
+    r"|(?:(?:main|mai|mujhe|hume|hum) )?(?:(?:abhi|aaj) )?renew (?:karna hai|karunga|karungi|karenge|kar do|kar dijiye"
+    r"|karwana hai)(?: (?:abhi|aaj|please|pls))*"
+    r")$"
 )
 _NOT_RENEW = re.compile(
     r"\b(?:not|don t|dont|do not|won t|wont|will not|never|nahi|nahin|no)\b(?: \w+){0,3} renew"
@@ -550,7 +558,7 @@ def wants_to_renew(text: str | None) -> bool:
     if not plain or _ELSEWHERE.search(plain):
         return False
     return any(
-        _WANTS_TO_RENEW.search(part) and not _NOT_RENEW.search(part)
+        _WANTS_TO_RENEW.match(part) and not _NOT_RENEW.search(part)
         for part in (normalise(piece) for piece in re.split(r"[.,!?;\n]", text or ""))
         if part
     )

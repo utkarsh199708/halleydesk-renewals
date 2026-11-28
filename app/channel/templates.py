@@ -298,7 +298,6 @@ def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
         [
             _intro(facts, "this is Ria"),
             f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            f"Your policy expires on {format_date(facts.expiry)}; cover ends on that date. "
             f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry.",
             STOP_LINE,
         ]

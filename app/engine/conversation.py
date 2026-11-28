@@ -22,8 +22,10 @@ fixed card with two rows, "Yes, stop all messages" and "No, keep them", and only
 a card that is open acts. A typed "yes" does not. A wish for a break that ends gets one fixed
 reply. None of this reaches the assistant, and the assistant can do none of it. Two cases are asked about with
 the card rather than acted on (RR-119, RR-128): a stop next to a wish to renew ("dont send me reminders, I will
-renew now"), whose question is then still answered, and on a closed renewal a break that opens with STOP. While a
-payment link is open, a closing, snooze or cover tap counts only when it was on the last card (RR-102).
+renew now", only while the renewal can still be renewed), which also gets the standard price card, and on a
+closed renewal a break that opens with STOP. A tap counts only when its id was on the last card sent, except
+Remind me later, Talk to a person and a Choose row (``ANY_CARD_TAPS``, RR-102); any other is refused as
+``unknown_tap``.
 
 Two more things are decided in code and never reach the assistant. While a person holds the
 conversation, typed text is stored and a tap gets one fixed line (the buttons are paused, a
@@ -375,17 +377,16 @@ def _confirm_card_is_last(conn: sqlite3.Connection, renewal_id: int) -> bool:
 # --------------------------------------------------------------------------
 
 
-LAST_CARD_STATES = ("payment_pending",)
-"""Where the last-card rule holds (RR-102): while a payment link is open."""
-LAST_CARD_TAPS = ("not_my_car", "sold", "renewed_elsewhere", "change_cover")
-LAST_CARD_PREFIXES = ("snooze:", "cover:")
-"""The taps that close the renewal (and cancel an open link), snooze it or re-price it. While a payment link is
-open such a tap counts only when it was on the last card sent: the reminder's Not my car, or a row of an older
-Remind me later list, must not close the renewal and cancel the link. Other taps still answer from an older
-card (View policy details says the link is open; Confirm and pay sends the same link again; Talk to a person and
-Stop reminders work at any time, PRD 4.1 rule 5). Before the payment step older cards still act, because the
-seeded history and PRD 4.8 outcome 4 (Remind me later on the reminder message) rely on it; widening the rule
-needs those changed first (RR-102 report)."""
+ANY_CARD_TAPS = ("remind_later", "talk_to_person")
+"""The taps that act from any card this conversation was sent (RR-102). Every other tap counts only when its
+id was on the last card sent: Remind me later, because PRD 4.8 outcome 4 tells the owner to tap it on the
+reminder message, and Talk to a person, because the owner can reach a person at any time (PRD 4.1 rule 5, 4.5).
+Stop reminders and the two rows of the confirm card are read before this, by their own rules (PRD 4.8), and a
+Choose row keeps the rule PRD 4.5 gives it (it counts when its row was on a card of this conversation, checked
+by the handler), so the owner can choose from the prices card after Compare or Help me choose."""
+CHOOSE_PREFIX = "choose:"
+RENEW_STATES = ("reminded", "engaged", "quotes_shown", "insurer_chosen")
+"""Where a wish to renew can still be acted on, so a stop next to it is asked about (RR-119)."""
 
 
 def _tap_ids(kind: str, body: dict[str, Any]) -> set[tuple[str, str]]:
@@ -423,14 +424,16 @@ def last_card_taps(conn: sqlite3.Connection, renewal_id: int, before_id: int | N
 
 
 def must_be_on_last_card(renewal: dict[str, Any], inbound: InboundMessage) -> bool:
-    """Does this tap count only when it was on the last card (``LAST_CARD_TAPS``)?"""
+    """Does this tap count only when it was on the last card (every tap but ``ANY_CARD_TAPS``)?"""
     tap_id = str(inbound.id or "")
-    return renewal["state"] in LAST_CARD_STATES and (tap_id in LAST_CARD_TAPS or tap_id.startswith(LAST_CARD_PREFIXES))
+    return tap_id not in ANY_CARD_TAPS and not tap_id.startswith(CHOOSE_PREFIX)
 
 
 def tap_on_last_card(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage, inbound_id: int) -> bool:
-    """Was this tap's id on the last card sent, as a button or a list row the way it was tapped?"""
-    return (inbound.kind, str(inbound.id or "")) in last_card_taps(conn, renewal_id, inbound_id)
+    """Was this tap's id on the last card sent (as a button or a list row)? The kind of a confirm-card row is
+    checked on its own, before this (RR-102 finding 8)."""
+    tap_id = str(inbound.id or "")
+    return any(offered_id == tap_id for _, offered_id in last_card_taps(conn, renewal_id, inbound_id))
 
 
 def _refuse_tap(conn: sqlite3.Connection, renewal: dict[str, Any], inbound: InboundMessage, reason: str) -> None:
@@ -518,14 +521,14 @@ def _before_the_assistant(
         if inbound.kind == "text" and consent.is_opt_in(text):
             opt_in(conn, renewal_id)  # START: the one typed word that brings the messages back
         else:
-            if inbound.kind == "text" and consent.wants_person(text):
+            if (inbound.kind == "text" and consent.wants_person(text)) or (inbound.is_tap and inbound.id == "talk_to_person"):
                 # RR-106: a person sees the request on the console. The owner gets only the one stopped line
                 # (it names the dealer); a person already holding the conversation means no second handoff.
                 raise_handoff(conn, renewal_id, REASON_ASKED_OPTED_OUT, actor="owner", notify_owner=False)
             outbound.send(conn, renewal_id, cards.messages_stopped(renewal, lang), purpose=outbound.MESSAGES_STOPPED)
         return inbound_id, None
     intent = consent.opt_out_intent(text) if inbound.kind == "text" else None
-    if intent == consent.STOP and consent.wants_to_renew(text):
+    if intent == consent.STOP and renewal["state"] in RENEW_STATES and consent.wants_to_renew(text):
         # "dont send me reminders, I will renew now. what is the price?" (RR-119): two wishes in one message.
         # Nothing is stopped on the typed words: the confirm card asks about the stop (its tap acts), and the
         # wish to renew gets the standard price card, built in code, so the answer does not depend on how an

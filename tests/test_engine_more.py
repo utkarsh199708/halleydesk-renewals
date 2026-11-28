@@ -37,6 +37,9 @@ class Stub:
         return AssistantReply(text="Here is what I can tell you.", answered_by="simulated")
 
 
+from tests.test_rr_engine_bugs_optout import offer_card  # RR-102: a tap counts only from the last card
+
+
 def tap(tap_id: str) -> InboundMessage:
     return InboundMessage(kind="list" if tap_id.startswith("choose:") else "button", id=tap_id, text="")
 
@@ -133,6 +136,7 @@ async def test_remind_later_sends_the_six_rows(conn, make_renewal) -> None:
 async def test_snooze_stores_the_date_and_the_reminder_gate_refuses(conn, make_renewal) -> None:
     renewal_id = make_renewal()["id"]
     assert send_reminder(renewal_id, "operator").sent is True
+    await handle_inbound(renewal_id, tap("remind_later"), assistant=Stub())  # RR-102: the row is on that list
     sent = await handle_inbound(renewal_id, tap("snooze:3d"), assistant=Stub())
 
     assert len(sent) == 1 and "\n" not in sent[0]["body"]["text"]
@@ -171,6 +175,7 @@ async def test_the_closure_rows_close_the_renewal(conn, make_renewal) -> None:
     for tap_id, reason in (("sold", "sold"), ("renewed_elsewhere", "renewed_elsewhere")):
         renewal_id = make_renewal()["id"]
         send_reminder(renewal_id, "operator")
+        await handle_inbound(renewal_id, tap("remind_later"), assistant=Stub())  # RR-102: the rows are on that list
         await handle_inbound(renewal_id, tap(tap_id), assistant=Stub())
         after = row(conn, renewal_id)
         assert after["state"] == "closed" and after["closed_reason"] == reason
@@ -215,6 +220,7 @@ async def test_without_zero_dep_reprices_and_states_the_engine_difference(conn, 
     renewal_id = make_renewal()["id"]
     stub = Stub()
     before = await to_prices(renewal_id, stub)
+    await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)  # RR-102: the row is on the cover card
     sent = await handle_inbound(renewal_id, tap("cover:no_zero_dep"), assistant=stub)
 
     standard = store.current_quote_set(conn, renewal_id)
@@ -252,6 +258,9 @@ async def test_a_new_choose_tap_is_needed_either_way(conn, make_renewal) -> None
     await handle_inbound(renewal_id, tap(choose_id(prices, "SBI_GENERAL")), assistant=stub)
     assert row(conn, renewal_id)["state"] == "insurer_chosen"
 
+    # RR-102: no card offers the cover rows next to the summary; a stored cover card keeps the handler's
+    # clearing of the choice covered.
+    offer_card(renewal_id, "cover:no_zero_dep", "cover:same", kind="buttons")
     reduced = await handle_inbound(renewal_id, tap("cover:no_zero_dep"), assistant=stub)
     after = row(conn, renewal_id)
     assert after["state"] == "quotes_shown" and after["chosen_quote_id"] is None
@@ -261,6 +270,7 @@ async def test_a_new_choose_tap_is_needed_either_way(conn, make_renewal) -> None
     assert "You chose SBI General" in texts(chosen)
 
     # 'Keep as is' goes back to the standard card and clears the choice again.
+    offer_card(renewal_id, "cover:no_zero_dep", "cover:same", kind="buttons")
     standard = await handle_inbound(renewal_id, tap("cover:same"), assistant=stub)
     after = row(conn, renewal_id)
     assert after["state"] == "quotes_shown" and after["chosen_quote_id"] is None
@@ -272,6 +282,7 @@ async def test_keep_as_is_shows_the_standard_card(conn, make_renewal) -> None:
     renewal_id = make_renewal()["id"]
     stub = Stub()
     first = await to_prices(renewal_id, stub)
+    await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)  # RR-102: the row is on the cover card
     again = await handle_inbound(renewal_id, tap("cover:same"), assistant=stub)
     assert texts(again) == texts(first)
     assert row(conn, renewal_id)["state"] == "quotes_shown"
@@ -282,6 +293,8 @@ async def test_no_zero_dep_on_the_policy_says_nothing_to_change_and_offers_a_per
     stub = Stub()
     await to_prices(renewal_id, stub)
     for tap_id in ("change_cover", "cover:no_zero_dep"):
+        if tap_id.startswith("cover:"):
+            offer_card(renewal_id, "cover:no_zero_dep", "cover:same", kind="buttons")  # an older cover card (RR-102)
         sent = await handle_inbound(renewal_id, tap(tap_id), assistant=stub)
         assert "nothing to change" in texts(sent)
         assert "talk_to_person" in controls(sent)
@@ -332,6 +345,7 @@ async def test_help_me_choose_uses_the_prices_the_owner_is_looking_at(conn, make
     renewal_id = make_renewal()["id"]
     stub = Stub()
     await to_prices(renewal_id, stub)
+    await handle_inbound(renewal_id, tap("change_cover"), assistant=stub)  # RR-102: the row is on the cover card
     reduced = await handle_inbound(renewal_id, tap("cover:no_zero_dep"), assistant=stub)
     sent = await handle_inbound(renewal_id, tap("help_me_choose"), assistant=stub)
     set_id = re.search(r"choose:q-(\d+)-", controls(reduced)[0]).group(1)
@@ -417,13 +431,16 @@ async def test_cards_follow_the_language_of_each_inbound_text(conn, make_renewal
     assert "Mere record mein yeh hai" in hinglish_text and "salah nahi" in hinglish_text
     assert "Cover badlein" in [item["title"] for item in prices[-1]["body"]["rows"]]
 
+    await handle_inbound(renewal_id, tap("remind_later"), assistant=stub)  # RR-102: the row is on that list
     snooze = await handle_inbound(renewal_id, tap("snooze:3d"), assistant=stub)
     assert "yaad dilaungi" in texts(snooze)
+    offer_card(renewal_id, "report_claim", kind="buttons")  # the policy message's button (RR-102)
     claim = await handle_inbound(renewal_id, tap("report_claim"), assistant=stub)
     assert "agle phase" in texts(claim)
 
     await handle_inbound(renewal_id, say("ok show me all insurers"), assistant=stub)
     assert row(conn, renewal_id)["language"] == "en"
+    offer_card(renewal_id, "see_options", "remind_later", "not_my_car", kind="buttons")  # a later reminder (RR-102)
     again = await handle_inbound(renewal_id, tap("see_options"), assistant=stub)
     assert "Here is what I have on record" in texts(again)
     assert "Change cover" in [item["title"] for item in again[-1]["body"]["rows"]]
@@ -441,6 +458,7 @@ async def test_hinglish_for_the_other_paths_and_the_core_cards(conn, make_renewa
     helped = await handle_inbound(renewal_id, tap("help_me_choose"), assistant=stub)
     assert helped[0]["body"]["text"].rstrip().endswith("Faisla aapka hai.")
     assert WORDS_NOT_ALLOWED.search(helped[0]["body"]["text"]) is None
+    await handle_inbound(renewal_id, tap("see_options"), assistant=stub)  # RR-102: back to the prices card
     compared = await handle_inbound(renewal_id, tap("compare"), assistant=stub)
     assert "Sabhi" in texts(compared)
     every = await handle_inbound(renewal_id, tap("see_all"), assistant=stub)

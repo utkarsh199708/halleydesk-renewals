@@ -327,6 +327,8 @@ def test_typed_text_on_a_closed_renewal_gets_one_fixed_line_and_no_assistant(
     the insurer and the end date, so it is not asked at all (PRD 4.9: "No policy details")."""
     assert phone.remind(rohan)["sent"] is True
     clock.advance(minutes=1)
+    if tap_id != "not_my_car":  # RR-102: sold and renewed_elsewhere are rows of the Remind me later list
+        phone.tap(rohan, "remind_later")
     phone.tap(rohan, tap_id)
     assert row(conn, rohan)["state"] == "closed"
 
@@ -385,8 +387,9 @@ def test_a_payment_link_that_is_still_good_is_still_called_open(phone, conn, roh
     clock.advance(days=1)
     (reply,) = phone.tap(rohan, "see_options")
     assert "is already open" in reply["body"]["text"]
-    (again,) = phone.tap(rohan, "confirm_pay")
-    assert again["kind"] == "link_button" and count(conn, "payments", rohan) == 1
+    # RR-102: Confirm and pay was on the summary, an older card; the refusal still names the open link
+    again = phone.tap(rohan, "confirm_pay")
+    assert any("is already open" in text for text in texts(again)) and count(conn, "payments", rohan) == 1
 
 
 # --------------------------------------------------------------------------
