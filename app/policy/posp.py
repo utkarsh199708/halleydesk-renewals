@@ -25,8 +25,14 @@ from app.models import QUALIFIED_ROLES
 FIELDS = ("person_id", "name", "role")
 REFUSAL = (
     "No qualified person (POSP or BQP) is named for this renewal in the v2.0 data, so the policy cannot be "
-    "issued. A person must add the responsible POSP or BQP in v2.0 first."
+    "issued. A person must check the responsible POSP or BQP: correct it in v2.0 and on this renewal's record "
+    "(a renewal already in the book is not read again from v2.0), then issue the policy."
 )
+# Words that stand for "nobody" (also what a mishandled null becomes), compared in lower case with
+# spaces and punctuation removed. A name or id that is only one of these is no person.
+PLACEHOLDERS = frozenset({
+    "na", "none", "null", "nil", "tbd", "tba", "unknown", "notapplicable", "nobody", "0", "x",
+})
 
 
 def _as_mapping(value: Any) -> Mapping[str, Any] | None:
@@ -79,8 +85,18 @@ def _visible(value: Any) -> str:
 
 
 def _readable(text: str) -> bool:
-    """True when the text holds at least one letter or digit."""
-    return any(char.isalnum() for char in text)
+    """True when the text holds a letter or digit and is not a placeholder word such as N/A, None or TBD."""
+    squeezed = "".join(char for char in text.lower() if char.isalnum())
+    return bool(squeezed) and squeezed not in PLACEHOLDERS
+
+
+def _scalar_text(value: Any) -> str | None:
+    """A field value as text when it is a string or a whole number; None for anything else (a list, a bool, an object)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (str, int)):
+        return str(value)
+    return None
 
 
 def is_empty_block(block: Any) -> bool:
@@ -102,7 +118,10 @@ def clean_person(block: Any) -> dict[str, str] | None:
     data = _as_mapping(block)
     if not data:
         return None
-    person = {key: _visible(data.get(key)) for key in FIELDS}
+    raw = {key: _scalar_text(data.get(key)) for key in FIELDS}
+    if raw["person_id"] is None or raw["name"] is None:
+        return None
+    person = {key: _visible(value) for key, value in raw.items()}
     if not _readable(person["person_id"]) or not _readable(person["name"]):
         return None
     person["role"] = person["role"].upper()

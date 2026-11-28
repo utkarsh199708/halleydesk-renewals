@@ -373,6 +373,7 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
                 "audit": audit.list(conn, renewal_id),
                 "next_reminder": next_reminder,
                 "relationship_manager": rm_route.case_view(record),  # RR-80
+                "taken_over": bool(row["handoff_at"]) and metrics._taken_over(conn, renewal_id, row["handoff_at"]),
                 "contactable": book_row["contactable"],
                 "reason": book_row["reason"],
             }
