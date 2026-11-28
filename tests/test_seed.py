@@ -127,7 +127,7 @@ def test_the_named_cast_facts(conn, seeded) -> None:
         "SELECT * FROM messages WHERE renewal_id = ? AND kind = 'link_button'", (dev["id"],))]
     assert len(link) == 1
     url = json.loads(link[0]["body"])["link_url"]
-    assert security.verify_token(urlparse(url).path.rsplit("/", 1)[-1])["payment_id"] == payment["id"]
+    assert security.verify_row_token(urlparse(url).path.rsplit("/", 1)[-1], payment["created_at"])["payment_id"] == payment["id"]
 
     for name in ("Meera Example", "Om Template"):
         row = renewals[name]
