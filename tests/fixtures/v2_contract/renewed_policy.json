@@ -3,6 +3,11 @@
   "idempotency_key": "V2-RNW-900001-renewed_policy-1",
   "previous_policy_number": "DEMO-INSURER_A-2025-900001",
   "dealer_code": "DLR-901",
+  "qualified_person": {
+    "person_id": "POSP-DEMO-0901",
+    "name": "Sample Person (sample POSP)",
+    "role": "POSP"
+  },
   "new_policy": {
     "policy_number": "DEMO-INSURER_B-2026-654321",
     "insurer_code": "INSURER_B",

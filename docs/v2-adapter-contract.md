@@ -385,6 +385,7 @@ Decided for this build, until v2.0's team answers (the more conservative choice 
 * **The bonus discount is a positive amount taken off**, in and out, as the rest of the product reads it. A negative `ncb_discount` is refused and listed, never read the wrong way round.
 * **The renewed policy is still sent** with `push_renewed_policy` as in section 4. If v2.0 issues the policy itself in the pilot, the call can be dropped then (see "In the pilot"); sending a record v2.0 does not need is safer than losing the dealer code and the journey times.
 * **The demo keeps the mock.** Nothing selects the real-transport client until the customer names the transport.
+* **The qualified person (RR-68) is taken in any shape and required going out.** A `qualified_person` block coming in is never refused by the strict check, whatever its shape: it is kept and judged when the policy is issued, where an incomplete one stops the issue (fail closed). A renewed policy without a complete person (`person_id`, `name`, `role` `POSP` or `BQP`) never leaves.
 
 | Field | Record | Adapter assumes | Question for v2.0's team |
 |---|---|---|---|
@@ -436,6 +437,10 @@ Decided for this build, until v2.0's team answers (the more conservative choice 
 | `dealer.workshop_cashless_insurers` | RenewalDue | string[], optional | Do you hold which insurers have a cashless tie-up at the dealer's workshop? |
 | `kyc` | RenewalDue | object, optional | Do you hold the owner's KYC state on the renewal record? |
 | `kyc.status` | RenewalDue | string, one of `on_record`, `needed`, optional | Which KYC states do you use, and is "on record" enough to renew without asking again? |
+| `qualified_person` | RenewalDue | any shape, judged at issue, optional | Do you hold the responsible POSP or BQP on every renewal, or only per dealer? |
+| `qualified_person.person_id` | RenewalDue | any shape, judged at issue, optional | Which registration id do you hold for the person, and in which format? |
+| `qualified_person.name` | RenewalDue | any shape, judged at issue, optional | Is the person's name held as registered? |
+| `qualified_person.role` | RenewalDue | any shape, judged at issue, optional | Do you mark the person as POSP or BQP, and with which values? |
 | `items` | Page | list of RenewalDue, required | Can you return renewals due as pages, in expiry order? |
 | `next_cursor` | Page | string, null on the last page, and the key is always there, optional | Do you page with an opaque cursor, a page number or an offset, and is it null on the last page? |
 | `renewal_id` | StatusUpdate | string, required | Will you take our status back against your own renewal id? |
@@ -448,6 +453,10 @@ Decided for this build, until v2.0's team answers (the more conservative choice 
 | `idempotency_key` | RenewedPolicy | string, required | Do you de-duplicate renewed policies on the same key as statuses? |
 | `previous_policy_number` | RenewedPolicy | string, required | Do you link the new policy to the expiring one by policy number? |
 | `dealer_code` | RenewedPolicy | string, required | Is the dealer code on the renewed policy what keeps the dealer's credit? |
+| `qualified_person` | RenewedPolicy | object, required | Do you need the responsible person back on the renewed policy, or do you already hold it? |
+| `qualified_person.person_id` | RenewedPolicy | string, required | Do you take the person's registration id in the same format you send? |
+| `qualified_person.name` | RenewedPolicy | string, required | Do you take the person's name as printed on the policy? |
+| `qualified_person.role` | RenewedPolicy | string, one of `POSP`, `BQP`, required | Do you take the role as POSP or BQP? |
 | `new_policy` | RenewedPolicy | object, required | When v2.0 issues the policy itself, do you still want this record from us at all? |
 | `new_policy.policy_number` | RenewedPolicy | string, required | Which policy number shape do your insurers issue? |
 | `new_policy.insurer_code` | RenewedPolicy | string, required | Is the insurer code the same list as on the renewal due? |

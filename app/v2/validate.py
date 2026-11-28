@@ -23,8 +23,9 @@ from typing import Any, Iterable
 
 from app.models import RenewalDue
 
-STR, INT, MONEY, BOOL, DATE, DATETIME, STRLIST, OBJECT, FREE = (
+STR, INT, MONEY, BOOL, DATE, DATETIME, STRLIST, OBJECT, FREE, ANY = (
     "string", "integer", "money", "boolean", "date", "datetime", "string[]", "object", "free object",
+    "any shape, judged at issue",
 )
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -141,6 +142,12 @@ RENEWAL_DUE: dict[str, FieldSpec] = {
     "dealer.workshop_cashless_insurers": _s(STRLIST),
     "kyc": _s(OBJECT),
     "kyc.status": _s(STR, enum=("on_record", "needed")),
+    # RR-68: the responsible POSP or BQP. Any shape is kept and never stops the import; the policy is
+    # refused at issue (fail closed, app.policy.posp) when no complete, readable person is found.
+    "qualified_person": _s(ANY),
+    "qualified_person.person_id": _s(ANY),
+    "qualified_person.name": _s(ANY),
+    "qualified_person.role": _s(ANY),
 }
 
 PAGE: dict[str, FieldSpec] = {
@@ -164,6 +171,11 @@ RENEWED_POLICY: dict[str, FieldSpec] = {
     "idempotency_key": _s(STR, R),
     "previous_policy_number": _s(STR, R),
     "dealer_code": _s(STR, R),
+    # RR-68: every renewed policy names its responsible person; one without a complete person never leaves.
+    "qualified_person": _s(OBJECT, R),
+    "qualified_person.person_id": _s(STR, R),
+    "qualified_person.name": _s(STR, R),
+    "qualified_person.role": _s(STR, R, enum=("POSP", "BQP")),
     "new_policy": _s(OBJECT, R),
     "new_policy.policy_number": _s(STR, R),
     "new_policy.insurer_code": _s(STR, R),
@@ -295,6 +307,8 @@ def _is_int(value: Any) -> bool:
 def _type_problem(spec: FieldSpec, value: Any) -> str | None:
     """The problem code for a present, non-null value, or None when it is fine."""
     kind = spec.type
+    if kind == ANY:
+        return None
     if kind == MONEY:
         if not _is_int(value):
             return NOT_WHOLE_RUPEES

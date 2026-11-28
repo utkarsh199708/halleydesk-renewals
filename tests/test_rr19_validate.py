@@ -234,3 +234,39 @@ def test_a_trailing_newline_does_not_pass_a_shape_check():
     found = {(p.path, p.code) for p in validate.check_renewal_due(raw).problems}
     assert ("customer.mobile_e164", "bad_value") in found
     assert ("policy.last_claim_month", "bad_value") in found
+
+
+# ------------------------------------------------------------------ RR-68's qualified person (merged from main)
+
+
+@pytest.mark.parametrize("block", [
+    {"person_id": "POSP-DEMO-0001", "name": "Sample Person (sample POSP)", "role": "POSP"},
+    {"person_id": 1234, "name": "", "role": "AGENT"},
+    "POSP-DEMO-0001",
+    ["POSP-DEMO-0001"],
+    None,
+])
+def test_the_qualified_person_coming_in_never_stops_the_import(block):
+    """RR-68: any shape is kept and judged at issue (fail closed there), so the strict check neither refuses
+    nor lists it as an unknown field."""
+    raw = copy.deepcopy(_items()[0])
+    raw["qualified_person"] = block
+    report = validate.check_renewal_due(raw)
+    assert report.ok, report.problems
+    assert not any(path.startswith("qualified_person") for path in report.extra_fields)
+    record, _ = validate.parse_renewal_due(raw)
+    assert "qualified_person" in record.to_record() or block is None
+
+
+def test_a_renewed_policy_without_a_complete_qualified_person_never_leaves():
+    payload = _load("renewed_policy.json")
+    assert validate.check_renewed_policy(payload).ok
+    del payload["qualified_person"]
+    assert ("qualified_person", "missing") in {(p.path, p.code) for p in validate.check_renewed_policy(payload).problems}
+
+    payload = _load("renewed_policy.json")
+    payload["qualified_person"]["role"] = "AGENT"
+    payload["qualified_person"]["name"] = " "
+    found = {(p.path, p.code) for p in validate.check_renewed_policy(payload).problems}
+    assert ("qualified_person.role", "bad_value") in found
+    assert ("qualified_person.name", "missing") in found
