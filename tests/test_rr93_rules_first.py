@@ -60,7 +60,7 @@ RULES_OK: list[tuple[str, str, str]] = [
     # "I have paid" before any payment
     ("I have paid", "quotes_shown", "paid_before_payment"),
     ("I already paid", "engaged", "paid_before_payment"),
-    ("payment done", "insurer_chosen", "paid_before_payment"),
+    ("I've paid already", "insurer_chosen", "paid_before_payment"),
     ("payment ho gaya hai", "quotes_shown", "paid_before_payment"),
     # one insurer's price
     ("show me Tata AIG", "quotes_shown", "show_insurer"),
@@ -135,6 +135,7 @@ TO_THE_MODEL: list[tuple[str, str]] = DEMO_SCRIPT + [
     ("I have not paid yet", "quotes_shown"),
     ("how do I pay?", "quotes_shown"),
     ("Tata AIG", "quotes_shown"),
+    ("payment done", "insurer_chosen"),  # a go-ahead to the simulated assistant, not a status question
     ("hi", "quotes_shown"),
     ("thanks", "quotes_shown"),
     ("yes", "insurer_chosen"),
@@ -272,11 +273,16 @@ def test_a_rules_reply_is_the_reviewed_template_and_passes_every_check(conn, mak
     reply = run(router.rules_reply(ctx))
     assert isinstance(reply, AssistantReply), words
 
-    # The same grounding, language and wording checks as a model draft.
-    verdict = grounding.verify(reply.text, grounding.build_ledger(reply.tool_calls, today=ctx.now),
-                               language=ctx.language, asked=words)
-    assert verdict.ok, (words, verdict.reason)
+    # The same grounding, language and wording checks as a model draft: the intent's draft states every figure by
+    # reference, and what verify gives the owner is this reply word for word.
+    draft = router.draft_for(router.classify(words, state=state), reply, ctx.language)
+    verdict = grounding.verify(draft, grounding.build_ledger(reply.tool_calls, today=ctx.now), language=ctx.language,
+                               asked=words)
+    assert verdict.ok, (words, verdict.reason, verdict.notes)
     assert verdict.text == reply.text
+    # Read as sent: every figure is in a tool result, and the wording and the language are right.
+    sent = grounding.verify(reply.text, grounding.build_ledger(reply.tool_calls, today=ctx.now), language=ctx.language)
+    assert not sent.unsupported and not sent.banned and sent.language_problem is None
     assert reply.language == ctx.language
     assert reply.handoff_reason is None
     # Stored as the rule-based answer it is (the messages table knows model, simulated); never as the model's.
