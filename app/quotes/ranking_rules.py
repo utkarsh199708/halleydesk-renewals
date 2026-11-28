@@ -34,6 +34,7 @@ import os
 import re
 import string
 import threading
+import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -276,13 +277,38 @@ def _moment(raw: Any, where: str) -> datetime:
 _PUNCTUATION = string.punctuation + " "
 
 
+_LOOK_ALIKES = str.maketrans({
+    # Greek letters that look like Latin ones.
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H", "\u0399": "I", "\u039a": "K",
+    "\u039c": "M", "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    "\u03b1": "a", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v", "\u03bf": "o", "\u03c1": "p", "\u03c5": "u",
+    "\u03c7": "x",
+    # Cyrillic letters that look like Latin ones.
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M", "\u041d": "H", "\u041e": "O",
+    "\u0420": "P", "\u0421": "C", "\u0422": "T", "\u0423": "Y", "\u0425": "X", "\u0405": "S", "\u0406": "I",
+    "\u0408": "J", "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y",
+    "\u0445": "x", "\u0455": "s", "\u0456": "i", "\u0458": "j", "\u0501": "d", "\u04bb": "h",
+})
+"""A typo guard, not a full confusables table: the Greek and Cyrillic letters most often mistaken for Latin."""
+
+
 def _person_key(name: str) -> str:
-    """A name for comparing: case folded, runs of whitespace made one space, punctuation trimmed at both ends."""
-    return re.sub(r"\s+", " ", name or "").casefold().strip(_PUNCTUATION)
+    """A name for comparing, so a respelling of the author is still the author.
+
+    Compatibility forms folded (NFKC: fullwidth letters, no-break spaces), invisible format
+    characters dropped (zero-width spaces and joiners, soft hyphens, byte-order marks), common
+    Greek and Cyrillic look-alikes read as the Latin letter, case folded, runs of whitespace made
+    one space, punctuation trimmed at both ends.
+    """
+    text = unicodedata.normalize("NFKC", name or "")
+    text = "".join(char for char in text if unicodedata.category(char) != "Cf")
+    text = text.translate(_LOOK_ALIKES)
+    return re.sub(r"\s+", " ", text).casefold().strip(_PUNCTUATION)
 
 
 def same_person(first: str, second: str) -> bool:
-    """True when two names are the same after ``_person_key`` (so 'Ops  lead.' is 'ops lead')."""
+    """True when two names are the same after ``_person_key`` (so 'Ops  lead.' or 'Ops lead' with a zero-width
+    space or a Cyrillic 'а' is 'ops lead')."""
     return _person_key(first) == _person_key(second)
 
 
