@@ -41,7 +41,7 @@ def policies(conn) -> list[dict[str, Any]]:
 @pytest.fixture
 def callback_secret(monkeypatch) -> str:
     value = secrets.token_hex(16)
-    monkeypatch.setenv("RENEWALS_V2_CALLBACK_SECRET", value)
+    monkeypatch.setenv("RENEWALS_V2_WEBHOOK_SECRET", value)
     return value
 
 

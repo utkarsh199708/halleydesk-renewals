@@ -35,21 +35,20 @@ from app import audit, clock
 from app.models import PremiumBreakdown, Quote, QuoteSet, RenewalDue
 from app.quotes import catalog, pricing, rules
 from app.quotes.rules import as_record
+from app.v2.client import API_TOKEN_ENV, BASE_URL_ENV, LOOPBACK_HOSTS, TIMEOUT_ENV, WEBHOOK_SECRET_ENV, check_local_url
 
 log = logging.getLogger(__name__)
 
 # The names of the settings. Only names live in the repository; values come from the environment.
+# The address, the token, the timeout and the shared signing secret are RR-19's (app/v2/client.py).
 PRICE_SOURCE_ENV = "RENEWALS_PRICE_SOURCE"
-BASE_URL_ENV = "RENEWALS_V2_BASE_URL"
-TOKEN_ENV = "RENEWALS_V2_API_TOKEN"
-TIMEOUT_ENV = "RENEWALS_V2_TIMEOUT_SECONDS"
 LINK_MAX_MINUTES_ENV = "RENEWALS_V2_LINK_MAX_MINUTES"
-CALLBACK_SECRET_ENV = "RENEWALS_V2_CALLBACK_SECRET"
+TOKEN_ENV = API_TOKEN_ENV
+CALLBACK_SECRET_ENV = WEBHOOK_SECRET_ENV  # v2.0 signs its result events like its webhook deliveries
 
 PRICE_SOURCES = ("demo", "v2")
-DEFAULT_TIMEOUT_SECONDS = 5.0
+DEFAULT_TIMEOUT_SECONDS = 10.0  # as RR-19's client
 DEFAULT_LINK_MAX_MINUTES = 30  # placeholder for "a short expiry"; the real figure is an open item for v2.0
-LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 MAX_RESPONSE_BYTES = 512 * 1024
 CLOCK_SKEW = timedelta(minutes=5)
 
@@ -76,12 +75,12 @@ def v2_selected() -> bool:
 
 
 def _check_base_url(text: str) -> str:
-    parts = urlsplit(text)
-    if parts.scheme not in ("http", "https") or parts.hostname not in LOOPBACK_HOSTS or parts.path not in ("", "/"):
-        raise ValueError(
-            f"{BASE_URL_ENV} must be the local v2.0 stub, such as http://127.0.0.1:4650. "
-            "No other address is called in this build."
-        )
+    try:
+        check_local_url(text)  # RR-19's rule: plain http on loopback, never the demo's port
+    except ValueError as error:
+        raise ValueError(f"{BASE_URL_ENV}: {error}") from None
+    if urlsplit(text).path not in ("", "/"):
+        raise ValueError(f"{BASE_URL_ENV} must be the address of the local v2.0 stub, with no path.")
     return text.rstrip("/")
 
 

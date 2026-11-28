@@ -177,7 +177,7 @@ def test_the_factory_defaults_to_the_simulator(monkeypatch):
 @pytest.fixture
 def callback_secret(monkeypatch) -> str:
     value = secrets.token_hex(16)  # made at run time: no secret value is written in the repository
-    monkeypatch.setenv("RENEWALS_V2_CALLBACK_SECRET", value)
+    monkeypatch.setenv("RENEWALS_V2_WEBHOOK_SECRET", value)
     return value
 
 

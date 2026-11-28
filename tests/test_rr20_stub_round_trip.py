@@ -25,7 +25,7 @@ from app.v2.pricing_client import (
     V2ResponseRefused,
     V2Unavailable,
 )
-from app.v2.transport_stub import STUB_PORTS, StubServer, V2ContractStub, sign_v2_event, store_quote_set
+from app.v2.transport_stub import STUB_PORTS, ProposedCallsServer, ProposedCallsStub, sign_v2_event, store_quote_set
 
 
 def _free_port_in_range() -> int:
@@ -42,14 +42,14 @@ def _free_port_in_range() -> int:
 @pytest.fixture
 def callback_secret(monkeypatch) -> str:
     value = secrets.token_hex(16)
-    monkeypatch.setenv("RENEWALS_V2_CALLBACK_SECRET", value)
+    monkeypatch.setenv("RENEWALS_V2_WEBHOOK_SECRET", value)
     return value
 
 
 @pytest.fixture
 def served(renewal_record):
-    stub = V2ContractStub(records=[renewal_record()])
-    server = StubServer(stub)
+    stub = ProposedCallsStub(records=[renewal_record()])
+    server = ProposedCallsServer(stub)
     server.start()
     try:
         yield stub, V2Config(base_url=server.base_url, timeout_seconds=2.0, link_max_minutes=30)
@@ -59,10 +59,10 @@ def served(renewal_record):
 
 def test_the_stub_binds_only_loopback_and_only_its_port_range(renewal_record):
     with pytest.raises(ValueError, match="4650-4699"):
-        StubServer(V2ContractStub(records=[]), port=4300)
+        ProposedCallsServer(ProposedCallsStub(records=[]), port=4300)  # never the founder's demo
     with pytest.raises(ValueError, match="4650-4699"):
-        StubServer(V2ContractStub(records=[]), port=8080)
-    server = StubServer(V2ContractStub(records=[renewal_record()]))
+        ProposedCallsServer(ProposedCallsStub(records=[]), port=8080)
+    server = ProposedCallsServer(ProposedCallsStub(records=[renewal_record()]))
     server.start()
     try:
         host, port = server.address
@@ -181,7 +181,8 @@ def test_the_contract_document_names_every_setting_and_lists_the_open_items():
     text = (Path(__file__).resolve().parent.parent / "docs" / "v2-adapter-contract.md").read_text(encoding="utf-8")
     section = text.split("## How the product would use the two proposed calls", 1)[1]
     for name in (pricing_client.PRICE_SOURCE_ENV, pricing_client.BASE_URL_ENV, pricing_client.TOKEN_ENV,
-                 pricing_client.TIMEOUT_ENV, pricing_client.LINK_MAX_MINUTES_ENV, pricing_client.CALLBACK_SECRET_ENV):
+                 pricing_client.TIMEOUT_ENV, pricing_client.LINK_MAX_MINUTES_ENV, pricing_client.CALLBACK_SECRET_ENV,
+                 "RENEWALS_V2_WEBHOOK_SECRET"):
         assert f"`{name}`" in section, name
     assert "### Open items for the broker's technology team" in section
     assert "get_issuance_result" in section and "Proposed, not in this demo" in section

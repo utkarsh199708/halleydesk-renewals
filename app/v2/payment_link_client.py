@@ -10,19 +10,20 @@ v2.0 takes the money; the product never does. For a price that came from v2.0 th
 * never falls back to the simulated page for a v2.0 price: with v2.0 down it raises ``V2Unavailable``.
 
 A price from the sample rate card (the demo, or the labelled fallback) is paid on the simulated page, as
-today. ``verify_callback`` reads v2.0's signed result event (headers ``X-V2-Timestamp`` and
-``X-V2-Signature``, HMAC-SHA256 with the secret named by ``RENEWALS_V2_CALLBACK_SECRET``) and still
-reads the simulator's own events. The signing scheme is an assumption for v2.0's technology team.
+today. ``verify_callback`` reads v2.0's signed result event, signed like RR-19's webhook deliveries
+(``X-V2-Timestamp``, an ISO time with an offset, and ``X-V2-Signature``, ``sha256=`` HMAC of
+``<timestamp>.<body>`` with the secret named by ``RENEWALS_V2_WEBHOOK_SECRET``), and still reads the
+simulator's own events. The signing scheme is an assumption for v2.0's technology team.
 """
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import os
 import re
 import sqlite3
+from datetime import datetime
 from typing import Any, Literal, Mapping
 from urllib.parse import urlsplit
 
@@ -33,6 +34,7 @@ from app.interfaces import PaymentProvider
 from app.models import PaymentEvent
 from app.payments.provider import CallbackRejected, SimulatedProvider
 from app.payments.service import get_payment, stored_quote
+from app.v2.client import sign
 from app.v2.pricing_client import (
     ACTOR,
     CALLBACK_SECRET_ENV,
@@ -70,11 +72,6 @@ def payment_id_from_key(key: str) -> int | None:
     """The payment id inside a key this product made, or None."""
     match = _KEY.match(key or "")
     return int(match.group("payment")) if match else None
-
-
-def v2_signature(secret: str, timestamp: str, raw_body: bytes) -> str:
-    """Hex HMAC-SHA256 over ``"<timestamp>." + raw body`` (the assumed v2.0 scheme)."""
-    return hmac.new(secret.encode("utf-8"), timestamp.encode("ascii") + b"." + raw_body, hashlib.sha256).hexdigest()
 
 
 def _web_address(url: str) -> bool:
@@ -163,12 +160,16 @@ def verify_v2_result(headers: Mapping[str, str], raw_body: bytes) -> V2IssuanceR
         raise CallbackRejected("not_configured", f"{CALLBACK_SECRET_ENV} is not set: no v2.0 result can be trusted.")
     timestamp = str(lowered.get(V2_TIMESTAMP_HEADER.lower()) or "").strip()
     signature = str(lowered.get(V2_SIGNATURE_HEADER.lower()) or "")
-    if not timestamp.isascii() or not timestamp.isdigit() or not hmac.compare_digest(
-        v2_signature(secret, timestamp, raw_body), signature
-    ):
+    if not timestamp or not signature or not hmac.compare_digest(sign(secret, timestamp, raw_body), signature):
         raise CallbackRejected("bad_signature", "The signature does not match.")
-    if abs(clock.now().timestamp() - int(timestamp)) > MAX_EVENT_AGE_SECONDS:
-        raise CallbackRejected("stale_timestamp", "The event is older than 5 minutes.")
+    try:
+        sent_at = datetime.fromisoformat(timestamp)
+        if sent_at.utcoffset() is None:
+            raise ValueError
+    except ValueError:
+        raise CallbackRejected("bad_timestamp", "The timestamp is not an ISO date-time with an offset.") from None
+    if abs((clock.now() - sent_at).total_seconds()) > MAX_EVENT_AGE_SECONDS:
+        raise CallbackRejected("stale_timestamp", "The event is older than 5 minutes, or from the future.")
     try:
         return parse_result(json.loads(raw_body))
     except (ValueError, ValidationError):

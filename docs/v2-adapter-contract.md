@@ -338,7 +338,7 @@ The result of a payment, sent by v2.0 as a signed event, or read back with `get_
 * It must belong to the payment: the same renewal, key, reference, amount and insurer.
 * `policy_number` and `policy_pdf_url` come together, only with `paid`, and the document is on v2.0's host.
 * `paid` with a policy number is the only thing that confirms issuance. `paid` without one means the money is taken and the policy is not issued yet: nothing is recorded. Once the engine uses this client, that is a payment it cannot finish, so a person is brought in, as today.
-* The signed event carries `X-V2-Timestamp` and `X-V2-Signature` (hex HMAC-SHA256 over `"<timestamp>." + raw body`) and is refused when it is older than five minutes.
+* The signed event is signed like a webhook delivery of renewals due: `X-V2-Timestamp` is an ISO date-time with an offset and `X-V2-Signature` is `sha256=` followed by the hex HMAC-SHA256 of `<timestamp>.<raw body>`, with the same shared secret. It is refused when it is more than five minutes old or ahead.
 
 ### When v2.0 cannot be reached
 
@@ -351,11 +351,11 @@ The result of a payment, sent by v2.0 as a signed event, or read back with `get_
 | Variable | Meaning |
 |---|---|
 | `RENEWALS_PRICE_SOURCE` | `demo` (the default: sample rate card, simulated payment and issuance) or `v2`. |
-| `RENEWALS_V2_BASE_URL` | Where v2.0 is. In this build only a loopback address (the local stub) is accepted. |
+| `RENEWALS_V2_BASE_URL` | Where v2.0 is, shared with the three demo calls. In this build only a plain http loopback address (the local stub) is accepted. |
 | `RENEWALS_V2_API_TOKEN` | Sent as a bearer token when set. Never logged. |
-| `RENEWALS_V2_TIMEOUT_SECONDS` | Per call; 5 by default. |
+| `RENEWALS_V2_TIMEOUT_SECONDS` | Per call; 10 by default, as for the three demo calls. |
 | `RENEWALS_V2_LINK_MAX_MINUTES` | The longest link expiry we accept; 30 by default, a placeholder. |
-| `RENEWALS_V2_CALLBACK_SECRET` | The secret for v2.0's signed events. Without it no v2.0 event is trusted. |
+| `RENEWALS_V2_WEBHOOK_SECRET` | The shared secret v2.0 signs its deliveries with, result events included. Without it no v2.0 event is trusted. |
 
 ### Open items for the broker's technology team
 
@@ -372,7 +372,7 @@ Each of these is an assumption the clients make today. Each one needs a yes, a n
 9. **Asking again after a link expires.** We assume the same key gives the same `payment_ref` with a fresh link and expiry. Or does it need a new key?
 10. **The link's host.** We assume the payment link and the policy document are on the same host as the calls. If not, which hosts are allowed?
 11. **Callback or poll, or both.** We assume a third call, `get_issuance_result(renewal_id, payment_ref)`, for polling, and a signed callback in the shape above.
-12. **Signing the callback.** We assume HMAC-SHA256 with a shared secret and a timestamp header, refused after five minutes. What does v2.0 use?
+12. **Signing the callback.** We assume the same scheme and the same shared secret as the webhook delivery of renewals due (HMAC-SHA256 over the timestamp and the body, refused after five minutes). Should the result events have a secret of their own? What does v2.0 use?
 13. **Paid but not issued.** We assume v2.0 can report `paid` without a policy number while issuance is still running. How long can that last, and is there a status for "issuance failed after payment"?
 14. **The policy number format** that v2.0 issues, and whether the document link expires.
 15. **Errors.** We assume a refusal has a non-200 status with `{"error": {"code", "message"}}`, and that any server error (5xx) means "not reached".
