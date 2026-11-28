@@ -171,3 +171,17 @@ def test_the_settings_come_from_variable_names_with_placeholder_defaults(monkeyp
     monkeypatch.setenv("RENEWALS_V2_LINK_MAX_MINUTES", "0")
     with pytest.raises(ValueError, match="RENEWALS_V2_LINK_MAX_MINUTES"):
         V2Config.from_env()
+
+
+def test_the_contract_document_names_every_setting_and_lists_the_open_items():
+    from pathlib import Path
+
+    from app.v2 import pricing_client
+
+    text = (Path(__file__).resolve().parent.parent / "docs" / "v2-adapter-contract.md").read_text(encoding="utf-8")
+    section = text.split("## How the product would use the two proposed calls", 1)[1]
+    for name in (pricing_client.PRICE_SOURCE_ENV, pricing_client.BASE_URL_ENV, pricing_client.TOKEN_ENV,
+                 pricing_client.TIMEOUT_ENV, pricing_client.LINK_MAX_MINUTES_ENV, pricing_client.CALLBACK_SECRET_ENV):
+        assert f"`{name}`" in section, name
+    assert "### Open items for the broker's technology team" in section
+    assert "get_issuance_result" in section and "Proposed, not in this demo" in section

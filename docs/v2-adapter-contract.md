@@ -287,3 +287,94 @@ request_issuance(renewal_id, v2_quote_ref, idempotency_key) ->
 ### What we never do
 
 In every option we never connect to insurers, never hold money and never issue a policy. Prices, the payment page and the issued policy all come from v2.0.
+
+## How the product would use the two proposed calls (built, off by default)
+
+**Proposed, not in this demo.** The product now has three clients for the two proposed calls, behind the interfaces the demo already uses for its own stand-ins. They are off by default and have been run only against a local stub of v2.0 on `127.0.0.1` (ports 4650 to 4699) and against recorded synthetic answers. No real system has been called. Every price in the stub and in the samples is a made-up placeholder.
+
+| Client | Stands in for | What it promises |
+|---|---|---|
+| `app/v2/pricing_client.py` | the sample rate card | Every price carries its source (`v2.0`), when v2.0 priced it (`price_as_of`) and how long it holds (`price_valid_until`). |
+| `app/v2/payment_link_client.py` | the simulated payment page | The link is v2.0's, for the amount of the stored payment, with a short expiry. One idempotency key per payment, so asking again never makes a second payment. |
+| `app/v2/issuance_client.py` | the simulated issuance | A policy is recorded only on v2.0's confirmation, with v2.0's policy number and document. None is made up. |
+
+### The rule that holds everything together
+
+Whoever priced a quote takes the payment and issues the policy. A price from v2.0 is paid on v2.0's link and issued by v2.0. A price from the sample rate card (the demo, or the fallback below) is paid on the simulated page and issued by the simulator, as today. A v2.0 price never gets a simulated link.
+
+### What we would check in each answer
+
+An answer that fails any check is refused **as a whole**: no part of it is used. The refusal is audited as `v2_response_refused` with the call, the reason and the names of the fields at fault, never their values.
+
+`get_renewal_quotes`, the answer:
+
+```
+{renewal_id, priced_at, quotes: [{v2_quote_ref, insurer_code, cover_type, idv, addons, ncb_percent, premium{...}, valid_until}], unanswered: [insurer_code]}
+```
+
+* `renewal_id` is the one asked for; `priced_at` is a time with an offset and not later than now.
+* Each quote: an insurer on the panel, quoted once; a reference used once; the cover type and the add-ons that were asked for; one insured value for the whole set (like for like); a bonus from 0 to 100.
+* `premium` has the seven lines of `new_policy.premium`, each a whole rupee (a number, not text). The bonus is a negative line. `net` is the sum of the four lines above it and `total` is `net` plus `gst`.
+* `valid_until` has an offset and is still to come. The set is marked with its earliest `valid_until` (`v2_valid_until`), so the store can hold it no longer than that.
+* `unanswered` names panel insurers that are not also quoted. We tell the owner they did not answer instead of guessing.
+
+`request_issuance`, the answer:
+
+```
+{renewal_id, idempotency_key, payment_url, payment_ref, amount, expires_at}
+```
+
+* The same `renewal_id` and `idempotency_key` that were sent. The key is `<renewal_id>-payment-<n>`, one per payment.
+* `amount` is the amount of the stored payment, which came from the confirmed quote and never from the owner.
+* `expires_at` has an offset, is still to come and is no more than `RENEWALS_V2_LINK_MAX_MINUTES` away (30 minutes by default, a placeholder).
+* `payment_url` is a web address on v2.0's own host. Asking again with the same key must give the same `payment_ref`.
+
+The result of a payment, sent by v2.0 as a signed event, or read back with `get_issuance_result(renewal_id, payment_ref)`:
+
+```
+{event_id, renewal_id, idempotency_key, payment_ref, status: "pending" | "paid" | "failed", amount, insurer_code, policy_number, policy_pdf_url, occurred_at}
+```
+
+* It must belong to the payment: the same renewal, key, reference, amount and insurer.
+* `policy_number` and `policy_pdf_url` come together, only with `paid`, and the document is on v2.0's host.
+* `paid` with a policy number is the only thing that confirms issuance. `paid` without one means the money is taken and the policy is not issued yet: nothing is recorded. Once the engine uses this client, that is a payment it cannot finish, so a person is brought in, as today.
+* The signed event carries `X-V2-Timestamp` and `X-V2-Signature` (hex HMAC-SHA256 over `"<timestamp>." + raw body`) and is refused when it is older than five minutes.
+
+### When v2.0 cannot be reached
+
+* **Prices:** the product falls back to the sample rate card, as today, and labels every price as the sample rate card. It never says the prices came from v2.0, and it gives them no `price_as_of`. The fallback is audited as `v2_unavailable`.
+* **Payment link:** for a v2.0 price there is no link and no simulated page in its place. The call fails with `v2_unavailable` audited.
+* **Issuance:** nothing is recorded. The reason given is that v2.0 could not be reached, and the payment stands.
+
+### Settings, by name only
+
+| Variable | Meaning |
+|---|---|
+| `RENEWALS_PRICE_SOURCE` | `demo` (the default: sample rate card, simulated payment and issuance) or `v2`. |
+| `RENEWALS_V2_BASE_URL` | Where v2.0 is. In this build only a loopback address (the local stub) is accepted. |
+| `RENEWALS_V2_API_TOKEN` | Sent as a bearer token when set. Never logged. |
+| `RENEWALS_V2_TIMEOUT_SECONDS` | Per call; 5 by default. |
+| `RENEWALS_V2_LINK_MAX_MINUTES` | The longest link expiry we accept; 30 by default, a placeholder. |
+| `RENEWALS_V2_CALLBACK_SECRET` | The secret for v2.0's signed events. Without it no v2.0 event is trusted. |
+
+### Open items for the broker's technology team
+
+Each of these is an assumption the clients make today. Each one needs a yes, a no or a correction from v2.0's team.
+
+1. **Do the two calls exist,** or does the pilot start with the deep link? The clients assume calls, over HTTPS with JSON.
+2. **The sign of the bonus line.** We assume `premium.ncb_discount` is negative and `net = own_damage + ncb_discount + addons + third_party`, as in the `RenewedPolicy` sample.
+3. **Fields we added to the quote answer:** `priced_at` (when v2.0 priced it), `cover_type` and `ncb_percent` on each quote. Without `ncb_percent` we would use our own bonus rule, which v2.0 may not agree with.
+4. **One insured value per set.** We refuse a set whose quotes have different insured values, because the comparison is like for like. Does v2.0 ever price insurers at different values for one request?
+5. **Per add-on prices.** The proposal gives one `addons` line. The "remove an add-on" explanation needs the price of each add-on. Can v2.0 send them?
+6. **How long a price holds** (`valid_until`). A set is to be held no longer than its earliest `valid_until`; the product's own hold is 168 hours by default.
+7. **Fields we added to the link answer:** `amount`, and the `renewal_id` and `idempotency_key` sent back. We check the amount against the stored payment.
+8. **How short a link is.** We accept up to 30 minutes by default (a placeholder). What does v2.0 use?
+9. **Asking again after a link expires.** We assume the same key gives the same `payment_ref` with a fresh link and expiry. Or does it need a new key?
+10. **The link's host.** We assume the payment link and the policy document are on the same host as the calls. If not, which hosts are allowed?
+11. **Callback or poll, or both.** We assume a third call, `get_issuance_result(renewal_id, payment_ref)`, for polling, and a signed callback in the shape above.
+12. **Signing the callback.** We assume HMAC-SHA256 with a shared secret and a timestamp header, refused after five minutes. What does v2.0 use?
+13. **Paid but not issued.** We assume v2.0 can report `paid` without a policy number while issuance is still running. How long can that last, and is there a status for "issuance failed after payment"?
+14. **The policy number format** that v2.0 issues, and whether the document link expires.
+15. **Errors.** We assume a refusal has a non-200 status with `{"error": {"code", "message"}}`, and that any server error (5xx) means "not reached".
+16. **Authentication** for our calls (we assume a bearer token), and the allowed addresses on both sides.
+17. **What the owner sees when v2.0 is down.** Today the product falls back to the labelled sample rate card. With real owners, showing sample prices may be wrong; the alternative is no prices and a person following up. This is a decision for the broker as well as for v2.0's team.
