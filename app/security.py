@@ -3,7 +3,8 @@
 * One secret. It comes from RENEWALS_SECRET; if that is unset it is read from
   ``var/secret``; if that file does not exist it is generated once and saved
   there, so pay links and document links survive a restart (FR-64).
-* ``sign_token`` / ``verify_token`` make the signed, expiring links.
+* ``sign_token`` / ``verify_token`` make the signed, expiring links. A link is
+  also bound to the reset generation, so Reset demo ends every older link (RR-101).
 * ``hmac_sign`` / ``hmac_verify`` sign raw bodies (payment events).
 * Three small middlewares: response headers, a 64 KB body cap, and the access
   code gate used when the app is reachable from other machines (FR-52, FR-56).
@@ -93,6 +94,54 @@ def derive_key(purpose: str) -> bytes:
 
 
 # --------------------------------------------------------------------------
+# The link generation (RR-101)
+# --------------------------------------------------------------------------
+#
+# Reset demo empties every table, so row ids start again and the next owner's payment or policy gets
+# the id an older link names. The secret survives a reset (FR-64), so the links are bound to a
+# "generation" instead: a random word saved in a file beside the database, replaced on every reset.
+# The key of a pay or document link is derived from the secret and that word, so a link made before a
+# reset no longer verifies after it. A restart reads the same file, so links still survive a restart.
+# No file (a database that was never reset) is the first generation and uses the plain link key.
+# The access cookie keeps the plain link key: a reset does not log the founder out.
+
+
+def _generation_path() -> Path:
+    db_path = get_settings().db_path
+    return db_path.with_name(db_path.name + ".link-generation")
+
+
+def link_generation() -> str:
+    """The current link generation: the saved word, or "" when no reset has made one yet."""
+    try:
+        return _generation_path().read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def new_link_generation() -> None:
+    """Start a new link generation: every pay and document link made before this stops verifying.
+
+    Called by Reset demo before the demo is built again. The word is written to a temporary file and
+    moved into place, so a reader sees the old word or the new one, never half a word.
+    """
+    path = _generation_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    temporary.write_text(secrets.token_urlsafe(16), encoding="ascii")
+    os.replace(temporary, path)
+
+
+def _link_key() -> bytes:
+    """The key of pay and document links: the plain link key bound to the current generation."""
+    generation = link_generation()
+    base = derive_key("link")
+    if not generation:
+        return base
+    return hmac.new(base, b"generation:" + generation.encode("ascii"), hashlib.sha256).digest()
+
+
+# --------------------------------------------------------------------------
 # Signed, expiring tokens
 # --------------------------------------------------------------------------
 
@@ -117,25 +166,28 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text.encode("ascii") + b"=" * (-len(text) % 4))
 
 
-def sign_token(payload: dict[str, Any], ttl_seconds: int) -> str:
+def sign_token(payload: dict[str, Any], ttl_seconds: int, *, key: bytes | None = None) -> str:
     """Sign ``payload`` with an expiry ``ttl_seconds`` from now.
 
     token = base64url(payload) + "." + base64url(HMAC-SHA256(key, payload)).
     The payload gets an ``exp`` field (seconds since 1970). It is readable by
     anyone who holds the token, so put ids in it, never personal details.
+    ``key`` defaults to the link key of the current generation (RR-101), so a
+    token made before a Reset demo does not verify after it.
     """
     body = dict(payload)
     body["exp"] = int(clock.now().timestamp()) + int(ttl_seconds)
     raw = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    signature = hmac.new(derive_key("link"), raw, hashlib.sha256).digest()
+    signature = hmac.new(key if key is not None else _link_key(), raw, hashlib.sha256).digest()
     return f"{_b64(raw)}.{_b64(signature)}"
 
 
-def verify_token(token: str) -> dict[str, Any]:
-    """Return the payload of a token made by ``sign_token``.
+def verify_token(token: str, *, key: bytes | None = None) -> dict[str, Any]:
+    """Return the payload of a token made by ``sign_token`` with the same ``key``.
 
-    Raises TokenInvalid for a malformed or tampered token and TokenExpired for
-    one that is past its time. Both are TokenError.
+    Raises TokenInvalid for a malformed or tampered token, or one made before
+    the last Reset demo, and TokenExpired for one that is past its time. Both
+    are TokenError.
     """
     try:
         raw_part, signature_part = token.split(".")
@@ -143,7 +195,7 @@ def verify_token(token: str) -> dict[str, Any]:
         signature = _unb64(signature_part)
     except (AttributeError, ValueError, UnicodeError):
         raise TokenInvalid("This link is not valid.") from None
-    expected = hmac.new(derive_key("link"), raw, hashlib.sha256).digest()
+    expected = hmac.new(key if key is not None else _link_key(), raw, hashlib.sha256).digest()
     if not hmac.compare_digest(signature, expected):
         raise TokenInvalid("This link is not valid.")
     try:
@@ -219,7 +271,7 @@ def note_failed_login() -> None:
 def make_access_cookie() -> str:
     """The value of the access cookie for someone who gave the right code."""
     code = get_settings().access_code or ""
-    return sign_token({"scope": "access", "mark": _code_mark(code)}, ACCESS_COOKIE_TTL)
+    return sign_token({"scope": "access", "mark": _code_mark(code)}, ACCESS_COOKIE_TTL, key=derive_key("link"))
 
 
 def access_cookie_ok(value: str | None) -> bool:
@@ -228,7 +280,7 @@ def access_cookie_ok(value: str | None) -> bool:
     if not code or not value:
         return False
     try:
-        payload = verify_token(value)
+        payload = verify_token(value, key=derive_key("link"))  # not bound to the reset generation
     except TokenError:
         return False
     return payload.get("scope") == "access" and hmac.compare_digest(str(payload.get("mark", "")), _code_mark(code))
