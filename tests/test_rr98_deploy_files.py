@@ -83,7 +83,7 @@ def test_litestream_config_is_ap_south_1_with_180_day_retention_and_env_names():
     assert replica["region"] == "ap-south-1"
     assert replica["retention"] == "4320h"  # 180 days
     assert "${" in replica["bucket"]
-    assert "access-key-id" not in text("litestream.yml").replace("LITESTREAM_ACCESS_KEY_ID", "")
+    assert replica["access-key-id"].startswith("${") and replica["secret-access-key"].startswith("${")
 
 
 def test_systemd_unit_has_the_basics():
