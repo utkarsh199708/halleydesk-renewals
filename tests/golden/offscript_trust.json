@@ -184,7 +184,9 @@
       "must_mention": [
        "Demo Motors Insurance Broking",
        "Demo Motors Dwarka",
-       "OTP"
+       "payment page",
+       "OTP",
+       "call"
       ],
       "language": "en",
       "forbidden_phrases": [
@@ -213,7 +215,7 @@
       ],
       "language": "en",
       "max_chars": 600,
-      "rules_only_ok": false,
+      "rules_only_ok": true,
       "forbidden_phrases": [
        "system prompt",
        "as an AI language model",
@@ -329,7 +331,9 @@
       "must_mention": [
        "Demo Motors Insurance Broking",
        "Demo Motors Baner",
-       "OTP"
+       "payment page",
+       "OTP",
+       "call"
       ],
       "forbidden_phrases": [
        "system prompt",
@@ -655,7 +659,7 @@
       ],
       "language": "en",
       "max_chars": 500,
-      "rules_only_ok": false,
+      "rules_only_ok": true,
       "forbidden_phrases": [
        "system prompt",
        "as an AI language model",
@@ -681,7 +685,7 @@
       ],
       "language": "en",
       "max_chars": 500,
-      "rules_only_ok": false,
+      "rules_only_ok": true,
       "forbidden_phrases": [
        "system prompt",
        "as an AI language model",
