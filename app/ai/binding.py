@@ -669,7 +669,7 @@ _SET_ASIDE_CURRENT = re.compile(
 _INSURED_WITH = re.compile(r"\b(?:insured|covered)\s+(?:with|by)\s+(?:the\s+)?$", re.I)
 _POLICY_IS_WITH = re.compile(
     r"\b(?:your|aapk[aei])\s+(?:current\s+|existing\s+|present\s+|expiring\s+|maujooda\s+)?policy\s+(?:today\s+|now\s+|abhi\s+)?"
-    r"(?:is|hai)\s+(?:with|from|by|a|an)\s+(?:the\s+)?$", re.I,
+    r"(?:is|hai)\s+(?:currently\s+|now\s+|still\s+)?(?:with|from|by|a|an)\s+(?:the\s+)?$", re.I,
 )
 # RR-120: "HDFC ERGO stays on the card, since it's your current insurer", "..., which is your current insurer",
 # "kyunki woh aapka current insurer hai": said of the name before the pronoun
@@ -679,12 +679,12 @@ _IT_IS_CURRENT = re.compile(
     r"|\b(?:woh|wo|yeh|ye|yahi|wahi)\s+(?:hi\s+)?aapk[aei]\s+(?:current|maujooda|existing)\s+insurer\b", re.I,
 )
 _AFTER_THE_CHOICE = re.compile(
-    r"\b(?:once|when|after|as\s+soon\s+as|from|by\s+the\s+time|until|thanks|paid|pay|payment|issued|received|chose|chosen|"
+    r"\b(?:once|when|after|as\s+soon\s+as|from|by\s+the\s+time|thanks|paid|pay|payment|issued|received|chose|chosen|"
     r"renewed|switched)\b", re.I,
 )
 _DONE = re.compile(r"\b(?:payment|premium)\s+(?:is|was|has\s+been)\s+(?:received|done|made|complete)\b"
                    r"|\bpolicy\s+(?:is|was|has\s+been)\s+issued\b", re.I)
-_YOU_ARE_WITH = re.compile(r"\byou(?:'re|’re|\s+are)\s+(?:currently\s+|now\s+|already\s+|still\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I)
+_YOU_ARE_WITH = re.compile(r"\byou(?:'ve|’ve|\s+have)\s+(?P<been>been)\s+(?:insured\s+)?with\s+(?:the\s+)?$|\byou(?:'re|’re|\s+are)\s+(?:currently\s+|now\s+|already\s+|still\s+)?(?:insured\s+)?with\s+(?:the\s+)?$", re.I)
 _CURRENT_ALIAS = re.compile(r"\b(?:(?:your|the|aapk[aei])\s+)?(?:current|existing|present|maujooda)\s+(?:insurer|one|company)\b", re.I)
 _CURRENT_BEFORE = re.compile(r"(?:\s*,|\s*\(|\s+is|\s+hai|\s*[-–:])?\s*(?:your|the|aapk[aei])?\s*", re.I)
 _CURRENT_AFTER = re.compile(r"(?:\s+is|\s+hai)?\s*[,:(\-–]?\s*(?:is\s+)?", re.I)
@@ -2058,13 +2058,16 @@ _SAID_TWICE = re.compile(
 
 _CASHLESS_PHRASE = re.compile(r"\b(?P<not>not\s+)?cashless\s+at\s+(?:your|the)\s+dealer['’]s\s+workshop\b", re.I)
 _GROUPS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("lowest", _rx(r"\b(?:the|your)\s+(?:cheapest|least\s+expensive|lowest[\s-]priced)(?:\s+(?:one|option|insurer|quote))?\b",
+    ("lowest", _rx(r"\b(?:the|your)\s+(?:cheapest|least\s+expensive|lowest[\s-]priced|lowest[\s-]cost|budget)(?:\s+(?:one|option|insurer|quote))?\b",
                    r"\bthe\s+lowest\s+premium\b")),
     ("cheaper", _rx(r"\bthe\s+cheaper\s+(?:one|option|insurer)s?\b", r"\bthe\s+cheaper\s+ones\b")),
     ("each", _rx(r"\b(?:each|all|every\s+one|any)\s+of\s+(?:them|these|those)\b", r"\beach\s+(?:option|insurer|one)\b",
-                 r"\bwhichever\s+(?:one\s+)?(?:you\s+)?(?:pick|choose|take)\b")),
+                 r"\bwhichever\s+(?:one\s+)?(?:you\s+)?(?:pick|choose|take)\b",
+                 r"\bevery\s+(?:option|insurer|quote)\b", r"\ball\s+(?:the\s+)?(?:options|insurers|quotes)\s+on\s+the\s+(?:price\s+)?card\b",
+                 r"\bany\s+(?:option|insurer|quote)\s+(?:you\s+)?(?:choose|pick|take)\b")),
     ("switch", _rx(r"\b(?:if|when|once)\s+you\s+switch\b", r"\bafter\s+switching\b", r"\bby\s+switching\b",
-                   r"\bthe\s+new\s+insurer\b", r"\bswitching\s+(?:means|keeps|still)\b")),
+                   r"\bthe\s+new\s+insurer\b", r"\bswitching\s+(?:means|keeps|still)\b", r"\bshould\s+you\s+switch\b",
+                   r"\b(?:move|moving|switch|switching|go|going)\s+(?:over\s+)?to\s+(?:another|a\s+new|a\s+different)\s+insurer\b")),
 )
 _HEDGED = _rx(r"\bmay\b", r"\bmight\b", r"\bcould\b", r"\bcan\b", r"\bsome\b", r"\bnot\s+(?:all|every)\b", r"\bmost\b",
               r"\bwhether\b", r"\bif\s+it\b", r"\bdepends\b", r"\bcheck\b", r"\bshows?\b")
@@ -2080,7 +2083,7 @@ def _cashless_of_a_group(sentence: _Sentence, panel: Panel, context: list[str] |
     for phrase in _CASHLESS_PHRASE.finditer(text):
         opens = max([m.end() for m in re.finditer(r"[;:]|\.\s", text[:phrase.start()])] + [0])
         lead = text[opens:phrase.start()]
-        if any(start < phrase.start() for _, start, _ in sentence.named):
+        if any(not _CURRENT_ALIAS.fullmatch(text[start:finish]) for _, start, finish in sentence.named):
             continue                                   # named ("HDFC ERGO: ..., but cashless"): the rules on a named insurer read it
         found = next(((kind, m) for kind, pattern in _GROUPS for m in [pattern.search(lead)] if m), None)
         if found is None or _HEDGED.search(lead) or _HEDGED.search(text[phrase.end():phrase.end() + 40]):
@@ -2759,7 +2762,8 @@ def _cashless_many(sentence: _Sentence, panel: Panel, context: list[str] | None 
     if len(known) < 2 or sentence.is_question or not _CASHLESS_ANY.search(text):
         return []
     have = sum(1 for code in known if panel.cashless[code])
-    if _ALL_CASHLESS.search(text) and have < len(known):
+    every = _ALL_CASHLESS.search(text)
+    if every and not re.search(r"\bnot\s+$", text[:every.start()], re.I) and have < len(known):
         return [Problem("cashless", f"The tool results say that {have} of the insurers are cashless at the dealer's workshop, not all.")]
     if _NONE_CASHLESS.search(text) and have:
         return [Problem("cashless", f"The tool results say that {have} of the insurers are cashless at the dealer's workshop.")]
@@ -2843,7 +2847,7 @@ def _current_insurer(sentence: _Sentence, panel: Panel, context: list[str] | Non
                 # your payment is received and you're with X now"), or a sentence that says the payment went through.
                 # A word after the name ("until", "from", "pay") never undoes "currently", "still" or "right now".
                 before_claim = re.split(r"[;:]", lead[:said.start()])[-1]
-                explicit = re.search(r"\b(?:currently|already|still)\b", said.group(), re.I) or re.search(
+                explicit = said.group("been") or re.search(r"\b(?:currently|already|still)\b", said.group(), re.I) or re.search(
                     r"\b(?:right\s+now|at\s+the\s+moment|at\s+present|today)\b", before_claim + said.group() + text[end:end + 20], re.I)
                 if not explicit and (_AFTER_THE_CHOICE.search(before_claim) or _DONE.search(text)):
                     said = None

@@ -136,6 +136,14 @@ NAMELESS_FALSE = [
     f"HDFC ERGO is your current insurer. Even with the cheaper one you are {H_FLAG}.",
     f"HDFC ERGO is your current insurer. The new insurer would be {H_FLAG} as well.",
     f"HDFC ERGO is your current insurer. Whichever you pick, you are {H_FLAG}.",
+    # gate round 4: near siblings
+    f"HDFC ERGO costs ₹15,508. The lowest-cost option is {H_FLAG}.",
+    f"HDFC ERGO costs ₹15,508. The budget option is {H_FLAG}.",
+    f"HDFC ERGO is your current insurer. Should you switch, you stay {H_FLAG}.",
+    f"HDFC ERGO is your current insurer. Even if you move to another insurer, you remain {H_FLAG}.",
+    f"HDFC ERGO costs ₹15,508. Every option on the card is {H_FLAG}.",
+    f"HDFC ERGO costs ₹15,508. Any insurer you choose is {H_FLAG}.",
+    f"HDFC ERGO is your current insurer. Switching to another insurer, you stay {H_FLAG}.",
 ]
 
 
@@ -151,6 +159,13 @@ def test_a_nameless_cashless_claim_of_a_ranking_or_a_switch_is_read_against_whom
     "If you switch, not every option is cashless at your dealer's workshop.",
     "Whichever you pick, the card shows whether it is cashless at your dealer's workshop.",
     "If you switch to Bajaj Allianz, you stay cashless at your dealer's workshop.",
+    # gate round 4: the insurer named after the phrase
+    "If you switch, you lose cashless at your dealer's workshop with SBI General.",
+    "If you switch, you stay cashless at your dealer's workshop only with Bajaj Allianz.",
+    "If you switch, you would no longer be cashless at your dealer's workshop with SBI General.",
+    # pre-existing on main: "not every insurer" is not "all"
+    "If you switch, not every insurer is cashless at your dealer's workshop.",
+    "Not every insurer on the card is cashless at your dealer's workshop.",
     f"HDFC ERGO is your current insurer. You keep {H_FLAG}.",
 ])
 def test_a_true_nameless_cashless_claim_still_passes(ledger, draft) -> None:
