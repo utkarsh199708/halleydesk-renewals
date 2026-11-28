@@ -11,15 +11,18 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from app import audit, clock
-from app.engine import handlers_more, reminders
+from app.engine import conversation, handlers_more, reminders
 from app.engine.reminders import send_reminder
 from app.scheduler import queue as reminder_queue
 from app.scheduler import tick
+
+ROOT = Path(__file__).resolve().parents[1]
 
 QUIET = "21:00-09:00"
 
@@ -55,6 +58,25 @@ def late_schedule(tmp_path, monkeypatch) -> None:
 def test_the_audit_catalogue_lists_the_queue_actions() -> None:
     assert "reminder_queued" in audit.ACTIONS
     assert "reminder_dropped" in audit.ACTIONS
+
+
+# ------------------------------------------------------------------ nit 2: the stale snooze wording
+
+
+def test_the_docs_describe_the_three_snooze_choices() -> None:
+    """The README and the PRD once said there was one snooze and no scheduler; the docs say what is built."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    prd = (ROOT / "docs" / "PRD.md").read_text(encoding="utf-8")
+
+    assert "More than one snooze choice (there is one: 3 days)" not in readme
+    assert "3 days, 7 days, a day before it ends" in readme
+
+    assert "There is no background scheduler" not in prd
+    assert "The demo has no background scheduler" not in prd
+    assert "offers one snooze (3 days)" not in prd
+    assert '"Remind me later" offers three snoozes (3 days, 7 days, a day before it ends)' in prd
+    assert "Remind me in 3 days · Remind me in 7 days · A day before it ends" in prd
+    assert "Built: 3 days, 7 days, a day before it ends." in prd
 
 
 # ------------------------------------------------------------------ nit 3: queued reminders in the console, and a late release
@@ -153,6 +175,22 @@ def test_offered_reads_the_schedule_once(conn, make_renewal, monkeypatch) -> Non
     monkeypatch.setattr(reminders, "send_time", counting)
     assert handlers_more._offered(renewal) == expected
     assert len(calls) == 1
+
+
+# ------------------------------------------------------------------ nit 5: the fail-open snooze check
+
+
+def test_the_fail_open_snooze_check_says_why_it_fails_open(monkeypatch) -> None:
+    """If working out the list raises, naming Remind me later is safe: the check only picks wording."""
+
+    def raises(renewal: dict[str, Any]) -> bool:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(handlers_more, "snooze_on_offer", raises)
+    assert conversation._snooze_on_offer({"id": 1}) is True
+    doc = " ".join((conversation._snooze_on_offer.__doc__ or "").split())
+    assert "fails open on purpose" in doc
+    assert "never touches consent or state" in doc
 
 
 # ------------------------------------------------------------------ nit 6: the actor who queued it
