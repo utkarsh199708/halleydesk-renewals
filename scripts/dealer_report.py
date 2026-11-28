@@ -30,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     conn = db.connect()
     try:
         summary = credit.weekly_summary(conn, day)
+    except (ValueError, OverflowError):
+        parser.error("--week is outside the dates the report can cover")
     finally:
         conn.close()
     sys.stdout.write(report.to_csv(summary) if args.format == "csv" else report.to_text(summary))

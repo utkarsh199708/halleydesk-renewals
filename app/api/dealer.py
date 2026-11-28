@@ -36,5 +36,7 @@ def dealer_weekly(week: str | None = Query(default=None)) -> dict:
     conn = db.connect()
     try:
         return credit.weekly_summary(conn, day)
+    except (ValueError, OverflowError):
+        raise HTTPException(status_code=422, detail="week is outside the dates the dealer view can report")
     finally:
         conn.close()

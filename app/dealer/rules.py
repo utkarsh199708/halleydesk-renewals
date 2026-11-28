@@ -28,12 +28,24 @@ class Decision:
     reason: str | None = None
 
 
-def _norm(code: Any) -> str:
+def norm_code(code: Any) -> str:
+    """A dealer code as compared everywhere in the dealer view: trimmed and upper case."""
     return str(code or "").strip().upper()
 
 
+_norm = norm_code
+
+
+def _get(row: Mapping[str, Any], key: str) -> Any:
+    """A field of a dict or a ``sqlite3.Row``; None when the row has no such field."""
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
+
+
 def _record_dealer(renewal: Mapping[str, Any]) -> str:
-    record = renewal.get("record")
+    record = _get(renewal, "record")
     if isinstance(record, str):
         try:
             record = json.loads(record)
@@ -45,7 +57,7 @@ def _record_dealer(renewal: Mapping[str, Any]) -> str:
 
 def selling_dealer(renewal: Mapping[str, Any]) -> str | None:
     """The selling dealer's code (normalised), or None when unknown or when the two sources disagree."""
-    column, from_record = _norm(renewal.get("dealer_code")), _record_dealer(renewal)
+    column, from_record = _norm(_get(renewal, "dealer_code")), _record_dealer(renewal)
     if column and from_record and column != from_record:
         return None
     return column or from_record or None
@@ -55,12 +67,13 @@ def may_contact_owner(renewal: Mapping[str, Any], *, contacting_dealer_code: str
     """May ``contacting_dealer_code`` contact this renewal's owner? Refuses by default.
 
     Allowed only when the contacting dealer is the selling dealer recorded on the renewal, the owner
-    has not opted out, and a consent is recorded (when the row carries the consent fields at all).
+    has not opted out, and consent is recorded (``consent_opted_in``, ``consent_at`` and ``consent_source`` all present, as in
+    ``reminders.can_send``; a row without them is refused). Takes a dict or a ``sqlite3.Row``.
     """
     contacting = _norm(contacting_dealer_code)
     if not contacting:
         return Decision(False, NO_CONTACTING_DEALER)
-    column, from_record = _norm(renewal.get("dealer_code")), _record_dealer(renewal)
+    column, from_record = _norm(_get(renewal, "dealer_code")), _record_dealer(renewal)
     if column and from_record and column != from_record:
         return Decision(False, AMBIGUOUS)
     seller = column or from_record
@@ -68,8 +81,9 @@ def may_contact_owner(renewal: Mapping[str, Any], *, contacting_dealer_code: str
         return Decision(False, NO_SELLING_DEALER)
     if seller != contacting:
         return Decision(False, DID_NOT_BUY)
-    if renewal.get("opted_out_at"):
+    if _get(renewal, "opted_out_at"):
         return Decision(False, OPTED_OUT)
-    if "consent_opted_in" in renewal and not renewal.get("consent_opted_in"):
+    # The same definition as reminders.can_send: all three consent fields must be present.
+    if not (_get(renewal, "consent_opted_in") and _get(renewal, "consent_at") and _get(renewal, "consent_source")):
         return Decision(False, NO_CONSENT)
     return Decision(True)

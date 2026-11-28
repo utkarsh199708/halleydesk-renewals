@@ -14,6 +14,7 @@ from typing import Any
 
 from app import clock
 from app.config import ROOT
+from app.dealer.rules import norm_code
 
 DEALERS_PATH: Path = ROOT / "app" / "data" / "dealers.json"
 WEEK_COLUMNS = ("due", "reminded", "engaged", "renewed", "lapsed")
@@ -22,7 +23,7 @@ WEEK_COLUMNS = ("due", "reminded", "engaged", "renewed", "lapsed")
 def known_dealers() -> dict[str, dict[str, Any]]:
     """The synthetic dealers of app/data/dealers.json, by code."""
     data = json.loads(DEALERS_PATH.read_text(encoding="utf-8"))
-    return {d["dealer_code"]: d for d in data["dealers"]}
+    return {norm_code(d["dealer_code"]): d for d in data["dealers"]}
 
 
 def _names(codes: set[str]) -> list[tuple[str, str | None]]:
@@ -35,7 +36,7 @@ def credit_per_dealer(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Per dealer: renewals it sold, renewed (policy issued) and closed. Counts only."""
     counts: dict[str, dict[str, int]] = {}
     for row in conn.execute("SELECT dealer_code, state, COUNT(*) AS n FROM renewals GROUP BY dealer_code, state"):
-        bucket = counts.setdefault(row["dealer_code"], {"renewals": 0, "renewed": 0, "closed": 0})
+        bucket = counts.setdefault(norm_code(row["dealer_code"]), {"renewals": 0, "renewed": 0, "closed": 0})
         bucket["renewals"] += row["n"]
         if row["state"] == "issued":
             bucket["renewed"] += row["n"]
@@ -56,7 +57,10 @@ def week_start_of(day: date | datetime | str | None = None) -> date:
         day = date.fromisoformat(day)
     elif isinstance(day, datetime):
         day = clock.to_ist(day).date()
-    return day - timedelta(days=day.weekday())
+    try:
+        return day - timedelta(days=day.weekday())
+    except OverflowError:
+        raise ValueError("That week is outside the dates the dealer view can report") from None
 
 
 def _audited(conn: sqlite3.Connection, action: str, start: datetime, end: datetime) -> dict[int, bool]:
@@ -76,13 +80,16 @@ def weekly_summary(conn: sqlite3.Connection, week: date | datetime | str | None 
       ``policy_issued`` audit row in the week (each renewal counted once).
     * lapsed: due in the week, expiry already passed by the clock's today, and no policy issued.
     """
-    first = week_start_of(week)
-    last = first + timedelta(days=6)
-    start = datetime.combine(first, datetime.min.time(), tzinfo=clock.IST)
-    end = start + timedelta(days=7)
+    try:
+        first = week_start_of(week)
+        last = first + timedelta(days=6)
+        start = datetime.combine(first, datetime.min.time(), tzinfo=clock.IST)
+        end = start + timedelta(days=7)
+    except OverflowError:
+        raise ValueError("That week is outside the dates the dealer view can report") from None
     today = clock.today()
 
-    dealer_of = {r["id"]: r["dealer_code"] for r in conn.execute("SELECT id, dealer_code FROM renewals")}
+    dealer_of = {r["id"]: norm_code(r["dealer_code"]) for r in conn.execute("SELECT id, dealer_code FROM renewals")}
     rows: dict[str, dict[str, int]] = {}
 
     def bucket(code: str) -> dict[str, int]:
@@ -92,7 +99,7 @@ def weekly_summary(conn: sqlite3.Connection, week: date | datetime | str | None 
         "SELECT dealer_code, state, expiry_date FROM renewals WHERE expiry_date >= ? AND expiry_date <= ?",
         (first.isoformat(), last.isoformat()),
     ):
-        b = bucket(r["dealer_code"])
+        b = bucket(norm_code(r["dealer_code"]))
         b["due"] += 1
         if date.fromisoformat(r["expiry_date"][:10]) < today and r["state"] not in ("paid", "issued"):
             b["lapsed"] += 1

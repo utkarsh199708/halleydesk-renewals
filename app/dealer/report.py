@@ -13,7 +13,7 @@ HEADER = ("dealer_code", "dealer_name", *WEEK_COLUMNS)
 
 
 def csv_safe(value: Any) -> Any:
-    """Defuse a spreadsheet formula: text that starts with = + - @ tab or CR gets a leading apostrophe."""
+    """Defuse a spreadsheet formula (to_csv also quotes every text cell): text that starts with = + - @ tab or CR gets a leading apostrophe."""
     if isinstance(value, str) and value.startswith(_FORMULA_START):
         return "'" + value
     return value
@@ -21,7 +21,7 @@ def csv_safe(value: Any) -> Any:
 
 def to_csv(summary: dict[str, Any]) -> str:
     out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
+    writer = csv.writer(out, lineterminator="\n", quoting=csv.QUOTE_NONNUMERIC)
     writer.writerow(HEADER)
     for row in summary["dealers"]:
         writer.writerow([csv_safe(row.get(name, "")) if row.get(name) is not None else "" for name in HEADER])

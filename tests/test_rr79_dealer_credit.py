@@ -114,7 +114,7 @@ def test_csv_report_escapes_hostile_dealer_names(conn, make_renewal):
     assert rows[0][:3] == ["dealer_code", "dealer_name", "due"]
     assert out.splitlines()[0].startswith('"dealer_code"')
     assert not any(cell.startswith(("=", "+", "-", "@")) for row in rows for cell in row)
-    assert any(cell.startswith("'=cmd") for row in rows for cell in row)
+    assert any(cell.lower().startswith("'=cmd") for row in rows for cell in row)
 
 
 def test_text_report(conn, book):
