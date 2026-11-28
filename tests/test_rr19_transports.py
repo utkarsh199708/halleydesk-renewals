@@ -90,6 +90,21 @@ def test_the_stub_binds_loopback_in_the_agreed_port_range(server):
     assert server.base_url == f"http://127.0.0.1:{server.port}"
 
 
+def test_two_stub_servers_never_share_a_port(stub, webhook_secret):
+    """On Windows, SO_REUSEADDR lets a second server bind a port that is already listening; the stub must not."""
+    import socket
+
+    with StubServer(stub) as first, WebhookReceiverServer(WebhookInbox()) as second:
+        assert first.port != second.port
+        intruder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            intruder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            with pytest.raises(OSError):
+                intruder.bind(("127.0.0.1", first.port))
+        finally:
+            intruder.close()
+
+
 def test_http_fetch_and_push(conn, make_renewal, server, stub):
     make_renewal(renewal_id=V2_ID)
     v2 = _client(HttpTransport(server.base_url, timeout=2.0))
@@ -312,7 +327,8 @@ def any_transport(request, stub, token, webhook_secret, tmp_path):
             return
         inbox = WebhookInbox()
         with WebhookReceiverServer(inbox) as receiving:
-            send_webhook(receiving.url, stub.items, webhook_secret, delivery_id="DLV-ALL")
+            status, _ = send_webhook(receiving.url, stub.items, webhook_secret, delivery_id="DLV-ALL")
+            assert status == 202  # the delivery reached our receiver, not the stub's port
             yield WebhookTransport(inbox, outbound=http), stub.stored_count
 
 
