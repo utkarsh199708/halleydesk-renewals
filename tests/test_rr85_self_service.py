@@ -99,9 +99,11 @@ async def test_rating_refused_before_issue_and_out_of_range(conn, make_renewal) 
     assert conn.execute("SELECT COUNT(*) FROM settings WHERE key LIKE 'self_service.rating.%'").fetchone()[0] == 0
 
 
-async def test_no_message_is_added_by_issue(conn, make_renewal) -> None:
+async def test_issue_messages_stay_the_same_and_one_rating_card_follows(conn, make_renewal) -> None:
     rid = await _issued(conn, make_renewal)
-    assert [m["template_name"] for m in out_messages(conn, rid)[-2:]] == ["payment_received", "policy_issued"]
+    msgs = out_messages(conn, rid)
+    assert [m["template_name"] for m in msgs[-3:-1]] == ["payment_received", "policy_issued"]
+    assert msgs[-1]["kind"] == "list" and msgs[-1]["body"]["rows"][0]["id"] == "rate:1"
 
 
 async def test_opted_out_owner_gets_no_copy(conn, make_renewal) -> None:
@@ -128,7 +130,7 @@ async def test_odd_rating_ids_store_nothing_and_never_crash(conn, make_renewal, 
 
 @pytest.mark.parametrize("words", ["policy copy", "Please send the policy document again", "policy pdf", "send again",
                                    "send my policy copy again"])
-def test_typed_copy_words_are_recognised(words) -> None:
+def test_typed_copy_words_are_recognised(words) -> None:  # the engine test below drives the real path
     from app.engine import self_service
     assert self_service.wants_policy_copy(words)
 
@@ -168,9 +170,33 @@ async def test_rating_offer_after_issue_follows_the_flag(conn, make_renewal, mon
     def rating_cards(rid):
         return [m for m in out_messages(conn, rid) if m["kind"] == "list"
                 and any(r["id"].startswith("rate:") for r in m["body"].get("rows", []))]
-    rid = await _issued(conn, make_renewal)  # flag off
-    assert rating_cards(rid) == []
-    monkeypatch.setenv("RENEWALS_OFFER_RATING", "1")
+    rid = await _issued(conn, make_renewal)  # default: on
+    assert len(rating_cards(rid)) == 1
+    monkeypatch.setenv("RENEWALS_OFFER_RATING", "0")
     rid2 = await _issued(conn, make_renewal)
-    assert len(rating_cards(rid2)) == 1
-    assert [m["template_name"] for m in out_messages(conn, rid2)[-3:-1]] == ["payment_received", "policy_issued"]
+    assert rating_cards(rid2) == []
+    assert [m["template_name"] for m in out_messages(conn, rid2)[-2:]] == ["payment_received", "policy_issued"]
+
+
+@pytest.mark.parametrize("words", ["send my policy copy again", "Please send the policy document again", "policy pdf"])
+async def test_typed_policy_copy_resends_the_signed_link(conn, make_renewal, words) -> None:
+    rid = await _issued(conn, make_renewal)
+    n = len(out_messages(conn, rid))
+    stub = StubAssistant()
+    await handle_inbound(rid, say(words), assistant=stub)
+    assert stub.calls == []
+    docs = [m for m in out_messages(conn, rid)[n:] if m["body"].get("document_url")]
+    assert len(docs) == 1 and "/pdf?t=" in docs[0]["body"]["document_url"]
+    assert len(out_messages(conn, rid)) == n + 1  # the rating card was offered at issue: not again
+
+
+@pytest.mark.parametrize("words", ["rate 0", "rate 6", "rate \uff15", "rate 5/5", "5 stars", "rate 99"])
+async def test_odd_typed_ratings_never_escalate(conn, make_renewal, words) -> None:
+    from app.engine import self_service
+    rid = await _issued(conn, make_renewal)
+    stub = StubAssistant()
+    for _ in range(3):
+        await handle_inbound(rid, say(words), assistant=stub)
+    assert row(conn, rid)["handled_by"] == "assistant" and stub.calls == []
+    stored = self_service.rating_of(conn, rid)
+    assert stored == (5 if words in ("rate 5/5", "5 stars") else None)

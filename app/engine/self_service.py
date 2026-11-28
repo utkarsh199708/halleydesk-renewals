@@ -1,13 +1,12 @@
 """Owner self-service after issue (RR-85): a policy copy on request, the next renewal record, a rating.
 
 * The policy copy reuses the signed link path (``app.api.policy.pdf_link``); there is no other URL.
-  The ``policy_copy`` tap resends it. ``wants_policy_copy`` recognises the typed words, but the typed
-  path is left to the assistant until tests/test_verify_fixes.py allows a code answer (see handle_typed).
+  Typed words ("policy copy", "policy pdf", "send again") and the ``policy_copy`` tap resend it.
 * The next renewal is a data record only: 30 days before the issued policy's own end date (that date
   is already the end of the new term). The base scheduler has no API for it, so nothing is sent.
 * The rating is one tap, ``rate:1`` to ``rate:5`` (ASCII only), or typed "rate 5"; one per renewal,
-  a later one replaces it. The card is offered once after issue only when RENEWALS_OFFER_RATING is
-  on (default off); typing rate, rating, feedback or review always shows it.
+  a later one replaces it. The card is offered once after issue unless RENEWALS_OFFER_RATING is
+  0 or off (default on); typing rate, rating, feedback or review always shows it.
 * Both records live in the ``settings`` table under ``self_service.*`` keys (JSON values), so the
   tests that pin the table set stay true.
 START after an opt-out already exists (RR-23) and is not touched.
@@ -42,7 +41,9 @@ _COPY = re.compile(
 )
 _NOT_A_REQUEST = re.compile(r"^(?:what|why|which|does|do|how|is|are|who|when)\b")
 _RATE = re.compile(r"(?:please |i want to |let me )?(?:rate|rating|feedback|review)(?: us| you| this| the service)?[.!]?")
-_RATE_N = re.compile(r"(?:please |i want to |let me )?rate (?:us |you )?([1-5])(?: stars?| out of 5)?[.!]?")
+_RATE_N = re.compile(
+    r"(?:please |i want to |let me )?(?:rate (?:us |you )?(\d+)(?: ?/ ?5| stars?| out of 5)?|(\d+)(?: ?/ ?5| stars?| out of 5))"
+)
 _RATE_TAP = re.compile(r"rate:([1-5])")
 
 
@@ -67,12 +68,12 @@ def rating_of(conn: sqlite3.Connection, renewal_id: int) -> int | None:
 
 
 def offer_rating_after_issue_enabled() -> bool:
-    """RENEWALS_OFFER_RATING (default off): offer the rating card right after the policy message."""
-    return os.environ.get("RENEWALS_OFFER_RATING", "").strip().lower() in ("1", "true", "yes", "on")
+    """RENEWALS_OFFER_RATING (default on; 0, false, no or off turns it off): offer the rating card right after the policy message."""
+    return os.environ.get("RENEWALS_OFFER_RATING", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _plain(text: str | None) -> str:
-    return " ".join(re.sub(r"[^a-z0-9?:' ]+", " ", (text or "").lower()).split())
+    return " ".join(re.sub(r"[^a-z0-9?:'/ ]+", " ", (text or "").lower()).split())
 
 
 def wants_policy_copy(text: str | None) -> bool:
@@ -85,9 +86,12 @@ def wants_to_rate(text: str | None) -> bool:
 
 
 def typed_stars(text: str | None) -> int | None:
-    """The stars in a typed "rate 5" (1 to 5, ASCII digits only), or None."""
+    """The number in a typed "rate 5", "5 stars" or "5/5": 1 to 5, or 0 when it is out of range. None when it is no rating."""
     found = _RATE_N.fullmatch(_plain(text))
-    return int(found.group(1)) if found else None
+    if not found:
+        return None
+    digits = found.group(1) or found.group(2)
+    return int(digits) if digits.isascii() and len(digits) == 1 and digits in "12345" else 0
 
 
 def record_next_renewal(conn: sqlite3.Connection, renewal_id: int, policy: dict[str, Any]) -> bool:
@@ -157,9 +161,14 @@ def offer_rating(conn: sqlite3.Connection, renewal_id: int, *, once: bool = Fals
 
 
 def offer_rating_after_issue(conn: sqlite3.Connection, renewal_id: int) -> None:
-    """Hook at the end of the issue announcement. Does nothing unless RENEWALS_OFFER_RATING is on."""
-    if offer_rating_after_issue_enabled():
-        offer_rating(conn, renewal_id, once=True)
+    """Hook at the end of the issue announcement. Does nothing when RENEWALS_OFFER_RATING is 0 or off."""
+    if not offer_rating_after_issue_enabled():
+        return
+    row = conn.execute("SELECT window_expires_at FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
+    opens = clock.parse(row["window_expires_at"]) if row and row["window_expires_at"] else None
+    if opens is None or opens <= clock.now():
+        return  # a card is a session message: outside the 24-hour window it would only be refused
+    offer_rating(conn, renewal_id, once=True)
 
 
 def store_rating(conn: sqlite3.Connection, renewal_id: int, stars: int) -> bool:
@@ -197,14 +206,14 @@ def handle_typed(conn: sqlite3.Connection, renewal_id: int, text: str) -> bool:
     """Typed self-service requests, answered by fixed lines: "rate 5", the policy copy, "rate". Else False."""
     stars = typed_stars(text)
     if stars is not None:
-        if store_rating(conn, renewal_id, stars):
+        if stars and store_rating(conn, renewal_id, stars):
             outbound.send(conn, renewal_id, cards_self.rating_thanks(stars))
         else:
-            outbound.send(conn, renewal_id, cards_self.rating_not_yet())
+            offer_rating(conn, renewal_id)  # out of range: the card, never an escalation
         return True
-    # NOT WIRED: ``if wants_policy_copy(text): send_policy_copy(...); return True`` would answer typed copy
-    # requests in code, but tests/test_verify_fixes.py (not mine) pins the simulated assistant's single
-    # reply, labelled answered_by "simulated". See the RR-85 report.
+    if wants_policy_copy(text):
+        send_policy_copy(conn, renewal_id)
+        return True
     if wants_to_rate(text):
         offer_rating(conn, renewal_id)
         return True
