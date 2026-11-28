@@ -68,6 +68,16 @@ a reply: a model reply to an opt-out question is never checked or replaced, so t
 untouched, as in RR-93 (orchestrator decision, 28 Nov 2026; `approved.NOT_BOUNDED`). A message that asks about
 opt-out together with another topic is not matched to any topic either.
 
+**The partner's grievance contact.** The grievance answer (`AA-GRIEVANCE`, version 2) first offers a person from the
+partner, then gives the partner's own grievance contact, then the insurer's grievance process, with the Insurance
+Ombudsman as the escalation after it. The contact is a configured partner field, never written in the data:
+`Settings.partner_grievance_contact`. `app/config.py` belongs to another branch, so until it has that field the
+library uses the synthetic stand-in `grievance@example.com` (`approved.DEMO_GRIEVANCE_CONTACT`), as the demo's
+partner name is a stand-in. An empty value leaves the sentence out; a value that fails `grounding.verify` on its own
+(a phone number has no tool result behind it) is left out too, so the answer never carries an unchecked figure. The
+bounds treat the configured contact as a known fact: a free reply may give it, and any other email address, web
+address or phone number in a reply counts as made up.
+
 ## Where it runs, and the switch
 
 Only behind the rules-first router of RR-93 (`app/ai/router.py`), so only with `RENEWALS_RULES_FIRST=on` and the Claude
@@ -102,11 +112,16 @@ With the switch on, a turn the rules answer is unchanged (RR-93). A turn the mod
    `asked_as` is read as its topic; and that no file writes a figure by hand.
 4. Send the change to the compliance team for review with the answer's id and new version.
 
+## Approval
+
+Marking an answer approved is a reviewed code change: the loader's rule on `status`, `approver` and `approved_on`
+in `app/ai/approved.py` changes in the same reviewed change as the answer's file, with the real approver record.
+Until then the loader accepts only `draft`, the placeholder `pending compliance review` and an empty `approved_on`.
+
 ## Open points for the compliance review
 
 * The wording of every answer, in both languages.
-* The grievance answer names the Insurance Ombudsman as a further route; confirm the wording, and whether the partner's
-  own grievance contact should be added (it would then be an approved contact detail, allowed by the bounds).
-* The opt-out answer says START brings the messages back; this matches the product's consent handling today.
-* What happens when an answer is approved: the loader would need a reviewed change to accept a status other than
-  `draft` and a real approver record.
+* The grievance answer: the order (a person, the partner's grievance contact, the insurer's grievance process, then
+  the Insurance Ombudsman) and the wording; the real partner contact replaces the synthetic stand-in in the settings.
+* Compliance to confirm the opt-out wording (it says START brings the messages back; this matches the product's
+  consent handling today). The opt-out answer never bounds a reply.

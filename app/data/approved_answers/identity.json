@@ -23,6 +23,7 @@
     "hinglish": "Main Ria hoon, ek automated assistant, koi insaan nahi. Main {partner} ke liye aapki motor insurance renewal mein madad karti hoon. Payment sirf is chat mein bheje gaye link ke payment page par hota hai, aur main yahan kabhi aapka card number, PIN ya OTP nahi maangungi. Agar aap kisi se baat karna chahein, toh main team ke ek person se aapko call karwa sakti hoon."
   },
   "figure_line": [],
+  "contact_line": null,
   "figures": [],
   "bounds": {
     "must_say": {

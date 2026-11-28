@@ -1,7 +1,7 @@
 {
   "id": "AA-GRIEVANCE",
   "topic": "grievance",
-  "version": 1,
+  "version": 2,
   "status": "draft",
   "approver": "pending compliance review",
   "approved_on": null,
@@ -19,10 +19,14 @@
   },
   "kb_note": null,
   "answer": {
-    "en": "If you're unhappy with how your renewal was handled, tell me here and I can ask a person from {partner} to look into it. A complaint about a claim or the policy itself goes to the insurer that issues it, through the grievance process set out in the policy document. If a complaint is not resolved there, the policy document also names the further routes open to you, such as the Insurance Ombudsman.",
-    "hinglish": "Agar aap renewal ke kaam se khush nahi hain, toh yahan bataiye, main {partner} ke ek person ko ise dekhne ke liye bula sakti hoon. Claim ya policy ke baare mein shikayat us insurer ke paas jaati hai jo policy issue karta hai, policy document mein diye gaye grievance process se. Wahan hal na ho, toh policy document mein aage ke raaste bhi diye hote hain, jaise Insurance Ombudsman."
+    "en": "If you're unhappy with how your renewal was handled, tell me here and I can ask a person from {partner} to look into it. {contact_line} A complaint about a claim or the policy itself goes to the insurer that issues it, through the grievance process set out in the policy document. If a complaint is not resolved there, you can take it further: the policy document names the routes open to you, such as the Insurance Ombudsman.",
+    "hinglish": "Agar aap renewal ke kaam se khush nahi hain, toh yahan bataiye, main {partner} ke ek person ko ise dekhne ke liye bula sakti hoon. {contact_line} Claim ya policy ke baare mein shikayat us insurer ke paas jaati hai jo policy issue karta hai, policy document mein diye gaye grievance process se. Wahan hal na ho, toh aap aage ja sakte hain: policy document mein aage ke raaste diye hote hain, jaise Insurance Ombudsman."
   },
   "figure_line": [],
+  "contact_line": {
+    "en": "You can also write to the grievance desk of {partner} at {grievance_contact}.",
+    "hinglish": "Aap {partner} ke grievance desk ko {grievance_contact} par likh bhi sakte hain."
+  },
   "figures": [],
   "bounds": {
     "must_say": {

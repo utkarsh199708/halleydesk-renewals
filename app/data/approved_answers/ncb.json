@@ -36,6 +36,7 @@
       "hinglish": "Aapka bonus abhi {{explain_term(term=ncb).your_figure.ncb_percent_now}} hai, is renewal par {{explain_term(term=ncb).your_figure.ncb_percent_at_renewal}} hoga."
     }
   ],
+  "contact_line": null,
   "figures": [
     "get_renewal.ncb_percent_now",
     "get_renewal.ncb_percent_at_renewal",

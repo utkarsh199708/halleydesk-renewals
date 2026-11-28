@@ -7,6 +7,11 @@ One JSON file per common question. Read by `app/ai/approved.py`; the bounds in e
 `pending compliance review` and `approved_on` is `null`. The loader refuses any other value, so an entry cannot be
 marked approved, or given a person's name, by editing these files. Never describe these answers as approved.
 
+**Approval is a reviewed code change.** When the compliance team signs an answer off, marking it approved is done
+in a reviewed change to `app/ai/approved.py` (the loader's rule on `status`, `approver` and `approved_on`) together
+with the answer's file, never by a data edit alone. Until such a change is reviewed and merged, the loader accepts
+only `draft`, the placeholder approver and an empty `approved_on`, and refuses every other value.
+
 | File | Question |
 | --- | --- |
 | `identity.json` | Who is writing? Is this a scam? |
@@ -26,6 +31,8 @@ tests check each is read as this topic), `kb_note` (for a term the knowledge bas
 note in `app/data/kb` the answer starts with, word for word; otherwise `null`), `answer` (English and Hinglish: the
 answer's own sentences, added after the note; no figure of its own; `{partner}` is filled from the settings), `figure_line` (optional sentences that state the owner's own figure by reference, such as
 `{{get_renewal.ncb_percent_now}}`; the first one whose references fill from the turn's tool results is added),
+`contact_line` (grievance only, otherwise `null`: the sentence that gives the partner's own grievance contact in
+place of `{contact_line}`; the contact itself is the configured partner field, never written here),
 `figures` (the tool fields a free reply on this topic may state), and `bounds` (`must_say` per language,
 `must_not_say`, `related_topics`; regular expressions run on the lower-cased reply).
 

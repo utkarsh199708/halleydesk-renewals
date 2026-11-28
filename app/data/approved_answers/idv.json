@@ -35,6 +35,7 @@
       "hinglish": "Abhi ki policy par aapki IDV {{get_renewal.insured_value_now}} hai."
     }
   ],
+  "contact_line": null,
   "figures": [
     "explain_term(term=idv).your_figure.insured_value_at_renewal",
     "explain_term(term=idv).your_figure.insured_value_now",

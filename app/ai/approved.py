@@ -5,7 +5,9 @@ this a scam, commission, what a lapse means, NCB, IDV, zero dep, cashless, who h
 where to complain. Each file has an ``id`` (``AA-NCB``), a ``version``, the ``approver`` field, English and Hinglish
 wording, the questions it answers (``asked_as``), the figures it may carry (``figures``: fields of tool results,
 nothing else), optional figure lines that state the owner's own figure by reference, and its ``bounds`` (read by
-``app.ai.bounds``). For a term the knowledge base defines, the answer starts with that term's note (``kb_note``): the
+``app.ai.bounds``). The grievance answer also gives the partner's own grievance contact (``contact_line``), taken from
+a configured partner field (``grievance_contact``), before the Insurance Ombudsman as the escalation; the bounds treat
+that contact as known and any other contact as made up. For a term the knowledge base defines, the answer starts with that term's note (``kb_note``): the
 definitions are the reviewed notes in ``app/data/kb``, one text per term, as RR-93 decided, and the note's digest is
 stored with the version, so a changed note is refused until the answer is reviewed again. The opt-out answer is kept
 for review only and never bounds a reply (``NOT_BOUNDED``).
@@ -67,7 +69,10 @@ stay untouched, as in RR-93 (orchestrator decision, 28 Nov 2026)."""
 BOUNDED = tuple(topic for topic in TOPICS if topic not in NOT_BOUNDED)
 LANGUAGES = ("en", "hinglish")
 FIELDS = ("id", "topic", "version", "status", "approver", "approved_on", "review_note", "asked_as", "kb_note", "answer",
-          "figure_line", "figures", "bounds")
+          "figure_line", "contact_line", "figures", "bounds")
+DEMO_GRIEVANCE_CONTACT = "grievance@example.com"
+"""The synthetic stand-in for the partner's grievance contact, used while ``Settings`` has no
+``partner_grievance_contact`` field (``app/config.py`` is not this branch's file: see ``grievance_contact``)."""
 PENDING = "pending compliance review"
 """The only value the approver field may hold: a placeholder, never a person's name."""
 STATUS = "draft"
@@ -103,6 +108,8 @@ class Answer:
     kb_note: str | None  # the knowledge note the answer starts with, for a term the knowledge base defines
     answer: dict[str, str]  # the full wording: the note (when there is one), then the answer's own sentences
     figure_line: tuple[dict[str, str], ...]
+    contact_line: dict[str, str] | None  # the sentence that gives the partner's grievance contact, in place of
+    # ``{contact_line}`` in the answer; left out when no usable contact is configured
     figures: tuple[str, ...]
     bounds: bounds.Bounds
 
@@ -189,6 +196,16 @@ def _answer_from(data: Any, topic: str) -> Answer:
                 raise LibraryError(f"{topic}: a {language} figure line states a figure not listed in figures")
             if re.search(r"\d", _REFERENCE.sub("", words)):
                 raise LibraryError(f"{topic}: a {language} figure line writes a figure by hand")
+    contact_line = data["contact_line"]
+    if contact_line is not None:
+        _languages(contact_line, f"{topic}: contact_line", text=True)
+        for language in LANGUAGES:
+            if "{grievance_contact}" not in contact_line[language] or re.search(r"\d", contact_line[language]):
+                raise LibraryError(f"{topic}: the {language} contact_line must hold {{grievance_contact}} and no figure")
+            if data["answer"][language].count("{contact_line}") != 1:
+                raise LibraryError(f"{topic}: the {language} answer must hold {{contact_line}} once")
+    elif any("{contact_line}" in words for words in answer.values()):
+        raise LibraryError(f"{topic}: the answer holds {{contact_line}} but the file has no contact_line")
     try:
         limits = bounds.Bounds.from_data(topic, data["bounds"])
     except ValueError as error:
@@ -199,7 +216,8 @@ def _answer_from(data: Any, topic: str) -> Answer:
         id=data["id"], topic=topic, version=version, status=data["status"], approver=data["approver"],
         review_note=review_note, asked_as={k: tuple(v) for k, v in asked_as.items()},
         kb_note=data["kb_note"]["term"] if note is not None else None, answer=dict(answer),
-        figure_line=tuple(dict(line) for line in lines), figures=tuple(figures), bounds=limits,
+        figure_line=tuple(dict(line) for line in lines),
+        contact_line=dict(contact_line) if contact_line is not None else None, figures=tuple(figures), bounds=limits,
     )
 
 
@@ -309,6 +327,41 @@ def _language(language: str | None) -> str:
     return "hinglish" if language == "hinglish" else "en"
 
 
+def grievance_contact() -> str | None:
+    """The partner's own grievance contact: a configured partner field, or None when it is empty.
+
+    Read from ``Settings.partner_grievance_contact``. Until ``app/config.py`` has that field (a follow-up for the
+    branch that owns it), the synthetic stand-in ``DEMO_GRIEVANCE_CONTACT`` is used, as the demo's partner name is."""
+    value = getattr(get_settings(), "partner_grievance_contact", DEMO_GRIEVANCE_CONTACT)
+    return " ".join(str(value or "").split()) or None
+
+
+def allowed_contacts(answer: Answer) -> frozenset[str]:
+    """The contact details a free reply on this answer's topic may give: the configured grievance contact, for the
+    answer that carries it; none for any other."""
+    contact = grievance_contact() if answer.contact_line else None
+    return frozenset({contact}) if contact else frozenset()
+
+
+def _wording(answer: Answer, language: str) -> str:
+    """The answer's wording with the partner's name, and the contact line when a usable contact is configured.
+
+    The contact line must pass ``grounding.verify`` on its own (a phone number, say, has no tool result behind it):
+    a line that does not is left out, and the answer stands without it."""
+    partner = get_settings().partner_name
+    text = answer.answer[language]
+    if "{contact_line}" in text:
+        line = ""
+        contact = grievance_contact() if answer.contact_line else None
+        if contact:
+            line = answer.contact_line[language].replace("{grievance_contact}", contact)  # type: ignore[index]
+            if not grounding.verify(line.replace("{partner}", partner), grounding.build_ledger([]),
+                                    language=language).ok:
+                line = ""
+        text = " ".join(text.replace("{contact_line}", line).split())
+    return text.replace("{partner}", partner)
+
+
 def answer_text(answer: Answer, language: str, tool_calls: Iterable[dict[str, Any]] | None,
                 today: date | datetime | str | None = None) -> tuple[str, list[dict[str, Any]]]:
     """The answer as the owner reads it, and the sources of its figures.
@@ -317,7 +370,7 @@ def answer_text(answer: Answer, language: str, tool_calls: Iterable[dict[str, An
     filled from these tool results and that passes ``grounding.verify``. With no such line the answer goes out without
     a figure: it stands on its own."""
     language = _language(language)
-    base = answer.answer[language].replace("{partner}", get_settings().partner_name)
+    base = _wording(answer, language)
     calls = list(tool_calls or [])
     if calls:
         ledger = grounding.build_ledger(calls, today=today)
@@ -348,7 +401,8 @@ def inside(answer: Answer, text: str, language: str, tool_calls: Iterable[dict[s
     """Does ``text``, a free reply to a question on ``answer.topic``, stay inside the answer's bounds?"""
     calls = list(tool_calls or [])
     return bounds.check(answer.bounds, text, language=_language(language),
-                        allowed_figures=allowed_figures(answer, calls, today, language))
+                        allowed_figures=allowed_figures(answer, calls, today, language),
+                        allowed_contacts=allowed_contacts(answer))
 
 
 # ------------------------------------------------------------------ the hook behind the router

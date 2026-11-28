@@ -23,6 +23,7 @@
     "hinglish": "Jo main aapko dikhati hoon usmein commission ka koi role nahi hai. Price card mein pehle aapka current insurer hota hai, phir sabse kam premium, ek fixed rule se jismein commission shaamil nahi hai. Card ke premium mein GST shaamil hai, aur payment link par wahi amount hota hai. {partner} ko kaise paisa milta hai, is par sawaal ho toh main team ke ek person ko jawab dene ke liye bula sakti hoon."
   },
   "figure_line": [],
+  "contact_line": null,
   "figures": [],
   "bounds": {
     "must_say": {

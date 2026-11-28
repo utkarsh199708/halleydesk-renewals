@@ -11,8 +11,9 @@ bounds, the library's answer goes out instead (``approved.bound``): the check fa
 * ``empty`` and ``too_long`` (over ``MAX_CHARS``): a long free reply is where new claims creep in;
 * ``promise``: anything that promises an outcome ("guaranteed", "will be approved", "never rejected", "100%",
   "hassle-free", "pakka", "pass ho jayega"; ``PROMISES``). This goes further than grounding's banned words;
-* ``contact``: a web address, an email address or a phone number (``CONTACT``). No answer in the library carries
-  one, so a reply that does made it up;
+* ``contact``: a web address, an email address or a phone number (``CONTACT``) other than ``allowed_contacts``.
+  The only contact the library knows is the partner's configured grievance contact, which the caller passes for the
+  grievance topic; any other contact in a reply was made up;
 * ``unapproved_claim``: a statement the topic's own data forbids (``must_not_say``), such as "a discount on your
   whole premium" for NCB or "every garage" for cashless;
 * ``other_topic``: words of another library topic that is not one of this topic's ``related`` topics: an NCB reply
@@ -165,9 +166,17 @@ class Verdict:
 
 
 def check(bounds: Bounds, text: str | None, *, language: str = "en",
-          allowed_figures: frozenset[str] | set[str] = frozenset()) -> Verdict:
-    """Does ``text``, a free reply on ``bounds.topic``, stay inside the bounds? Pure: no input but its arguments."""
+          allowed_figures: frozenset[str] | set[str] = frozenset(),
+          allowed_contacts: frozenset[str] | set[str] = frozenset()) -> Verdict:
+    """Does ``text``, a free reply on ``bounds.topic``, stay inside the bounds? Pure: no input but its arguments.
+
+    ``allowed_contacts`` are contact details the reply may give (known facts, such as the partner's configured
+    grievance contact): they are taken out of the text before it is read, so they count as no contact and no figure."""
     plain = normalise(text)
+    for contact in allowed_contacts:
+        known = normalise(contact)
+        if known:
+            plain = " ".join(plain.replace(known, " ").split())
     problems: list[str] = []
     if not plain:
         return Verdict(False, ("empty: the reply has no words",))
