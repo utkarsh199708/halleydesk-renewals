@@ -9,7 +9,7 @@ The words of the cards, in English and Hinglish, are in ``cards_more``.
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from app import audit, clock, db
@@ -27,9 +27,9 @@ SNOOZE_CHOICES: tuple[dict[str, Any], ...] = (
 )
 """The three choices under Remind me later (FR-5, RR-16), in the order of the list.
 
-A number of days counts from the tap, to the same time of day. "A day before it ends" is the
-schedule's own time of day (``send_time`` in the schedule file) on the day before the policy end
-date. Each choice stores ``snooze_until``: the reminder gate refuses sends before it, and the one
+Every choice lands at the schedule's own time of day (``send_time`` in the schedule file, India
+time), never at the hour of the tap: a number of days is that many days after the day of the tap,
+and "A day before it ends" is the day before the policy end date. Each choice stores ``snooze_until``: the reminder gate refuses sends before it, and the one
 reminder the owner asked for goes out after it (from the console's button, or from the scheduler
 when it is on).
 
@@ -68,7 +68,11 @@ def snooze_moment(renewal: dict[str, Any], choice: dict[str, Any], now: Any = No
     now = clock.to_ist(now) if now is not None else clock.now()
     if choice["days"] is None:
         return reminders.day_before_end(renewal, now, at_time=at_time)
-    until = now + timedelta(days=int(choice["days"]))
+    # The day that many days on, at the schedule's time of day: a tap at ten to midnight is not a
+    # reminder at ten to midnight. ``at_time`` lets a caller that already read the schedule pass it in.
+    send_at = reminders.send_time() if at_time is None else at_time
+    day = (now + timedelta(days=int(choice["days"]))).date()
+    until = datetime.combine(day, send_at, tzinfo=clock.IST)
     expiry = date.fromisoformat(str(renewal["expiry_date"])[:10])
     if now.date() <= expiry < until.date():
         return None  # the policy is still running, and this reminder would come after it has ended

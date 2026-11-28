@@ -65,6 +65,10 @@ OTHER_ACTIONS = (
     "snoozed",
     "baseline_set",
     "demo_reset",
+    # RR-17: a bulk reminder request (detail {renewal_ids, sent, refused}; each row also has its own
+    # reminder_sent or reminder_refused) and a CSV download (detail {what, rows}).
+    "bulk_reminder_requested",
+    "export_downloaded",
     # Named by the engine where PRD 11.5 says a thing is audited but gives no action name.
     "transition_rejected",
     "choice_cleared",
@@ -81,6 +85,9 @@ OTHER_ACTIONS = (
     # The owner typed START after an opt-out. Detail {source, opted_out_at, earlier_consent_at,
     # earlier_consent_source}: the consent record that the restoration replaced.
     "opted_in",
+    # One assistant turn's cost (RR-100). Numbers only, never text. Detail {model, outcome, requests,
+    # input_tokens, output_tokens, cache_read_tokens, cache_write_tokens}.
+    "assistant_turn_cost",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS

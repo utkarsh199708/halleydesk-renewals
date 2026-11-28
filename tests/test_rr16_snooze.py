@@ -138,7 +138,7 @@ async def test_a_snooze_that_lands_on_the_end_date_is_stored(conn, make_renewal)
     assert sent[0]["body"]["text"] == (
         "Okay, I will remind you again on 28 Nov 2026. Your policy on DL3CAB1234 still ends on 28 Nov 2026."
     )
-    assert row(conn, renewal_id)["snooze_until"] == clock.iso(at(28, 14, 30))
+    assert row(conn, renewal_id)["snooze_until"] == clock.iso(at(28, 10, 0))
 
 
 def test_the_list_passes_the_channel_limits_in_both_languages() -> None:
@@ -163,8 +163,8 @@ def test_the_list_passes_the_channel_limits_in_both_languages() -> None:
 
 
 @pytest.mark.parametrize("tap_id, days, until, said", [
-    ("snooze:3d", 3, at(28, 14, 30), "28 Nov 2026"),
-    ("snooze:7d", 7, at(2, 14, 30, month=12), "2 Dec 2026"),
+    ("snooze:3d", 3, at(28, 10, 0), "28 Nov 2026"),             # tapped at 14:30: the day, at the schedule's 10:00
+    ("snooze:7d", 7, at(2, 10, 0, month=12), "2 Dec 2026"),
 ])
 async def test_a_number_of_days_stores_that_moment(conn, make_renewal, tap_id, days, until, said) -> None:
     renewal_id = make_renewal(state="reminded", reminders_sent=1)["id"]
@@ -181,6 +181,22 @@ async def test_a_number_of_days_stores_that_moment(conn, make_renewal, tap_id, d
 
     ok, why = reminders.can_send(row(conn, renewal_id), clock.now())
     assert ok is False and "reminded later" in why and said in why
+
+
+async def test_a_snooze_tapped_late_at_night_does_not_come_back_late_at_night(conn, make_renewal) -> None:
+    """Quiet hours are off (the demo's default). "Remind me in 3 days" tapped at ten to midnight is a reminder on
+    the third day at the schedule's time of day, not at ten to midnight."""
+    renewal_id = make_renewal(state="reminded", reminders_sent=1, last_reminder_at=clock.iso(at(25, 10)))["id"]
+    clock.set_fixed(at(25, 23, 50))
+    await handle_inbound(renewal_id, tap("snooze:3d"), assistant=Stub())
+    assert row(conn, renewal_id)["snooze_until"] == clock.iso(at(28, 10, 0))
+
+    moment, sent_at = at(26, 0, 0), []
+    while moment <= at(30, 0, 0):
+        clock.set_fixed(moment)
+        sent_at += [moment.strftime("%d %b %H:%M") for _ in tick().sent]
+        moment += timedelta(minutes=30)
+    assert sent_at == ["28 Nov 10:00"]
 
 
 async def test_a_day_before_it_ends_stores_the_morning_of_that_day(conn, make_renewal) -> None:

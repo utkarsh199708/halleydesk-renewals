@@ -64,6 +64,7 @@ export function button(text, className = "btn btn-small") {
 /**
  * A duration in plain words: under an hour "4 min 12 s", under two days "5 h 20 min",
  * otherwise days with one decimal ("6.0 days"). "-" when there is no figure.
+ * Seconds are always two digits ("0 min 09 s") so a live tick keeps its width (RR-24).
  */
 export function formatDuration(seconds) {
   if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) {
@@ -71,7 +72,7 @@ export function formatDuration(seconds) {
   }
   const total = Math.max(0, Math.round(Number(seconds)));
   if (total < 3600) {
-    return `${Math.floor(total / 60)} min ${total % 60} s`;
+    return `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, "0")} s`;
   }
   if (total < 2 * 86400) {
     return `${Math.floor(total / 3600)} h ${Math.floor((total % 3600) / 60)} min`;

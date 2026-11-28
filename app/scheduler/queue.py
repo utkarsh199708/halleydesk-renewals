@@ -79,28 +79,34 @@ def waiting_for(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] | N
     )
 
 
+def _touched(row: Any) -> datetime | None:
+    """When a queue row was last acted on: when it was sent or dropped, else when it was queued."""
+    moments = [moment for moment in (clock.parse(row["queued_at"]), clock.parse(row["done_at"])) if moment is not None]
+    return max(moments) if moments else None
+
+
 def last_queued(conn: sqlite3.Connection) -> dict[int, datetime]:
-    """For each renewal, when the scheduler last queued or dropped a reminder for it.
+    """For each renewal, when a reminder was last queued for it, or a queued one sent or dropped.
 
     Only the ``LAST_QUEUED_LIMIT`` newest rows are read: this is the scheduler's first look, and a
     renewal it misses is read again, exactly, by ``last_queued_for`` inside the send transaction.
     """
     found: dict[int, datetime] = {}
     for row in conn.execute(
-        "SELECT renewal_id, queued_at FROM reminder_queue ORDER BY id DESC LIMIT ?", (LAST_QUEUED_LIMIT,)
+        "SELECT renewal_id, queued_at, done_at FROM reminder_queue ORDER BY id DESC LIMIT ?", (LAST_QUEUED_LIMIT,)
     ):
-        moment = clock.parse(row["queued_at"])
+        moment = _touched(row)
         if moment is not None:
             found.setdefault(int(row["renewal_id"]), moment)  # the newest row for a renewal is seen first
     return found
 
 
 def last_queued_for(conn: sqlite3.Connection, renewal_id: int) -> datetime | None:
-    """When the scheduler last queued or dropped a reminder for this renewal, or None."""
+    """When a reminder was last queued for this renewal, or a queued one sent or dropped; or None."""
     row = conn.execute(
-        "SELECT queued_at FROM reminder_queue WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)
+        "SELECT queued_at, done_at FROM reminder_queue WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)
     ).fetchone()
-    return clock.parse(row["queued_at"]) if row is not None else None
+    return _touched(row) if row is not None else None
 
 
 def hold(
