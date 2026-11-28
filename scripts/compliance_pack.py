@@ -152,7 +152,8 @@ def variables_of(name: str, style: str, cases: list[tuple[str, dict]]) -> list[s
         ("insurer (from the record)", dict(row=_row(**{"policy.insurer_code": "NEW_INDIA"}))),
         ("partner name (setting)", dict(env={"RENEWALS_PARTNER_NAME": "Probe Partner"})),
         ("No Claim Bonus grace days (setting)", dict(env={"RENEWALS_NCB_GRACE_DAYS": "45"})),
-        ("number of insurers on the panel", dict(panel=True)),
+        ("number of insurers on the panel", dict(panel="count")),
+        ("insurer display name (panel file)", dict(panel="name")),
         ("days left", dict(params={"days_left": 12})),
         ("days left to keep the bonus", dict(params={"days_left_for_bonus": 33})),
         ("grace days", dict(params={"grace_days": 33})),
@@ -174,7 +175,12 @@ def variables_of(name: str, style: str, cases: list[tuple[str, dict]]) -> list[s
             changed_params = {**params, **probe.get("params", {})}
             if probe.get("panel"):
                 original = templates._panel
-                templates._panel = lambda: {"A": "A", "B": "B"}
+                real = original()
+                if probe["panel"] == "count":  # one more insurer, the existing names unchanged
+                    changed = {**real, "PROBE_CODE": "Probe Insurer"}
+                else:  # same size, only the display name of the record's insurer changes
+                    changed = {**real, _row()["record"]["policy"]["insurer_code"]: "Probe Display Name"}
+                templates._panel = lambda: changed
                 try:
                     other = _signature(_render(name, style, params))
                 finally:

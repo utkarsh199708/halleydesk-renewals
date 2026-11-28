@@ -156,3 +156,14 @@ def test_the_guards_catch_what_they_should():
 def test_person_followup_category_has_an_open_item():
     text = (PACK / "open-items.md").read_text(encoding="utf-8")
     assert "person_followup" in text
+
+
+def test_panel_count_is_not_listed_where_it_is_not_printed(pack):
+    """policy_issued only looks an insurer's display name up in the panel; it never prints the panel size."""
+    grace = pack._grace()
+    issued = pack.variables_of("policy_issued", "utility", pack._cases(grace)["policy_issued"])
+    assert "number of insurers on the panel" not in issued
+    assert "insurer display name (panel file)" in issued
+    first = pack.variables_of("renewal_first", "marketing", pack._marketing_cases(grace)["renewal_first"])
+    assert "number of insurers on the panel" in first
+    assert "number of insurers on the panel" not in (PACK / "template-register.md").read_text(encoding="utf-8").split("## `policy_issued`")[1].split("## `payment_failed`")[0]
