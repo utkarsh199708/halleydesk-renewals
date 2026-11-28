@@ -16,6 +16,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from app.ai.simulated import SimulatedAssistant
+
 from golden import loader
 from golden.runner import Driver
 
@@ -150,22 +152,36 @@ def test_the_modules_name_no_port_4300_and_no_default_url() -> None:
     assert "4300" not in text
 
 
+class Metered(SimulatedAssistant):
+    """Answers like the simulated assistant and reports token counts the way ClaudeAssistant does (``last_turn``)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.last_turn: dict[str, Any] = {}
+
+    async def reply(self, ctx: Any) -> Any:
+        answer = await super().reply(ctx)
+        self.last_turn = {"requests": 2, "input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 3000,
+                          "cache_write_tokens": 0, "outcome": "ok"}
+        return answer
+
+
+def test_a_simulated_fallback_reply_in_model_mode_is_not_held_to_the_rendered_text_comparison(driver: Driver, monkeypatch: pytest.MonkeyPatch) -> None:
+    """dealer-quoted-less-english turn 1: "HDFC ERGO is ₹15,508 ... ₹560 more than the lowest premium" is right, and it is rendered
+    text. In model mode a reply the simulated assistant wrote (the fallback of a model turn) gets the rule of rendered text."""
+    from app import ai
+
+    eval_run = _eval_run()
+    metered = Metered()
+    monkeypatch.setattr(ai, "get_assistant", lambda: metered)
+    result = eval_run.run_case(driver, _case("dealer-quoted-less-english"), mode="model", assistant=metered, model="claude-haiku-5-5")
+    assert [f for f in result.failures if f["check"] == "grounding"] == [], result.failures
+
+
 def test_model_mode_plumbing_carries_tokens_cost_and_cache_share(driver: Driver, monkeypatch: pytest.MonkeyPatch) -> None:
     """No key here: a stand-in assistant that answers like the simulated one and reports token counts the way ClaudeAssistant does
     (``last_turn``), put where the script puts the real one. Checks the path from the counts to the report, not the model."""
     from app import ai
-    from app.ai.simulated import SimulatedAssistant
-
-    class Metered(SimulatedAssistant):
-        def __init__(self) -> None:
-            super().__init__()
-            self.last_turn: dict[str, Any] = {}
-
-        async def reply(self, ctx: Any) -> Any:
-            answer = await super().reply(ctx)
-            self.last_turn = {"requests": 2, "input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 3000,
-                              "cache_write_tokens": 0, "outcome": "ok"}
-            return answer
 
     eval_run = _eval_run()
     metered = Metered()
