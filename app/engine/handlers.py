@@ -105,6 +105,11 @@ def _not_available(conn: sqlite3.Connection, renewal: dict[str, Any]) -> None:
         outbound.send(conn, renewal["id"], cards.unknown_option(lang))
 
 
+def not_available(conn: sqlite3.Connection, renewal: dict[str, Any]) -> None:
+    """The fixed answer to a tap that may not act at this step (the engine's refusal of a tap, RR-102)."""
+    _not_available(conn, renewal)
+
+
 def _link_has_run_out(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
     """While a payment is open and its link has run out with the price hold, every tap gets the one fixed
     card (PRD 4.9): the prices on the old cards are no longer held. True when that card was sent."""

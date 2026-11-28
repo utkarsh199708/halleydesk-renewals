@@ -748,7 +748,7 @@ def test_already_paid_after_a_closure_does_not_point_to_a_policy(phone, conn, cl
     link = phone.link(rohan)
     payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (rohan,)).fetchone())
     clock.advance(minutes=1)
-    phone.tap(rohan, "not_my_car")
+    close_as_owner(conn, rohan, "not_my_car")
     headers, body = get_provider().build_event(payment, "paid")
     assert client.post("/api/payments/callback", content=body, headers=headers).status_code == 200
     assert conn.execute("SELECT COUNT(*) FROM policies WHERE renewal_id = ?", (rohan,)).fetchone()[0] == 0
@@ -1022,3 +1022,14 @@ def test_a_bare_internal_name_outside_a_link_is_still_caught() -> None:
     from app.ai.grounding import find_internal_names
     text = "The difference_vs_current is shown at https://example.com/a?t=ek3_i3 for you."
     assert find_internal_names(text) == ["difference_vs_current"]
+
+
+def close_as_owner(conn: Any, renewal_id: int, reason: str) -> None:
+    """Close the renewal through the engine's building block, as an owner's closure tap does. Since RR-102 a
+    closure tap from an older card no longer acts while a payment link is open (no card offers one then), but
+    a closure that still happens must cancel the link all the same."""
+    from app import db
+    from app.engine import conversation
+
+    with db.transaction(conn):
+        assert conversation.close_renewal(conn, renewal_id, reason, "owner")

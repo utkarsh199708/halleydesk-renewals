@@ -182,7 +182,7 @@ def test_a_pay_link_takes_no_payment_after_the_owner_closes_the_renewal(phone, c
     assert client.get(link).status_code == 200  # the link works while the renewal waits for the payment
 
     clock.advance(minutes=1)
-    phone.tap(rohan, tap_id)
+    close_as_owner(conn, rohan, tap_id)
     assert row(conn, rohan)["state"] == "closed"
     (cancelled,) = audit.list(conn, rohan, action="payment_link_cancelled")
     payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (rohan,)).fetchone())
@@ -212,7 +212,7 @@ def test_a_payment_that_still_arrives_for_a_closed_renewal_gets_its_receipt_and_
     phone.drive_to(rohan, "payment_pending")
     payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (rohan,)).fetchone())
     clock.advance(minutes=1)
-    phone.tap(rohan, "not_my_car")
+    close_as_owner(conn, rohan, "not_my_car")
     last_before = max(item["id"] for item in phone.messages(rohan))
 
     headers, body = get_provider().build_event(payment, "paid")
@@ -404,3 +404,14 @@ def test_the_book_says_why_no_reminder_goes_to_an_owner_who_has_replied(phone, c
 
     (book_row,) = [item for item in client.get("/api/console/renewals").json()["rows"] if item["id"] == rohan]
     assert book_row["contactable"] is False and book_row["reason"] == "The owner has replied, so reminders have stopped"
+
+
+def close_as_owner(conn: Any, renewal_id: int, reason: str) -> None:
+    """Close the renewal through the engine's building block, as an owner's closure tap does. Since RR-102 a
+    closure tap from an older card no longer acts while a payment link is open (no card offers one then), but
+    a closure that still happens must cancel the link all the same."""
+    from app import db
+    from app.engine import conversation
+
+    with db.transaction(conn):
+        assert conversation.close_renewal(conn, renewal_id, reason, "owner")

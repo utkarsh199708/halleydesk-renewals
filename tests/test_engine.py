@@ -620,7 +620,9 @@ async def test_a_failing_platform_push_cannot_undo_a_payment_either(conn, journe
 
 async def test_a_payment_on_a_closed_renewal_issues_nothing_and_brings_in_a_person(conn, journey) -> None:
     renewal = await journey("payment_pending")
-    await handle_inbound(renewal["id"], tap("sold"), assistant=StubAssistant())
+    # RR-102: an older card's closure tap no longer acts while the link is open; the building block still closes.
+    with db.transaction(conn):
+        assert conversation.close_renewal(conn, renewal["id"], "sold", "owner")
     assert row(conn, renewal["id"])["state"] == "closed"
 
     assert (await handle_payment_event(paid_event(conn, renewal["id"])))["outcome"] == "needs a person"

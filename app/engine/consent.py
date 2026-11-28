@@ -33,7 +33,9 @@ answers of ``opt_out_intent`` as yes or no. The other checks:
 * ``is_opt_in``    the owner types START, to get the messages again after an opt-out;
 * ``answers_yes_or_no`` a bare "yes", "no" or "ok". Typed, it never answers the confirm card;
 * ``wants_person`` the owner asks for a person ("call me", "agent", "kisi se baat" ...);
-* ``says_paid``    the owner says the payment is made ("I have paid", "payment ho gaya" ...).
+* ``says_paid``    the owner says the payment is made ("I have paid", "payment ho gaya" ...);
+* ``wants_to_renew`` the owner says they mean to renew ("I will renew now"); read only next to a stop (RR-119);
+* ``starts_with_stop`` the message opens with STOP ("STOP for now ..."); read only on a closed renewal (RR-128).
 
 Only a clear opt-out, START after an opt-out and a request for a person act on typed words. ``says_paid``
 never changes anything: it only decides that the reply is the payment status card rather than the assistant.
@@ -496,6 +498,50 @@ def answers_yes_or_no(text: str | None) -> bool:
     a word never answers the confirm card: only a tap does."""
     plain = normalise(text)
     return bool(plain) and bool(_YES_OR_NO.match(plain))
+
+
+_STARTS_WITH_STOP = re.compile(r"^(?:(?:ok|okay|please|pls|plz|kindly|just|hi|hello|hey) )*stop\b")
+
+
+def starts_with_stop(text: str | None) -> bool:
+    """Does the message open with the word STOP ("STOP for now, message me next week")? Read only (RR-128)."""
+    return bool(_STARTS_WITH_STOP.match(normalise(text)))
+
+
+# --------------------------------------------------------------------------
+# A wish to renew, next to an instruction to stop (RR-119)
+# --------------------------------------------------------------------------
+
+# "I will renew now", "I want to renew", "I'll renew today", "renew karna hai": the owner says, in the first
+# person, that they mean to renew. "will renewing cost more?" asks about it; "stop messages until I renew" is a
+# stretch of time (a break, read above), not a wish to renew now.
+_WANTS_TO_RENEW = re.compile(
+    r"\b(?:i (?:will|ll|shall|want to|wanna|would like to|d like to|am going to|m going to|am|m|need to|have to)"
+    r"(?: (?:just|definitely|surely|probably|also))? renew(?:ing)?(?: it| the policy| my policy| now| today|$| |\b)"
+    r"|(?:let me|please|pls|plz|i can) renew\b"
+    r"|renew (?:it |the policy |my policy )?(?:right now|now|today|abhi)\b"
+    r"|renew (?:karna|karunga|karungi|karenge|kar dena|kar do|karwana)\b)"
+)
+_NOT_RENEW = re.compile(
+    r"\b(?:not|don t|dont|do not|won t|wont|will not|never|nahi|nahin|no)\b(?: \w+){0,3} renew"
+    r"|\b(?:until|till|before|after|once|when|if) (?:i|we) (?:\w+ )?renew"
+)
+
+
+def wants_to_renew(text: str | None) -> bool:
+    """Does the owner say they mean to renew ("I will renew now", "I want to renew")? Read only.
+
+    The engine uses this for one case only (RR-119): a message that also tells us to stop the messages. It
+    then stops nothing on the typed words, asks with the confirm card, and still answers the owner.
+    """
+    plain = normalise(text)
+    if not plain:
+        return False
+    return any(
+        _WANTS_TO_RENEW.search(part) and not _NOT_RENEW.search(part)
+        for part in (normalise(piece) for piece in re.split(r"[.,!?;\n]", text or ""))
+        if part
+    )
 
 
 # --------------------------------------------------------------------------

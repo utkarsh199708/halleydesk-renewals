@@ -20,7 +20,10 @@ the messages back when they type START. A clear instruction to stop, and the Sto
 opt out at once. A message that may ask us to stop and is not clear opts nobody out: it gets one
 fixed card with two rows, "Yes, stop all messages" and "No, keep them", and only a tap on a row of
 a card that is open acts. A typed "yes" does not. A wish for a break that ends gets one fixed
-reply. None of this reaches the assistant, and the assistant can do none of it.
+reply. None of this reaches the assistant, and the assistant can do none of it. Two cases are asked about with
+the card rather than acted on (RR-119, RR-128): a stop next to a wish to renew ("dont send me reminders, I will
+renew now"), whose question is then still answered, and on a closed renewal a break that opens with STOP. While a
+payment link is open, a closing, snooze or cover tap counts only when it was on the last card (RR-102).
 
 Two more things are decided in code and never reach the assistant. While a person holds the
 conversation, typed text is stored and a tap gets one fixed line (the buttons are paused, a
@@ -367,6 +370,75 @@ def _confirm_card_is_last(conn: sqlite3.Connection, renewal_id: int) -> bool:
 # --------------------------------------------------------------------------
 
 
+LAST_CARD_STATES = ("payment_pending",)
+"""Where the last-card rule holds (RR-102): while a payment link is open."""
+LAST_CARD_TAPS = ("not_my_car", "sold", "renewed_elsewhere", "change_cover")
+LAST_CARD_PREFIXES = ("snooze:", "cover:")
+"""The taps that close the renewal (and cancel an open link), snooze it or re-price it. While a payment link is
+open such a tap counts only when it was on the last card sent: the reminder's Not my car, or a row of an older
+Remind me later list, must not close the renewal and cancel the link. Other taps still answer from an older
+card (View policy details says the link is open; Confirm and pay sends the same link again; Talk to a person and
+Stop reminders work at any time, PRD 4.1 rule 5). Before the payment step older cards still act, because the
+seeded history and PRD 4.8 outcome 4 (Remind me later on the reminder message) rely on it; widening the rule
+needs those changed first (RR-102 report)."""
+
+
+def _tap_ids(kind: str, body: dict[str, Any]) -> set[tuple[str, str]]:
+    """The (tap kind, id) pairs one outbound message offers: its buttons as ``button``, its rows as ``list``."""
+    offered = {("button", str(item.get("id"))) for item in body.get("buttons", []) if item.get("id")}
+    offered |= {("list", str(item.get("id"))) for item in body.get("rows", []) if item.get("id")}
+    return offered
+
+
+def last_card_taps(conn: sqlite3.Connection, renewal_id: int, before_id: int | None = None) -> set[tuple[str, str]]:
+    """What the last card offered: every (tap kind, id) pair of the most recent outbound messages that carry
+    buttons or rows, sent together in one reply (since the owner's message before them). Read only.
+
+    A card is often more than one message (a prices list and its buttons), and a typed question answered
+    in plain text between the card and the tap does not replace the card. ``before_id`` leaves out the
+    tap being handled (it is stored first).
+    """
+    limit = int(before_id) if before_id is not None else 2**62
+    rows = conn.execute(
+        "SELECT id, direction, kind, body FROM messages WHERE renewal_id = ? AND id < ? ORDER BY id DESC LIMIT 200",
+        (renewal_id, limit),
+    ).fetchall()
+    offered: set[tuple[str, str]] = set()
+    found_card = False
+    for row in rows:
+        if row["direction"] == "in":
+            if found_card:
+                break
+            continue
+        ids = _tap_ids(row["kind"], db.from_json(row["body"], {}))
+        if ids:
+            found_card = True
+            offered |= ids
+    return offered
+
+
+def must_be_on_last_card(renewal: dict[str, Any], inbound: InboundMessage) -> bool:
+    """Does this tap count only when it was on the last card (``LAST_CARD_TAPS``)?"""
+    tap_id = str(inbound.id or "")
+    return renewal["state"] in LAST_CARD_STATES and (tap_id in LAST_CARD_TAPS or tap_id.startswith(LAST_CARD_PREFIXES))
+
+
+def tap_on_last_card(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage, inbound_id: int) -> bool:
+    """Was this tap's id on the last card sent, as a button or a list row the way it was tapped?"""
+    return (inbound.kind, str(inbound.id or "")) in last_card_taps(conn, renewal_id, inbound_id)
+
+
+def _refuse_tap(conn: sqlite3.Connection, renewal: dict[str, Any], inbound: InboundMessage, reason: str) -> None:
+    """A tap that may not act: audited as ``unknown_tap`` and answered with the fixed line; nothing changes."""
+    audit.record(conn, renewal["id"], "owner", "unknown_tap", {"tap_id": str(inbound.id)[:120], "reason": reason})
+    if renewal["state"] == "payment_pending" or renewal["state"] in state.FINISHED_STATES:
+        from app.engine.handlers import not_available  # late import: handlers imports this module
+
+        not_available(conn, renewal)  # the open link, the issued policy or the closed line
+        return
+    outbound.send(conn, renewal["id"], cards.unknown_option(cards.language_of(renewal), offer_options=True))
+
+
 def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage) -> int:
     cursor = conn.execute(
         "INSERT INTO messages (renewal_id, direction, kind, category, body, answered_by, status, at)"
@@ -444,11 +516,23 @@ def _before_the_assistant(
             outbound.send(conn, renewal_id, cards.messages_stopped(renewal, lang), purpose=outbound.MESSAGES_STOPPED)
         return inbound_id, None
     intent = consent.opt_out_intent(text) if inbound.kind == "text" else None
-    if intent == consent.STOP or (inbound.is_tap and inbound.id == STOP_TAP_ID):
+    if intent == consent.STOP and consent.wants_to_renew(text):
+        # "dont send me reminders, I will renew now. what is the price?" (RR-119): two wishes in one message.
+        # Nothing is stopped on the typed words: the confirm card asks about the stop (its tap acts), and the
+        # rest of the message is answered below as it would be without the stop. A plain STOP never gets here.
+        if not offer_opt_out_confirm(conn, renewal_id):
+            opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
+            return inbound_id, None
+        intent = None
+    elif intent == consent.STOP or (inbound.is_tap and inbound.id == STOP_TAP_ID):
         opt_out(conn, renewal_id, text or inbound.id or "")
         return inbound_id, None
     # The confirm card: an unclear message is asked about, and only a tap on a card that is open acts.
     # Like STOP it works while a person holds the conversation: the owner can stop at any time.
+    if inbound.is_tap and inbound.id in CONFIRM_TAP_IDS and inbound.kind != "list":
+        # The card's two choices are list rows; the same id sent as a button was never offered (RR-102).
+        _refuse_tap(conn, renewal, inbound, "a confirm-card row tapped as a button")
+        return inbound_id, None
     if inbound.is_tap and inbound.id in CONFIRM_TAP_IDS and answer_opt_out_confirm(conn, renewal_id, inbound.id, inbound.text):
         return inbound_id, None
     if intent == consent.CONFIRM:
@@ -481,6 +565,8 @@ def _before_the_assistant(
             audit.record(conn, renewal_id, "owner", "unknown_tap", {"tap_id": inbound.id})
             offer = renewal["state"] not in state.FINISHED_STATES
             outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=offer))
+        elif must_be_on_last_card(renewal, inbound) and not tap_on_last_card(conn, renewal_id, inbound, inbound_id):
+            _refuse_tap(conn, renewal, inbound, "not on the last card")
         else:
             handler(conn, renewal_id, str(inbound.id))
         return inbound_id, None
@@ -488,6 +574,13 @@ def _before_the_assistant(
     # A closed renewal gets one fixed line and no assistant. After "Not my car" the number may have
     # changed hands, so nothing about the policy is read or repeated (PRD 4.9).
     if renewal["state"] == "closed":
+        if intent == consent.BREAK and consent.starts_with_stop(text):
+            # "STOP for now, message me next week" (RR-128): the break reply would name the policy, and the
+            # closed line would swallow the STOP. The confirm card asks, with no policy details; only its tap acts.
+            # Other breaks ("not today") keep the closed line.
+            if not offer_opt_out_confirm(conn, renewal_id):
+                opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
+            return inbound_id, None
         outbound.send(conn, renewal_id, cards.closed_text(lang))
         return inbound_id, None
 
