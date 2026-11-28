@@ -33,7 +33,7 @@ Messages that break a limit raise `ChannelLimitError`. A session message outside
 
 ## 3. The webhook
 
-Meta sends two kinds of request to one address. The pilot adds a route for them (not built in the first build).
+Meta sends two kinds of request to one address. The route for them is `app/api/whatsapp.py` (RR-136).
 
 **Verification (GET).** When the webhook is set up, Meta sends a GET with a mode, a challenge and a verify token. The route checks that the token equals the one we chose and returns the challenge as plain text, otherwise refuses. To confirm: parameter names and the exact reply.
 
@@ -44,7 +44,7 @@ Meta sends two kinds of request to one address. The pilot adds a route for them 
 - Be safe to repeat. A message can be delivered more than once, so the route keeps the message id Meta gives and ignores one it has seen.
 - Status updates (sent, delivered, read, failed) update the `status` column of the stored message; they are not owner messages and never reach the engine as one.
 
-**What RR-18 built, and what is still missing.** The logic is in `app/channel/whatsapp_cloud.py`; the HTTP route that calls it is not built yet (a follow-up for whoever owns `app/api/`):
+**What RR-18 built, and what is still missing.** The logic is in `app/channel/whatsapp_cloud.py`; the HTTP route that calls it is `app/api/whatsapp.py` (RR-136; `/webhooks/whatsapp` is open to the access-code gate, nothing else under it is):
 
 - `verify_subscription(query)` answers the GET: the challenge when `hub.verify_token` equals `RENEWALS_WA_VERIFY_TOKEN` (constant-time compare), otherwise None, which the route turns into a 403.
 - `process_webhook(conn, headers, raw_body)` handles the POST. It checks `X-Hub-Signature-256` (`sha256=` and the hex HMAC-SHA256 of the raw bytes under `RENEWALS_WA_APP_SECRET`) with `hmac.compare_digest` before it parses anything. A body that does not verify raises `WebhookRejected` and stores nothing; with no app secret set, every delivery is rejected. Then, in one transaction:
@@ -52,8 +52,8 @@ Meta sends two kinds of request to one address. The pilot adds a route for them 
   - a new one is mapped to `InboundMessage` (text, button tap, list tap, or a quick-reply tap on a template) and returned for the route to hand to `handle_inbound`; any other type (image, voice, location) comes back as `unsupported_type`, for the one fixed reply of section 4;
   - a status updates the stored message without ever going backwards (read is never overwritten by a late delivered), and records `pricing.category`, `pricing.pricing_model`, `pricing.type` and `billable`;
   - template status (APPROVED, PAUSED, ...), template quality (GREEN, YELLOW, RED) and the number's quality and messaging limit are recorded; `quality_status(conn)` returns them with plain warnings for the console.
-- The route answers 403 on `WebhookRejected`; the audit row for a rejection belongs to the route too (`app/audit.py` is owned by another branch). A body that is signed but of an unexpected shape (a list where an object belongs, a string where a list belongs, an object where text belongs) is counted as ignored, never a 500, so Meta does not keep redelivering it. Only JSON text is ever written for an id, a status, a price field or an error title, and a `msg:<id>` callback must be plain ASCII digits. A number from outside (the callback id, an error code) is used only when it is a whole number from 0 to 2**63 - 1; anything else is treated as absent, so it can never overflow the database. `tests/test_rr18_gate_fixes.py` replaces every field of every recorded payload in turn with an object, a list, odd text and other types, and checks that nothing raises.
-- **Owner messages are handled at most once.** `process_webhook` commits the message id as seen before the route runs `handle_inbound`. If the route answers 200 first and `handle_inbound` then fails, Meta's redelivery is dropped as a repeat and the owner's message is lost. The route owner must choose: run `handle_inbound` before answering (inside Meta's timeout, to confirm), or keep the returned events in a durable queue and work it after answering. Open item in section 12.
+- The route answers 403 on `WebhookRejected` and writes a `whatsapp_webhook_rejected` audit row (reason and body size, never the body). A body that is signed but of an unexpected shape (a list where an object belongs, a string where a list belongs, an object where text belongs) is counted as ignored, never a 500, so Meta does not keep redelivering it. Only JSON text is ever written for an id, a status, a price field or an error title, and a `msg:<id>` callback must be plain ASCII digits. A number from outside (the callback id, an error code) is used only when it is a whole number from 0 to 2**63 - 1; anything else is treated as absent, so it can never overflow the database. `tests/test_rr18_gate_fixes.py` replaces every field of every recorded payload in turn with an object, a list, odd text and other types, and checks that nothing raises.
+- **Owner messages are handled at most once.** `process_webhook` commits the message id as seen before the route runs `handle_inbound`. If the route answers 200 first and `handle_inbound` then fails, Meta's redelivery is dropped as a repeat and the owner's message is lost. The route runs `handle_inbound` before answering (inside Meta's timeout, to confirm). If it fails, the route removes the unhandled ids from the seen list and answers 500, so Meta's redelivery is handled. A type we do not read (`unsupported_type`) is not yet answered with the fixed reply of section 4.
 
 ## 4. How each message kind maps to the Cloud API
 
@@ -131,7 +131,7 @@ How the RR-18 adapter keeps the window: it uses the simulator's rule on `renewal
 ## 9. Work list for the pilot
 
 1. A channel class with `send`, using the mapping in section 4. **Done in RR-18** (`WhatsAppCloudChannel`), against the mock only.
-2. The webhook logic (verification, signature check, repeat protection, mapping to `InboundMessage`). **Done in RR-18** (`verify_subscription`, `process_webhook`). The HTTP route that calls it is **not built**.
+2. The webhook logic (verification, signature check, repeat protection, mapping to `InboundMessage`). **Done in RR-18** (`verify_subscription`, `process_webhook`). The HTTP route that calls it is **built** (RR-136).
 3. Template submission and a table of approved names, languages and parameter order. **Done in RR-18** (`TEMPLATE_SPECS`, `build_template_submission`, `submit_template`), English only.
 4. A switch that chooses the simulator or the real channel in `get_channel()`. **Done in RR-18** (`RENEWALS_CHANNEL`; unset means the simulator).
 5. A sandbox run with a test number before any owner is contacted. **Not done**: it needs the customer's account.
@@ -191,7 +191,6 @@ Everything below depends on the API version or on the customer's account, and mu
 - **Owner messages are handled at most once** (section 3): the webhook route has to run `handle_inbound` before it answers, or queue the events durably.
 - **Hooks made here outside the adapter's own files** (RR-18 gate): `app/seed.py` wraps `reset()` and `seed_if_empty()` in `simulator_only()` (an import and two lines).
 - **Hooks needed elsewhere** (not built here, the files belong to other branches):
-  - `app/api/`: the webhook route (GET and POST) of section 3, with the audit row for a rejected delivery;
   - `app/engine/`: send outside the database transaction (today the channel's one request runs while the transaction holds the write lock, for at most the timeout), and turn a Meta-reported opt-out into `renewals.opted_out_at` through `conversation.opt_out`;
   - `app/channel/templates.py`: leave out the demo lines when the channel is not the simulator;
   - `app/storage/` (Postgres): the `wa_cloud_*` tables, created today on first use in SQLite, with their `ON DELETE CASCADE` to `messages` and `renewals` (any retention job that deletes those takes the adapter's rows with them);
