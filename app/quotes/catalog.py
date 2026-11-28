@@ -117,6 +117,22 @@ def third_party_premium(cubic_capacity: int, electric: bool = False) -> int:
     return 7897
 
 
+ADDONS_OFFERED = ("zero_dep", "roadside_assistance", "engine_protect", "consumables")
+"""The add-ons the owner can add or remove by taps (FR-15), in card order. Each has a line in
+``app.quotes.pricing.ADDON_TABLE``. Third party only carries none."""
+
+ADDON_SHORT = {
+    "zero_dep": "zero dep", "roadside_assistance": "roadside help",
+    "engine_protect": "engine protect", "consumables": "consumables",
+}
+"""Short add-on names for a list row title (at most 24 characters with 'Remove ')."""
+
+
+def addons_offered(cover_type: str) -> list[str]:
+    """The add-ons on offer for a cover type: none on third party only, every listed one otherwise."""
+    return [] if cover_type == "third_party" else list(ADDONS_OFFERED)
+
+
 def depreciation(age_years: int) -> float:
     """Share of the ex-showroom price lost by this age."""
     return DEPRECIATION_BY_AGE.get(max(0, age_years), DEPRECIATION_OLDER)
