@@ -84,6 +84,9 @@ OTHER_ACTIONS = (
     # One assistant turn's cost (RR-100). Numbers only, never text. Detail {model, outcome, requests,
     # input_tokens, output_tokens, cache_read_tokens, cache_write_tokens}.
     "assistant_turn_cost",
+    # RR-72: scripts/neutrality_export.py wrote the monthly neutrality export. Detail {month, files,
+    # shown_events, placements, group_placements, decisions_logged, alert}.
+    "neutrality_export_made",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS
