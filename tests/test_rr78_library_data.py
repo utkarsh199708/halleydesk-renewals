@@ -353,6 +353,11 @@ NOT_A_TOPIC = [
     "does the second option include zero dep?",
     "my price went up, is that the NCB?",
     "is zero dep in my quote?",
+    "does the top one include zero dep?",
+    "does the top-ranked one include zero dep?",
+    "which insurer is cashless at my dealer?",
+    "which one has the best IDV?",
+    "compare the quotes for zero dep",
     "hi",
     "thanks",
     "",
@@ -362,6 +367,25 @@ NOT_A_TOPIC = [
 @pytest.mark.parametrize("words", NOT_A_TOPIC)
 def test_other_messages_are_not_library_topics(words) -> None:
     assert approved.topic_for(words) is None, words
+
+
+# Plain library questions that use "which", "best" or "compare" without naming a quote or option: still topics.
+IS_A_TOPIC = [
+    ("which garages are cashless?", "cashless"),
+    ("which garages take cashless?", "cashless"),
+    ("which is the grievance route?", "grievance"),
+    ("what's the best way to complain?", "grievance"),
+    ("how do I compare IDV?", "idv"),
+    ("which company are you from?", "identity"),
+    ("does my NCB survive a claim?", "ncb"),
+    ("does my policy have zero dep?", "zero_dep"),
+    ("is zero dep included for my car?", "zero_dep"),
+]
+
+
+@pytest.mark.parametrize("words,topic", IS_A_TOPIC)
+def test_plain_library_questions_with_which_or_best_are_still_topics(words, topic) -> None:
+    assert approved.topic_for(words) == topic, words
 
 
 def test_a_note_from_a_person_means_no_library_topic() -> None:

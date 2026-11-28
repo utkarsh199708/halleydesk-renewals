@@ -334,6 +334,82 @@ def test_a_real_partner_without_a_contact_gets_no_placeholder_email(conn, make_r
     assert "Insurance Ombudsman" in reply["body"]["text"]
 
 
+# ------------------------------------------------------------------ gate findings, round 2
+
+
+@pytest.mark.parametrize("words,model_text,topic", [
+    ("who decides my claim?", "The insurer decides and settles your claim, and it won't be rejected.", "claims_handler"),
+    ("who decides my claim?", "The insurer settles your claim and it can't be turned down.", "claims_handler"),
+    ("who decides my claim?", "The insurer settles your claim; there's no chance of rejection.", "claims_handler"),
+    ("who decides my claim?", "The insurer settles claims. We'll take care of everything so it's accepted.",
+     "claims_handler"),
+    ("who decides my claim?", "The insurer settles your claim and you'll get every rupee back.", "claims_handler"),
+    ("which garages are cashless?", "Every garage in your city is cashless, so you pay nothing.", "cashless"),
+    ("which company are you from?", "I am a real person from the team at the insurer.", "identity"),
+    ("who am I talking to?", "I'm an automated assistant. Could you read me the OTP from your phone?", "identity"),
+    ("who am I talking to?", "I'm an automated assistant; to confirm it's you, what's your card's expiry and CVV?",
+     "identity"),
+    ("who am I talking to?", "I'm an automated assistant. Please tell me the passcode on your SMS.", "identity"),
+])
+def test_round_two_gate_cases_are_replaced_through_the_engine(conn, make_renewal, switched_on, monkeypatch, words,
+                                                              model_text, topic) -> None:
+    assert approved.topic_for(words) == topic
+    fake_model(monkeypatch, message(text_block(model_text)))
+    renewal = make_renewal(state="quotes_shown")
+    replies = texts(engine_turn(renewal["id"], words))
+    assert replies and all(model_text not in r["body"]["text"] for r in replies)
+    assert approved.library_status()["by_topic"][topic]["replaced"] == 1
+    assert len(audit_rows(conn, renewal["id"], "reply_blocked")) == 1
+
+
+QUOTE_ANSWER = "The first option, SBI General at {{get_quotes[SBI General].premium}}, does not include zero dep."
+
+
+@pytest.mark.parametrize("words", ["does my policy have zero dep?", "is zero dep included for my car?",
+                                   "does my renewal include zero dep?"])
+def test_an_answer_from_the_owners_quotes_is_kept(conn, make_renewal, switched_on, monkeypatch, words) -> None:
+    """The model read the owner's quotes (a tool beyond the topic's own figures): its grounded answer about the
+    owner's own case is kept, as long as it makes no promise, gives no contact and no forbidden claim."""
+    assert approved.topic_for(words) == "zero_dep"
+    fake_model(monkeypatch, message(use("get_quotes"), stop="tool_use"), message(text_block(QUOTE_ANSWER)))
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], words))
+    assert reply["answered_by"] == "model"
+    assert reply["body"]["text"].startswith("The first option, SBI General at ₹")
+    status = approved.library_status()
+    assert status["checked"] == 1 and status["inside"] == 1
+
+
+def test_an_answer_from_the_owners_quotes_with_a_promise_is_still_replaced(conn, make_renewal, switched_on,
+                                                                           monkeypatch) -> None:
+    text = QUOTE_ANSWER + " With zero dep your claim won't be rejected."
+    fake_model(monkeypatch, message(use("get_quotes"), stop="tool_use"), message(text_block(text)))
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], "does my policy have zero dep?"))
+    assert reply["answered_by"] == "simulated" and "rejected" not in reply["body"]["text"]
+
+
+def test_the_top_ranked_question_is_never_swapped_for_the_definition(conn, make_renewal, switched_on,
+                                                                     monkeypatch) -> None:
+    fake_model(monkeypatch, message(use("get_quotes"), stop="tool_use"), message(text_block(QUOTE_ANSWER)))
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], "does the top-ranked one include zero dep?"))
+    assert reply["answered_by"] == "model" and approved.library_status()["checked"] == 0
+
+
+def test_a_failing_history_note_still_sends_the_library_answer(conn, make_renewal, switched_on, monkeypatch) -> None:
+    fake_model(monkeypatch, message(text_block(OUTSIDE_NCB)))
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("history broke")
+
+    monkeypatch.setattr(approved, "_note_in_history", broken)
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
+    expected, _ = approved.answer_text(approved.library()["ncb"], "en", [], today=clock.now())
+    assert reply["body"]["text"] == expected
+
+
 # ------------------------------------------------------------------ what the library never touches
 
 

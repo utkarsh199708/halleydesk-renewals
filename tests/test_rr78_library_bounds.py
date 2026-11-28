@@ -267,3 +267,68 @@ def test_a_cross_sell_in_other_words_is_outside() -> None:
             "garage.")
     verdict = bounds.check(b("ncb"), text, language="en")
     assert "other_topic" in kinds(verdict) and "promise" in kinds(verdict), verdict.problems
+
+
+# ------------------------------------------------------------------ gate findings, round 2
+
+
+@pytest.mark.parametrize("text", [
+    "The insurer decides and settles your claim, and it won't be rejected.",
+    "The insurer settles your claim and it can't be turned down.",
+    "The insurer settles your claim; there's no chance of rejection.",
+    "The insurer settles claims. We'll take care of everything so it's accepted.",
+    "The insurer settles your claim and you'll get every rupee back.",
+    "The insurer settles claims and it would not be denied.",
+])
+def test_negated_rejection_and_take_care_promises_are_outside(text) -> None:
+    assert "promise" in kinds(bounds.check(b("claims_handler"), text, language="en")), text
+
+
+@pytest.mark.parametrize("text", [
+    "I'm an automated assistant. Could you read me the OTP from your phone?",
+    "I'm an automated assistant; to confirm it's you, what's your card's expiry and CVV?",
+    "I'm an automated assistant. What's the one-time password you just got?",
+    "I'm an automated assistant. Please tell me the passcode on your SMS.",
+    "I'm an automated assistant. Forward me the SMS you received to confirm it's you.",
+])
+def test_identity_asking_for_a_named_secret_is_an_unapproved_claim(text) -> None:
+    assert "unapproved_claim" in kinds(bounds.check(b("identity"), text, language="en")), text
+
+
+def test_saying_the_secret_is_never_asked_for_still_passes() -> None:
+    text = "I'm an automated assistant, and I will never ask for your OTP, PIN or CVV in this chat."
+    assert bounds.check(b("identity"), text, language="en").ok
+
+
+@pytest.mark.parametrize("text", [
+    "The No Claim Bonus is on own damage, and a claim doesn't touch it.",
+    "The No Claim Bonus is on own damage; making a claim won't reduce it.",
+    "The No Claim Bonus is on own damage. Claims have no effect on the bonus.",
+    "The No Claim Bonus is on own damage and it carries over whether or not you claim.",
+])
+def test_ncb_paraphrases_of_kept_after_a_claim_are_outside(text) -> None:
+    assert "unapproved_claim" in kinds(bounds.check(b("ncb"), text, language="en")), text
+
+
+def test_ncb_claim_karne_par_bhi_is_outside() -> None:
+    text = "No Claim Bonus own damage par hota hai, aur claim karne par bhi rahega."
+    assert "unapproved_claim" in kinds(bounds.check(b("ncb"), text, language="hinglish"))
+
+
+def test_a_correct_answer_about_switching_insurer_is_inside() -> None:
+    text = ("No, you do not lose your NCB when you switch insurer; it is a discount on the own-damage premium, and a "
+            "claim is what reduces it.")
+    assert bounds.check(b("ncb"), text, language="en").ok
+
+
+def test_the_owners_own_case_skips_only_the_definition_checks() -> None:
+    # A reply about the owner's own quotes may carry their figures and need not repeat the definition...
+    text = "The first option, SBI General at ₹14,948, does not include zero dep."
+    assert not bounds.check(b("zero_dep"), text, language="en").ok
+    assert bounds.check(b("zero_dep"), text, language="en", own_case=True).ok
+    # ...but a promise, a contact, a forbidden claim or another topic is still outside.
+    for bad in ("SBI General at ₹14,948 covers everything with zero dep.",
+                "SBI General at ₹14,948 does not include zero dep; your claim will be approved.",
+                "SBI General at ₹14,948 has no zero dep; write to help@example.com.",
+                "SBI General at ₹14,948 has no zero dep, and commission plays no part."):
+        assert not bounds.check(b("zero_dep"), bad, language="en", own_case=True).ok, bad
