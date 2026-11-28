@@ -207,6 +207,55 @@ def substitutions(command: str) -> list[str]:
 NON_RUNNERS = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack", "pgrep", "pkill", "cat", "ls", "head", "tail", "wc",
                "which", "type", "man", "less", "more", "sed", "awk", "tee", "diff", "cmp", "sort", "uniq", "tr", "cut", "basename",
                "dirname", "test", "true", "false", "mkdir", "touch", "rm", "cp", "mv", "stat", "file", "du"}
+BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*|[^{},\s]+\.\.[^{},\s]+)\}")
+GLOB_CHARS_RE = re.compile(r"[?*\[]")
+
+
+def has_glob(text: str) -> bool:
+    """True when a word has a shell pattern character (? * [): the shell may turn it into a different name."""
+    return bool(GLOB_CHARS_RE.search(text))
+
+
+def _range_alternatives(body: str):
+    a, _, b = body.partition("..")
+    b = b.split("..")[0]
+    try:
+        lo, hi = int(a), int(b)
+        step = 1 if hi >= lo else -1
+        return [str(v) for v in range(lo, hi + step, step)][:64]
+    except ValueError:
+        pass
+    if len(a) == 1 and len(b) == 1 and a.isalpha() and b.isalpha():
+        lo, hi = ord(a), ord(b)
+        step = 1 if hi >= lo else -1
+        return [chr(v) for v in range(lo, hi + step, step)]
+    return None
+
+
+def expand_word(word: str, depth: int = 0) -> list:
+    """Brace expansion of one word, as bash does it: a{b,c}d -> abd acd, x{1..3} -> x1 x2 x3. Words with spaces (quoted command
+    lines) are left alone: they are expanded when they are parsed as lines."""
+    if depth > 6 or re.search(r"\s", word):
+        return [word]
+    m = BRACE_GROUP.search(word)
+    if not m:
+        return [word]
+    body = m.group(1)
+    alts = body.split(",") if "," in body else _range_alternatives(body)
+    if not alts:
+        return [word]
+    out = []
+    for alt in alts:
+        out += expand_word(word[:m.start()] + alt + word[m.end():], depth + 1)
+        if len(out) > 64:
+            return [word]
+    return out
+
+
+def expand_braces(tokens: list) -> list:
+    return [w for t in tokens for w in expand_word(t)]
+
+
 REDIRECT_OP = re.compile(r"^(?:\d*[<>]+&?|&>>?)$")
 
 
@@ -407,14 +456,34 @@ class Cmd:
         self.keep_env: set = set()
         self.env_dump = False
         self._parse(tokens)
+        self._flag_hidden_commands()
         for r in self.repl:  # an xargs replace string stands for text from stdin, like {}
             if r and r != "{}":
                 self.args = [a.replace(r, "{}") for a in self.args]
+
+    def _flag_hidden_commands(self) -> None:
+        """Mark the command unsure when what it runs cannot be read from the line: a command word that comes from a substitution
+        or an unresolved variable, a shell that reads its commands from stdin, source of a stream, and any IFS change (it
+        re-splits every later word)."""
+        name = self.name
+        if "IFS" in self.assigns or (name in ("export", "declare", "typeset", "readonly", "local") and any(a.startswith("IFS=") for a in self.args)):
+            self.unsure = True
+        if name and (name.startswith("$") or "`" in name):
+            self.unsure = True
+        if name in SHELLS:
+            has_c = any(re.fullmatch(r"-[A-Za-z]*c", a) for a in self.args)
+            positional = [a for a in self.args if not a.startswith("-")]
+            reads_stdin = any(re.fullmatch(r"-[A-Za-z]*s", a) or a == "-" for a in self.args)
+            if not has_c and (not positional or reads_stdin) and not any(a in ("--version", "--help") for a in self.args):
+                self.unsure = True
+        if name in ("source", ".") and any(a.startswith(("/dev/", "/proc/")) for a in self.args):
+            self.unsure = True
 
     def _parse(self, tokens: list[str]) -> None:
         self.assigns: dict[str, str] = {}
         self.name = ""
         self.args: list[str] = []
+        tokens = expand_braces(tokens)
         self.tokens = tokens
         tokens = strip_redirects(tokens)
         self.unsure = False
@@ -549,6 +618,10 @@ def iter_commands(command: str, depth: int = 0):
         yield from iter_commands(body, depth + 1)
     for seg in split_segments(command):
         cmd = Cmd(seg)
+        if cmd.name in ("bash", "sh", "zsh", "dash", "ksh") and "-c" in cmd.args:
+            idx = cmd.args.index("-c")
+            if idx + 1 < len(cmd.args) and cmd.args[idx + 1].lstrip().startswith(("$", "`")):
+                cmd.unsure = True  # the command string comes from a substitution or a variable: it cannot be read
         yield cmd
         if cmd.name in ("bash", "sh", "zsh", "dash", "ksh") and "-c" in cmd.args:
             idx = cmd.args.index("-c")
@@ -733,6 +806,12 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
                 for inner, inner_dir in walk(line, where, _depth + 1, variables):
                     inherit_env(inner, cmd)
                     yield inner, inner_dir
+        if _depth < 3 and cmd.name == "alias":
+            values = [a.split("=", 1)[1] for a in cmd.args if "=" in a and not a.startswith("-")]
+            for line in [*values, " ".join(values)] if len(values) > 1 else values:
+                for inner, inner_dir in walk(line, cwd, _depth + 1, variables):
+                    yield inner, inner_dir
+            continue
         if _depth < 3 and cmd.name not in NO_DESCENT and not cmd.name.startswith("python"):
             start = _runner_dir(cmd, cwd)
             for tok in cmd.tokens[1:]:

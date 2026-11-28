@@ -87,7 +87,17 @@ def bare_secrets(cmd: h.Cmd, here: str) -> bool:
     return False
 
 
+FIND_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
+INTERPRETER_ENV_DUMPS = {
+    "awk": r"\bin\s+ENVIRON\b", "gawk": r"\bin\s+ENVIRON\b", "mawk": r"\bin\s+ENVIRON\b", "nawk": r"\bin\s+ENVIRON\b",
+    "perl": r"%\{?\s*\$?ENV\b|\\%ENV", "node": r"process\.env(?![.\[\w])", "nodejs": r"process\.env(?![.\[\w])",
+    "ruby": r"\bENV\b(?!\s*\[|\.fetch|\.key\?|\.dig)", "php": r"getenv\(\s*\)|\$_ENV(?!\s*\[)",
+}
+
+
 def is_recursive(cmd: h.Cmd) -> bool:
+    if cmd.name == "find":
+        return any(a in FIND_ACTIONS for a in cmd.args)  # find that acts on what it finds reads it
     if cmd.name in RECURSIVE_ALWAYS:
         return True
     short = [a for a in cmd.args if a.startswith("-") and not a.startswith("--")]
@@ -135,6 +145,8 @@ def reaches_secrets(command: str, cwd: str) -> bool:
                 return True
         if recursive and not operands and holds_secrets(here):
             return True
+        if cmd.name == "find" and recursive and cmd.args[:1] and cmd.args[0].startswith(("-", "(", "!")) and holds_secrets(here):
+            return True  # find -exec ... with no starting point searches the current directory
         if cmd.name not in ("cd", "pushd") and (h.is_key_path(here) or h.is_key_path(here.rstrip("/") + "/x")):
             return True
     return False
@@ -188,6 +200,8 @@ def command_blocked(command: str, cwd: str) -> bool:
         if cmd.name == "set" and not cmd.args:
             return True
         if cmd.name == "compgen" and "-e" in cmd.args:
+            return True
+        if cmd.name in INTERPRETER_ENV_DUMPS and re.search(INTERPRETER_ENV_DUMPS[cmd.name], " ".join(cmd.args)):
             return True
         if cmd.name.startswith("python") and "-c" in cmd.args and re.search(r"environ(?!\.get\(|\[)", " ".join(cmd.args)):
             return True

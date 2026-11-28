@@ -157,6 +157,7 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - Also out of scope (round 8): `systemd-run --user` and `su -c` (no user bus and a password on the gate box), `git fetch origin main:main` and similar local-ref updates, and aliases that already sit in a config file written outside this session (a git command with an unknown subcommand is denied, so they cannot be used from a task).
 - Also out of scope (round 9): `core.hooksPath` and git hooks (they need a script file, like the interpreter one-liners), `mergetool.*.cmd` run through a tool name rather than a command line, and a pager that only starts on a terminal (still judged when set through `-c core.pager`, `GIT_PAGER` or `git config`, so it is denied if it holds a forbidden command).
 - Also out of scope (round 10): a git config file that is already on disk (written by a tool the hooks do not see, or by a person), `GIT_CONFIG_GLOBAL`-style files created in some other way than a write the hooks can see, and `$(...)` or backtick bodies that hide a `#` quote state (a comment is stripped only by the simple quote-aware rule in 4.t; an unbalanced quote leaves the rest of the line unstripped, which is the safe direction).
+- Also out of scope (round 12): environment dumps by interpreters beyond awk, gawk, mawk, nawk, perl, node, nodejs, ruby and php (for example `python -c` dumps are judged by the existing rule, other languages are not), and `git` restoring the hygiene files through a patch (`git apply`, `git stash pop`) rather than `checkout`, `restore` or `checkout-index`. A script file that does any of this is never seen by the hooks.
 
 ### 4.w Round 7 rules
 
@@ -189,6 +190,17 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - Bundled short options are read for the options that take a command: `rebase -ix CMD`, `rebase -qxCMD`, `difftool -yx CMD`, `clone -u CMD` / `-qu CMD`, `grep -O<pager>`, `grep --open-files-in-pager`. Any `-c` or `git config` value that starts with `!`, and any key whose last part names a command (`...command`, `...cmd`, `...program`, `...helper`, `...editor`, `...pager`, `...external`, `...update`, `...hook`, `...path`, `...proxy`, `...refscommand` and the keys in 4.u), is walked as a command line.
 - guard_files denies writes into the user and system git config files: `~/.gitconfig`, `~/.config/git/config`, `$XDG_CONFIG_HOME/git/config`, `/etc/gitconfig`, and any file named `.gitconfig`, like writes into `.git/config`. Reads stay allowed.
 - Shell comments are stripped before any guard judges a line (`hooklib.strip_comments`): a `#` that starts a word outside quotes ends the line's meaning, so `env # list` is `env`, and `echo foo # env` is not a dump. `$#`, `${#x}`, `a#b`, `\#` and a quoted `#` are not comments.
+
+### 4.s Round 11 and 12 rules
+
+- Brace expansion is applied to every word without spaces before it is judged (`HEAD:{main,rr-x}`, `HEAD:ma{i,}n`, `/workspace/halleydesk/{sec,}rets`, `{1..3}`); a word with spaces is expanded when it is parsed as a line. `${...}` is not a brace group.
+- A refspec that names `heads/main` counts as `main` (git completes it to `refs/heads/main`), and a `?`, `*` or `[` in a refspec or in a forced branch name is unresolved and denied.
+- A command word that is a substitution or variable (`$(echo git) push`, a backtick, `$c`), a `bash -c` string that starts with `$` or a backtick, any change of `IFS`, a bare `sh` / `bash` / `zsh` / `dash` / `ksh` that reads its commands from stdin (a pipe, a heredoc, `-s`, `-`), and `source` / `.` of `/dev/stdin` make the command unsure, and every guard denies an unsure command.
+- `alias NAME=VALUE` values are walked as command lines, alone and joined, so an alias cannot carry a push to a later line.
+- guard_port denies `pkill` / `killall` whose pattern matches the launcher (`run.py`, `start.sh`, `python`, `uvicorn`, `-m app`), and `kill` fed by `pgrep`, `pidof`, `ps`, `lsof`, `fuser`, `ss` or `netstat` searching for the launcher, even when 4300 is not named.
+- guard_key judges `find` with `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint*` or `-fls` as a recursive reader, and denies environment dumps by `awk` (`in ENVIRON`), `perl` (`%ENV`), `node` (`process.env` without a property), `ruby` (`ENV` without a key) and `php`.
+- guard_git denies `git checkout`, `restore` and `checkout-index` of `tests/test_hygiene.py` and `tests/hygiene_hashes.json`.
+- `gh pr ... merge` is denied wherever `-R` / `--repo` sits between the words. A non-GET `gh api` call is denied when it touches `git/refs`, `merges`, `contents/`, `refs/heads/main`, `heads/main`, `branches/main`, a `branch=main` or `base=main` field, and `gh api graphql` is denied when it names `updateRef`, `mergeBranch`, `createCommitOnBranch`, `mergePullRequest`, `enablePullRequestAutoMerge`, `createRef`, `deleteRef` or `createBranch`.
 
 ## 5. Shape of the change (when it is built)
 

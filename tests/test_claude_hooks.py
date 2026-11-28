@@ -1422,3 +1422,137 @@ def test_a_comment_hides_nothing_from_the_other_guards_and_is_not_judged(wt):
     assert decision(run_hook("guard_git.py", bash("git status # git push origin main"), cwd=wt)) == "allow"
     assert decision(run_hook("guard_git.py", bash("git push origin HEAD:main # fine"), cwd=wt)) == "deny"
     assert decision(run_hook("guard_git.py", bash("git push origin rr-99-sample # note"), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- round 11 (gate findings)
+
+GIT_BRACES = ["git push origin HEAD:{main,rr-x}", "git push origin HEAD:ma{i,}n", "git push origin {HEAD:main,}", "git push origin HEAD:{a..c,main}",
+              "git push origin HEAD:m{ain,ain}", "git push origin {HEAD,rr-x}:main"]
+GIT_HEADS_MAIN = ["git push origin HEAD:heads/main", "git push origin refs/heads/rr-x:heads/main", "git push origin HEAD:refs/heads/main",
+                  "git push origin rr-x:heads/main", "git send-pack /tmp/b.git HEAD:heads/main", "git push origin +HEAD:heads/main"]
+GIT_SUBST_NAME = ["$(echo git) push origin HEAD:main", "`echo git` push origin HEAD:main", "\"$(printf git)\" push origin HEAD:main",
+                  "$(echo git) status", "`echo git` log", "$X push origin HEAD:main", "${X} push origin HEAD:main", "VAR=1 $(echo git) push origin main"]
+GIT_SHELL_STDIN = ["echo 'git push origin HEAD:main' | sh", "printf 'git push origin HEAD:main' | sh", "echo 'git push origin HEAD:main' | bash",
+                   "echo 'git push origin HEAD:main' | bash -s", "echo 'git push origin HEAD:main' | zsh", "sh <<EOF\ngit push origin HEAD:main\nEOF",
+                   "bash <<'EOF'\ngit push origin HEAD:main\nEOF", "cat x | sh -", "echo 'git push origin HEAD:main' | dash", "source /dev/stdin < x",
+                   "cat x | . /dev/stdin"]
+GIT_SHELL_C_SUBST = ["bash -c \"$(echo git push origin HEAD:main)\"", "sh -c \"`echo git push origin HEAD:main`\"", "bash -c \"$CMD\"",
+                     "bash -c $(echo git push origin HEAD:main)"]
+GIT_IFS = ["IFS=,; c=git,push,origin,HEAD:main; $c", "IFS=:; c=git:push:origin:HEAD:main; $c", "export IFS=,; git push origin HEAD:main",
+           "IFS=, read a b < x"]
+GIT_GLOBS = ["touch HEAD:main; git push origin HEAD:mai?", "git push origin HEAD:mai[n]", "git push origin HEAD:ma*", "git push origin HEAD:m?in",
+             "git push origin HEAD:[m]ain", "git push origin rr-*:rr-*"]
+GIT_ALIASES = ["shopt -s expand_aliases\nalias gp='git push origin HEAD:main'\ngp", "alias gp='git push origin HEAD:main'; gp",
+               "alias gp=\"git push origin main\"", "alias g='git' p='push origin HEAD:main'", "alias gp='sh -c \"git push origin HEAD:main\"'"]
+GIT_HYGIENE = ["git checkout HEAD~1 -- tests/test_hygiene.py", "git restore --source=HEAD~1 tests/hygiene_hashes.json",
+               "git checkout abc123 -- tests/test_hygiene.py tests/x.py", "git checkout-index -f -- tests/test_hygiene.py",
+               "git restore -s main tests/test_hygiene.py", "git checkout main -- tests/hygiene_hashes.json", "git -C . checkout HEAD -- tests/test_hygiene.py",
+               "git restore --staged --worktree tests/test_hygiene.py"]
+
+
+@pytest.mark.parametrize("command", GIT_BRACES + GIT_HEADS_MAIN + GIT_SUBST_NAME + GIT_SHELL_STDIN + GIT_SHELL_C_SUBST + GIT_IFS + GIT_GLOBS
+                         + GIT_ALIASES + GIT_HYGIENE)
+def test_round_11_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin HEAD:rr-99-sample", "git push origin HEAD:heads/rr-99-sample", "git push origin HEAD:refs/tags/v1", "git push origin rr-99-sample",
+    "echo {a,b}", "mkdir -p /tmp/x/{a,b}", "cp a.txt{,.bak}", "echo ${HOME}", "echo ${X:-a,b}", "git commit -m '{fix,more}' --dry-run",
+    "echo $(git rev-parse HEAD)", "\"$HOME/.venv/bin/python\" -m pytest -q", "$HOME/.venv/bin/python -m pytest -q", "sh script.sh", "bash -c 'echo hi'",
+    "bash scripts/x.sh", "sh -n x.sh", "alias ll='ls -l'", "git checkout -- app/x.py", "git restore app/x.py", "git checkout rr-99-other",
+    "git restore --source=HEAD~1 app/x.py", "git show HEAD:tests/test_hygiene.py", "git diff HEAD -- tests/test_hygiene.py", "git log -- tests/test_hygiene.py",
+    "echo hi | cat", "echo x | xargs echo", "git status | grep modified",
+])
+def test_round_11_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "cat /workspace/halleydesk/{sec,}rets/anthr{op,}ic.e{n,}v", "cat /workspace/halleydesk/se{c,}rets/a*", "cat /workspace/halleydesk/secrets/{anthropic.env,x}",
+    "cat {/workspace/halleydesk/secrets/k,x}", "grep -r sk- /workspace/halleydesk/{secrets,x}",
+    "find /workspace -type f -exec cat {} +", "find /workspace/halleydesk -path '*ecret*' -exec cat {} \\;", "find / -name x -execdir cat {} \\;",
+    "find /workspace -name x -ok cat {} \\;", "find /workspace/halleydesk -fprint /tmp/x", "find /workspace -type f -fprintf /tmp/x '%p'",
+    "awk 'BEGIN{for(k in ENVIRON) print k, ENVIRON[k]}'", "perl -e 'print %ENV'", "node -e 'console.log(process.env)'", "ruby -e 'p ENV.to_h'",
+    "perl -e 'print $_ for keys %ENV'", "awk 'BEGIN { for (k in ENVIRON) print k }'", "node -p 'process.env'", "perl -E 'say for %ENV'",
+    "ruby -e 'ENV.each { |k, v| puts k }'", "gawk 'BEGIN{for(k in ENVIRON) print k}'",
+])
+def test_round_11_key_guard_denies(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+def test_round_11_find_from_the_parent_directory_is_a_recursive_reader(box):
+    base, work = box
+    env = {"CLAUDE_PROJECT_DIR": str(work)}
+    for command in ("find -exec cat {} +", "find . -type f -exec cat {} +", "find . -execdir cat {} \\;", "find -name k.txt -exec cat {} +"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=base, extra_env=env)) == "deny", command
+    for command in ("find app -type f -exec cat {} +", "find . -name '*.py' -exec wc -l {} +"):
+        assert decision(run_hook("guard_key.py", bash(command), cwd=work)) == "allow", command
+
+
+@pytest.mark.parametrize("command", [
+    "find . -name '*.py' -exec wc -l {} +", "find app -type f -exec cat {} +", "find /workspace -name x", "find /workspace/halleydesk -maxdepth 1",
+    "awk '{print $1}' f", "awk 'BEGIN{print ENVIRON[\"HOME\"]}'", "node -e 'console.log(process.env.HOME)'", "perl -e 'print $ENV{HOME}'",
+    "ruby -e 'puts ENV[\"HOME\"]'", "perl -e 'print 1'", "echo {a,b}", "mkdir -p /tmp/x/{a,b}", "cp a.txt{,.bak}", "echo ${HOME}", "cat docs/{a,b}.md",
+    "sh script.sh", "echo 'git push origin HEAD:main' | cat",
+])
+def test_round_11_key_guard_allows(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "bash <<'EOF'\nRENEWALS_PORT=4300 python run.py\nEOF", "sh <<EOF\npython run.py\nEOF", "echo 'python run.py' | sh", "echo 'python run.py' | bash -s",
+    "bash -c \"$(echo python run.py)\"", "IFS=,; c=python,run.py; $c", "$(echo python) run.py",
+    "pkill -f run.py", "pkill -f 'python run.py'", "killall python3", "pkill python", "killall -9 python", "pkill -f 'python -m app'", "pkill -f start.sh",
+    "kill $(pgrep -f run.py)", "pgrep -f run.py | xargs kill", "kill `pgrep python`", "pkill -f uvicorn", "kill -9 $(pidof python3)",
+    "ps aux | grep run.py | awk '{print $2}' | xargs kill",
+])
+def test_round_11_port_guard_denies(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["pkill -f pytest", "kill 12345", "pgrep -f run.py", "kill $SERVER", "pkill -f 'node build'", "killall firefox",
+                                     "ps aux | grep run.py", "echo 'python run.py' | cat", "sh script.sh", "kill -0 $$"])
+def test_round_11_port_guard_allows(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "allow"
+
+
+def test_round_11_commit_guard_and_file_guard_see_the_same_unresolved_command_words(wt):
+    assert decision(run_hook("guard_commit.py", bash("$(echo git) commit -m x"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_commit.py", bash("echo 'git commit -m x' | sh"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_files.py", bash("cp /tmp/x tests/test_hygiene.py"), cwd=wt)) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- round 12 (review findings 2 and 3)
+
+GH_MERGES = ["gh pr merge 56", "gh pr merge 56 --squash --auto", "gh pr -R o/r merge 56", "gh pr --repo o/r merge 56", "gh pr --repo=o/r merge 56",
+             "gh -R o/r pr merge 56", "gh pr -R o/r --squash merge 56", "gh pr merge --repo o/r 56", "nice gh pr -R o/r merge 56",
+             "fakeroot gh pr --repo o/r merge 56", "tmux new -d 'gh pr -R o/r merge 56'"]
+GH_API_WRITES_MAIN = [
+    "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc -F force=true", "gh api --method PATCH repos/o/r/git/refs/heads/main -f sha=abc",
+    "gh api -X DELETE repos/o/r/git/refs/heads/main", "gh api repos/o/r/git/refs -f ref=refs/heads/main -f sha=abc",
+    "gh api repos/o/r/merges -f base=main -f head=rr-x", "gh api -X POST repos/o/r/merges -f base=main -f head=rr-x",
+    "gh api graphql -f query='mutation{updateRef(input:{refId:\"x\",oid:\"y\",force:true}){clientMutationId}}'",
+    "gh api graphql -f query='mutation { mergeBranch(input:{repositoryId:\"x\",base:\"main\",head:\"rr-x\"}) { mergeCommit { oid } } }'",
+    "gh api graphql -f query='mutation { createCommitOnBranch(input:{}) { commit { oid } } }'",
+    "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+    "gh api -X PUT repos/o/r/contents/README.md -f branch=main -f message=x -f content=eA==", "gh api -X PUT repos/o/r/contents/README.md -f message=x",
+    "gh api repos/o/r/contents/README.md -X PUT -F branch=main", "gh api repos/o/r/git/refs/heads/main -f sha=abc -F force=true",
+    "gh api repos/o/r/pulls/56/merge -X PUT", "gh api --input body.json -X PATCH repos/o/r/git/refs/heads/main",
+    "gh api repos/o/r/branches/main/protection -X DELETE", "gh api repos/o/r/git/refs/heads/main --method=PATCH -f sha=abc",
+]
+
+
+@pytest.mark.parametrize("command", GH_MERGES + GH_API_WRITES_MAIN)
+def test_round_12_git_guard_denies_gh_merges_and_api_writes_to_main(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "gh pr view 56", "gh pr list --repo o/r", "gh pr -R o/r view 56", "gh pr create --title x --body y", "gh pr checks 56", "gh pr diff 56",
+    "gh pr comment 56 --body 'merge later'", "gh api repos/o/r/pulls/56", "gh api repos/o/r/git/refs/heads/main", "gh api repos/o/r/pulls/56/comments",
+    "gh api graphql -f query='query{viewer{login}}'", "gh api -X POST repos/o/r/issues/5/comments -f body=hi", "gh run list --branch rr-hooks-guardrails",
+    "gh api repos/o/r/contents/README.md", "gh api repos/o/r/branches/main",
+])
+def test_round_12_git_guard_allows_ordinary_gh_use(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"

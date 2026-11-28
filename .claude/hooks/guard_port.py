@@ -117,6 +117,20 @@ def is_interpreter_word(word: str, prev: str, nxt=None) -> bool:
     return word.startswith("python") or word in INTERPRETERS or word in LAUNCHER_FILES
 
 
+LAUNCHER_PATTERN = re.compile(r"run\.py|start\.(?:sh|ps1)|python|uvicorn|gunicorn|hypercorn|flask|-m\s+app\b|app/__main__")
+PID_FINDER = re.compile(r"\b(?:pgrep|pidof|ps|lsof|fuser|ss|netstat)\b")
+
+
+def stops_the_launcher(cmd: h.Cmd, command: str) -> bool:
+    """True when a kill command would stop the demo without naming 4300: pkill / killall with a launcher pattern, or kill fed by
+    a process finder that searches for the launcher."""
+    if cmd.name in ("pkill", "killall"):
+        return any(LAUNCHER_PATTERN.search(a) for a in cmd.args if not a.startswith("-"))
+    if cmd.name == "kill":
+        return bool(PID_FINDER.search(command) and LAUNCHER_PATTERN.search(command))
+    return False
+
+
 def blocked(command: str) -> bool:
     exported: dict = {}
     variables: dict = {}
@@ -125,10 +139,14 @@ def blocked(command: str) -> bool:
         # walk() already expanded plain assignments
         if cmd0.unsure:
             return True
+        if stops_the_launcher(cmd0, command):
+            return True
         # the command itself, then any interpreter that an unlisted runner (parallel, fakeroot, chroot ...) would run
         for cmd in [cmd0, *h.embedded(cmd0, is_interpreter_word, skip=("git",))]:
             if judge(cmd, exported, cmd0):
                 return True
+    if re.search(r"\bxargs\b(?:\s+-\S+)*\s+kill\b", command) and PID_FINDER.search(command) and LAUNCHER_PATTERN.search(command):
+        return True
     if "4300" in command and KILL_WORD.search(command):
         return True
     return False

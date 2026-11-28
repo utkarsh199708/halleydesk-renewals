@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """H-03 and H-04: nothing moves main, and nothing is force-pushed (including --force-with-lease)."""
+import os
 import re
 import sys
 from pathlib import Path
@@ -12,6 +13,9 @@ MAIN_MESSAGE = ("Blocked: nobody commits to, pushes to, or merges into main. Ope
 FORCE_MESSAGE = ("Blocked: force-push is not allowed, including --force-with-lease. Recover without rewriting a remote "
                  "branch, or ask the orchestrator.")
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec", "--signed"}
+HYGIENE_FILE_NAMES = {"test_hygiene.py", "hygiene_hashes.json"}
+HYGIENE_MESSAGE = ("Blocked: tests/test_hygiene.py and tests/hygiene_hashes.json may not be restored or replaced from git in a normal "
+                   "task. Open a pull request, or ask the orchestrator.")
 KNOWN_GIT = set("""add am annotate apply archive bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap
 check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects
 credential credential-cache credential-store describe diagnose diff diff-files diff-index diff-tree difftool fast-export fast-import
@@ -71,12 +75,42 @@ def config_message(sub: str, args: list, options: list, env_names, raw_args: lis
             if PUSH_CONFIG_KEY.match(word) and value:
                 return MAIN_MESSAGE
     return None
+GH_API_MAIN_WRITE = re.compile(r"git/refs|/merges?\b|/contents/|refs/heads/main|heads/main|branches/main|branch[=:]\s*main|ref=\S*\bmain\b|base=main")
+GH_GRAPHQL_WRITE = re.compile(r"updateRefs?\b|mergeBranch|createCommitOnBranch|mergePullRequest|enablePullRequestAutoMerge|createRef|deleteRef|createBranch")
 GH_MERGE_API = re.compile(r"pulls/\d+/merge|/merge\b|enablePullRequestAutoMerge|mergePullRequest")
 
 
 def short_ref(ref: str) -> str:
+    """The branch name a ref names: refs/heads/main and heads/main (git completes it to refs/heads/main) are both main."""
     ref = ref.lstrip("+")
-    return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+    for prefix in ("refs/heads/", "heads/"):
+        if ref.startswith(prefix):
+            return ref[len(prefix):]
+    return ref
+
+
+def gh_message(args: list) -> bool:
+    """True when a gh command merges a pull request or writes main through the API. -R/--repo and other flags may stand between
+    the words, so pr ... merge is judged on the whole argument list."""
+    if "pr" in args and "merge" in args and args.index("pr") < args.index("merge"):
+        return True
+    if "api" not in args:
+        return False
+    text = " ".join(args)
+    if GH_MERGE_API.search(text):
+        return True
+    if "graphql" in args:
+        return bool(GH_GRAPHQL_WRITE.search(text))
+    method = ""
+    for i, a in enumerate(args):
+        if a in ("-X", "--method") and i + 1 < len(args):
+            method = args[i + 1]
+        elif a.startswith("--method="):
+            method = a.split("=", 1)[1]
+        elif a.startswith("-X") and len(a) > 2:
+            method = a[2:]
+    writes = (method and method.upper() != "GET") or any(a in ("-f", "-F", "--field", "--raw-field", "--input") for a in args)
+    return bool(writes and GH_API_MAIN_WRITE.search(text))
 
 
 def check_push(args: list, branch: str | None) -> str | None:
@@ -99,7 +133,7 @@ def check_push(args: list, branch: str | None) -> str | None:
             positional.append(a)
         i += 1
     refspecs = positional[1:]
-    if any(h.has_unresolved(r) for r in refspecs):
+    if any(h.has_unresolved(r) or h.has_glob(r) for r in refspecs):
         return MAIN_MESSAGE  # $VAR, backtick or xargs {}: the target could be main
     if any(r.startswith("+") for r in refspecs):
         return FORCE_MESSAGE
@@ -121,7 +155,7 @@ def check_git(sub: str, args: list, branch: str | None) -> str | None:
     on_main = branch in MAIN_NAMES
     flags = [a for a in args if a.startswith("-")]
     names = [a for a in args if not a.startswith("-")]
-    if any(h.has_unresolved(n) for n in names) and (
+    if any(h.has_unresolved(n) or h.has_glob(n) for n in names) and (
             (sub in ("checkout", "switch") and any(f in ("-B", "-C", "--force-create") for f in flags))
             or (sub == "branch" and any(f in ("-f", "--force", "-M", "-m", "-D", "-d") for f in flags)) or sub == "update-ref"):
         return MAIN_MESSAGE
@@ -155,12 +189,10 @@ def main(data: dict) -> None:
     for cmd0, here in h.walk(command, cwd):
         h.track_assignments(cmd0, variables)
         # walk() already expanded plain assignments
+        for gh in [c for c in (cmd0, *h.embedded(cmd0, lambda word, prev, nxt: word == "gh", skip=("git",))) if c.name == "gh"]:
+            if gh_message(gh.args):
+                h.deny(MAIN_MESSAGE)
         if cmd0.name == "gh":
-            words = [a for a in cmd0.args if not a.startswith("-")]
-            if words[:2] == ["pr", "merge"]:
-                h.deny(MAIN_MESSAGE)
-            if words[:1] == ["api"] and GH_MERGE_API.search(" ".join(cmd0.args)):
-                h.deny(MAIN_MESSAGE)
             continue
         if cmd0.unsure:
             h.deny(MAIN_MESSAGE)
@@ -173,6 +205,9 @@ def main(data: dict) -> None:
             message = config_message(sub, args, config_options(cmd.args), [*variables, *cmd.assigns, *cmd0.assigns], cmd.args)
             if message:
                 h.deny(message)
+            if sub in ("checkout", "restore", "checkout-index") and any(
+                    os.path.basename(a.split(":")[-1]) in HYGIENE_FILE_NAMES for a in args if not a.startswith("-")):
+                h.deny(HYGIENE_MESSAGE)  # git can bring back an older, weaker hygiene test
             if any(t.startswith("ext::") for t in cmd.args):
                 h.deny(MAIN_MESSAGE)  # the ext:: transport runs a shell command
             if sub not in KNOWN_GIT:
