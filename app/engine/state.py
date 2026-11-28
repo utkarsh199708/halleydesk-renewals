@@ -37,7 +37,6 @@ TABLE: dict[tuple[str, str], str] = {
     ("insurer_chosen", "change"): "quotes_shown",
     ("payment_pending", "paid"): "paid",
     ("payment_pending", "failed"): "payment_pending",
-    ("payment_pending", "reprice"): "quotes_shown",  # FR-14: the link ran out with its price hold (app.engine.reprice)
     ("paid", "issued"): "issued",
     **{(state, "close"): "closed" for state in OPEN_STATES},
 }
@@ -54,7 +53,6 @@ ACTORS_FOR: dict[str, tuple[str, ...]] = {
     "choose": ("owner",),
     "confirm_pay": ("owner",),
     "change": ("owner",),
-    "reprice": ("owner",),
     "paid": ("payment_provider",),
     "failed": ("payment_provider",),
     "issued": ("system",),
@@ -71,7 +69,6 @@ AUDIT_FOR: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "choose": ("insurer_chosen", ("quote_id", "insurer_code", "current_insurer_code", "premium")),
     "confirm_pay": ("payment_link_created", ("payment_id",)),
     "change": ("choice_cleared", ()),
-    "reprice": ("choice_cleared", ("payment_id",)),
     "paid": (None, ()),
     "failed": (None, ()),
     "issued": (None, ()),

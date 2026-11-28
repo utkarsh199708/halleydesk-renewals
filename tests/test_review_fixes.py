@@ -359,22 +359,22 @@ def test_typed_text_on_a_closed_renewal_gets_one_fixed_line_and_no_assistant(
 
 def test_an_expired_payment_link_is_not_called_open_and_offers_a_person(phone, conn, client, rohan) -> None:
     """Eight days after Confirm and pay. Before the fix, Confirm and pay pointed to See renewal options, and
-    See renewal options said the link was open. RR-13 (FR-14): the card says the link has expired and offers
-    View policy details (today's prices, app.engine.reprice) and a person; no tap but that one moves anything."""
+    See renewal options said the link was open. Re-pricing is outside the first build (PRD 9.1), so the
+    honest answer is a person."""
     phone.drive_to(rohan, "payment_pending")
     link = phone.link(rohan)
     payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (rohan,)).fetchone())
     clock.set_fixed(clock.now() + timedelta(days=8))
     expected = (
         f"The payment link for ₹{payment['amount']:,} to SBI General has expired, and that price is no longer held. "
-        "Tap View policy details for today's prices."
+        "To renew at today's prices, please tap Talk to a person."
     )
 
-    for tap_id in ("confirm_pay", "change", "check_again", "remind_later", phone.choose_id(rohan)):
+    for tap_id in ("confirm_pay", "see_options", "change", "check_again", "remind_later", phone.choose_id(rohan)):
         (reply,) = phone.tap(rohan, tap_id)
         assert reply["body"]["text"] == expected, tap_id
-        assert [button["id"] for button in reply["body"]["buttons"]] == ["see_options", "talk_to_person"]
-        assert "already open" not in reply["body"]["text"]
+        assert [button["id"] for button in reply["body"]["buttons"]] == ["talk_to_person"]
+        assert "already open" not in reply["body"]["text"] and "View policy details" not in reply["body"]["text"]
     assert row(conn, rohan)["state"] == "payment_pending" and count(conn, "payments", rohan) == 1
     assert client.get(link).status_code == 410
 

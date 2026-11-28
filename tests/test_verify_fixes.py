@@ -677,14 +677,14 @@ def test_with_the_hold_over_compare_and_see_all_show_no_old_prices(phone, conn, 
     phone.drive_to(rohan, "payment_pending")
     payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (rohan,)).fetchone())
     clock.set_fixed(clock.now() + timedelta(days=8))
-    expected = (  # RR-13 (FR-14): View policy details gives today's prices; the old ones are never shown
+    expected = (
         f"The payment link for ₹{payment['amount']:,} to SBI General has expired, and that price is no longer held. "
-        "Tap View policy details for today's prices."
+        "To renew at today's prices, please tap Talk to a person."
     )
     for tap_id in ("compare", "see_all", "help_me_choose", "change_cover"):
         (reply,) = phone.tap(rohan, tap_id)
         assert reply["body"]["text"] == expected, tap_id
-        assert [button["id"] for button in reply["body"]["buttons"]] == ["see_options", "talk_to_person"]
+        assert [button["id"] for button in reply["body"]["buttons"]] == ["talk_to_person"]
         assert "HDFC ERGO" not in reply["body"]["text"] and "rows" not in reply["body"]
 
 
@@ -718,7 +718,7 @@ def test_the_expired_pay_page_says_what_the_chat_says(phone, client, rohan) -> N
     for page in (client.get(link), client.post(link + "/submit", data={"outcome": "paid"})):
         assert page.status_code == 410 and heading(page) == "This payment link has expired"
         assert "The price is no longer held, and nothing was charged." in page.text
-        assert "tap View policy details in the chat" in page.text  # RR-13: what the chat's card offers
+        assert "tap Talk to a person in the chat" in page.text
         assert "Ask for a new payment link" not in page.text and "<form" not in page.text
 
 
