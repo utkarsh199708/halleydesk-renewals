@@ -224,10 +224,16 @@
   color: var(--ink);
 }
 
+/* fixed width ("59 min 59 s" is 11 characters) so the tick never shoves the line or the strip (RR-24) */
 .strip-tick {
+  display: inline-block;
+  min-width: 11ch;
   font-family: var(--font-mono);
   font-size: var(--text-xl);
+  font-variant-numeric: tabular-nums;
   font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
 }
 
 .strip-total {
@@ -1012,4 +1018,17 @@
 
 .sources-table td {
   overflow-wrap: anywhere;
+}
+
+/* cost panel (RR-100) */
+.cost-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0;
+}
+.cost-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 120px;
 }

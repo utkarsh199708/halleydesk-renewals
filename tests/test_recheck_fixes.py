@@ -559,17 +559,29 @@ def test_more_shapes_of_a_wrong_use_are_sent_back(ledger, draft, offending) -> N
     "I can't recommend one, but SBI General is the lowest at ₹14,948.",
     "I can't recommend one over another.",
     "If you go with SBI General, you lose the cashless tie-up; the choice is yours.",
-    "Go with SBI General if you want the lowest premium; the choice is yours.",
-    "Stay with HDFC ERGO and you keep cashless at your dealer's workshop.",
     "To choose SBI General, tap Choose SBI General in the list below.",
     "I can't say SBI General is the better choice; that is yours to make.",
     "Which is the better option, SBI General or HDFC ERGO?",
-    "Agar sabse kam premium chahiye toh SBI General lijiye, cashless chahiye toh HDFC ERGO.",
     "SBI General chunne ke liye neeche list mein Choose SBI General tap kijiye.",
 ])
 def test_true_and_neutral_sentences_in_the_same_shapes_pass(ledger, draft) -> None:
     verdict = verify(draft, ledger)
     assert verdict.ok, (draft, verdict.unsupported, verdict.banned, verdict.notes)
+
+
+# RR-22 (structured claims) reversed one decision of this section. Until then an instruction to take an insurer
+# passed when a condition stood with it, and these three sentences were in the list above; docs/KNOWN_ISSUES.md
+# (item 25) listed them as sentences that "pass too, though they lean towards advice". RR-22 requires those to be
+# sent back: a condition or a reason does not turn an instruction to take an insurer into information. They are
+# kept here word for word, with the verdict they get now.
+@pytest.mark.parametrize(("draft", "offending"), [
+    ("Go with SBI General if you want the lowest premium; the choice is yours.", "Go with SBI General"),
+    ("Stay with HDFC ERGO and you keep cashless at your dealer's workshop.", "Stay with HDFC ERGO"),
+    ("Agar sabse kam premium chahiye toh SBI General lijiye, cashless chahiye toh HDFC ERGO.", "SBI General lijiye"),
+])
+def test_an_instruction_with_a_condition_is_advice_since_rr_22(ledger, draft, offending) -> None:
+    verdict = verify(draft, ledger)
+    assert not verdict.ok and verdict.misused == [offending] and verdict.unsupported == [], (draft, verdict.misused)
 
 
 def test_a_name_the_owner_typed_and_a_tool_gave_back_is_not_a_stranger(conn, make_renewal) -> None:
