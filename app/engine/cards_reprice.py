@@ -11,10 +11,12 @@ Strings are English; another language falls back to English for a key it does no
 
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Mapping, Sequence
 
+from app.channel.limits import validate
 from app.channel.templates import rupees
 from app.engine import cards
+from app.interfaces import ChannelLimitError
 from app.models import OutboundMessage, QuoteSet
 
 STRINGS: dict[str, dict[str, str]] = {
@@ -31,6 +33,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "reprice.payment_more": "{insurer} is {new} today: {difference} more.",
         "reprice.payment_less": "{insurer} is {new} today: {difference} less.",
         "reprice.payment_gone": "{insurer} did not return a price today.",
+        "prices.footer_choice": (
+            "Prices include GST and are held until {hold}. I am showing {shown} of {panel} insurers by a fixed rule: "
+            "your current insurer, then the three lowest premiums, and {insurer}, your earlier choice. "
+            "This is information to help you choose, not advice. (Demo: sample prices.)"
+        ),
         "pay.expired_restart": (
             "The payment link for {amount} to {insurer} has expired, and that price is no longer held. "
             "Tap View policy details for today's prices."
@@ -91,6 +98,37 @@ def price_change_note(
         key = prefix + ("more" if now > was else "less")
         sentences.append(text(key, lang, old=rupees(was), new=rupees(now), difference=rupees(abs(now - was)), **words))
     return " ".join(sentences)
+
+
+def with_earlier_choice(
+    messages: Sequence[OutboundMessage], new: QuoteSet, shown_count: int, insurer_name: str, lang: str = cards.DEFAULT_LANGUAGE
+) -> list[OutboundMessage] | None:
+    """The prices card with its footer saying why the extra last row is there: the owner's earlier choice.
+
+    ``messages`` is ``cards.prices_card`` for the shortlist plus that one row (``also`` not used, so the
+    card carries the standard footer). Returns None when the footer cannot be put right (another
+    language's footer, or a message past the channel limits): the caller then leaves the row out, so a
+    card never states a rule it does not follow.
+    """
+    if lang not in STRINGS and lang != cards.DEFAULT_LANGUAGE:
+        if cards.text_for("prices.footer", lang, hold="", shown=0, panel=0) != cards.text_for("prices.footer", hold="", shown=0, panel=0):
+            return None  # that language has its own footer; an English replacement would mix languages
+    panel = len(new.quotes) + len(new.unanswered)
+    hold = cards.hold_text(new.valid_until)
+    standard = cards.text_for("prices.footer", lang, hold=hold, shown=shown_count, panel=panel)
+    footer = text("prices.footer_choice", lang, hold=hold, shown=shown_count, panel=panel, insurer=insurer_name)
+    found = False
+    out: list[OutboundMessage] = []
+    for message in messages:
+        if message.text and standard in message.text and not found:
+            message = message.model_copy(update={"text": message.text.replace(standard, footer, 1)})
+            found = True
+        try:
+            validate(message)
+        except ChannelLimitError:
+            return None
+        out.append(message)
+    return out if found else None
 
 
 def payment_link_expired_restart(amount: int, insurer_name: str, lang: str = cards.DEFAULT_LANGUAGE) -> list[OutboundMessage]:

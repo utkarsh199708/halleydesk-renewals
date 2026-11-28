@@ -462,7 +462,7 @@ async def test_an_earlier_choice_that_left_the_top_four_gets_its_own_row(conn, j
     assert rows == [f"choose:{quote.quote_id}" for quote in standard] + [f"choose:q-{new['id']}-SBI_GENERAL"]
     text = card["body"]["text"]
     assert (
-        f"I am showing 5 of 10 insurers by a fixed rule: your current insurer, then the three lowest premiums, "
+        "I am showing 5 of 10 insurers by a fixed rule: your current insurer, then the three lowest premiums, "
         "and SBI General, your earlier choice."
     ) in text
     assert "because you named it" not in text
