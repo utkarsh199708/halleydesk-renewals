@@ -10,12 +10,32 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from app import audit, clock
+from app import audit, clock, db
 from app.db import from_json
 from app.models import PaymentEvent, Quote, parse_quote_id
 from app.quotes.store import hold_ended
 
 ACTOR = "payment_provider"
+
+_created_at: dict[int, str] = {}
+"""The ``created_at`` of payments made in this process, by id: the engine signs a pay link inside the
+transaction that inserts the payment, before another connection can read the row (RR-101)."""
+
+
+def payment_stamp(payment_id: int) -> str:
+    """The stamp a pay link is bound to: the payment's ``created_at`` (RR-101).
+
+    Read from the database; a row that is not yet committed is read from the value ``create_payment``
+    kept for it. A committed row always wins, so a value kept from an earlier book is never used.
+    """
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT created_at FROM payments WHERE id = ?", (int(payment_id),)).fetchone()
+    finally:
+        conn.close()
+    if row is not None:
+        return row["created_at"] or ""
+    return _created_at.get(int(payment_id), "")
 
 
 def get_payment(conn: sqlite3.Connection, payment_id: int) -> dict[str, Any] | None:
@@ -50,7 +70,9 @@ def create_payment(
         " link_expires_at, created_at) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
         (renewal_id, quote_set_id, quote_id, data["insurer_code"], total, clock.iso(link_expires_at), clock.iso()),
     )
-    return get_payment(conn, int(cursor.lastrowid))  # type: ignore[return-value]
+    payment = get_payment(conn, int(cursor.lastrowid))
+    _created_at[payment["id"]] = payment["created_at"] or ""  # type: ignore[index]
+    return payment  # type: ignore[return-value]
 
 
 def link_refusal(conn: sqlite3.Connection, payment: dict[str, Any]) -> str | None:
@@ -69,6 +91,30 @@ def link_refusal(conn: sqlite3.Connection, payment: dict[str, Any]) -> str | Non
         "SELECT 1 FROM payments WHERE renewal_id = ? AND id > ? LIMIT 1", (payment["renewal_id"], payment["id"])
     ).fetchone()
     return "superseded" if newer is not None else None
+
+
+def paid_after_hold(payment: dict[str, Any], now: datetime | None = None) -> bool:
+    """Did a paid event for this payment arrive once its price hold had ended (RR-105)?
+
+    The hold ends at ``link_expires_at`` exactly, the same second the pay page answers 410
+    (``hold_ended``). Such a payment stands, but no policy is issued at the price that is no longer
+    held: a person decides whether to honour it or refund (``app.engine.conversation._on_paid``).
+    """
+    return hold_ended(payment.get("link_expires_at"), now)
+
+
+def late_paid_payment(conn: sqlite3.Connection, renewal_id: int) -> dict[str, Any] | None:
+    """The paid payment of this renewal that arrived after its price hold ended and has no policy, or None.
+
+    Such a renewal stays at ``payment_pending`` with a paid payment until a person decides (RR-105).
+    """
+    if conn.execute("SELECT 1 FROM policies WHERE renewal_id = ?", (renewal_id,)).fetchone() is not None:
+        return None
+    late = {item["detail"].get("payment_id") for item in audit.list(conn, renewal_id, action="paid_after_hold")}
+    rows = conn.execute(
+        "SELECT * FROM payments WHERE renewal_id = ? AND status = 'paid' ORDER BY id DESC", (renewal_id,)
+    ).fetchall()
+    return next((dict(row) for row in rows if row["id"] in late), None)
 
 
 def _reject(

@@ -1,0 +1,20 @@
+# systemd unit for the one small VM (SMALL_VM_MUMBAI, to be confirmed with the customer). Install path is a suggestion.
+[Unit]
+Description=Renewals app stack (app, Litestream, Caddy)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/renewals/deploy
+EnvironmentFile=/etc/renewals/env
+ExecStart=/usr/bin/docker compose up -d --build
+ExecStop=/usr/bin/docker compose down
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
