@@ -485,6 +485,13 @@ def _before_the_assistant(
             handler(conn, renewal_id, str(inbound.id))
         return inbound_id, None
 
+    # RR-85: a typed request for the policy copy or a rating, answered by a fixed line (after issue only).
+    if inbound.kind == "text" and renewal["state"] == "issued":
+        from app.engine import self_service  # late import: self_service imports this module
+
+        if self_service.handle_typed(conn, renewal_id, text):
+            return inbound_id, None
+
     # A closed renewal gets one fixed line and no assistant. After "Not my car" the number may have
     # changed hands, so nothing about the policy is read or repeated (PRD 4.9).
     if renewal["state"] == "closed":
@@ -675,6 +682,10 @@ def _announce_issue(
     ``held`` is for a policy issued at the hand-back: the receipt and the status ``paid`` went out
     when the payment was confirmed, so only the policy message and what follows it are sent.
     """
+
+    from app.engine import self_service  # RR-85: next year's renewal, data only, never raises
+
+    _guarded(conn, renewal_id, "next renewal", lambda: self_service.record_next_renewal(conn, renewal_id, policy))
 
     def policy_message() -> None:
         renewal = _require(conn, renewal_id)
