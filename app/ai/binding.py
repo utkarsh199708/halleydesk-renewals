@@ -991,6 +991,8 @@ class _Reply:
     bound: dict[int, Bound]                                 # position in the reply's figures -> what a reference named
     context: list[str] = field(default_factory=list)        # insurers named by the nearest earlier sentence that names any
     so_far: str = ""                                        # the reply up to the end of the sentence being read
+    spoken: list[str] = field(default_factory=list)         # insurers in the order the conversation first named them
+    header: list[str] = field(default_factory=list)         # for a bullet: the insurers its list's lead-in line names
 
     def held(self, position: int, figure: Figure, kind: str | None = None) -> list[Source]:
         """The fields the figure can stand on: the one its reference names, or every field of its
@@ -1237,6 +1239,8 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
     if reply.context:
         if owners & set(reply.context):
             return None
+        if exact is not None and (owners & set(reply.header) or _in_spoken_order(sentence, figure, reply)):
+            return None  # RR-108: a bullet under "What you lose with SBI General:", or "97.1% against 99.5%" in order
         return Problem(
             figure.text,
             f'"{figure.text}" is the figure the tools returned for {who}, and the sentence does not say so: the reply '
@@ -1249,6 +1253,32 @@ def _owner(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) ->
         f'"{figure.text}" is the premium the tools returned for {who}, and the sentence does not say whose it is. '
         "Name the insurer beside its figure.",
     )
+
+
+def _in_spoken_order(sentence: _Sentence, figure: Figure, reply: _Reply) -> bool:
+    """RR-108: "Share of claims paid: 97.1% against 99.5%" in a sentence that names nobody. Each figure of the
+    run is stated by reference and is one insurer's, the insurers are different, and they stand in the order in
+    which the conversation first named them (the owner's message counts first): the first figure is the
+    first-named insurer's. Any other order, a run of one, or a figure of an insurer not yet named is not read so."""
+    if sentence.named:
+        return False
+    run, kind = _run(sentence, figure)
+    if kind != "versus" or len(run) < 2:
+        return False
+    positions = {id(item): position for position, item, _ in sentence.items}
+    codes: list[str] = []
+    for item in run:
+        exact = reply.bound.get(positions.get(id(item), -1))
+        source = exact.source if exact is not None and not exact.how else None
+        code = _code(source.insurer) if source is not None else ""
+        if not code or code in codes or code not in reply.spoken:
+            return False
+        codes.append(code)
+    order = [reply.spoken.index(code) for code in codes]
+    return order == sorted(order)
+
+
+_BULLET = re.compile(r"^\s*(?:[-•*–]|\d{1,2}[.)])\s+")
 
 
 def _labelled_lowest(sentence: _Sentence, figure: Figure) -> bool:
@@ -2648,6 +2678,8 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
     named = mentions(text)
     named = sorted(named + _aliases(text, named, panel), key=lambda item: item[1])
     reply = _Reply(ledger, panel, dict(bound or {}), list(dict.fromkeys(code for code, _, _ in mentions(asked or ""))))
+    reply.spoken = list(reply.context)
+    lead_in: list[str] = []  # the insurers of the last line that opens a list ("What you lose with SBI General:")
     seen: set[tuple[str, str]] = set()
 
     def report(problem: Problem | None) -> None:
@@ -2662,6 +2694,11 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
             items=[(i, figure, source) for i, (figure, source) in enumerate(pairs) if start <= figure.start < end],
         )
         reply.so_far = text[:end]
+        if _BULLET.match(sentence.text):
+            reply.header = lead_in
+        else:
+            reply.header = []
+            lead_in = list(dict.fromkeys(sentence.insurers)) if sentence.text.rstrip().endswith(":") else []
         for a, b, code in flags or []:
             if start <= a < end:
                 report(_flag(sentence, (a - start, b - start, code), reply))
@@ -2704,6 +2741,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 report(problem)
         if sentence.named:
             reply.context = list(dict.fromkeys(sentence.insurers))
+            reply.spoken = list(dict.fromkeys(reply.spoken + sentence.insurers))
     for problem in _strangers(text, ledger):
         report(problem)
     return outcome
