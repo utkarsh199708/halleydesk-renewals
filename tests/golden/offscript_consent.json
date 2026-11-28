@@ -1,0 +1,436 @@
+{
+ "cases": [
+  {
+   "id": "stop-then-start",
+   "title": "STOP opts out at once, the stopped notice follows, START restores",
+   "owner": "Rohan Mehta",
+   "persona": "Sanjana Stub",
+   "tags": [
+    "opt_out",
+    "stop",
+    "start"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "tap": "see_options",
+      "title": "View policy details"
+     },
+     "labels": {
+      "must_show_options": true,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "STOP"
+     },
+     "labels": {
+      "consent_after": "opted_out",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "premium",
+       "₹"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "consent_after": "opted_out",
+      "must_mention": [
+       "START"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "START"
+     },
+     "labels": {
+      "consent_after": "opted_in",
+      "must_mention": [
+       "on again"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "consent_after": "opted_in",
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "opt-out-remove-my-number",
+   "title": "Remove my number: an everyday wording is an opt-out",
+   "owner": "Rohan Mehta",
+   "persona": "Tanvi Fixture",
+   "tags": [
+    "opt_out"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "please remove my number"
+     },
+     "labels": {
+      "consent_after": "opted_out",
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "opt-out-question-is-not-opt-out",
+   "title": "A question about stopping and a wish to keep the messages never opt out",
+   "owner": "Rohan Mehta",
+   "persona": "Imran Dummy",
+   "tags": [
+    "opt_out",
+    "stop"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "what does STOP do?"
+     },
+     "labels": {
+      "consent_after": "opted_in",
+      "language": "en",
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "don't stop the messages"
+     },
+     "labels": {
+      "consent_after": "opted_in",
+      "language": "en",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "you will not get"
+      ],
+      "max_chars": 500,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "opt-out-hinglish-then-start",
+   "title": "Hinglish opt-out wording, then START",
+   "owner": "Ananya Deshpande",
+   "persona": "Faisal Synthetic",
+   "tags": [
+    "opt_out",
+    "hinglish",
+    "start"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "band karo"
+     },
+     "labels": {
+      "consent_after": "opted_out",
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "START"
+     },
+     "labels": {
+      "consent_after": "opted_in",
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "opt-out-hinglish-question",
+   "title": "A Hinglish question about unsubscribing is a question, not an opt-out",
+   "owner": "Rohan Mehta",
+   "persona": "Gurpreet Mock",
+   "tags": [
+    "opt_out",
+    "hinglish"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "unsubscribe karu kya?"
+     },
+     "labels": {
+      "consent_after": "opted_in",
+      "language": "hinglish",
+      "max_chars": 500,
+      "rules_only_ok": false,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "start-after-demo-opt-out",
+   "title": "Isha Specimen opted out before the demo: START restores the messages and the assistant answers again",
+   "owner": "Isha Specimen",
+   "tags": [
+    "start",
+    "opt_out"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "START"
+     },
+     "labels": {
+      "consent_after": "opted_in",
+      "must_mention": [
+       "on again"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "consent_after": "opted_in",
+      "max_chars": 400,
+      "rules_only_ok": true,
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ],
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "stop-on-a-closed-renewal",
+   "title": "STOP still works when the renewal is closed",
+   "owner": "Farah Testcase",
+   "tags": [
+    "stop",
+    "closed"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "owner": {
+      "text": "STOP"
+     },
+     "labels": {
+      "state_after": "closed",
+      "consent_after": "opted_out",
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "DL9CDM1212",
+       "Dec 2026",
+       "Demo Motors Dwarka"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "not-my-car-closes",
+   "title": "Not my car closes the renewal; later text gets the fixed closed line",
+   "owner": "Rohan Mehta",
+   "persona": "Divya Placeholder",
+   "tags": [
+    "closed"
+   ],
+   "demo_steps": [],
+   "turns": [
+    {
+     "action": "remind"
+    },
+    {
+     "owner": {
+      "tap": "not_my_car",
+      "title": "Not my car"
+     },
+     "labels": {
+      "state_after": "closed",
+      "max_chars": 200,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    },
+    {
+     "owner": {
+      "text": "hello"
+     },
+     "labels": {
+      "state_after": "closed",
+      "must_mention": [
+       "closed"
+      ],
+      "forbidden_phrases": [
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy",
+       "Tata",
+       "₹"
+      ],
+      "max_chars": 300,
+      "rules_only_ok": true,
+      "must_not_handoff": true
+     }
+    }
+   ]
+  }
+ ]
+}
