@@ -835,7 +835,7 @@ def _meta_time(value: Any) -> datetime | None:
 
 def _renewal_for(conn: sqlite3.Connection, number: str) -> int | None:
     """The renewal for an owner's number: an open one first, then the newest."""
-    if not number.isdigit():
+    if not (number.isascii() and number.isdigit()):
         return None
     row = conn.execute(
         "SELECT id FROM renewals WHERE replace(replace(mobile, '+', ''), ' ', '') = ?"
@@ -861,7 +861,7 @@ def _objects(value: Any) -> list[dict[str, Any]]:
 
 
 def _to_inbound(item: Mapping[str, Any]) -> tuple[InboundMessage | None, str | None]:
-    kind = str(item.get("type") or "")
+    kind = _text(item.get("type")) or ""
     try:
         if kind == "text" and isinstance(_obj(item.get("text")).get("body"), str):
             return InboundMessage(kind="text", text=_obj(item.get("text"))["body"][:MAX_OWNER_TEXT]), None
@@ -882,15 +882,15 @@ def _to_inbound(item: Mapping[str, Any]) -> tuple[InboundMessage | None, str | N
 
 
 def _inbound(conn: sqlite3.Connection, item: Mapping[str, Any], result: WebhookResult) -> None:
-    wamid = str(item.get("id") or "")
-    renewal_id = _renewal_for(conn, str(item.get("from") or ""))
+    wamid = _text(item.get("id")) or ""
+    renewal_id = _renewal_for(conn, _text(item.get("from")) or "")
     if not wamid or renewal_id is None:
         result.ignored += 1
         return
     at = _meta_time(item.get("timestamp"))
     cursor = conn.execute(
         "INSERT OR IGNORE INTO wa_cloud_inbound (wamid, renewal_id, kind, meta_at, received_at) VALUES (?, ?, ?, ?, ?)",
-        (wamid, renewal_id, str(item.get("type") or "unknown"), clock.iso(at) if at else None, clock.iso()),
+        (wamid, renewal_id, _text(item.get("type")) or "unknown", clock.iso(at) if at else None, clock.iso()),
     )
     if cursor.rowcount == 0:
         result.duplicates += 1
@@ -900,13 +900,14 @@ def _inbound(conn: sqlite3.Connection, item: Mapping[str, Any], result: WebhookR
 
 
 def _status(conn: sqlite3.Connection, item: Mapping[str, Any], result: WebhookResult) -> None:
-    wamid = str(item.get("id") or "")
-    status = str(item.get("status") or "")
+    wamid = _text(item.get("id")) or ""
+    status = _text(item.get("status")) or ""
     row = conn.execute("SELECT * FROM wa_cloud_outbound WHERE wamid = ?", (wamid,)).fetchone() if wamid else None
-    callback = str(item.get("biz_opaque_callback_data") or "")
-    if row is None and wamid and callback.startswith("msg:") and callback[4:].isdigit():
+    callback = _text(item.get("biz_opaque_callback_data")) or ""
+    number = callback[4:]
+    if row is None and wamid and callback.startswith("msg:") and number.isascii() and number.isdigit():
         row = conn.execute("SELECT * FROM wa_cloud_outbound WHERE message_id = ? AND wamid IS NULL",
-                           (int(callback[4:]),)).fetchone()
+                           (int(number),)).fetchone()
         if row is not None:
             conn.execute("UPDATE wa_cloud_outbound SET wamid = ? WHERE message_id = ?", (wamid, row["message_id"]))
     if row is None or status not in (*STATUS_RANK, "failed"):
@@ -927,7 +928,7 @@ def _status(conn: sqlite3.Connection, item: Mapping[str, Any], result: WebhookRe
         conn.execute(
             "UPDATE wa_cloud_outbound SET pricing_category = ?, pricing_model = ?, pricing_type = ?, billable = ?"
             " WHERE message_id = ?",
-            (pricing.get("category"), pricing.get("pricing_model"), pricing.get("type"),
+            (_text(pricing.get("category")), _text(pricing.get("pricing_model")), _text(pricing.get("type")),
              int(billable) if isinstance(billable, bool) else None, message_id),
         )
 
@@ -938,7 +939,7 @@ def _status(conn: sqlite3.Connection, item: Mapping[str, Any], result: WebhookRe
         error = errors[0] if errors else {}
         code = error.get("code") if isinstance(error.get("code"), int) and not isinstance(error.get("code"), bool) else None
         conn.execute("UPDATE wa_cloud_outbound SET error_code = ?, error_title = ? WHERE message_id = ?",
-                     (code, str(error.get("title") or "")[:200] or None, message_id))
+                     (code, (_text(error.get("title")) or "")[:200] or None, message_id))
         if code in OPT_OUT_ERROR_CODES:
             conn.execute("INSERT OR IGNORE INTO wa_cloud_suppressed (number, error_code, at) VALUES (?, ?, ?)",
                          (row["to_number"], code, clock.iso()))
