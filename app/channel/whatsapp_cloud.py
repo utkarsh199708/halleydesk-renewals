@@ -657,6 +657,11 @@ def _call(config: CloudConfig, method: str, path: str, payload: Any = None) -> _
     except httpx.TransportError as error:
         log.warning("Cloud API call ended without a clear answer (%s); not retried.", type(error).__name__)
         return _Answer("unknown", reason=type(error).__name__)
+    return _answer_from(response)
+
+
+def _answer_from(response: httpx.Response) -> _Answer:
+    """What one answer of the service means: ok, refused (nothing was sent) or unknown (5xx)."""
     try:
         data = response.json()
     except ValueError:
@@ -668,8 +673,7 @@ def _call(config: CloudConfig, method: str, path: str, payload: Any = None) -> _
         return _Answer("unknown", reason=f"HTTP {response.status_code}")
     code = None
     if isinstance(data, dict) and isinstance(data.get("error"), dict):
-        raw_code = data["error"].get("code")
-        code = int(raw_code) if isinstance(raw_code, int) or str(raw_code).isdigit() else None
+        code = _sqlite_int(data["error"].get("code"))
     return _Answer("refused", reason=_refusal_reason(response.status_code, code), code=code)
 
 
@@ -845,6 +849,26 @@ def _renewal_for(conn: sqlite3.Connection, number: str) -> int | None:
     return int(row["id"]) if row is not None else None
 
 
+SQLITE_INT_MAX = 2**63 - 1
+
+
+def _sqlite_int(value: Any) -> int | None:
+    """A whole number from outside (an int, or plain ASCII digits) that SQLite can hold: 0 to 2**63 - 1.
+
+    Anything else (a bool, a negative or larger number, a float, non-ASCII digits such as '²') is treated as
+    absent, so binding it can never raise OverflowError or ValueError.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        if not (value.isascii() and value.isdigit()) or len(value) > len(str(SQLITE_INT_MAX)):
+            return None
+        value = int(value)
+    if isinstance(value, int) and 0 <= value <= SQLITE_INT_MAX:
+        return value
+    return None
+
+
 def _text(value: Any) -> str | None:
     """A JSON string as text; anything else (a number, a list, null) is not stored."""
     return value if isinstance(value, str) else None
@@ -905,9 +929,10 @@ def _status(conn: sqlite3.Connection, item: Mapping[str, Any], result: WebhookRe
     row = conn.execute("SELECT * FROM wa_cloud_outbound WHERE wamid = ?", (wamid,)).fetchone() if wamid else None
     callback = _text(item.get("biz_opaque_callback_data")) or ""
     number = callback[4:]
-    if row is None and wamid and callback.startswith("msg:") and number.isascii() and number.isdigit():
+    callback_id = _sqlite_int(number) if callback.startswith("msg:") else None
+    if row is None and wamid and callback_id is not None:
         row = conn.execute("SELECT * FROM wa_cloud_outbound WHERE message_id = ? AND wamid IS NULL",
-                           (int(number),)).fetchone()
+                           (callback_id,)).fetchone()
         if row is not None:
             conn.execute("UPDATE wa_cloud_outbound SET wamid = ? WHERE message_id = ?", (wamid, row["message_id"]))
     if row is None or status not in (*STATUS_RANK, "failed"):
@@ -937,7 +962,7 @@ def _status(conn: sqlite3.Connection, item: Mapping[str, Any], result: WebhookRe
         moves = current not in ("delivered", "read")
         errors = _objects(item.get("errors"))
         error = errors[0] if errors else {}
-        code = error.get("code") if isinstance(error.get("code"), int) and not isinstance(error.get("code"), bool) else None
+        code = _sqlite_int(error.get("code"))
         conn.execute("UPDATE wa_cloud_outbound SET error_code = ?, error_title = ? WHERE message_id = ?",
                      (code, (_text(error.get("title")) or "")[:200] or None, message_id))
         if code in OPT_OUT_ERROR_CODES:
