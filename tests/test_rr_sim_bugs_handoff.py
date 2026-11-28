@@ -1,0 +1,186 @@
+"""RR-114, RR-115 and RR-116: what code hands to a person and what it leaves in the chat (item 24 of PRD 4.8).
+
+A wish for INFORMATION ("I want to know if the bank's name can be removed", "I'm wondering whether...", "Please tell me: is a
+refund possible?") is not a request for a change: nothing is handed over, in simulated mode by the rules and in Claude mode by
+code, whatever the model wrote. A plain request for a change ("I want the bank removed", "Take the bank's name off my policy")
+is handed over by code in both modes, whatever the model wrote.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from typing import Any
+
+import anthropic
+import pytest
+
+from app import clock
+from app.ai import render, simulated
+from app.ai.agent import ClaudeAssistant
+from app.ai.simulated import SimulatedAssistant
+from app.models import InboundMessage, TurnContext
+
+PARTNER = "Demo Motors Insurance Broking"
+
+# Questions only: nobody asked for anything to be done (RR-114, RR-115).
+PURE_QUESTIONS = [
+    # RR-114: a wish to know is not a wish for the change
+    "I want to know if the bank's name can be removed after renewal.",
+    "Please don't remove the bank's name. I'm only asking: can it be removed later, after renewal?",
+    "Want to know if the bank's name can be removed.",
+    "I would like to know whether the bank's name can be removed.",
+    "I need to know whether the bank's name can be removed.",
+    "We want to understand whether the bank's name can be removed after renewal.",
+    # RR-115
+    "If I want to cancel later, is there a refund?",
+    "Please tell me: is a refund possible if I cancel my policy?",
+    "I need to know whether cancelling my policy gives a refund?",
+    "I'm wondering whether the bank's name comes off by itself.",
+    "Can the bank's name be removed later, please?",
+    "I don't want to change my address, I just want to know: can I change it later?",
+    "I don't want to change my address. I just want to know whether I can change it later.",
+    "Can you tell me whether the bank's name can be removed after renewal?",
+    "Let me know if a refund is possible when I cancel the policy.",
+]
+
+# Plain requests for a change: handed over by code, with the reason that says what was asked for (RR-116).
+BANK_REQUESTS = [
+    "I want the bank removed.",
+    "Take the bank's name off my policy.",
+    "Help me remove the bank's name.",
+    "Get the bank's name removed from my policy.",
+    "Could the team remove the bank's name, please?",
+    "Bank name removal from policy.",
+]
+ADDRESS_REQUESTS = ["I'd like my address updated on the policy."]
+REQUESTS = [(words, simulated.HANDOFF_BANK) for words in BANK_REQUESTS] + [
+    (words, simulated.HANDOFF_CHANGE) for words in ADDRESS_REQUESTS]
+
+
+def ask(conn: Any, renewal: dict[str, Any], words: str, language: str = "en") -> Any:
+    ctx = TurnContext(renewal_id=renewal["id"], text=words, language=language, state=renewal["state"], now=clock.now(),
+                      conn=conn)
+    return asyncio.run(SimulatedAssistant().reply(ctx))
+
+
+# ------------------------------------------------------------------------------------------------ simulated mode
+
+
+@pytest.mark.parametrize("words", PURE_QUESTIONS)
+def test_a_pure_question_is_read_as_one_by_the_rules(words) -> None:
+    assert simulated.policy_change_reason(words) is None
+    assert simulated.only_asks_about_a_change(words) is True
+
+
+@pytest.mark.parametrize("words", PURE_QUESTIONS)
+def test_in_simulated_mode_a_pure_question_stays_with_the_assistant(conn, make_renewal, words) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    reply = ask(conn, renewal, words)
+    assert reply.handoff_reason is None and "request_person" not in [call["name"] for call in reply.tool_calls]
+    assert reply.text == render.a_person_can_answer(PARTNER, "en")
+    assert "asked" not in reply.text and "removal" not in reply.text
+
+
+@pytest.mark.parametrize(("words", "reason"), REQUESTS)
+def test_a_plain_request_for_a_change_is_a_reason_for_code_to_hand_over(words, reason) -> None:
+    assert simulated.policy_change_reason(words) == reason
+    assert simulated.only_asks_about_a_change(words) is False
+
+
+@pytest.mark.parametrize(("words", "reason"), REQUESTS)
+def test_in_simulated_mode_a_plain_request_is_handed_over_with_no_offer(conn, make_renewal, words, reason) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    reply = ask(conn, renewal, words)
+    assert reply.handoff_reason == reason
+    assert "Sorry, I didn't follow" not in reply.text and "Would you like" not in reply.text and "if you'd like" not in reply.text
+    assert "I've asked" in reply.text
+
+
+@pytest.mark.parametrize("words", [
+    "Please don't remove the bank's name.",       # said to leave it: nothing is asked for
+    "I don't want to change my address.",
+    "Do not change my name on the policy.",
+    "bank ka naam mat hatao",
+])
+def test_a_wish_to_leave_things_as_they_are_asks_for_no_change(conn, make_renewal, words) -> None:
+    assert simulated.policy_change_reason(words) is None
+    reply = ask(conn, make_renewal(state="quotes_shown"), words)
+    assert reply.handoff_reason is None
+
+
+@pytest.mark.parametrize("words", [
+    "Don't change my address, change my name instead.",    # a refusal and a request in one sentence: the request stands
+    "I want to know if the bank's name can be removed. Please remove it.",
+    "Can you remove the bank's name?",
+    "I want to change my address on the policy",
+    "My loan is closed. Please update the policy.",
+])
+def test_a_request_next_to_a_question_or_a_refusal_is_still_a_request(words) -> None:
+    assert simulated.only_asks_about_a_change(words) is False
+    assert simulated.policy_change_reason(words) in (simulated.HANDOFF_BANK, simulated.HANDOFF_LOAN, simulated.HANDOFF_CHANGE)
+
+
+# ------------------------------------------------------------------------------------------------ Claude mode (scripted model)
+
+
+def _message(*blocks: dict[str, Any]) -> anthropic.types.Message:
+    stop = "tool_use" if any(block["type"] == "tool_use" for block in blocks) else "end_turn"
+    return anthropic.types.Message.model_validate({
+        "id": "msg_test", "type": "message", "role": "assistant", "model": "claude-haiku-5-5", "content": list(blocks),
+        "stop_reason": stop, "stop_sequence": None,
+        "usage": {"input_tokens": 1200, "output_tokens": 80, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 0},
+    })
+
+
+def _text(words: str) -> dict[str, Any]:
+    return {"type": "text", "text": words}
+
+
+def _request_person(reason: str) -> dict[str, Any]:
+    return {"type": "tool_use", "id": "toolu_1", "name": "request_person", "input": {"reason": reason}}
+
+
+class _Model:
+    def __init__(self, *script: Any) -> None:
+        self.script, self.requests, self.messages = list(script), [], self
+
+    async def create(self, **kwargs: Any) -> Any:
+        self.requests.append(copy.deepcopy(kwargs))
+        assert self.script, "the assistant made more requests than the script has replies"
+        return self.script.pop(0)
+
+
+def _claude_turn(renewal_id: int, words: str, *script: Any) -> list[dict[str, Any]]:
+    from app.engine.conversation import handle_inbound
+
+    model = _Model(*script)
+    return asyncio.run(handle_inbound(renewal_id, InboundMessage(kind="text", text=words),
+                                      assistant=ClaudeAssistant(lambda: model)))
+
+
+def _row(conn: Any, renewal_id: int) -> dict[str, Any]:
+    return dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone())
+
+
+@pytest.mark.parametrize("words", PURE_QUESTIONS)
+def test_in_claude_mode_code_keeps_a_pure_question_with_the_assistant(conn, make_renewal, words) -> None:
+    """The model hands the question over twice (a tool call, then its own words): code answers it in the chat instead."""
+    renewal = make_renewal(state="quotes_shown")
+    wrong = "policy change: remove the bank's name (endorsement)"
+    sent = _claude_turn(
+        renewal["id"], words,
+        _message(_text("I've asked a person from the team to help with this."), _request_person(wrong)),
+        _message(_text("I'm passing this to a person on our team who can look at it."), _request_person(wrong)),
+    )
+    after = _row(conn, renewal["id"])
+    assert after["handled_by"] == "assistant" and after["handoff_reason"] is None and after["state"] == "quotes_shown"
+    assert [item["body"]["text"] for item in sent] == [render.a_person_can_answer(PARTNER, "en")]
+
+
+@pytest.mark.parametrize(("words", "reason"), REQUESTS)
+def test_in_claude_mode_code_hands_a_plain_request_over_whatever_the_model_wrote(conn, make_renewal, words, reason) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    _claude_turn(renewal["id"], words, _message(_text("That is a change to the policy itself, which is outside renewal.")))
+    after = _row(conn, renewal["id"])
+    assert after["handled_by"] == "operator" and after["handoff_reason"] == reason

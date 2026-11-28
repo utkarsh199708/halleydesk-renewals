@@ -105,7 +105,9 @@ def go_ahead(text: str | None) -> str | None:
         return "yes"
     return "ok" if any(word in _OK_WORDS for word in words) else None
 BANK = _rx(r"\bbank('s)?\s+name\b", r"\bloan\b.*\b(closed|close|paid|over|band|khatam)\b", r"\bhypothecation\b",
-           r"\bfinancier\b", r"\bnoc\b", r"\bbank\s+ka\s+naam\b", r"\b(remove|delete|hata\w*)\b.*\bbank\b")
+           r"\bfinancier\b", r"\bnoc\b", r"\bbank\s+ka\s+naam\b", r"\b(remove|delete|hata\w*)\b.*\bbank\b",
+           # "I want the bank removed", "get the bank taken off" (RR-116)
+           r"\b(bank|financier|hypothecation|lender)\b[^.?!]*\b(remov\w+|delet\w+|dropped|taken\s+off)\b")
 IDV_CHANGE = _rx(r"\b(higher|increase|more|raise|bigger|change|lower|reduce|decrease|less|different|badha\w*|kam)\b[^.?!]*"
                  r"\b(insured\s+value|idv|sum\s+insured)\b",
                  r"\b(insured\s+value|idv|sum\s+insured)\b[^.?!]*\b(higher|increase|raise|bigger|change|lower|reduce|"
@@ -117,7 +119,11 @@ OTHER_CHANGE = _rx(r"\bendorsement\b", r"\bchange\s+(my\s+|the\s+)?(address|name
                    # "a change of address", "address change karna hai", "mera address badalna hai"
                    r"\b(update|correct)\s+(my|the|our)\s+(address|name|nominee)\b",
                    r"\bchange\s+(of|in)\s+(my\s+|the\s+)?(address|name|owner|ownership|nominee)\b",
-                   r"\b(address|naam|nominee)\s+(change|update|badal\w*)\b")
+                   r"\b(address|naam|nominee)\s+(change|update|badal\w*)\b",
+                   # a wish for it, said as "I want / I'd like my address updated on the policy" (RR-116). Without the "I" ("Need to
+                   # get my address changed", "Name correction on policy") it stays a miss, as KNOWN_ISSUES item 24 lists.
+                   r"\b(i|we)(['’]d\s+like|\s+(want|need|wish|would\s+like))\s+(my|the|our)\s+(\w+\s+)?(address|name|nominee)\s+"
+                   r"(updated|changed|corrected|modified|amended|fixed|transferred)\b")
 CLAIM_PAST = _rx(r"\b(i|we)\s+(had|have\s+had|made|filed|raised|lodged|took|claimed|got)\s+(a\s+|one\s+|an\s+)?"
                  r"(insurance\s+)?claim", r"\bclaim\s+(last|this|in)\s+(month|year|week)\b",
                  r"\bthere\s+was\s+a\s+claim\b", r"\b(had|was\s+in|met\s+with)\s+an?\s+accident\b",
@@ -264,12 +270,21 @@ BANK_REMOVAL = _rx(
     r"\b(remov\w+|delet\w+|drop|take\s+off|taken\s+off|hata\w*|hatwa\w*|nikal\w*|nikaal\w*)\b[^.?!]*"
     r"\b(bank|financier|hypothecation|lender)\b",
     r"\b(bank|financier|hypothecation|lender)\b[^.?!]*\b(remov\w+|delet\w+|dropped|taken\s+off|hata\w*|hatwa\w*|nikal\w*|nikaal\w*)\b",
+    r"\btake\b[^.?!]*\b(bank|financier|hypothecation|lender)\b[^.?!]*\boff\b",      # "Take the bank's name off my policy"
 )
 _CHANGE_SENTENCE = re.compile(r"[^.!?\n]+[.!?\n]*")
 _OPENING_WORDS = r"^\W*(?:(?:and|but|so|ok|okay|hi|hello|hey|also|ria)\W+)*"
 # "Can you remove the bank's name?" asks for it, whatever its mark.
+# ... and so does the same to the team: "Could the team remove the bank's name, please?" (RR-116)
+_TEAM = r"(?:the\s+|your\s+|our\s+)?team|someone|somebody|anyone|a\s+person|the\s+dealer|the\s+executive"
 _POLITE_ASK = re.compile(
-    _OPENING_WORDS + r"(?:(?:can|could)\s+(?:you|u)\b|(?:will|would)\s+(?:you|u)\s+(?:please|pls|plz|kindly)\b|kya\s+aap\b)", re.I
+    _OPENING_WORDS + r"(?:(?:can|could)\s+(?:you|u)\b|(?:will|would)\s+(?:you|u)\s+(?:please|pls|plz|kindly)\b|kya\s+aap\b|"
+    rf"(?:can|could|will|would)\s+(?:{_TEAM})\b)", re.I
+)
+# "Can you tell me whether ...", "Could someone explain ...": a question put politely, not a request (RR-114)
+_INFO_ASK = re.compile(
+    _OPENING_WORDS + rf"(?:can|could|will|would)\s+(?:you|u|{_TEAM})\s+(?:(?:please|pls|plz|kindly)\s+)?"
+    r"(?:tell|let\s+me\s+know|explain|clarify|say|advise|inform|help\s+me\s+understand)\b", re.I
 )
 _QUESTION_START = re.compile(
     _OPENING_WORDS + r"(?:what|how|why|which|who|whose|is|are|am|was|were|does|do|did|will|"
@@ -293,6 +308,16 @@ _ASKS_FOR = _rx(
     _OPENING_WORDS + _BARE_WISH, r"[,;:]\s*" + _BARE_WISH,
     r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)(?:remove|delete|change|update|correct|cancel|add|transfer|refund|fix|modify|"
     r"edit|drop|endorse|take\s+off)\b",
+    # an instruction that does not open with the verb: "Take the bank's name off my policy", "Get the bank's name removed",
+    # "Help me remove the bank's name" (RR-116)
+    r"(?:^\W*|[,;:]\s*|\b(?:and|so|then|now)\s+)(?:take\s+(?:[\w'’]+\s+){0,5}?off\b|"
+    r"(?:get|have)\s+(?:[\w'’]+\s+){0,6}?(?:removed|deleted|changed|updated|corrected|cancel\w*|transferred|dropped|fixed|"
+    r"modified|endorsed|amended)\b|help\s+me\s+(?:to\s+)?(?:remove|delete|change|update|correct|cancel|transfer|fix|modify|edit|drop)\b|"
+    r"let['’]?s\s+(?:remove|delete|change|update|correct|cancel|transfer|fix|modify|edit|drop)\b)",
+    # the removal of the bank's name named and nothing else: "Bank name removal from policy." (RR-116). Other bare nouns ("Address
+    # change on my policy", "Nominee change") stay as KNOWN_ISSUES item 24 lists them.
+    _OPENING_WORDS + r"(?:the\s+|my\s+)?(?:bank(?:['’]s)?(?:\s+name)?|hypothecation|financier)\s+(?:removal|deletion|endorsement)\b",
+    _OPENING_WORDS + r"(?:removal|deletion)\s+of\s+(?:the\s+|my\s+|our\s+)?(?:bank(?:['’]s)?(?:\s+name)?|hypothecation|financier)\b",
     r"\b(required|needed|zaroori)\b",
     r"\b(kar|karwa|hata|hatwa|badal|badalwa|nikal|nikaal)\s*(do|dijiye|dena|dein|den|lijiye)\b",
     r"\b(karna|karwana|hatana|hatwana|badalna|badalwana|nikalna|nikalwana)\s+(hai|h|chahta|chahti|chahte|chahiye)\b",
@@ -323,13 +348,83 @@ _REQUEST_OF_US = _rx(
 )
 
 
+# A wish for INFORMATION is not a wish for the change (RR-114, RR-115): "I want to know if the bank's name can be removed", "I
+# would like to understand whether ...", "I'm wondering whether ...", "Please tell me: is a refund possible?", "Let me know if
+# ...", "I'm only asking: ...". The opening "please" goes with them.
+_ASK_POLITELY = r"(?:(?:please|pls|plz|kindly)\s+)?"
+_INFO_WISH = _rx(
+    r"\b(?:want|wanna|need|wish|like|would\s+like|hope|hoping|trying|curious|keen)\s+(?:\w+\s+)?to\s+(?:just\s+)?"
+    r"(?:know|understand|find\s+out|check|ask|clarify|learn|confirm\s+(?:if|whether)|see\s+(?:if|whether|how)|"
+    r"be\s+sure|make\s+sure)\b",
+    r"\b(?:wonder|wondering|curious)\b", r"\b(?:just|only|simply)\s+(?:asking|enquiring|inquiring|checking|curious)\b",
+    r"\basking\s+(?:if|whether|how|what|when|why|about)\b",
+    _ASK_POLITELY + r"\b(?:tell\s+me|let\s+me\s+know|help\s+me\s+understand|explain\s+(?:to\s+me\s+)?(?:if|whether|how|what|why|when))\b",
+    r"\b(?:my|one|a\s+quick|a\s+small)\s+question\b", r"\bfor\s+(?:my\s+)?information\b",
+)
+# "If I want to cancel later, is there a refund?": a condition, not a wish. "I don't want to change my address": no wish for it.
+_CONDITION = re.compile(r"\b(?:if|when|whenever|in\s+case|once|suppose|supposing|assuming|agar|jab)\s+(?:i|we)(?:['’]d\s+like|\s+"
+                        r"(?:want|need|wish|wanna|would\s+like))\b", re.I)
+_NOT_WANTING = re.compile(r"\b(?:i|we)\s+(?:do\s*n[o']?t|don['’]?t|dont|never)\s+(?:want|need|wish)(?:\s+(?:you\s+)?to)?\b", re.I)
+_PLEASE = re.compile(r"\b(?:please|pls|plz|kindly)\b", re.I)
+# "Can the bank's name be removed later, please?": the "please" is politeness when the question is about later
+_LATER = re.compile(r"\b(?:later|after\s+(?:the\s+|my\s+|this\s+)?(?:renewal|renewing|renew)|in\s+(?:the\s+)?future|afterwards?|"
+                    r"next\s+year|by\s+itself|on\s+its\s+own|automatically|apne\s+aap|baad\s+mein)\b", re.I)
+# "Please don't remove the bank's name", "I don't want to change my address", "bank ka naam mat hatao": a wish to leave it.
+_CHANGE_STEM = (r"(?:remov\w*|delet\w*|chang\w*|updat\w*|correct\w*|cancel\w*|modif\w*|endors\w*|amend\w*|transfer\w*|refund\w*|"
+                r"drop\w*|hata\w*|hatwa\w*|badal\w*|nikal\w*|nikaal\w*)")
+_REFUSAL = re.compile(
+    r"\b(?:do\s*n[o']?t|don['’]?t|dont|never|no\s+need\s+to|not\s+to)\s+(?:(?:want|need|wish|like|have|got)\s+to\s+|"
+    r"(?:please|pls|plz|kindly)\s+|ask\s+(?:you\s+|them\s+)?to\s+|let\s+(?:them|anyone)\s+)?"
+    rf"(?:take\s+\w+\s+off\b|touch\b|{_CHANGE_STEM})|\b(?:mat|nahi|nahin)\s+{_CHANGE_STEM}|\b{_CHANGE_STEM}\s+(?:mat|nahi|nahin)\b",
+    re.I,
+)
+
+
+def _is_a_refusal(sentence: str) -> bool:
+    """A wish to leave things as they are ("Please don't remove the bank's name."): it asks for nothing, and nothing else in
+    the sentence asks for a change ("Don't change my address, change my name instead." does)."""
+    return bool(_REFUSAL.search(sentence)) and not _CHANGE_VERB.search(_REFUSAL.sub(" ", sentence))
+
+
+def _without_the_wish_to_know(sentence: str) -> str:
+    """The sentence without the words that make it a wish to know, a condition or a refusal: what is left is what it asks of us."""
+    plain = _INFO_ASK.sub(" ", sentence)
+    plain = _INFO_WISH.sub(" ", plain)
+    plain = _CONDITION.sub(" ", plain)
+    plain = _NOT_WANTING.sub(" ", plain)
+    if _LATER.search(plain) and plain.rstrip().endswith("?"):
+        plain = _PLEASE.sub(" ", plain)
+    return plain
+
+
+def _asks_of_us(sentence: str) -> bool:
+    """Does the sentence ask us for something (a polite word, a wish, an instruction), apart from what it asks to know?"""
+    plain = _without_the_wish_to_know(sentence)
+    return bool(_ASKS_FOR.search(plain) or _POLITE_ASK.search(plain))
+
+
+def _requests_of_us(sentence: str) -> bool:
+    """Does a question also request something of us ("..., can you fix it?", "... please?")?"""
+    return not _is_a_refusal(sentence) and bool(_REQUEST_OF_US.search(_without_the_wish_to_know(sentence)))
+
+
 def _is_a_question(sentence: str) -> bool:
-    """A question that is not a polite request: "Is the loan paid off if the car is stolen?"."""
+    """A sentence that asks nothing of us: a question that is not a polite request ("Is the loan paid off if the car is
+    stolen?"), a wish for information ("I want to know if ...") or a wish to leave things as they are ("Please don't ...")."""
+    if _INFO_ASK.search(sentence) and not _asks_of_us(sentence):
+        return True
     if _POLITE_ASK.search(sentence):
         return False
+    if _is_a_refusal(sentence):
+        return True
+    if _INFO_WISH.search(sentence) and not _asks_of_us(sentence):
+        return True
     if sentence.rstrip().endswith("?") or _QUESTION_START.search(sentence):
         return True
     return bool(_QUESTION_END.search(sentence)) and not _ASKS_FOR.search(sentence)  # "hata do kya" still asks for it
+
+
+_INSTRUCTION_ON_IT = re.compile(rf"\b{_CHANGE_STEM}\s+(?:it|that|this|them|the\s+same)\b", re.I)
 
 
 def policy_change_reason(text: str | None) -> str | None:
@@ -351,16 +446,24 @@ def policy_change_reason(text: str | None) -> str | None:
     stated = [sentence for sentence in sentences if not _is_a_question(sentence)]
     about_bank = [sentence for sentence in stated if BANK.search(sentence)]
     about_other = [sentence for sentence in stated if OTHER_CHANGE.search(sentence)]
-    asked = any(
-        _POLITE_ASK.search(sentence) or _ASKS_FOR.search(sentence) for sentence in stated
-        if sentence in about_bank or sentence in about_other or _CHANGE_VERB.search(sentence)
-    )
-    if not asked:
+    asking = [
+        sentence for sentence in stated
+        if (_POLITE_ASK.search(sentence) or _ASKS_FOR.search(sentence))
+        and (sentence in about_bank or sentence in about_other or _CHANGE_VERB.search(sentence))
+    ]
+    if not asking:
         return None
     if about_bank:
         return HANDOFF_BANK if BANK_REMOVAL.search(words) else HANDOFF_LOAN
     if about_other:
         return HANDOFF_CHANGE
+    # "I want to know if the bank's name can be removed. Please remove it.": the instruction names nothing, so it is about what
+    # the owner just asked about.
+    if any(_INSTRUCTION_ON_IT.search(sentence) for sentence in asking):
+        if BANK.search(words):
+            return HANDOFF_BANK if BANK_REMOVAL.search(words) else HANDOFF_LOAN
+        if OTHER_CHANGE.search(words):
+            return HANDOFF_CHANGE
     return None
 
 
@@ -378,7 +481,7 @@ def only_a_question(text: str | None, pattern: re.Pattern[str]) -> bool:
     """
     sentences = [sentence for sentence in _CHANGE_SENTENCE.findall(text or "") if sentence.strip()]
     about = [sentence for sentence in sentences if pattern.search(sentence)]
-    if not about or not all(_is_a_question(sentence) and not _REQUEST_OF_US.search(sentence) for sentence in about):
+    if not about or not all(_is_a_question(sentence) and not _requests_of_us(sentence) for sentence in about):
         return False
     return not any(_ASKS_FOR.search(sentence) or _POLITE_ASK.search(sentence)
                    for sentence in sentences if not _is_a_question(sentence))
