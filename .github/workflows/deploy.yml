@@ -1,0 +1,71 @@
+name: deploy
+
+# Every push to main builds the Dockerfile and rolls the result out to Cloud Run.
+# Auth is Workload Identity Federation (no stored key). Nothing secret lives here:
+# the app's secrets stay in Secret Manager and are attached by name.
+# Note: each deploy restarts the demo and re-seeds its data.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-cloud-run
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: halleydesk-renewals
+  REGION: asia-south1
+  SERVICE: ria-renewals
+  RUNTIME_SA: ria-renewals-run@halleydesk-renewals.iam.gserviceaccount.com
+  DEPLOYER_SA: ria-renewals-deployer@halleydesk-renewals.iam.gserviceaccount.com
+  WIF_PROVIDER: projects/483974367500/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and deploy
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" --source . \
+            --service-account "$RUNTIME_SA" \
+            --allow-unauthenticated \
+            --min-instances 1 --max-instances 1 --cpu 1 --memory 512Mi \
+            --set-secrets ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,RENEWALS_SECRET=RENEWALS_SECRET:latest,RENEWALS_ACCESS_CODE=RENEWALS_ACCESS_CODE:latest,RENEWALS_WA_ACCESS_TOKEN=WHATSAPP_ACCESS_TOKEN:latest,RENEWALS_WA_APP_SECRET=WHATSAPP_APP_SECRET:latest,RENEWALS_WA_VERIFY_TOKEN=WHATSAPP_VERIFY_TOKEN:latest,RENEWALS_WA_PHONE_NUMBER_ID=WHATSAPP_PHONE_NUMBER_ID:latest \
+            --quiet
+
+      - name: Point links at the service address
+        run: |
+          URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"
+          echo "SERVICE_URL=$URL" >> "$GITHUB_ENV"
+          gcloud run services update "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
+            --update-env-vars "RENEWALS_PUBLIC_BASE_URL=$URL,RENEWALS_WA_API_BASE=https://graph.facebook.com,RENEWALS_WA_API_VERSION=v27.0" --quiet
+
+      - name: Check health
+        run: |
+          # /healthz is answered by Cloud Run's front end, so the app also serves /api/healthz.
+          for i in $(seq 1 20); do
+            if curl -fsS "$SERVICE_URL/api/healthz" -o health.json; then
+              cat health.json; echo; exit 0
+            fi
+            sleep 6
+          done
+          echo "health check failed" >&2
+          exit 1

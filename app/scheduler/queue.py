@@ -12,7 +12,10 @@ back with START before the morning still counts. The reminder gate is asked agai
 
 The table is also where the scheduler writes down a due reminder it could not send (a channel
 refusal, a record it could not read): a ``dropped`` row. That day of the schedule is then dealt
-with, so the next tick does not try again. There is no retry worker.
+with, so the next tick does not try again; the step is tried on the next day of the schedule, and
+a reminder an owner asked for is tried again the next day (``app.scheduler.due``). There is no
+retry worker. A send refused because a stop condition pauses sending is not written here at all:
+it waits (``app.scheduler.tick``).
 
 Every function takes ``conn`` and never commits. ``reminder_queued`` and ``reminder_dropped`` are
 the two audit actions written here; a reminder that goes out is audited by the send path.

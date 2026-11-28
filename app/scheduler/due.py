@@ -22,9 +22,12 @@ at 09:30) is that day's reminder: the scheduler does not add the next step at ``
 queued reminder that was dropped that morning is that day's answer too. Each message is written on
 the day it goes out, so it is true on that day whatever the step.
 
-An owner who tapped a "Remind me later" choice is due at the moment they asked for, once: that
-moment is the schedule's time of day on the day they chose (``handlers_more.snooze_moment``). A
-``snooze_until`` written any other way is honoured as written. The gate decides everything else
+An owner who tapped a "Remind me later" choice is due at the moment they asked for: that moment
+is the schedule's time of day on the day they chose (``handlers_more.snooze_moment``). A
+``snooze_until`` written any other way is honoured as written. The reminder is owed until it goes
+out or the owner comes back (either clears ``snooze_until``). When it could not be sent (the
+channel refused it, or it failed), it is tried again once a day from ``send_time``, not on every
+tick, so the owner is never left without the reminder they asked for. The gate decides everything else
 (``app.engine.reminders.blocked``); nothing here sends or refuses.
 """
 
@@ -81,10 +84,15 @@ def due_step(
     latest = max(dealt_with) if dealt_with else None
     asked = reminders.snooze_end(renewal_row["snooze_until"])
     if asked is not None:
-        # The one reminder the owner asked for, at the moment they asked for. The owner asked after the
-        # last reminder, so only something done at or after that moment has dealt with it.
-        if now < asked or (latest is not None and latest >= asked):
+        # The one reminder the owner asked for, at the moment they asked for.
+        if now < asked:
             return None
+        if latest is not None and latest >= asked:
+            # It was queued, or could not be sent, at or after that moment, and it is still owed (a send,
+            # or the owner coming back, clears ``snooze_until``). It is tried again once a day, from the
+            # schedule's time of day: never on every tick, and the owner is not left without it for good.
+            if latest.date() >= now.date() or now.time().replace(tzinfo=None) < schedule.send_time:
+                return None
         return step
     expiry = date.fromisoformat(str(renewal_row["expiry_date"])[:10])
     if now < schedule.due_at(expiry, step):

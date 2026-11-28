@@ -22,6 +22,9 @@ WEB_DIR = ROOT / "web"
 
 DEFAULT_PARTNER_NAME = "Demo Motors Insurance Broking"
 DEFAULT_MODEL = "claude-haiku-5-5"
+JUDGE_MODEL = "claude-sonnet-5-5"
+"""The eval judge (RR-89 / C-04), pinned by exact id: never the model under test. Changing it means a new judge baseline."""
+JUDGE_EFFORT = "low"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 4300
 DEFAULT_DB_PATH = "var/renewals.db"
@@ -280,6 +283,12 @@ def check_startable(settings: Settings | None = None) -> Settings:
         raise ConfigError(
             f"Refusing to start: RENEWALS_BIND_HOST is {settings.bind_host}, which other machines "
             "can reach, and RENEWALS_ACCESS_CODE is not set. Set an access code, or bind to 127.0.0.1."
+        )
+    source = (_text("RENEWALS_PRICE_SOURCE") or "demo").lower()  # RR-20: v2.0 prices are not wired into the engine yet
+    if source != "demo":
+        raise ConfigError(
+            f"Refusing to start: RENEWALS_PRICE_SOURCE is {source!r}. Only 'demo' runs in this build: the v2.0 clients "
+            "exist (app/v2) but the engine is not wired to them yet (docs/v2-adapter-contract.md, section 10). Unset it."
         )
     return settings
 

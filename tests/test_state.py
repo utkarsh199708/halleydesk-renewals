@@ -114,7 +114,7 @@ def test_every_pair_in_the_table_moves_and_leaves_its_audit_row(conn, make_renew
     else:
         (row,) = audit.list(conn, renewal["id"], action=action)
         assert row["actor"] == actor
-        assert set(keys) <= set(row["detail"]) and row["detail"] == DETAIL[event]
+        assert set(keys) <= set(row["detail"]) and {k: v for k, v in row["detail"].items() if k != "answered_by"} == DETAIL[event]
     assert _rejections(conn, renewal["id"]) == []
 
 

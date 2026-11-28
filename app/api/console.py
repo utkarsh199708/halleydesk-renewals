@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import ai, audit, clock, db, metrics, runtime
 from app.api import health
 from app.config import get_settings
-from app.engine import conversation, reminders
+from app.engine import conversation, reminders, rm_route
 from app.engine import send as outbound
 from app.models import parse_quote_id
 
@@ -125,6 +125,7 @@ def _book_row(row: Any) -> dict[str, Any]:
         "dealer_code": row["dealer_code"],
         "dealer_name": dealer.get("dealer_name", row["dealer_code"]),
         "luxury": dealer.get("brand_tier") == "luxury",
+        "premium": rm_route.case_view(record)["premium"],  # RR-80
         "expiry_date": row["expiry_date"],
         "days_left": _days_left(row["expiry_date"]),
         "state": row["state"],
@@ -242,14 +243,28 @@ def _check_sort(sort: str | None, order: str, allowed: tuple[str, ...]) -> None:
         raise HTTPException(status_code=422, detail="Order is asc or desc.")
 
 
+def _sort_key(value: Any) -> tuple[Any, ...]:
+    """A comparable key for one cell, so a column whose types mix still sorts (type tag first, then value)."""
+    if isinstance(value, bool):
+        return (0, 0, int(value))
+    if isinstance(value, (int, float)):
+        return (0, 1, value)
+    if isinstance(value, str):
+        return (0, 2, value.lower())
+    return (0, 3, str(value))
+
+
 def _sorted(rows: list[dict[str, Any]], sort: str | None, order: str) -> list[dict[str, Any]]:
-    """Stable sort on one allow-listed key; empty values go last in either direction."""
+    """Stable sort on one allow-listed key; empty values go last in either direction.
+
+    Mixed types in one column sort by (type tag, value) instead of assuming one type, so a
+    string next to a number never raises and the order stays deterministic.
+    """
     if sort is None:
         return rows
     present = [row for row in rows if row.get(sort) is not None]
     missing = [row for row in rows if row.get(sort) is None]
-    key = (lambda row: row[sort].lower()) if present and isinstance(present[0][sort], str) else (lambda row: row[sort])
-    return sorted(present, key=key, reverse=order == "desc") + missing
+    return sorted(present, key=lambda row: _sort_key(row[sort]), reverse=order == "desc") + missing
 
 
 def _book_rows(dealer: str | None, state: str | None, sort: str | None, order: str) -> list[dict[str, Any]]:
@@ -318,6 +333,11 @@ def _owner_quote_set(conn: Any, row: Any) -> Any:
     return conn.execute("SELECT * FROM quote_sets WHERE renewal_id = ? ORDER BY id DESC LIMIT 1", (renewal_id,)).fetchone()
 
 
+def _with_answered_by(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """RR-135: each audit row with ``answered_by`` (rules or model; None where nobody answered), read from its action."""
+    return [{**row, "answered_by": audit.AnsweredBy.event(row["actor"], row["action"], row["detail"])} for row in rows]
+
+
 @router.get("/renewals/{renewal_id}")
 def detail(renewal_id: RenewalId) -> dict[str, Any]:
     """One renewal: record, timeline, conversation, quotes, payment, policy, audit and the next reminder."""
@@ -381,14 +401,37 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
                 "quotes": quotes,
                 "payment": dict(payment_row) if payment_row is not None else None,
                 "policy": policy,
-                "audit": audit.list(conn, renewal_id),
+                "audit": _with_answered_by(audit.list(conn, renewal_id)),
                 "next_reminder": next_reminder,
                 "queued": queued,
+                "relationship_manager": rm_route.case_view(record),  # RR-80
                 "taken_over": bool(row["handoff_at"]) and metrics._taken_over(conn, renewal_id, row["handoff_at"]),
                 "contactable": book_row["contactable"],
                 "reason": book_row["reason"],
             }
         )
+    finally:
+        conn.close()
+
+
+def _notify_if_held(renewal_id: int, reason: str | None) -> None:
+    """RR-80: a reminder refused by the premium hold makes the manager's console entry (once). Other refusals make none."""
+    if reason != rm_route.HELD:
+        return
+    conn = db.connect()
+    try:
+        with db.transaction(conn):
+            rm_route.notify_first(conn, renewal_id)
+    finally:
+        conn.close()
+
+
+@router.get("/rm-notifications")
+def rm_notifications() -> dict[str, Any]:
+    """Premium owners whose relationship manager was notified first (RR-80)."""
+    conn = db.connect()
+    try:
+        return _scrub({"items": rm_route.notifications(conn)})
     finally:
         conn.close()
 
@@ -402,6 +445,7 @@ def remind(renewal_id: RenewalId) -> dict[str, Any]:
     finally:
         conn.close()
     result = reminders.send_reminder(renewal_id, "operator")
+    _notify_if_held(renewal_id, result.reason)
     if result.sent:
         from app import ai
 
@@ -480,7 +524,7 @@ def audit_rows(
         rows = audit.list(conn, renewal_id, limit=limit, newest_first=True)
     finally:
         conn.close()
-    return _scrub({"count": len(rows), "rows": rows})
+    return _scrub({"count": len(rows), "rows": _with_answered_by(rows)})
 
 
 # --------------------------------------------------------------------------
@@ -515,6 +559,7 @@ def remind_bulk(body: BulkRemindBody) -> dict[str, Any]:
             results.append({"renewal_id": renewal_id, "owner_name": None, "sent": False, "reason": "There is no such renewal."})
             continue
         outcome = reminders.send_reminder(renewal_id, "operator")
+        _notify_if_held(renewal_id, outcome.reason)
         results.append(
             {"renewal_id": renewal_id, "owner_name": found["owner_name"], "sent": bool(outcome.sent), "reason": outcome.reason}
         )
@@ -565,7 +610,7 @@ def _csv_response(name: str, header: tuple[str, ...], rows: list[list[Any]]) -> 
     for row in rows:
         writer.writerow([csv_cell(cell) for cell in row])
     return Response(
-        content=out.getvalue(),
+        content="\ufeff" + out.getvalue(),  # UTF-8 BOM: Excel would garble bullets and Devanagari without it
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
     )
@@ -594,18 +639,26 @@ def book_csv(
 
 
 @router.get("/audit.csv")
-def audit_csv(limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT), renewal_id: int | None = Query(None, ge=1, le=SQLITE_MAX_INT)) -> Response:
-    """The audit trail as CSV, newest first. The detail is JSON text with phone numbers masked and links cut down."""
+def audit_csv(
+    limit: int = Query(AUDIT_MAX_LIMIT, ge=1, le=AUDIT_MAX_LIMIT),
+    renewal_id: int | None = Query(None, ge=1, le=SQLITE_MAX_INT),
+    dealer: str | None = Query(None, max_length=40),
+) -> Response:
+    """The audit trail as CSV, newest first. The detail is JSON text with phone numbers masked and links cut down.
+
+    ``dealer`` follows the console's dealer filter: only rows tied to that dealer's renewals are exported.
+    """
     conn = db.connect()
     try:
-        found = _scrub(audit.list(conn, renewal_id, limit=limit, newest_first=True))
+        found = _scrub(audit.list(conn, renewal_id, limit=limit, newest_first=True, dealer=dealer))
     finally:
         conn.close()
     _audit_export("audit", len(found))
     table = [
-        [row["id"], row["at"], row["renewal_id"], row["actor"], row["action"], json.dumps(row["detail"], sort_keys=True)]
+        [row["id"], row["at"], row["renewal_id"], row["actor"], row["action"], json.dumps(row["detail"], sort_keys=True),
+         audit.AnsweredBy.event(row["actor"], row["action"], row["detail"]) or ""]
         for row in found
     ]
-    response = _csv_response("audit-trail-demo.csv", AUDIT_CSV_COLUMNS, table)
+    response = _csv_response("audit-trail-demo.csv", (*AUDIT_CSV_COLUMNS, "answered_by"), table)
     response.headers["X-Export-Note"] = f"Newest rows first, capped at the newest {AUDIT_MAX_LIMIT} rows; older rows are not in this file."
     return response
