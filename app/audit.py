@@ -93,6 +93,8 @@ OTHER_ACTIONS = (
     # RR-72: scripts/neutrality_export.py wrote the monthly neutrality export. Detail {month, files,
     # shown_events, placements, group_placements, decisions_logged, alert}.
     "neutrality_export_made",
+    # RR-136: a WhatsApp Cloud webhook delivery failed the signature check. Detail {reason, bytes}; never the body.
+    "whatsapp_webhook_rejected",
 )
 
 ACTIONS = FUNNEL_ACTIONS + OTHER_ACTIONS
