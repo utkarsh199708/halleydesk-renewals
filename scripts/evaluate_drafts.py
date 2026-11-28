@@ -48,6 +48,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-checks", action="store_true", help="fail unless every case has a passing deterministic result")
     parser.add_argument("--model-under-test", help="model that writes the replies (default: RENEWALS_LLM_MODEL or the default model); the judge must differ")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # a report may hold Devanagari or Hinglish reasons; Windows defaults to cp1252
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
     try:
         if args.batch_api and not args.real_judge:

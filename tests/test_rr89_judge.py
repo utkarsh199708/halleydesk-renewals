@@ -75,7 +75,7 @@ def test_there_is_one_rubric_one_judge_model_and_one_calibration_set():
     assert J.CALIBRATION_PATH == ROOT / "tests" / "golden" / "judge" / "judge_calibration.yaml"
     assert J.rubric_version() == "judge-v2"
     assert not (ROOT / "tests" / "golden" / "judge_calibration.yaml").exists()
-    assert not any("yaml" in line.lower() for line in (ROOT / "requirements-dev.txt").read_text().splitlines() if not line.startswith("#"))
+    assert not any("yaml" in line.lower() for line in (ROOT / "requirements-dev.txt").read_text(encoding="utf-8").splitlines() if not line.startswith("#"))
 
 
 def test_report_carries_judge_id_and_the_canonical_rubric_version_as_the_baseline_key():
