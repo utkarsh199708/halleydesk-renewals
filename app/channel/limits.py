@@ -15,6 +15,8 @@ MAX_BUTTON_TITLE = 20
 MAX_LIST_ROWS = 10
 MAX_ROW_TITLE = 24
 MAX_BODY = 1024
+MAX_TEXT = 4096
+"""A plain text message (no buttons, no list) may be this long; every message with controls, and a template, stays at ``MAX_BODY``."""
 
 
 def validate(message: OutboundMessage) -> None:
@@ -36,5 +38,6 @@ def validate(message: OutboundMessage) -> None:
             raise ChannelLimitError(
                 f"A list row title can be at most {MAX_ROW_TITLE} characters; '{row.title}' has {len(row.title)}."
             )
-    if len(message.text) > MAX_BODY:
-        raise ChannelLimitError(f"Message text can be at most {MAX_BODY} characters; this one has {len(message.text)}.")
+    limit = MAX_TEXT if message.kind == "text" else MAX_BODY
+    if len(message.text) > limit:
+        raise ChannelLimitError(f"Message text can be at most {limit} characters; this one has {len(message.text)}.")

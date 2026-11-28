@@ -8,7 +8,8 @@ A key that a language does not have falls back to English.
 Each builder returns ``OutboundMessage`` objects that pass the channel limits:
 at most 3 buttons, 10 list rows, 1,024 characters of text, 20 characters for a
 button title and 24 for a row title. A card whose text would run over is sent as
-two messages; the buttons or the list go on the last one.
+text messages: a plain text message may hold 4,096 characters, the message that carries the buttons or
+the list 1,024. The text is never cut inside a sentence, and the controls go on the last message.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Sequence
 
 from app import clock
-from app.channel.limits import MAX_BODY, MAX_BUTTON_TITLE, MAX_BUTTONS, MAX_LIST_ROWS, MAX_ROW_TITLE
+from app.channel.limits import MAX_BODY, MAX_BUTTON_TITLE, MAX_BUTTONS, MAX_LIST_ROWS, MAX_ROW_TITLE, MAX_TEXT
 from app.channel.templates import format_date, rupees
 from app.config import get_settings
 from app.db import from_json
@@ -368,8 +369,12 @@ def _count(value: float | int) -> str:
 # --------------------------------------------------------------------------
 
 
-def split_text(text: str, limit: int = MAX_BODY) -> list[str]:
-    """Cut long text into pieces of at most ``limit`` characters, at a line, sentence or word end."""
+def split_text(text: str, limit: int = MAX_TEXT) -> list[str]:
+    """Cut long text into pieces of at most ``limit`` characters, at a line, sentence or word end.
+
+    The default is the length of a plain WhatsApp text message, so an answer of up to 4,096 characters goes
+    out as one message instead of two or three.
+    """
     pieces: list[str] = []
     rest = (text or "").strip()
     while len(rest) > limit:
@@ -406,6 +411,30 @@ def _pack(paragraphs: Sequence[str], limit: int = MAX_BODY) -> list[str]:
     return texts
 
 
+def _text_pieces(paragraphs: Sequence[str]) -> list[str]:
+    """The paragraphs as the texts of one card, fewest messages first, no sentence cut.
+
+    A card that fits in one message, or in two of 1,024 characters, is packed as it always was. A longer
+    one puts its closing paragraphs in the last message (it carries the controls, so 1,024 characters at
+    most) and everything before them in plain text messages of up to 4,096 characters each.
+    """
+    packed = _pack(paragraphs, MAX_BODY) or [""]
+    if len(packed) <= 2:
+        return packed
+    pieces = [piece for paragraph in paragraphs for piece in split_text(paragraph, MAX_BODY)]
+    tail: list[str] = []
+    used = 0
+    for piece in reversed(pieces):
+        size = len(piece) + (1 if tail else 0)
+        if used + size > MAX_BODY:
+            break
+        tail.insert(0, piece)
+        used += size
+    head = pieces[: len(pieces) - len(tail)]
+    texts = _pack(head, MAX_TEXT) + ["\n".join(tail)]
+    return texts if len(texts) < len(packed) else packed
+
+
 def _messages(
     paragraphs: Sequence[str],
     *,
@@ -416,7 +445,8 @@ def _messages(
     link_url: str | None = None,
 ) -> list[OutboundMessage]:
     """The paragraphs as one message, or more when the text is long; the controls go on the last."""
-    texts = _pack(paragraphs) or [""]
+    controls = bool(rows or link_url or buttons)
+    texts = _text_pieces(paragraphs) if controls else (_pack(paragraphs, MAX_TEXT) or [""])
     messages = [OutboundMessage(kind="text", category="session", text=text) for text in texts[:-1]]
     last = texts[-1]
     if rows:
@@ -432,6 +462,33 @@ def _messages(
     else:
         messages.append(OutboundMessage(kind="text", category="session", text=last))
     return messages
+
+
+# --------------------------------------------------------------------------
+# An answer and a card in one message
+# --------------------------------------------------------------------------
+
+
+def merge_lead(lead: OutboundMessage, card: Sequence[OutboundMessage]) -> list[OutboundMessage] | None:
+    """The answer ``lead`` and the ``card`` that follows it as one message fewer, or None when they do not fit.
+
+    The answer's text goes in front of the first message of the card, on its own line. The first message of
+    the card may be a plain text (up to 4,096 characters) or the one that carries the controls (up to 1,024),
+    and the merge is made only when the joined text is within that limit, so nothing is cut and nothing is
+    added. The merged message keeps the answer's labels (``answered_by``, tool calls, sources), so the
+    console still shows that a model wrote part of it. Only a plain session text can lead.
+    """
+    if not card or lead.kind != "text" or lead.category != "session" or not lead.text:
+        return None
+    first = card[0]
+    if first.category != "session" or first.kind not in ("text", "list", "buttons", "link_button"):
+        return None
+    limit = MAX_TEXT if first.kind == "text" else MAX_BODY
+    text = f"{lead.text}\n{first.text}"
+    if len(text) > limit:
+        return None
+    merged = first.model_copy(update={"text": text, "meta": lead.meta})
+    return [merged, *card[1:]]
 
 
 def _button(tap_id: str, key: str, lang: str) -> Button:
