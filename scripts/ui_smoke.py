@@ -22,7 +22,6 @@ import argparse
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -175,11 +174,7 @@ def dump_dom(browser: str, url: str) -> str:
     profile = tempfile.mkdtemp(prefix="ui-smoke-")
     command = [
         browser,
-        # Prefer the new headless mode and a private /dev/shm. On some Linux
-        # hosts, headless Chrome --dump-dom still does not exit; _stop_browser
-        # then kills the process group so leftover browsers are not left running.
-        "--headless=new",
-        "--disable-dev-shm-usage",
+        "--headless",
         "--disable-gpu",
         "--no-sandbox",
         "--no-first-run",
@@ -190,13 +185,7 @@ def dump_dom(browser: str, url: str) -> str:
         "--dump-dom",
         url,
     ]
-    process = subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL,
-        start_new_session=(os.name != "nt"),
-    )
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
     try:
         stdout, _ = process.communicate(timeout=BROWSER_TIMEOUT_S)
         return stdout.decode("utf-8", errors="replace")
@@ -211,13 +200,7 @@ def _stop_browser(process: subprocess.Popen) -> None:
     """Stop a browser that ran too long, with its child processes (they outlive it on Windows)."""
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, stdin=subprocess.DEVNULL)
-    else:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except OSError:
-            process.kill()
-    if os.name == "nt":
-        process.kill()
+    process.kill()
     try:
         process.communicate(timeout=10)
     except subprocess.TimeoutExpired:
