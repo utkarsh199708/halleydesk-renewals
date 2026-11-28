@@ -418,4 +418,15 @@ def render(name: str, renewal_row: Mapping[str, Any], **params: Any) -> Outbound
         raise UnknownTemplate(f"There is no template called '{name}'.") from None
     if name in _MARKETING_REGISTRY and get_settings().reminder_style == "marketing":
         builder = _MARKETING_REGISTRY[name]
-    return builder(_Facts(renewal_row), **params)
+    facts = _Facts(renewal_row)
+    message = builder(facts, **params)
+    # RR-74: Hindi/Marathi body when the owner picked one; English (no language chosen) is returned untouched.
+    try:
+        lang = renewal_row["language"]
+    except (KeyError, IndexError, TypeError):
+        lang = None
+    if lang in ("hi", "mr"):
+        from app.i18n.templates import localise
+
+        message = localise(name, message, facts, lang, params)
+    return message

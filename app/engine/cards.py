@@ -930,3 +930,10 @@ def no_assistant(lang: str = DEFAULT_LANGUAGE, *, offer_options: bool = True) ->
     """Typed text when no assistant can answer."""
     buttons = ([_options_button(lang)] if offer_options else []) + [_person_button(lang)]
     return _messages([text_for("line.no_assistant", lang)], buttons=buttons)[0]
+
+
+# RR-74: Hindi and Marathi tables and the choose-language card. Late import: both modules take what they need from here at call time.
+from app import i18n as _i18n  # noqa: E402
+from app.engine import cards_lang as _cards_lang  # noqa: E402,F401
+
+_i18n.register_cards(register_language)
