@@ -2112,6 +2112,59 @@ def _which_line(sentence: _Sentence, position: int, figure: Figure, reply: _Repl
     )
 
 
+_INCL_GST = _rx(r"\b(?:including|incl\.?|inclusive\s+of|with|after)\s+(?:the\s+)?gst\b",
+                r"\bgst\s+(?:included|inclusive|ke\s+saath|shaamil|mila\s*kar|milake)\b", r"\ball[\s-]+in(?:clusive)?\b")
+_PRICE_SAID = _rx(r"\bcost(?:s|ing)?\b", r"\bpa(?:y|ys|ying|id)\b", r"\bpremium\b", r"\bprice[sd]?\b", r"\btotal\b",
+                  r"\bcharge[sd]?\b", r"\bset\s+you\s+back\b", r"\bcomes?\s+to\b", r"\bworks?\s+out\b", r"\bquote[sd]?\b",
+                  r"\blag(?:ega|egi|enge|ta|ti)\b", r"\bdena\b", r"\bdeni\b")
+_A_LINE_SAID = _rx(r"\bline\b", r"\bbreakdown\b", r"\bdiscount\b", r"\bpart\s+of\b", r"\bof\s+which\b", r"\bmade\s+up\b",
+                   r"\bsplit\b", r"\bincludes?\b", r"\bout\s+of\b")
+_LINE_NAMES = {"net": "net (before GST)", "own_damage": "own damage", "third_party": "third party", "gst": "GST",
+               "addons": "add-ons", "addon": "add-on", "ncb_discount": "No Claim Bonus discount"}
+
+
+def _line_as_price(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
+    """RR-110: a line of an insurer's breakdown stated as what the owner pays ("SBI General costs ₹12,668", "With
+    SBI General you pay ₹12,668", "SBI General is ₹12,668", "SBI General's premium is {{...breakdown.net}}
+    including GST"). A line passes where the sentence says which line it is (or, for the net line, "before GST"),
+    and never as an amount "including GST". Every field that holds the figure must be a line of a breakdown."""
+    exact = reply.bound.get(position)
+    if exact is not None and exact.how:
+        return None
+    held = reply.held(position, figure, "amount")
+    if not held or any(source.from_text or not source.breakdown or not source.line or source.line == "total" for source in held):
+        return None
+    if _is_gap(sentence, figure):
+        return None
+    text = sentence.text
+    lines = {source.line for source in held}
+    before_gst = bool(_BEFORE_GST.search(text))
+    start, end = sentence.span(figure)
+    low = max([m.end() for m in re.finditer(r"[,;(]", text[:start])] + [0])
+    high = min([end + m.start() for m in re.finditer(r"[,;)]", text[end:])] + [len(text)])
+    with_gst = bool(_INCL_GST.search(text[low:high])) and "gst" not in lines and not before_gst  # in the figure's clause
+    if not with_gst:
+        if not (sentence.named or _PRICE_SAID.search(text)):
+            return None
+        if before_gst and "net" in lines:
+            return None                                   # "SBI General costs ₹12,668 plus GST"
+        bare = _GST_ASIDE.sub(" ", text)
+        if any(words.search(text if key == "gst" and "gst" in lines else bare) for key, words in _LINE_WORDS) \
+                or _A_LINE_SAID.search(bare):
+            return None                                   # the line is named: ``_which_line`` checks it is the right one
+    codes = sorted({_code(source.insurer) for source in held if _code(source.insurer)})
+    whose = f" of {_names(codes)}'s quote" if 0 < len(codes) <= 2 else ""
+    premiums = sorted({prices[code] for source in held for code in codes
+                       for prices in [reply.panel.premiums.get(source.quote_set) or {}] if code in prices})
+    total = f" {_names(codes)}'s premium is {' or '.join(_rupees(p) for p in premiums)}." if premiums and len(codes) == 1 else ""
+    return Problem(
+        figure.text,
+        f'"{figure.text}" is the {" or ".join(sorted(_LINE_NAMES.get(line, line) for line in lines))} line{whose} in the '
+        f"tool results, not the premium the owner pays{' including GST' if with_gst else ''}.{total} Say which line it is, "
+        "or state the premium.",
+    )
+
+
 def _called(sentence: _Sentence, position: int, figure: Figure, reply: _Reply) -> Problem | None:
     """The words right before a figure name what it is: "share of claims paid is 35%" (a bonus), "the insured
     value with SBI General is ₹14,948" (a premium), "the total tax on SBI General is ₹14,948". The figure must
@@ -2752,6 +2805,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
                 report(_not_a_field(sentence, figure))
                 report(_which_year(sentence, position, figure, reply))
                 report(_which_line(sentence, position, figure, reply))
+                report(_line_as_price(sentence, position, figure, reply))
             elif exact:
                 report(_owner(sentence, position, figure, reply))
             else:
