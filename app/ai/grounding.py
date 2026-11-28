@@ -224,9 +224,14 @@ def find_banned_wording(text: str | None) -> list[str]:
 
 
 def find_internal_names(text: str | None) -> list[str]:
-    """Tool and field names written as in the code (``difference_vs_current``), each listed once."""
+    """Tool and field names written as in the code (``difference_vs_current``), each listed once.
+
+    Web addresses are skipped: a signed document link can carry a token such as ``ek3_i3``."""
+    text = text or ""
+    for _, start, end in reversed(figures.find_links(text)):
+        text = text[:start] + " " * (end - start) + text[end:]
     found: list[str] = []
-    for match in _INTERNAL_NAME.finditer(text or ""):
+    for match in _INTERNAL_NAME.finditer(text):
         if match.group() not in found:
             found.append(match.group())
     return found

@@ -198,10 +198,10 @@ def test_rohan_mehta_renews_from_reminder_to_policy(demo: Demo, conn: Any, clien
     assert [button["id"] for button in reminder["body"]["buttons"]] == ["see_options", "remind_later", "not_my_car"]
     assert demo.summary()["live"]["owner_name"] == "Rohan Mehta"
 
-    # 3. Rohan taps "See renewal options" (T1, T2).
+    # 3. Rohan taps "View policy details" (T1, T2).
     clock.advance(seconds=40)
     t1 = clock.now()
-    prices = only(demo.tap(rohan, "see_options", "See renewal options"), kind="list")
+    prices = only(demo.tap(rohan, "see_options", "View policy details"), kind="list")
     card = prices["body"]["text"]
     assert "DL3CAB1234" in card and "25% to 35%" in card and "(Demo: sample prices.)" in card
     assert "your current insurer" in card and "lowest premium" in card
@@ -444,7 +444,7 @@ def test_a_second_reset_gives_the_same_book_rows(demo: Demo, fixed_now: datetime
     rohan = demo.ids()["Rohan Mehta"]
     demo.remind(rohan)
     clock.advance(minutes=3)
-    demo.tap(rohan, "see_options", "See renewal options")
+    demo.tap(rohan, "see_options", "View policy details")
     assert demo.book() != first
 
     clock.set_fixed(fixed_now)

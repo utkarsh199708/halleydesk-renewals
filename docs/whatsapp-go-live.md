@@ -75,7 +75,7 @@ Each is stored in `app/channel/templates.py`. The wording there is the demo word
 
 | Template | Sent when | Parameters | Buttons |
 |---|---|---|---|
-| `renewal_first` | 30 days before the end date | first name, vehicle with masked registration, end date, days left, dealer name | See renewal options, Remind me later, Not my car |
+| `renewal_first` | 30 days before the end date | first name, vehicle with masked registration, end date, days left, dealer name | View policy details, Remind me later, Not my car |
 | `renewal_followup` | 15 days before | first name, vehicle, end date, days left | the same three |
 | `renewal_last_week` | 7 days and 1 day before | first name, vehicle, end date, days left, days to keep the No Claim Bonus | the same three |
 | `renewal_lapsed` | 3 days after the end date | first name, vehicle, end date, No Claim Bonus percent, days | the same three |
@@ -86,7 +86,7 @@ Each is stored in `app/channel/templates.py`. The wording there is the demo word
 
 Points to settle with the broker:
 
-- The four reminders are business-started messages and the first contact after a long silence. Whether Meta treats them as marketing, and what that costs per message, decides the cost per renewal. **To confirm.**
+- The four reminders are business-started messages and the first contact after a long silence. Whether Meta treats them as marketing, and what that costs per message, decides the cost per renewal. Since RR-94 the default wording is a plain notice about the owner's own policy, written to qualify as **utility** (list rate about ₹0.115 against ₹0.8631 for marketing, India, from 1 Oct 2026, before BSP mark-up). The intended category and rate of every template are data in `TEMPLATE_META` in `app/channel/templates.py`; the promotional wording stays behind `RENEWALS_REMINDER_STYLE=marketing`. Submit the utility wording first; Meta decides the category. **To confirm.**
 - The demo wording says "(Demo: simulated payment.)" and "standing in for the v2.0 platform". Those lines are for the demo and come out of the pilot templates.
 - The `person_followup` template deliberately does not carry the person's own words. When the window is closed the person's text is not sent; the console says so (PRD 4.3).
 - Hindi and Hinglish: whether a template is approved per language and how the language is chosen per owner. **To confirm.**
@@ -108,7 +108,7 @@ The rule that a confirmed payment is never undone by a refused message (R-13) ho
 
 - STOP, and the other words in PRD 4.8, are matched in our code before the assistant. The pilot channel does not rely on any opt-out feature of the service.
 - Meta may also let an owner block the number. A block shows up as failed sends. **To confirm:** how it is reported, and that the channel then marks the owner as opted out.
-- Opting back in by replying START is not in the first build.
+- Opting back in by replying START is matched in our code too (PRD 4.8): it clears the opt-out, writes the consent record anew and is audited. A message that is unclear about stopping gets a confirm card, which is a list message with two rows.
 
 ## 8. Data and privacy
 
