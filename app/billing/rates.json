@@ -1,0 +1,4 @@
+{
+  "source_note": "list price, 1 Oct 2026, to be re-verified",
+  "note": "Rates are not stored here: template categories and rates come from app/channel/templates.py and the service rate and free allowance from PRICE_TABLE in app/config.py, the same source as the console cost panel."
+}
