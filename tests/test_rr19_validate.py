@@ -206,3 +206,22 @@ def test_the_field_list_covers_every_contract_table():
         assert ("RenewedPolicy", path) in paths, path
     for path in ("accepted", "code", "v2_reference"):
         assert ("Ack", path) in paths, path
+
+
+# ------------------------------------------------------------------ the bonus discount sign (settled: a positive amount taken off)
+
+
+def test_a_negative_bonus_discount_is_refused_coming_in():
+    """The product reads ncb_discount as an amount taken off (net = own_damage - ncb_discount + ...).
+    A negative line would be read the wrong way round, so it is refused rather than misread."""
+    raw = copy.deepcopy(_items()[0])
+    raw["policy"]["premium_breakdown"]["ncb_discount"] = -1200
+    found = {(p.path, p.code) for p in validate.check_renewal_due(raw).problems}
+    assert ("policy.premium_breakdown.ncb_discount", "bad_value") in found
+
+
+def test_a_negative_bonus_discount_never_leaves():
+    payload = _load("renewed_policy.json")
+    payload["new_policy"]["premium"]["ncb_discount"] = -3000
+    found = {(p.path, p.code) for p in validate.check_renewed_policy(payload).problems}
+    assert ("new_policy.premium.ncb_discount", "bad_value") in found

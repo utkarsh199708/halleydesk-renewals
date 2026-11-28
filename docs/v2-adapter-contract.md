@@ -174,7 +174,7 @@ Sample:
     "idv": 780000,
     "ncb_percent": 35,
     "addons": ["zero_dep"],
-    "premium": {"own_damage": 12000, "ncb_discount": -3000, "addons": 2500,
+    "premium": {"own_damage": 12000, "ncb_discount": 3000, "addons": 2500,
                 "third_party": 7000, "net": 18500, "gst": 3330, "total": 21830}
   },
   "payment": {
@@ -348,7 +348,7 @@ The data models of the demo are lenient on purpose. The adapter is not: it check
 
 * **Dates** must be ISO calendar dates, `YYYY-MM-DD`: no day-first dates, no `20261225`, no date-times, no 30 February. A policy must end after it starts.
 * **Times** must be ISO date-times **with** an offset.
-* **Money must be whole rupees, written as a JSON integer.** `450000.5`, `450000.0`, `"450000"` and `true` are all refused. Only the bonus discount may be negative.
+* **Money must be whole rupees, written as a JSON integer.** `450000.5`, `450000.0`, `"450000"` and `true` are all refused. No amount may be negative: the bonus discount `ncb_discount` is a positive amount taken off (`net = own_damage - ncb_discount + addons + third_party`), in both directions, so a negative line is refused rather than read the wrong way round.
 * **Consent fields**: `customer.whatsapp_opt_in` must be a boolean; when it is `true`, `customer.opt_in_at` and `customer.opt_in_source` must both be there. A record without its consent record is not imported.
 * **Unknown extra fields are accepted, kept and listed.** They are stored with the record, listed per page as `extra_fields` (dotted paths) and per renewal in the `record_imported` audit row, and returned in the webhook answer. They are never refused.
 * A record that fails is **set aside and listed** (`rejected`: the renewal id, and each field path with a problem code: `missing`, `type`, `bad_date`, `bad_datetime`, `not_whole_rupees`, `bad_value`, `consent`, `order`). It is never half-imported, and a refusal names fields, never their values.
@@ -357,6 +357,12 @@ The data models of the demo are lenient on purpose. The adapter is not: it check
 ## 9. Open items: fields v2.0 may or may not hold
 
 The adapter assumes every field below. Each row has the question to settle with the broker's technology team. Until they are answered, the adapter is tested only against the contract stub and synthetic fixtures.
+
+Decided for this build, until v2.0's team answers (the more conservative choice each time):
+
+* **The bonus discount is a positive amount taken off**, in and out, as the rest of the product reads it. A negative `ncb_discount` is refused and listed, never read the wrong way round.
+* **The renewed policy is still sent** with `push_renewed_policy` as in section 4. If v2.0 issues the policy itself in the pilot, the call can be dropped then (see "In the pilot"); sending a record v2.0 does not need is safer than losing the dealer code and the journey times.
+* **The demo keeps the mock.** Nothing selects the real-transport client until the customer names the transport.
 
 | Field | Record | Adapter assumes | Question for v2.0's team |
 |---|---|---|---|
@@ -371,7 +377,7 @@ The adapter assumes every field below. Each row has the question to settle with 
 | `policy.premium_total` | RenewalDue | money, whole rupees, not negative, optional | Do you hold last year's total premium including GST, in whole rupees? |
 | `policy.premium_breakdown` | RenewalDue | object, optional | Do you hold last year's premium line by line, or only the total? |
 | `policy.premium_breakdown.own_damage` | RenewalDue | money, whole rupees, not negative, optional | Is the own-damage line held separately, in whole rupees? |
-| `policy.premium_breakdown.ncb_discount` | RenewalDue | money, whole rupees, optional | Is the bonus discount held as a positive amount taken off, or as a negative line? |
+| `policy.premium_breakdown.ncb_discount` | RenewalDue | money, whole rupees, not negative, optional | Is the bonus discount held as a positive amount taken off, or as a negative line? |
 | `policy.premium_breakdown.addons` | RenewalDue | money, whole rupees, not negative, optional | Are add-on premiums held as one line or per add-on? |
 | `policy.premium_breakdown.third_party` | RenewalDue | money, whole rupees, not negative, optional | Is the third-party line held separately, in whole rupees? |
 | `policy.premium_breakdown.gst` | RenewalDue | money, whole rupees, not negative, optional | Is GST held as its own line, in whole rupees? |
@@ -431,7 +437,7 @@ The adapter assumes every field below. Each row has the question to settle with 
 | `new_policy.addons` | RenewedPolicy | string[], optional | Do you take add-ons as the same codes as on the renewal due? |
 | `new_policy.premium` | RenewedPolicy | object, required | Do you take the premium line by line, or only the total? |
 | `new_policy.premium.own_damage` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the own-damage line in whole rupees? |
-| `new_policy.premium.ncb_discount` | RenewedPolicy | money, whole rupees, required | Do you take the bonus discount as a positive amount or a negative line? |
+| `new_policy.premium.ncb_discount` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the bonus discount as a positive amount or a negative line? |
 | `new_policy.premium.addons` | RenewedPolicy | money, whole rupees, not negative, required | Do you take add-on premiums as one line? |
 | `new_policy.premium.third_party` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the third-party line in whole rupees? |
 | `new_policy.premium.net` | RenewedPolicy | money, whole rupees, not negative, required | Do you take the net premium, or work it out yourselves? |
