@@ -37,7 +37,7 @@ MOBILE = re.compile(r"(?<![\d+])(?:\+\s?91[\s-]?)?[6-9](?:[\s-]?\d){9}(?![\d])")
 MONEY = re.compile(r"(?:₹|\bINR\b|\bRs\.?\s*\d|\$\s*\d|\bUSD\b|\bper month\b|\bper seat\b|\bsubscription fee\b)", re.I)
 # Words that would make a legal claim read as settled fact, or a date read as a promise.
 CLAIMS = re.compile(r"\b(?:we are (?:fully )?compliant|is (?:fully )?compliant with|certified to ISO|"
-                    r"ISO(?:/IEC)?\s*27001[\s-]certified|guarantee[sd]?|we will be certified by)\b", re.I)
+                    r"ISO(?:/IEC)?\s*27001(?::\d{4})?[\s-]certified|guarantee[sd]?|we will be certified by)\b", re.I)
 # A few well-known audit and testing firm names that must not be named (placeholders only).
 FIRMS = re.compile(r"\b(?:deloitte|kpmg|pwc|ernst|bsi group|tuv|bureau veritas|intertek|dnv)\b", re.I)
 # What counts as a date in the ISO plan: a year, a quarter, "month N", or the plan's own "M0 + N".
@@ -78,7 +78,11 @@ def looks_like_path(cited: str) -> bool:
 
 
 def questionnaire_row_problems(row: str) -> list[str]:
-    """One '| Qnn | question | answer | detail |' row: answer value, cited paths exist, cited names are defined there."""
+    """One '| Qnn | question | answer | detail |' row: answer value, cited paths exist, cited names are defined there.
+
+    Each cited name is checked against its own file from the row: the file cited just before it, or, when the name
+    comes first, the file cited just after it. A row that swaps a file and a name pair is caught.
+    """
     cells = [c.strip() for c in row.strip().strip("|").split("|")]
     if len(cells) != 4:
         return [f"row does not have 4 cells: {row}"]
@@ -89,6 +93,7 @@ def questionnaire_row_problems(row: str) -> list[str]:
     names = [c for c in cited if IDENT.match(c) and not looks_like_path(c)]
     others = [c for c in cited if c not in paths and c not in names]
     problems += [f"backticked text is neither a path nor a name: {c!r}" for c in others]
+    resolved = {}
     existing = []
     for path in paths:
         found = resolve(path)
@@ -96,13 +101,23 @@ def questionnaire_row_problems(row: str) -> list[str]:
             problems.append(f"cited path does not exist: {path}")
         else:
             existing.append(found)
+        resolved[path] = found
     if answer in {"In place", "Partly in place"} and not existing:
         problems.append("an 'in place' answer must cite at least one file that exists")
-    sources = [p.read_text(encoding="utf-8") for p in existing if p.is_file() and p.suffix == ".py"]
-    for name in names:
-        pattern = re.compile(rf"^\s*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", re.M)
-        if not any(pattern.search(src) for src in sources):
-            problems.append(f"{name!r} is not a def or class in the .py files cited in the same row")
+    for idx, token in enumerate(cited):
+        if token not in names:
+            continue
+        file = next((resolved[other] for other in reversed(cited[:idx]) if other in paths), None)
+        if file is None:
+            file = next((resolved[other] for other in cited[idx + 1:] if other in paths), None)
+        if file is None:
+            problems.append(f"{token!r} is cited with no file near it")
+        elif not (file.is_file() and file.suffix == ".py"):
+            problems.append(f"{token!r} is cited against {file.name}, which is not a Python file")
+        else:
+            pattern = re.compile(rf"^\s*(?:async\s+)?(?:def|class)\s+{re.escape(token)}\b", re.M)
+            if not pattern.search(file.read_text(encoding="utf-8")):
+                problems.append(f"{token!r} is not a def or class in {file.name}")
     return problems
 
 
@@ -115,8 +130,12 @@ def iso_date_problems(text: str) -> list[str]:
     return [line for line in text.splitlines() if DATE.search(line) and "target" not in line.lower()]
 
 
+DECIDED = re.compile(r"\b(?:Decided|Decision made|Chosen)\s*:")
+
+
 def open_decision_problems(text: str) -> list[str]:
-    """Every '## OPEN DECISION' section has a '**Status.**' line, and every such line starts with 'Open'."""
+    """Every '## OPEN DECISION' section has a '**Status.**' line, every such line starts with 'Open', and no
+    'Decided:', 'Decision made:' or 'Chosen:' is recorded anywhere in the file."""
     sections = re.split(r"^## (?=OPEN DECISION)", text, flags=re.M)[1:]
     problems = [] if len(sections) >= 2 else ["fewer than two OPEN DECISION sections"]
     for section in sections:
@@ -125,6 +144,8 @@ def open_decision_problems(text: str) -> list[str]:
         if not statuses:
             problems.append(f"{title}: no **Status.** line")
         problems += [f"{title}: status {s!r} does not start with Open" for s in statuses if not s.startswith("Open")]
+    if DECIDED.search(text):
+        problems.append("a decision is recorded (a 'Decided:', 'Decision made:' or 'Chosen:' line)")
     return problems
 
 
@@ -190,6 +211,7 @@ def test_the_data_sent_to_the_ai_is_described_as_it_is():
     "The fee is ₹999 per month.",
     "We are ISO/IEC 27001 certified.",
     "We are ISO 27001 certified.",
+    "We are ISO/IEC 27001:2022 certified.",
     "The product is fully compliant with the law.",
     "Tested by Deloitte.",
     "api_key = abcdefghijklmnopqrstuvwxyz",
@@ -223,6 +245,15 @@ def test_questionnaire_row_check_passes_a_good_row():
     assert not questionnaire_row_problems(row), questionnaire_row_problems(row)
 
 
+def test_questionnaire_row_check_catches_swapped_file_name_pairs():
+    # Each name is checked against the file cited just before it, so a swapped pair fails.
+    row = "| Q99 | Gate? | In place | (`app/engine/reminders.py`, `record`; `app/audit.py`, `can_send`) |"
+    problems = questionnaire_row_problems(row)
+    assert problems, row
+    assert any("record" in p for p in problems)
+    assert any("can_send" in p for p in problems)
+
+
 @pytest.mark.parametrize("line", [
     "| 1. Gap assessment | Compare | M0 + 1 month |",
     "| 6. Stage 1 audit | Review | TBD, M0 + 7 months |",
@@ -240,3 +271,13 @@ def test_open_decision_check_catches_a_decided_status():
     assert open_decision_problems(missing)
     good = "## OPEN DECISION 1: AI\n\n- **Status.** Open.\n\n## OPEN DECISION 2: Hosting\n\n- **Status.** Open.\n"
     assert not open_decision_problems(good)
+
+
+def test_open_decision_check_catches_a_free_text_decision():
+    # A 'Decided: ...' line anywhere in a section must fail even when every **Status.** line reads 'Open'.
+    text = ("## OPEN DECISION 1: AI\n\n- **Status.** Open.\n\n"
+            "Decided: Anthropic, US region.\n\n"
+            "## OPEN DECISION 2: Hosting\n\n- **Status.** Open.\n")
+    problems = open_decision_problems(text)
+    assert problems, problems
+    assert any("decision" in p for p in problems)
