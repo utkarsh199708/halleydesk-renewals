@@ -2013,3 +2013,45 @@ def test_round_18_key_guard_denies(command, wt):
 def test_round_18_an_unextractable_process_substitution_is_unsure(wt):
     # more openers than bodies the hook could read: the line is not judged as safe
     assert decision(run_hook("guard_git.py", bash("cat <(echo 'a)' ; git push origin HEAD:main"), cwd=wt)) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- round 19 (gate: quoted parens in process substitutions, interpreter option tables)
+
+R19_GIT_DENY = [
+    # 1 and 2: the body of a process substitution is judged, quotes and parentheses inside it included, in both directions
+    "cat <(echo \")\"; git push origin HEAD:main)", "cat <(echo ')'; git push origin HEAD:main)", "tee >(cat > /dev/null) >(git push origin HEAD:main)",
+    ": >(git push origin HEAD:main)", "echo x > >(git push origin HEAD:main)", "tee >(git push origin HEAD:main) < /dev/null", "echo x >(git push origin HEAD:main)",
+    "tee >(git -c alias.p=push p origin HEAD:main)", "cat <(echo \"(\"; git push origin HEAD:main)", "cat <(echo '()'; echo \")\"; git push origin HEAD:main)",
+    # 3: an option the interpreter table does not list is unsure, never a script name
+    "echo 'import os' | python3 --check-hash-based-pycs never", "echo 'system(\"git push origin HEAD:main\")' | perl -I /tmp", "echo 'x' | node --title x",
+    "echo 'x' | node --mystery", "echo 'x' | python3 --mystery", "echo 'x' | python3 -Z", "echo 'x' | perl -Z", "echo 'x' | ruby --mystery", "echo 'x' | php -Z",
+    "echo 'x' | pypy3", "echo 'x' | python3-dbg", "echo 'x' | pypy3 -E", "echo 'x' | jruby", "echo 'x' | perl5.38", "echo 'x' | python3.12 -OO", "echo 'x' | nodejs --foo",
+    "echo 'x' | python3 --mystery script.py", "node --mystery script.js",
+]
+
+
+@pytest.mark.parametrize("command", R19_GIT_DENY)
+def test_round_19_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "python3 --check-hash-based-pycs never script.py", "perl -I /tmp script.pl", "perl -I/tmp script.pl", "node --title x script.js", "node --no-warnings script.js",
+    "node --max-old-space-size=4096 script.js", "pypy3 script.py", "python3-dbg script.py", "python3.12 -OO script.py", "ruby --verbose script.rb", "jruby script.rb",
+    "perl5.38 script.pl", "php -d memory_limit=1G script.php", "python3 -u -B script.py", "perl -w -Mstrict script.pl", "python3 -c 'x=1'", "pypy3 -c 'x=1'",
+    "node -p '1'", "cat <(echo \")\")", "diff <(echo \"(\") <(echo ')')", "cat <(echo 'a (b) c'; git log --oneline -1)",
+])
+def test_round_19_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", ["cat <(printf '%s' \")\"; env)", "echo x > >(env)", "cat <(echo ')'; printenv)", "tee >(printenv) < /dev/null"])
+def test_round_19_key_guard_denies_environment_dumps_in_process_substitutions(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["echo >(pkill -f run.py)", "echo x > >(RENEWALS_PORT=4300 python run.py)", "cat <(echo ')'; python run.py)",
+                                     "echo 'RENEWALS_PORT=4300 python3 run.py' | python3 --mystery", "echo 'RENEWALS_PORT=4300 python3 run.py' | perl -I /tmp",
+                                     "echo 'RENEWALS_PORT=4300 python3 run.py' | node --title x"])
+def test_round_19_port_guard_denies(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"

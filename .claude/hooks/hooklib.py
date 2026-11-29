@@ -553,26 +553,51 @@ def shell_reads_stdin(args: list) -> bool:
     return r["script"] is None or bool(STDIN_SCRIPT.match(r["script"]))
 
 
-# Interpreters that run a program from stdin when they are given no code and no script file. Per interpreter: the option letters that
-# take code on the command line, the letters whose value is the next word (or the rest of the word), the letters whose value is the
-# rest of the word, a script-file option, and the flags that only print a version or help.
+# Interpreters that run a program from stdin when they are given no code and no script file. Per interpreter: "code" letters take the
+# program on the command line; "valued" letters take the next word (or the rest of the word) as a value; "attached" letters take the
+# rest of the word; "file" letters name the script; "letters" are every other flag the interpreter knows; "long_flags" are long flags
+# without a value; "long_valued" take a value (separate or after =); "long_code" are long code options. Anything not listed is unknown:
+# with no code option the call is unsure, because the word after an unknown option may be its value, not a script.
 INTERPRETER_SPECS = {
-    "python": {"code": "cm", "valued": "WXQ", "attached": "", "file": "", "long_code": (), "long_valued": (), "version": ("-V", "--version", "-h", "--help", "-?")},
-    "perl": {"code": "eE", "valued": "", "attached": "IMmCDFVx", "file": "", "long_code": (), "long_valued": (), "version": ("-v", "-V", "--version", "-h")},
-    "node": {"code": "ep", "valued": "rC", "attached": "", "file": "", "long_code": ("--eval", "--print"),
-             "long_valued": ("--require", "--import", "--input-type", "--conditions", "--loader", "--experimental-loader"),
+    "python": {"code": "cm", "valued": "WXQ", "attached": "", "file": "", "letters": "bBdEhiIOPqRsSuvVx?", "long_code": (),
+               "long_valued": ("--check-hash-based-pycs",), "long_flags": ("--version", "--help"),
+               "version": ("-V", "--version", "-h", "--help", "-?")},
+    "perl": {"code": "eE", "valued": "I", "attached": "MmCDFVx", "file": "", "letters": "0123456789acdfFhilnpsStTuUvwW", "long_code": (),
+             "long_valued": (), "long_flags": ("--version", "--help"), "version": ("-v", "-V", "--version", "-h")},
+    "node": {"code": "ep", "valued": "rC", "attached": "", "file": "", "letters": "ichv", "long_code": ("--eval", "--print"),
+             "long_valued": ("--require", "--import", "--input-type", "--conditions", "--loader", "--experimental-loader", "--title",
+                             "--max-old-space-size", "--stack-size", "--env-file", "--inspect-port", "--redirect-warnings"),
+             "long_flags": ("--no-warnings", "--trace-warnings", "--trace-deprecation", "--no-deprecation", "--harmony", "--enable-source-maps",
+                            "--experimental-vm-modules", "--expose-gc", "--use-strict", "--abort-on-uncaught-exception", "--inspect", "--inspect-brk",
+                            "--test", "--watch", "--check", "--interactive", "--version", "--help", "--preserve-symlinks", "--throw-deprecation"),
              "version": ("-v", "--version", "-h", "--help")},
-    "ruby": {"code": "e", "valued": "rIC", "attached": "", "file": "", "long_code": (), "long_valued": (), "version": ("-v", "--version", "-h", "--help")},
-    "php": {"code": "r", "valued": "dc", "attached": "", "file": "f", "long_code": (), "long_valued": (), "version": ("-v", "--version", "-h", "--help", "-i", "-m")},
+    "ruby": {"code": "e", "valued": "rIC", "attached": "", "file": "", "letters": "acdFhlnpsSTuvwWxXyU0", "long_code": (), "long_valued": (),
+             "long_flags": ("--verbose", "--version", "--help", "--disable-gems", "--yjit", "--jit", "--copyright"),
+             "version": ("-v", "--version", "-h", "--help")},
+    "php": {"code": "r", "valued": "dc", "attached": "", "file": "f", "letters": "aBCEFhHilmnqRsSTvVwzZ", "long_code": (), "long_valued": (),
+            "long_flags": ("--version", "--help", "--info", "--modules"), "version": ("-v", "--version", "-h", "--help", "-i", "-m")},
 }
 
 
+def interpreter_kind(name: str):
+    """The INTERPRETER_SPECS entry for a program name (python3.12, python3-dbg, pypy3, nodejs, jruby, perl5.38 ...), or None."""
+    if re.fullmatch(r"(?:python|pypy)[\d.]*(?:-dbg|-config|w|m)?", name or ""):
+        return "python"
+    if name in ("node", "nodejs"):
+        return "node"
+    for kind in ("perl", "ruby", "php"):
+        if re.fullmatch(kind + r"[\d.]*", name or "") or (kind == "ruby" and name == "jruby"):
+            return kind
+    return None
+
+
 def interpreter_reads_stdin(kind: str, args: list) -> bool:
-    """True when the interpreter would run a program that comes from stdin: no code option, no script file, or a script file that is
-    - or /dev/stdin or /dev/fd/N or /proc/.../fd/N (also what a process substitution becomes). The values of options such as
-    python -W and -X, node -r and php -d are not script files."""
+    """True when the interpreter would run a program that comes from stdin: no code option, no script file, a script file that is -,
+    /dev/stdin, /dev/fd/N or /proc/.../fd/N (also what a process substitution becomes), or an option the table does not list (the
+    word after it may be its value, not a script). The values of options such as python -W and -X, perl -I, node -r and php -d are
+    not script files."""
     spec = INTERPRETER_SPECS[kind]
-    script, i = None, 0
+    script, i, unknown = None, 0, False
     while i < len(args):
         a = args[i]
         if a in spec["version"]:
@@ -586,7 +611,11 @@ def interpreter_reads_stdin(kind: str, args: list) -> bool:
             name = a.split("=", 1)[0]
             if name in spec["long_code"]:
                 return False
-            i += 2 if (name in spec["long_valued"] and "=" not in a) else 1
+            if name in spec["long_valued"]:
+                i += 1 if "=" in a else 2
+            else:
+                unknown = unknown or not (name in spec["long_flags"] or "=" in a)
+                i += 1
             continue
         if a.startswith("-"):
             body, step = a[1:], 1
@@ -603,13 +632,15 @@ def interpreter_reads_stdin(kind: str, args: list) -> bool:
                     if not rest:
                         step = 2
                     break
+                if ch not in spec["letters"]:
+                    unknown = True
             if script is not None:
                 break
             i += step
             continue
         script = a
         break
-    return script is None or bool(STDIN_SCRIPT.match(script))
+    return script is None or unknown or bool(STDIN_SCRIPT.match(script))
 
 
 class Cmd:
@@ -668,8 +699,8 @@ class Cmd:
                 self.unsure = True
             if self.stdin_args and self.args and re.fullmatch(r"-[A-Za-z]*c", self.args[-1]):
                 self.unsure = True  # xargs sh -c: the command string comes from stdin
-        kind = "python" if re.fullmatch(r"python[\d.]*", name or "") else ("node" if name in ("node", "nodejs") else name)
-        if kind in INTERPRETER_SPECS and interpreter_reads_stdin(kind, self.args):
+        kind = interpreter_kind(name)
+        if kind and interpreter_reads_stdin(kind, self.args):
             self.unsure = True  # python / node / perl ... with no code and no script file runs what is piped or heredoc'd into it
         if name == "script" and not any(re.fullmatch(r"-[A-Za-z]*c|--command(?:=.*)?", a) for a in self.args):
             self.unsure = True  # script starts $SHELL, which reads the pipe

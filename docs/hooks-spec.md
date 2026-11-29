@@ -253,6 +253,11 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - A shell's own options end at its first operand: after the script file (or after the command string of `-c`) every word is an argument of the script, so `bash script.sh -n` runs the script and `bash start.sh -n` is still a launch. `bash /dev/stdin -n`, `bash <(...) -n`, `bash - -n` and `bash -s -n` still read stdin. One scanner (`scan_shell_args`) answers "syntax check?", "reads stdin?" and "unknown option?" for every guard.
 - Process substitutions are judged in both directions: the bodies of `<(...)` and `>(...)` are walked like `$(...)` and backticks, with quotes honoured and one level of nested parentheses (`cat <(git push ...; (true))`). `tee >(sh)` is a shell reading a pipe. When a line has more `<(` / `>(` openers than bodies the hook could read, the line is unsure and every guard denies it.
 
+### 4.l Round 19 rules
+
+- One quote-aware, nesting-aware pattern extracts the bodies of `$(...)`, backticks, `<(...)` and `>(...)` and rewrites a process substitution to a `/dev/fd/63` word, so a `)` or `(` inside quotes in a body (`cat <(echo ")"; git push origin HEAD:main)`) does not hide it. A line with more `<(` / `>(` openers than readable bodies is unsure.
+- Interpreter options are read from a table per interpreter, and an option the table does not list makes a call with no code option unsure (python `--check-hash-based-pycs` is listed as valued; perl `-I` takes a separate value; node `--title` is valued; an unlisted node, python, perl, ruby or php flag is not). The word after an unknown option is never taken to be the script. Names such as `python3-dbg`, `python3.12`, `pypy3`, `nodejs`, `jruby` and `perl5.38` are read with the table of their family.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:
