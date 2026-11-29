@@ -34,7 +34,6 @@ Owner-facing wording (default style), one block for each branch:
 
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance policy on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 30 days.
-> Your policy expires on 25 Dec 2026; cover ends on that date.
 > You bought this policy through Demo Motors Dwarka (sample dealer).
 > Reply STOP at any time to stop these messages.
 
@@ -44,7 +43,6 @@ Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind
 
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance policy on your Tata Nexon (DL3C••1234) ends tomorrow at midnight, on 25 Dec 2026.
-> Your policy expires on 25 Dec 2026; cover ends on that date.
 > You bought this policy through Demo Motors Dwarka (sample dealer).
 > Reply STOP at any time to stop these messages.
 
@@ -106,7 +104,7 @@ Owner-facing wording (default style), one block for each branch:
 
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance policy on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 7 days.
-> Your policy expires on 25 Dec 2026; cover ends on that date. No Claim Bonus is kept only if the policy is renewed within 90 days of expiry.
+> No Claim Bonus is kept only if the policy is renewed within 90 days of expiry.
 > Reply STOP at any time to stop these messages.
 
 Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
@@ -115,7 +113,7 @@ Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind
 
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance policy on your Tata Nexon (DL3C••1234) ends tomorrow at midnight, on 25 Dec 2026.
-> Your policy expires on 25 Dec 2026; cover ends on that date. No Claim Bonus is kept only if the policy is renewed within 90 days of expiry.
+> No Claim Bonus is kept only if the policy is renewed within 90 days of expiry.
 > Reply STOP at any time to stop these messages.
 
 Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
@@ -124,7 +122,7 @@ Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind
 
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance policy on your Tata Nexon (DL3C••1234) ends today at midnight, on 25 Dec 2026.
-> Your policy expires on 25 Dec 2026; cover ends on that date. No Claim Bonus is kept only if the policy is renewed within 90 days of expiry.
+> No Claim Bonus is kept only if the policy is renewed within 90 days of expiry.
 > Reply STOP at any time to stop these messages.
 
 Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)

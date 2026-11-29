@@ -436,9 +436,8 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
         CloudTemplate(
             "renewal_first", "renewal_first",
             "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.",
-                       "Your policy expires on {{5}}; cover ends on that date.",
-                       "You bought this policy through {{6}}.", _STOP]),
-            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_DATE, _P_DEALER), _ENDS, _REMINDER_BUTTONS,
+                       "You bought this policy through {{5}}.", _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_DEALER), _ENDS, _REMINDER_BUTTONS,
         ),
     ),
     "renewal_followup": (
@@ -454,9 +453,8 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
         CloudTemplate(
             "renewal_last_week", "renewal_last_week",
             "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.",
-                       "Your policy expires on {{5}}; cover ends on that date. No Claim Bonus is kept only if the "
-                       "policy is renewed within {{6}} of expiry.", _STOP]),
-            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_DATE, _P_GRACE), _ENDS, _REMINDER_BUTTONS,
+                       "No Claim Bonus is kept only if the policy is renewed within {{5}} of expiry.", _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_GRACE), _ENDS, _REMINDER_BUTTONS,
         ),
     ),
     "renewal_lapsed": (

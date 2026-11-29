@@ -213,7 +213,7 @@ def test_reminders_follow_the_days_left(make_renewal) -> None:
     assert "ends tomorrow at midnight" in render("renewal_last_week", renewal, days_left=1).text
     assert "in 7 days" in render("renewal_last_week", renewal, days_left=7).text
     assert "ends tomorrow at midnight" in render("renewal_followup", renewal, days_left=1).text
-    assert "cover ends on that date" in render("renewal_last_week", renewal).text
+    assert "cover ends on that date" not in render("renewal_last_week", renewal).text  # RR-124: the end date once
 
 
 def test_renewal_lapsed_states_the_facts(make_renewal) -> None:

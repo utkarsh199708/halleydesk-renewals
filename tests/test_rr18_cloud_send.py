@@ -268,7 +268,8 @@ def test_a_reminder_outside_the_window_goes_as_the_approved_template(conn, make_
     body = next(c for c in template["components"] if c["type"] == "body")
     values = [p["text"] for p in body["parameters"]]
     assert values[0] == "Rohan" and values[2] == "Tata Nexon (DL3C••1234)"
-    assert values[3].startswith("ends on ") and values[5] == "Demo Motors Dwarka (sample dealer)"
+    assert values[3].startswith("ends on ") and values[4] == "Demo Motors Dwarka (sample dealer)"
+    assert len(values) == 5  # RR-124: the end date is inside "ends on ...", not a parameter of its own
     quick = [c for c in template["components"] if c["type"] == "button"]
     assert [(c["index"], c["parameters"][0]["payload"]) for c in quick] == [
         ("0", "see_options"), ("1", "remind_later"), ("2", "not_my_car")]
