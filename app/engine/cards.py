@@ -184,17 +184,18 @@ STRINGS: dict[str, dict[str, str]] = {
         ),
         "optout.confirm": (
             "Done. You will not get renewal messages from us on WhatsApp. "
-            "Your policy on {registration} still ends on {expiry}. To start them again, contact {dealer}."
+            "Your policy on {registration} still ends on {expiry}. To start them again, reply START or contact {dealer}."
         ),
         "optout.confirm_lapsed": (
             "Done. You will not get renewal messages from us on WhatsApp. "
-            "Your policy on {registration} ended on {expiry}. To start them again, contact {dealer}."
+            "Your policy on {registration} ended on {expiry}. To start them again, reply START or contact {dealer}."
         ),
         "optout.stopped": "Messages are stopped for this number. To start them again, reply START or contact {dealer}.",
         # After "Not my car", "I sold the car" or "I already renewed" the number may belong to someone else:
         # no registration, no end date and no dealer (PRD 4.9).
         "optout.confirm_closed": (
-            "Done. You will not get renewal messages from us on WhatsApp. To start them again, contact {partner}."
+            "Done. You will not get renewal messages from us on WhatsApp. "
+            "To start them again, reply START or contact {partner}."
         ),
         "optout.stopped_closed": (
             "Messages are stopped for this number. To start them again, reply START or contact {partner}."

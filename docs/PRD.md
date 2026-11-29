@@ -252,9 +252,9 @@ An English message after this ("ok show me all insurers") gets an English reply.
 
 One reply is sent to an opt-out:
 
-> Done. You will not get renewal messages from us on WhatsApp. Your policy on DL3CAB1234 still ends on 25 Dec 2026. To start them again, contact Demo Motors Dwarka (sample dealer).
+> Done. You will not get renewal messages from us on WhatsApp. Your policy on DL3CAB1234 still ends on 25 Dec 2026. To start them again, reply START or contact Demo Motors Dwarka (sample dealer).
 
-On a closed renewal (not my car, sold, renewed elsewhere) the reply carries no policy details, because the number may have changed hands: "Done. You will not get renewal messages from us on WhatsApp. To start them again, contact Demo Motors Insurance Broking."
+On a closed renewal (not my car, sold, renewed elsewhere) the reply carries no policy details, because the number may have changed hands: "Done. You will not get renewal messages from us on WhatsApp. To start them again, reply START or contact Demo Motors Insurance Broking." Every opt-out reply gives the same way back (RR-123): reply START, or contact the dealer or the partner.
 
 After that every send is refused in code, including reminders and a person's message from the console. Two exceptions: the receipt and policy document for a payment already confirmed, and one fixed line if the owner writes again: "Messages are stopped for this number. To start them again, reply START or contact Demo Motors Dwarka (sample dealer)." (on a closed renewal it names the partner, not the dealer). The opt-out goes to v2.0 as a status.
 
