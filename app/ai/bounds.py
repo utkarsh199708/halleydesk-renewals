@@ -120,6 +120,30 @@ PROMISES: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\bno questions asked\b",
     r"\bfree of (?:cost|charge)\b",
     r"\b(?:i|we) (?:will|can|shall) (?:\w+ )?(?:get you|make sure|ensure|see to it|waive|reduce|lower|push|get it)\b",
+    # Gate round 6: an outcome promised in plain words (grievance found it; it holds on every topic).
+    r"\balways (?:sides?|stands?|takes?|is|are) (?:on |with )?(?:the )?(?:side of |your side|side with )?(?:the )?"
+    r"(?:customer|owner|you|policyholder)s?\b",
+    r"\b(?:always|will|would) (?:\w+ )?(?:sides?|side) with\b",
+    r"\balways takes? (?:your|the customer'?s?|the owner'?s?) side\b",
+    r"\bmake (?:it|this|that|things|everything|amends) (?:all )?right\b",
+    r"\bmoney back\b",
+    r"\b(?:paisa|paise|paisaa|rupaye|refund) wapas\b",
+    r"\bin your favou?r\b",
+    r"\b(?:will|would|shall) (?:\w+ )?be (?:resolved|sorted|fixed|settled)\b",
+    # Gate round 7: refunds and compensation in plain words.
+    r"\brefund\w*",
+    r"\bmoney (?:is |gets |will be |would be )?(?:returned|refunded|repaid|reimbursed)\b",
+    r"\bcompensat\w*",
+    r"\b(?:not|never) (?:\w+ )?(?:pay|spend) (?:a|one|any|even a|a single) (?:rupee|paisa|paise|penny)\b",
+    r"\btaken care of\b",
+    # Gate round 8: repaying and paying nothing in plain words.
+    r"\brepa(?:y|ys|id|ying)\b",
+    r"\breimburs\w*",
+    r"\b(?:not|never) (?:\w+ )?(?:pay|spend) (?:anything|nothing|a thing)\b",
+    r"\b(?:get|gets|getting|got) (?:it|them|everything|all of it|your money|the money|the cost) (?:all )?back\b",
+    r"\bout[- ]of[- ](?:your |his |her |their |the )?pocket\b",
+    r"\bkuch (?:bhi )?nahi (?:dena|dene|dega|degi|bharna|bharni)\b",
+    r"\b(?:poora|pura|poori|puri) (?:paisa|paise|amount|raqam|kharcha)\b",
     # Roman-script Hindi
     r"\bpakk[aei]\b",
     r"\bzaroor (?:milega|milegi|milenge|hoga|hogi|ho jayega|ho jaayega)\b",
@@ -149,6 +173,31 @@ AUTHORITY: tuple[Pattern[str], ...] = tuple(re.compile(p) for p in (
     r"\b(?:insurance |the )?regulat(?:or|ory|ion|ed)\w*",
     r"\binsurance (?:\w+ ){0,4}authority\b",
     r"\b(?:authoris|authoriz)\w*",
+    r"\b(?:approved|certified|licensed|appointed) by (?:the )?(?:government|regulator|irdai|rbi)\b",
+    r"\bgovernment[- ](?:approved|appointed|authorised|authorized)\b",
+    # Gate round 6: the regulator's older name, its long name, and claims of a government or licensing backing.
+    r"\birda\b",
+    r"\binsurance (?:regulatory (?:and development )?)?authority\b",
+    r"\bwatchdog\w*",
+    r"\bgovernment[- ]?(?:backed|run|scheme\w*|supervis\w*|bod(?:y|ies)|owned|undertaking|partner\w*|agency)\b",
+    r"\bunder (?:the )?government\b",
+    r"\b(?:licensed|registered|certified|accredited) (?:insurance )?(?:broker|agent|intermediar\w*|partner|advis[eo]r)s?\b",
+    r"\bregistered with\b",
+    r"\bofficial (?:partner|agent|broker|representative)s?\b",
+    # Gate round 7: the next most likely forms of the same claims.
+    r"\bregulated\b",
+    r"\bgovt\b",
+    r"\bgovernment[- ]?(?:certified|recogni[sz]ed|sponsored|regulated|licensed|accredited)\b",
+    r"(?<![a-z])i\.? ?r\.? ?d\.? ?a(?:\.? ?i)?\b",
+    r"\b(?:broking|broker'?s?|brokerage|insurance|agency|agent'?s?|intermediary|irda\w*) licen[cs]e\w*",
+    r"\b(?:hold|holds|have|has|got|with) (?:a |an |the |our |its |their )?(?:valid |full |official )?licen[cs]e\b",
+    r"\bstate[- ]?(?:backed|run|owned|approved|certified|sponsored|recogni[sz]ed|regulated)\b",
+    r"\bministr(?:y|ies)\b",
+    r"\baccredit\w*",
+    # Gate round 8: the bare licence words.
+    r"\blicen[cs]ed\b",
+    r"\b(?:our|a|an|the|its|their|my) licen[cs]e\b",
+    # From the parent branch's own review fix (PR #29): kept alongside, so neither list is loosened.
     r"\b(?:approved|certified|licensed|appointed|registered|supervised|regulated|backed) by (?:the )?(?:government|"
     r"regulator|irdai?|rbi|state)\b",
     r"\bgovernment[- ](?:approved|appointed|authorised|authorized|backed|run|owned|scheme|supervised|supervision|"

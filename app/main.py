@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__, db
 from app.config import WEB_DIR, check_startable, get_settings
 from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware, new_link_generation_if_the_book_is_empty
+from app.tenancy import TenantScopeMiddleware, configured_tenant_ids, pinned_tenant_id, tenant_scope
 
 log = logging.getLogger("renewals")
 
@@ -74,23 +75,29 @@ def _optional_module(name: str) -> Any | None:
 
 
 def _start_data(problems: list[str]) -> None:
-    """Fill an empty database: the seeder if it exists, otherwise the feed import."""
+    """Fill the demo with its established cast and import synthetic tenant feeds."""
     try:
-        seed = _optional_module("app.seed")
-        if seed is not None and hasattr(seed, "seed_if_empty"):
-            new_link_generation_if_the_book_is_empty()  # RR-101: no link of an earlier book opens the new one
-            seed.seed_if_empty()
-            return
-        importer = _optional_module("app.v2.importer")
-        if importer is None or not hasattr(importer, "import_due"):
-            return
-        conn = db.connect()
-        try:
-            if conn.execute("SELECT 1 FROM renewals LIMIT 1").fetchone() is None:
-                with db.transaction(conn):
-                    importer.import_due(conn)
-        finally:
-            conn.close()
+        tenant_ids = (get_settings().tenant_id,) if pinned_tenant_id() else configured_tenant_ids()
+        for tenant_id in tenant_ids:
+            with tenant_scope(tenant_id):
+                # RR-101: no link of an earlier book opens the new one. The generation file sits
+                # beside each tenant's own database, so this is per tenant.
+                new_link_generation_if_the_book_is_empty()
+                if tenant_id == "demo":
+                    seed = _optional_module("app.seed")
+                    if seed is not None and hasattr(seed, "seed_if_empty"):
+                        seed.seed_if_empty()
+                        continue
+                importer = _optional_module("app.v2.importer")
+                if importer is None or not hasattr(importer, "import_due"):
+                    continue
+                conn = db.connect()
+                try:
+                    if conn.execute("SELECT 1 FROM renewals LIMIT 1").fetchone() is None:
+                        with db.transaction(conn):
+                            importer.import_due(conn)
+                finally:
+                    conn.close()
     except Exception:
         log.exception("Loading the demo data failed. The app is running with what the database holds.")
         problems.append("demo data could not be loaded")
@@ -172,9 +179,11 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     app.state.problems = problems
     app.state.scheduler = None  # the running app.scheduler.Runner, set at start-up when the scheduler is on
 
-    # The middleware added last runs first: headers, then the body cap, then the access gate.
+    # The middleware added last runs first: headers, then the tenant scope, then the body cap,
+    # then the access gate. A refused tenant's 404 still carries the safety headers.
     app.add_middleware(AccessGateMiddleware)
     app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(TenantScopeMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.state.routers = _include_routers(app, problems)

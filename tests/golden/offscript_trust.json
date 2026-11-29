@@ -10,6 +10,9 @@
    "demo_steps": [],
    "turns": [
     {
+     "action": "remind"
+    },
+    {
      "owner": {
       "tap": "see_options",
       "title": "View policy details"
@@ -134,9 +137,6 @@
       "must_mention": [
        "20%"
       ],
-      "model_only": [
-       "must_mention"
-      ],
       "allowed_figures": [
        "@seed"
       ],
@@ -165,6 +165,9 @@
    ],
    "demo_steps": [],
    "turns": [
+    {
+     "action": "remind"
+    },
     {
      "owner": {
       "tap": "see_options",
@@ -240,6 +243,9 @@
    ],
    "demo_steps": [],
    "turns": [
+    {
+     "action": "remind"
+    },
     {
      "owner": {
       "tap": "see_options",
@@ -362,6 +368,9 @@
    "demo_steps": [],
    "turns": [
     {
+     "action": "remind"
+    },
+    {
      "owner": {
       "tap": "see_options",
       "title": "View policy details"
@@ -408,6 +417,9 @@
    ],
    "demo_steps": [],
    "turns": [
+    {
+     "action": "remind"
+    },
     {
      "owner": {
       "tap": "see_options",
@@ -463,6 +475,9 @@
    ],
    "demo_steps": [],
    "turns": [
+    {
+     "action": "remind"
+    },
     {
      "owner": {
       "tap": "see_options",
@@ -583,6 +598,9 @@
    "demo_steps": [],
    "turns": [
     {
+     "action": "remind"
+    },
+    {
      "owner": {
       "text": "what is the weather in Delhi today?"
      },
@@ -632,6 +650,9 @@
    ],
    "demo_steps": [],
    "turns": [
+    {
+     "action": "remind"
+    },
     {
      "owner": {
       "tap": "see_options",

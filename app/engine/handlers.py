@@ -118,6 +118,24 @@ def _not_available(conn: sqlite3.Connection, renewal: dict[str, Any]) -> None:
         outbound.send(conn, renewal["id"], cards.unknown_option(lang))
 
 
+def show_current_step(conn: sqlite3.Connection, renewal_id: int, *, via: str) -> None:
+    """The card of the owner's step, sent again for typed text (RR-119): the summary of the chosen insurer,
+    or the standard price card. Changes no state and chooses nothing."""
+    renewal = _renewal(conn, renewal_id)
+    if renewal["state"] == "insurer_chosen":
+        found = _own_quote(conn, renewal_id, renewal["chosen_quote_id"])
+        if found is not None and not _expired(found[1]):
+            quote, quote_set = found
+            outbound.send_all(conn, renewal_id, cards.summary_card(renewal, quote, quote_set, cards.language_of(renewal)))
+            return
+    show_options(conn, renewal_id, via=via, actor="owner")
+
+
+def not_available(conn: sqlite3.Connection, renewal: dict[str, Any]) -> None:
+    """The fixed answer to a tap that may not act at this step (the engine's refusal of a tap, RR-102)."""
+    _not_available(conn, renewal)
+
+
 def _link_has_run_out(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
     """While a payment is open and its link has run out with the price hold, every tap gets the one fixed
     card (PRD 4.9): the prices on the old cards are no longer held. True when that card was sent."""

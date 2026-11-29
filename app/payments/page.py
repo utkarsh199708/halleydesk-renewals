@@ -8,12 +8,11 @@ the customer's platform (v2.0) and says so.
 
 from __future__ import annotations
 
-import json
-from functools import lru_cache
 from html import escape
 from typing import Any
 
-from app.config import DEFAULT_PARTNER_NAME, ROOT
+from app.config import DEFAULT_PARTNER_NAME
+from app.quotes import catalog
 
 DEMO_LABEL = "DEMO. Simulated payment. No money moves."
 
@@ -62,15 +61,9 @@ def mask_registration(registration: str) -> str:
     return "•" * len(text)
 
 
-@lru_cache(maxsize=1)
-def _insurer_names() -> dict[str, str]:
-    data = json.loads((ROOT / "app" / "data" / "insurer_panel.json").read_text(encoding="utf-8"))
-    return {item["code"]: item["name"] for item in data.get("insurers", [])}
-
-
 def insurer_name(code: str) -> str:
     """The insurer's name as plain text (never a logo). An unknown code is shown as it is."""
-    return _insurer_names().get(code, code)
+    return catalog.insurer_name(code)
 
 
 def _shell(title: str, body: str) -> str:

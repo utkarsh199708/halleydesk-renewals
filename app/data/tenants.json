@@ -1,0 +1,32 @@
+{
+  "default_tenant": "demo",
+  "tenants": {
+    "demo": {
+      "broker_name": "Demo Motors Insurance Broking",
+      "brand_name": "Demo Motors",
+      "dealer_group_name": "Demo Motors Dealer Group",
+      "insurer_panel": "insurer_panel.json",
+      "dealers": "dealers.json",
+      "vehicles": "vehicles.json",
+      "renewals_feed": "v2_renewals_due.json"
+    },
+    "orchid-mobility": {
+      "broker_name": "Orchid Mobility Insurance (sample broker)",
+      "brand_name": "Orchid Mobility (sample brand)",
+      "dealer_group_name": "Orchid City Dealer Group (sample)",
+      "insurer_panel": "tenants/orchid_insurer_panel.json",
+      "dealers": "tenants/orchid_dealers.json",
+      "vehicles": "tenants/orchid_vehicles.json",
+      "renewals_feed": "tenants/orchid_renewals_due.json"
+    },
+    "cedar-auto": {
+      "broker_name": "Cedar Auto Cover (sample broker)",
+      "brand_name": "Cedar Auto (sample brand)",
+      "dealer_group_name": "Cedar Regional Dealer Group (sample)",
+      "insurer_panel": "tenants/cedar_insurer_panel.json",
+      "dealers": "tenants/cedar_dealers.json",
+      "vehicles": "tenants/cedar_vehicles.json",
+      "renewals_feed": "tenants/cedar_renewals_due.json"
+    }
+  }
+}

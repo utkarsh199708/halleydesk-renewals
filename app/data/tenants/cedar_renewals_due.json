@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "renewal_id": "CED-RNW-000112",
+      "policy": {"policy_number": "DEMO-BAJAJ_ALLIANZ-2026-000112", "insurer_code": "BAJAJ_ALLIANZ", "cover_type": "comprehensive", "start_date": "2025-12-02", "expiry_date": "2026-12-02", "idv": 950000, "ncb_percent": 30, "addons": ["zero_dep", "roadside_assistance"], "claims_in_term": 0},
+      "vehicle": {"registration_number": "CED0AA0112", "make": "Cedar", "model": "A1", "variant": "Field", "fuel": "diesel", "cubic_capacity": 1498, "manufacture_year": 2023, "registration_date": "2023-12-02", "rto_code": "MH01", "ex_showroom_price": 1120000},
+      "customer": {"customer_id": "CED-CUS-000112", "full_name": "Sample Owner 112", "mobile_e164": "+910000000112", "email": "sample.owner112@example.com", "preferred_language": "en", "whatsapp_opt_in": true, "opt_in_at": "2025-12-02T10:00:00+05:30", "opt_in_source": "synthetic dealer form"},
+      "dealer": {"dealer_code": "CED-101", "dealer_name": "Cedar North (sample dealer)", "city": "Mumbai", "brand_tier": "passenger", "workshop_cashless_insurers": ["BAJAJ_ALLIANZ", "NEW_INDIA"]},
+      "kyc": {"status": "on_record"},
+      "_demo": {"expires_in_days": 30, "scenario": "synthetic_cedar_renewal"}
+    },
+    {
+      "renewal_id": "CED-RNW-000113",
+      "policy": {"policy_number": "DEMO-DIGIT_GENERAL-2026-000113", "insurer_code": "DIGIT_GENERAL", "cover_type": "comprehensive", "start_date": "2025-12-06", "expiry_date": "2026-12-06", "idv": 1510000, "ncb_percent": 25, "addons": [], "claims_in_term": 0},
+      "vehicle": {"registration_number": "CED0AA0113", "make": "Cedar", "model": "E2", "variant": "Current", "fuel": "electric", "cubic_capacity": 0, "manufacture_year": 2024, "registration_date": "2024-12-06", "rto_code": "MH01", "ex_showroom_price": 1790000},
+      "customer": {"customer_id": "CED-CUS-000113", "full_name": "Sample Owner 113", "mobile_e164": "+910000000113", "email": "sample.owner113@example.com", "preferred_language": "hi", "whatsapp_opt_in": true, "opt_in_at": "2025-12-06T10:00:00+05:30", "opt_in_source": "synthetic dealer form"},
+      "dealer": {"dealer_code": "CED-102", "dealer_name": "Cedar South (sample dealer)", "city": "Pune", "brand_tier": "luxury", "workshop_cashless_insurers": ["DIGIT_GENERAL", "ROYAL_SUNDARAM"]},
+      "kyc": {"status": "on_record"},
+      "_demo": {"expires_in_days": 40, "scenario": "synthetic_cedar_renewal"}
+    }
+  ]
+}

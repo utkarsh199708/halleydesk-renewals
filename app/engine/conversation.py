@@ -20,7 +20,12 @@ the messages back when they type START. A clear instruction to stop, and the Sto
 opt out at once. A message that may ask us to stop and is not clear opts nobody out: it gets one
 fixed card with two rows, "Yes, stop all messages" and "No, keep them", and only a tap on a row of
 a card that is open acts. A typed "yes" does not. A wish for a break that ends gets one fixed
-reply. None of this reaches the assistant, and the assistant can do none of it.
+reply. None of this reaches the assistant, and the assistant can do none of it. Two cases are asked about with
+the card rather than acted on (RR-119, RR-128): a stop next to a wish to renew ("dont send me reminders, I will
+renew now", only while the renewal can still be renewed), which also gets the standard price card, and on a
+closed renewal a break that opens with STOP. A tap counts only when its id was on the last card sent, except
+Remind me later and Talk to a person (``ANY_CARD_TAPS``, RR-102), and a Choose row, View policy details,
+Compare, See all and Help me choose, which need any card of this conversation; any other is refused as ``unknown_tap``.
 
 Two more things are decided in code and never reach the assistant. While a person holds the
 conversation, typed text is stored and a tap gets one fixed line (the buttons are paused, a
@@ -46,6 +51,7 @@ from app.channel import templates
 from app.engine import cards, consent, grievance, registry, state
 from app.engine import send as outbound
 from app.models import AssistantReply, InboundMessage, MessageMeta, OutboundMessage, PaymentEvent, TurnContext
+from app.policy.posp import REFUSAL as NO_PERSON_REFUSAL, posp_line
 from app.quotes import catalog
 
 log = logging.getLogger("renewals.engine")
@@ -65,9 +71,24 @@ when that list also has a snooze row to give (``handlers_more.snooze_on_offer``)
 
 REASON_ASKED = "asked for a person"
 REASON_TAKEOVER = "an operator took over"
+REASON_ASKED_OPTED_OUT = "owner is opted out and asked for a person"
 REASON_PAID_NOT_ISSUED = "payment confirmed but the policy could not be issued"
+REASON_NO_PERSON = (
+    "payment confirmed but the policy could not be issued: no qualified person (POSP or BQP) is named; "
+    "correct it in v2.0 and on this renewal's record, then issue the policy"
+)
+"""Fits the 200-character handoff cap whole. The full refusal text is raised by the issue call."""
 REASON_PAID_NOT_EXPECTED = "payment confirmed on a renewal that was not waiting for one"
 REASON_PAID_AFTER_HOLD = "paid after the hold ended"
+
+
+def _refusal_reason(refused: BaseException) -> str:
+    """The handoff reason for a refused issue.
+
+    The qualified-person refusal (RR-68) names the exact record fix an operator must make, so it is
+    surfaced to the person as a short reason that fits the handoff cap; any other refusal keeps the generic reason.
+    """
+    return REASON_NO_PERSON if str(refused) == NO_PERSON_REFUSAL else REASON_PAID_NOT_ISSUED
 
 _STATE_WORDS = {
     "due": "reminder not sent yet",
@@ -139,6 +160,7 @@ def raise_handoff(
     *,
     actor: str = "system",
     message: OutboundMessage | None = None,
+    notify_owner: bool = True,
 ) -> bool:
     """Hand the conversation to a person. Takes ``conn`` and never commits.
 
@@ -148,6 +170,7 @@ def raise_handoff(
     A payment link that is open is paused (audited as ``payment_link_paused``): the pay page takes
     no payment while a person holds the conversation, and the standard message says so.
     Returns False, and does nothing, when a person already holds the conversation.
+    ``notify_owner=False`` raises it on the console only and sends the owner nothing (an opted-out owner, RR-106).
     """
     renewal = _require(conn, renewal_id)
     if renewal["handled_by"] == "operator":
@@ -160,6 +183,8 @@ def raise_handoff(
     audit.record(conn, renewal_id, actor, "handoff_raised", {"reason": reason})
     paused = _pause_pay_link(conn, renewal, actor, reason)
     outbound.push_status(conn, renewal_id, "needs_person", {"reason": reason})
+    if not notify_owner:
+        return True
     standard = cards.handoff_message(renewal, cards.language_of(renewal), pay_link_paused=paused)
     outbound.send(conn, renewal_id, message or standard)
     return True
@@ -368,6 +393,119 @@ def _confirm_card_is_last(conn: sqlite3.Connection, renewal_id: int) -> bool:
 # --------------------------------------------------------------------------
 
 
+ANY_CARD_TAPS = ("remind_later", "talk_to_person")
+"""The taps that act from any card this conversation was sent (RR-102). Every other tap counts only when its
+id was on the last card sent: Remind me later, because PRD 4.8 outcome 4 tells the owner to tap it on the
+reminder message, and Talk to a person, because the owner can reach a person at any time (PRD 4.1 rule 5, 4.5).
+Stop reminders and the two rows of the confirm card are read before this, by their own rules (PRD 4.8), and a
+Choose row keeps the rule PRD 4.5 gives it (it counts when its row was on a card of this conversation, checked
+by the handler), so the owner can choose from the prices card after Compare or Help me choose."""
+CHOOSE_PREFIX = "choose:"
+EARLIER_CARD_TAPS = ("see_options", "compare", "see_all", "help_me_choose")
+"""Taps that only show prices or a comparison. Like a Choose row, each counts when it was on any card this
+conversation was sent: PRD 4.9 sends the owner back to View policy details for today's prices, and a price hold
+that has ended is re-priced from View policy details, Compare or See all on an old card (``app.engine.reprice``).
+A tap that closes, snoozes, re-prices a cover, confirms or hands over still needs the last card."""
+RENEW_STATES = ("reminded", "engaged", "quotes_shown", "insurer_chosen")
+"""Where a wish to renew can still be acted on, so a stop next to it is asked about (RR-119)."""
+
+
+def _tap_ids(kind: str, body: dict[str, Any]) -> set[tuple[str, str]]:
+    """The (tap kind, id) pairs one outbound message offers: its buttons as ``button``, its rows as ``list``."""
+    offered = {("button", str(item.get("id"))) for item in body.get("buttons", []) if item.get("id")}
+    offered |= {("list", str(item.get("id"))) for item in body.get("rows", []) if item.get("id")}
+    return offered
+
+
+OVERLAY_TAP_IDS = frozenset({
+    CONFIRM_YES_TAP_ID, CONFIRM_NO_TAP_ID,                       # the opt-out confirm card
+    "see_options", "talk_to_person",                             # the refusal line (``cards.unknown_option``)
+    "renewed_elsewhere", "sold", "stop_reminders",               # the Remind me later list, with its snooze rows
+})
+OVERLAY_PREFIXES = ("snooze:",)
+
+
+def _is_overlay(ids: set[tuple[str, str]]) -> bool:
+    """Is this card one that sits over the card the owner is on (the confirm card, a refusal, the Remind me
+    later list), rather than a step of the journey? Its rows count, and so does the card under it (RR-102 gate)."""
+    return bool(ids) and all(tap_id in OVERLAY_TAP_IDS or tap_id.startswith(OVERLAY_PREFIXES) for _, tap_id in ids)
+
+
+def last_card_taps(conn: sqlite3.Connection, renewal_id: int, before_id: int | None = None) -> set[tuple[str, str]]:
+    """What the last card offered: every (tap kind, id) pair of the most recent journey card, with the
+    messages sent together with it (since the owner's message before them), and of every overlay card sent
+    after it. Read only.
+
+    A card is often more than one message (a prices list and its buttons), and a typed question answered
+    in plain text between the card and the tap does not replace the card. Neither does an overlay: the confirm
+    card and its answer, the refusal of a stray tap, the Remind me later list (``_is_overlay``). ``before_id``
+    leaves out the tap being handled (it is stored first).
+    """
+    limit = int(before_id) if before_id is not None else 2**62
+    rows = conn.execute(
+        "SELECT id, direction, kind, body FROM messages WHERE renewal_id = ? AND id < ? ORDER BY id DESC LIMIT 400",
+        (renewal_id, limit),
+    ).fetchall()
+    offered: set[tuple[str, str]] = set()
+    found_journey = False
+    for row in rows:
+        if row["direction"] == "in":
+            if found_journey:
+                break
+            continue
+        ids = _tap_ids(row["kind"], db.from_json(row["body"], {}))
+        if not ids:
+            continue
+        offered |= ids
+        if not _is_overlay(ids):
+            found_journey = True
+    return offered
+
+
+def must_be_on_last_card(renewal: dict[str, Any], inbound: InboundMessage) -> bool:
+    """Does this tap count only when it was on the last card? Every tap but ``ANY_CARD_TAPS``, a Choose row and
+    ``EARLIER_CARD_TAPS`` (those need any card of this conversation: ``offered_in_conversation``)."""
+    tap_id = str(inbound.id or "")
+    return tap_id not in ANY_CARD_TAPS and tap_id not in EARLIER_CARD_TAPS and not tap_id.startswith(CHOOSE_PREFIX)
+
+
+def offered_in_conversation(conn: sqlite3.Connection, renewal_id: int, tap_id: str, before_id: int) -> bool:
+    """Was this id on any card this conversation was sent before the tap? Read only."""
+    rows = conn.execute(
+        "SELECT kind, body FROM messages WHERE renewal_id = ? AND direction = 'out' AND id < ?", (renewal_id, before_id)
+    ).fetchall()
+    return any(offered_id == tap_id for row in rows for _, offered_id in _tap_ids(row["kind"], db.from_json(row["body"], {})))
+
+
+def tap_on_last_card(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage, inbound_id: int) -> bool:
+    """Was this tap's id on the last card sent (as a button or a list row)? The kind of a confirm-card row is
+    checked on its own, before this (RR-102 finding 8)."""
+    tap_id = str(inbound.id or "")
+    return any(offered_id == tap_id for _, offered_id in last_card_taps(conn, renewal_id, inbound_id))
+
+
+def _refuse_tap(conn: sqlite3.Connection, renewal: dict[str, Any], inbound: InboundMessage, reason: str) -> None:
+    """A tap that may not act: audited as ``unknown_tap`` and answered with the fixed line; nothing changes."""
+    audit.record(conn, renewal["id"], "owner", "unknown_tap", {"tap_id": str(inbound.id)[:120], "reason": reason})
+    if renewal["state"] == "payment_pending" or renewal["state"] in state.FINISHED_STATES:
+        from app.engine.handlers import not_available  # late import: handlers imports this module
+
+        not_available(conn, renewal)  # the open link, the issued policy or the closed line
+        return
+    outbound.send(conn, renewal["id"], cards.unknown_option(cards.language_of(renewal), offer_options=True))
+
+
+def _cancel_snooze(conn: sqlite3.Connection, renewal: dict[str, Any], reason: str) -> None:
+    """Cancel a reminder the owner asked for (``snooze_until``), audited as ``snooze_cleared``. Never commits.
+
+    A browsing owner with a snooze is the one case the reminder gate still lets a reminder through for
+    (``reminders.blocked``); without it the owner's reply blocks the schedule (``OWNER_REPLIED``)."""
+    if not renewal.get("snooze_until"):
+        return
+    conn.execute("UPDATE renewals SET snooze_until = NULL WHERE id = ?", (renewal["id"],))
+    audit.record(conn, renewal["id"], "owner", "snooze_cleared", {"was": renewal["snooze_until"], "reason": reason})
+
+
 def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMessage) -> int:
     cursor = conn.execute(
         "INSERT INTO messages (renewal_id, direction, kind, category, body, answered_by, status, at)"
@@ -384,7 +522,12 @@ def _store_inbound(conn: sqlite3.Connection, renewal_id: int, inbound: InboundMe
 
 def _snooze_on_offer(renewal: dict[str, Any]) -> bool:
     """Has the Remind me later list a snooze row to give? In the policy's last day it has none (RR-16),
-    and the break reply must not point the owner to a choice that is not there."""
+    and the break reply must not point the owner to a choice that is not there.
+
+    This fails open on purpose. The only thing it decides is whether the break reply names
+    "Remind me later" as a button; it never touches consent or state. If working it out raises,
+    naming the choice is therefore the safe answer (as before RR-16).
+    """
     try:
         from app.engine import handlers_more  # late import: handlers_more imports this module
 
@@ -448,14 +591,39 @@ def _before_the_assistant(
         if inbound.kind == "text" and consent.is_opt_in(text):
             opt_in(conn, renewal_id)  # START: the one typed word that brings the messages back
         else:
+            if (inbound.kind == "text" and consent.wants_person(text)) or (inbound.is_tap and inbound.id == "talk_to_person"):
+                # RR-106: a person sees the request on the console. The owner gets only the one stopped line
+                # (it names the dealer); a person already holding the conversation means no second handoff.
+                raise_handoff(conn, renewal_id, REASON_ASKED_OPTED_OUT, actor="owner", notify_owner=False)
             outbound.send(conn, renewal_id, cards.messages_stopped(renewal, lang), purpose=outbound.MESSAGES_STOPPED)
         return inbound_id, None
     intent = consent.opt_out_intent(text) if inbound.kind == "text" else None
-    if intent == consent.STOP or (inbound.is_tap and inbound.id == STOP_TAP_ID):
+    if intent == consent.STOP and renewal["state"] in RENEW_STATES and consent.wants_to_renew(text):
+        # "dont send me reminders, I will renew now. what is the price?" (RR-119): two wishes in one message.
+        # Nothing is stopped on the typed words: the confirm card asks about the stop (its tap acts), and the
+        # wish to renew gets the standard price card, built in code, so the answer does not depend on how an
+        # assistant reads the stop clause. A plain STOP never gets here, nor a renewal "elsewhere".
+        # The reminder part of the stop is honoured in code at once (review of PR #41): a reminder the owner had
+        # asked for (Remind me later) is cancelled, so the reply blocks the schedule as any reply does.
+        _cancel_snooze(conn, renewal, "the owner asked for no more reminders")
+        if not offer_opt_out_confirm(conn, renewal_id):
+            opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
+        elif renewal["handled_by"] != "operator":
+            # The owner's step comes again: the summary once an insurer is chosen (Confirm and pay stays on the
+            # last card), else the standard price card.
+            from app.engine.handlers import show_current_step  # late import: handlers imports this module
+
+            show_current_step(conn, renewal_id, via="mixed_stop_and_renew")
+        return inbound_id, None
+    elif intent == consent.STOP or (inbound.is_tap and inbound.id == STOP_TAP_ID):
         opt_out(conn, renewal_id, text or inbound.id or "")
         return inbound_id, None
     # The confirm card: an unclear message is asked about, and only a tap on a card that is open acts.
     # Like STOP it works while a person holds the conversation: the owner can stop at any time.
+    if inbound.is_tap and inbound.id in CONFIRM_TAP_IDS and inbound.kind != "list":
+        # The card's two choices are list rows; the same id sent as a button was never offered (RR-102).
+        _refuse_tap(conn, renewal, inbound, "a confirm-card row tapped as a button")
+        return inbound_id, None
     if inbound.is_tap and inbound.id in CONFIRM_TAP_IDS and answer_opt_out_confirm(conn, renewal_id, inbound.id, inbound.text):
         return inbound_id, None
     if intent == consent.CONFIRM:
@@ -494,6 +662,10 @@ def _before_the_assistant(
             audit.record(conn, renewal_id, "owner", "unknown_tap", {"tap_id": inbound.id})
             offer = renewal["state"] not in state.FINISHED_STATES
             outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=offer))
+        elif must_be_on_last_card(renewal, inbound) and not tap_on_last_card(conn, renewal_id, inbound, inbound_id):
+            _refuse_tap(conn, renewal, inbound, "not on the last card")
+        elif inbound.id in EARLIER_CARD_TAPS and not offered_in_conversation(conn, renewal_id, inbound.id, inbound_id):
+            _refuse_tap(conn, renewal, inbound, "never offered in this conversation")
         else:
             handler(conn, renewal_id, str(inbound.id))
         return inbound_id, None
@@ -508,6 +680,13 @@ def _before_the_assistant(
     # A closed renewal gets one fixed line and no assistant. After "Not my car" the number may have
     # changed hands, so nothing about the policy is read or repeated (PRD 4.9).
     if renewal["state"] == "closed":
+        if intent == consent.BREAK and consent.starts_with_stop(text):
+            # "STOP for now, message me next week" (RR-128): the break reply would name the policy, and the
+            # closed line would swallow the STOP. The confirm card asks, with no policy details; only its tap acts.
+            # Other breaks ("not today") keep the closed line.
+            if not offer_opt_out_confirm(conn, renewal_id):
+                opt_out(conn, renewal_id, text)  # the card could not be sent: fail safe, the owner is opted out
+            return inbound_id, None
         outbound.send(conn, renewal_id, cards.closed_text(lang))
         return inbound_id, None
 
@@ -613,9 +792,14 @@ def _after_the_assistant(conn: sqlite3.Connection, renewal_id: int, text: str, r
     if reply.handoff_reason:
         raise_handoff(conn, renewal_id, reply.handoff_reason, actor=actor)
     elif reply.show_options:
-        from app.engine import handlers
+        _show_price_card(conn, renewal_id, via="assistant", actor=actor, also=catalog.insurer_by_alias(text))
 
-        handlers.show_options(conn, renewal_id, via="assistant", actor=actor, also=catalog.insurer_by_alias(text))
+
+def _show_price_card(conn: sqlite3.Connection, renewal_id: int, **keywords: Any) -> bool:
+    """The standard price card, the one thing typed text may bring up besides information and a person (R-1)."""
+    from app.engine import handlers  # late import: handlers imports this module
+
+    return handlers.show_options(conn, renewal_id, **keywords)
 
 
 async def handle_inbound(
@@ -712,6 +896,7 @@ def _announce_issue(
             "policy_issued", renewal, insurer=policy["insurer_code"], policy_number=policy["policy_number"],
             period_start=policy["start_date"], period_end=policy["end_date"],
             document_url=_document_link(policy["id"]), document_name=f"{policy['policy_number']}.pdf",
+            person_line=posp_line(policy),
         )
         outbound.send(conn, renewal_id, message, detail={"policy_number": policy["policy_number"]})
 
@@ -746,10 +931,13 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     While a person holds the conversation the renewal stops at ``paid``: the payment is final
     (R-13) and the receipt goes out, but the policy waits for the hand-back (``release``). A
     handoff may be about the record itself (PRD 4.8), which is why the pay page is on hold; a
-    signed event that still arrives must not issue a policy on that record either.
+    signed event that still arrives must not issue a policy on that record either. When the issue
+    is refused (no qualified person, say) the renewal also stops at ``paid`` — never stranded at
+    ``payment_pending`` — so the hand-back can issue it once the record is fixed, and the refusal
+    reason is surfaced to the person, not only logged.
     """
     from app.payments.service import paid_after_hold
-    from app.policy.issue import issue_policy
+    from app.policy.issue import PolicyRefused, issue_policy
 
     policy: dict[str, Any] | None = None
     held = False
@@ -784,6 +972,8 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
                 conn, renewal_id, REASON_PAID_AFTER_HOLD, message=_hold_ended_receipt(conn, renewal_id, payment)
             )
         return "needs a person"
+
+    paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
     try:
         with db.transaction(conn):
             # One transaction: paid, the policy, issued. Committed before any message goes out (R-13).
@@ -801,18 +991,30 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             else:
                 policy = issue_policy(conn, payment["id"])
                 state.transition(conn, renewal_id, "issued", "system")
+    except PolicyRefused as refused:
+        # The transaction rolled the move to "paid" back; re-commit it so the renewal is not stuck
+        # at payment_pending with a paid payment, and hand it to a person with the reason why.
+        log.warning("The policy was refused for renewal %s: %s. The payment stands.", renewal_id, refused)
+        with db.transaction(conn):
+            state.transition(conn, renewal_id, "paid", "payment_provider")
+            _needs_person_after_payment(conn, renewal_id, _refusal_reason(refused))
     except Exception:
         log.exception("The policy could not be issued for renewal %s. The payment stands.", renewal_id)
         with db.transaction(conn):
+            state.transition(conn, renewal_id, "paid", "payment_provider")
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_ISSUED)
-        return "needs a person"
-    if held:
-        paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
-        _send_receipt(conn, renewal_id, payment)
-        _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
-        return "held for a person"
-    _announce_issue(conn, renewal_id, payment, policy)
-    return "issued"
+    else:
+        if held:
+            _send_receipt(conn, renewal_id, payment)
+            _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
+            return "held for a person"
+        _announce_issue(conn, renewal_id, payment, policy)
+        return "issued"
+
+    # The payment stands and a person has it; the receipt and the "paid" status still go out (R-13).
+    _send_receipt(conn, renewal_id, payment)
+    _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
+    return "needs a person"
 
 
 def _hold_ended_receipt(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any]) -> OutboundMessage:
@@ -841,7 +1043,7 @@ def _issue_held_policy(conn: sqlite3.Connection, renewal_id: int) -> str | None:
     Returns None when there is nothing held (the renewal is not at ``paid``, or has its policy), else
     what was done. A failure brings the person back in; the payment stands.
     """
-    from app.policy.issue import issue_policy
+    from app.policy.issue import PolicyRefused, issue_policy
 
     try:
         with db.transaction(conn):
@@ -855,6 +1057,11 @@ def _issue_held_policy(conn: sqlite3.Connection, renewal_id: int) -> str | None:
             payment = dict(found)
             policy = issue_policy(conn, payment["id"])
             state.transition(conn, renewal_id, "issued", "system")
+    except PolicyRefused as refused:
+        log.warning("The held policy was refused for renewal %s: %s. The payment stands.", renewal_id, refused)
+        with db.transaction(conn):
+            _needs_person_after_payment(conn, renewal_id, _refusal_reason(refused))
+        return "needs a person"
     except Exception:
         log.exception("The held policy could not be issued for renewal %s. The payment stands.", renewal_id)
         with db.transaction(conn):

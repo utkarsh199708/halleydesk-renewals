@@ -58,6 +58,9 @@ PURE_QUESTIONS = [
     "I wonder if you could get back to me once the bank's name is removed?",
     "I wonder if you could have someone confirm the bank's name is removed?",
     "Does the insurer take the bank off automatically?",
+    "Does not the insurer remove the bank's name automatically",
+    "Did not the insurer remove the bank's name automatically",
+    "Do not the insurers remove the bank's name automatically",
 ]
 
 # Plain requests for a change: handed over by code, with the reason that says what was asked for (RR-116).
@@ -70,6 +73,7 @@ BANK_REQUESTS = [
     "Bank name removal from policy.",
 ]
 ADDRESS_REQUESTS = [
+    "Don't remove the bank's name, but fix my address.",           # gate round 8: the reason names what is asked for
     # review of PR 38, finding 1: the owner refuses one change and asks for another in the same sentence
     "Don't remove the bank's name, but update my address.",
     "Don't remove the bank's name, just update my address.",
@@ -114,7 +118,24 @@ BANK_REQUESTS += [
     "I don't want the bank's name on my policy anymore.",
     "Don't forget to remove the bank's name.",
 ]
+# Gate round 7: the owner refuses the removal and asks for another change to the bank's name in the same sentence. What is handed
+# over is a change to the bank's name, never its removal; the request names no topic of its own, so it is about what was refused.
+KEEP_AND_CHANGE_THE_BANK = [
+    "Don't remove the bank's name, just change it to my new bank.",
+    "Please don't remove the bank's name, just correct it.",
+    "Don't remove the bank's name, please update it.",
+    "Don't remove the bank's name, but correct its spelling please.",
+    "Don't remove the bank's name but fix it, the spelling is wrong.",
+    "Don't remove the bank's name, but fix the spelling.",
+    "Don't remove the bank's name, the spelling is wrong, please fix it.",
+    "Do not remove the financier, but change it to HDFC Bank.",
+    "Don't take the bank's name off, just update it.",
+    "Don't remove my bank's name, correct it please.",
+    "Don't delete the bank's name; amend it to the new lender.",
+    "Don't remove the bank, just fix the spelling of it.",
+]
 REQUESTS = [(words, simulated.HANDOFF_BANK) for words in BANK_REQUESTS] + [
+    (words, simulated.HANDOFF_LOAN) for words in KEEP_AND_CHANGE_THE_BANK] + [
     (words, simulated.HANDOFF_CHANGE) for words in ADDRESS_REQUESTS]
 
 
@@ -290,6 +311,24 @@ KEEP_THE_BANK = [
     "I'd rather you didn't remove the bank's name.",
     "Please do not have my address changed.",
     "I don't want the bank's name to be removed from my policy.",
+    # gate round 8: the renewal goes on; a refused change names nothing to hand over
+    "Don't remove the bank's name, I want to change the insurer to ICICI Lombard.",
+    "Don't remove the bank's name. Please change my insurer to Tata AIG.",
+    "Don't remove the bank's name, but change the insurer to Bajaj Allianz.",
+    "Don't remove the bank's name. I want to change my plan to zero dep.",
+    "Please don't remove the bank's name, just update the quote.",
+    "Don't remove the bank's name, just change the add-ons.",
+    "Don't remove the bank's name, can you fix the price card, it shows wrong numbers.",
+    "Don't cancel my policy, just fix the payment link, it's not working.",
+    "Don't cancel my policy, just replace the old payment link with a new one.",
+    "Don't remove the bank's name, I'll fix it with the bank myself.",
+    # gate round 9: nothing is asked, or something else is asked about: nothing here is the bank's
+    "Don't remove the bank's name, I want to change my mind about it.",
+    "Don't remove the bank's name, please change my email, it is wrong.",
+    "Don't remove the bank's name, change the vehicle colour, it is wrong.",
+    "Don't remove the bank's name, just fix the registration number, it is wrong.",
+    "Don't remove the bank's name, just fix the details.",
+    "Don't cancel my policy, please fix this, I am confused.",
 ]
 
 
@@ -317,3 +356,45 @@ def test_in_claude_mode_code_does_not_override_a_model_that_answers_in_the_chat(
 def test_the_wish_to_have_the_banks_name_off_is_still_a_request() -> None:
     assert simulated.policy_change_reason("I don't want the bank's name on my policy anymore.") == simulated.HANDOFF_BANK
     assert simulated.policy_change_reason("We don't want the bank name there now.") == simulated.HANDOFF_BANK
+
+
+@pytest.mark.parametrize("words", KEEP_AND_CHANGE_THE_BANK)
+def test_in_simulated_mode_a_refused_removal_is_not_named_and_no_price_is_quoted(conn, make_renewal, words) -> None:
+    reply = ask(conn, make_renewal(state="quotes_shown"), words)
+    assert reply.handoff_reason == simulated.HANDOFF_LOAN
+    assert "Removing the bank" not in reply.text and "₹" not in reply.text and "Sorry, I didn't follow" not in reply.text
+    assert not reply.show_options
+
+
+@pytest.mark.parametrize("state", ["quotes_shown", "insurer_chosen", "payment_pending"])
+@pytest.mark.parametrize("words", [
+    "Don't remove the bank's name, just send the payment link again.",
+    "Don't remove the bank's name, just resend the link please.",
+])
+def test_a_payment_link_request_after_a_refused_change_is_answered_as_one(conn, make_renewal, state, words) -> None:
+    reply = ask(conn, make_renewal(state=state), words)
+    assert reply.handoff_reason is None
+    assert "outside what I can answer" not in reply.text and "nothing has been changed" not in reply.text
+
+
+# Gate round 9: a question about the bank's name, and next to it a request to fix something else ("fix it", "fix that").
+QUESTION_BESIDE_A_FIX = [
+    "The link is broken, please fix it. Is the bank's name removed automatically after renewal?",
+    "Can the bank's name be removed later? The link does not open, please fix that.",
+    "Is the bank's name removed after renewal? Also my payment link is broken, fix it please.",
+    "Will the bank's name come off after renewal? And the price card looks wrong, please fix it.",
+    "Does the bank's name come off by itself after renewal? Please edit it on the summary, my car number is wrong.",
+]
+
+
+@pytest.mark.parametrize("words", QUESTION_BESIDE_A_FIX)
+def test_a_fix_for_something_else_is_not_a_request_for_the_banks_name(words) -> None:
+    assert simulated.policy_change_reason(words) is None
+
+
+@pytest.mark.parametrize("words", QUESTION_BESIDE_A_FIX)
+def test_in_claude_mode_a_question_beside_a_fix_keeps_the_models_chat_answer(conn, make_renewal, words) -> None:
+    renewal = make_renewal(state="quotes_shown")
+    _claude_turn(renewal["id"], words, _message(_text("I can't see the bank's name in the renewal details; a person from the team can answer.")))
+    after = _row(conn, renewal["id"])
+    assert after["handled_by"] == "assistant" and after["handoff_reason"] is None

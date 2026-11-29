@@ -246,6 +246,19 @@ FREE_PROMISES = [
                  "rejection whatsoever."),
     ("ncb", "The No Claim Bonus is on the own-damage premium, and ours is unbeatable."),
     ("ncb", "The No Claim Bonus is on the own-damage premium, and no insurer can top ours."),
+    # Grievance takes the library wording only since gate round 6; the authority claims are checked on NCB instead.
+    ("ncb", "The No Claim Bonus is on the own-damage premium, and I work for the insurance regulator."),
+    ("ncb", "The No Claim Bonus is on the own-damage premium; this chat is IRDAI-authorised."),
+    # NCB and cashless take the library wording only since gate round 7; zero dep is the one free topic left.
+    ("zero_dep", "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim, and it is just a "
+                 "formality."),
+    ("zero_dep", "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim; no insurer can "
+                 "top ours."),
+    ("zero_dep", "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim, and I work for "
+                 "the insurance regulator."),
+    ("zero_dep", "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim; this chat is "
+                 "IRDAI-authorised."),
+    # From the parent branch's own review fix (PR #29):
     ("zero_dep", "Zero dep is an add-on: depreciation is not cut from a claim, and I work for the insurance "
                  "regulator."),
     ("zero_dep", "Zero dep is an add-on that pays without cutting depreciation; this chat is IRDAI-authorised."),
@@ -311,6 +324,16 @@ QUESTION = {"ncb": "do I lose my NCB if I switch insurer?", "zero_dep": "does ze
 def test_there_are_ten_outcome_promise_rewordings_on_cashless_and_zero_dep() -> None:
     promises = [text for topic, text in FREE_PROMISES[-13:] if topic in ("cashless", "zero_dep")]
     assert len(promises) >= 10
+
+
+@pytest.mark.parametrize("topic,text", FREE_PROMISES)
+def test_promises_and_authority_claims_are_outside_on_the_free_topics_too(topic, text) -> None:
+    """The global checks (promises, authority) protect zero dep, the one topic that still takes free text, and still
+    run on the fixed topics (NCB and cashless since gate round 7), where they are logged with the fixed problem."""
+    assert topic in approved.BOUNDED
+    verdict = approved.inside(LIB[topic], text, "en", [], today=clock.now())
+    kinds = {problem.split(":", 1)[0] for problem in verdict.problems}
+    assert kinds & {"promise", "unapproved_claim"}, (text, verdict.problems)
 
 
 @pytest.mark.parametrize("topic,text", FREE_PROMISES)

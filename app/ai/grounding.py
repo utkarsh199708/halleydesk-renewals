@@ -121,6 +121,9 @@ ADVICE_AND_PRESSURE = (
     "salah yahi", "sujhav", "sahi rahega", "sahi rahegi", "sahi rahenge", "accha rahega", "achha rahega", "acha rahega",
     "behtar rahega", "behtar rahegi", "turant renew", "turant kar", "turant le", "abhi renew kar", "aaj hi renew",
     "aaj hi kar", "aaj hi le", "der ho jaayegi", "der ho jayegi",
+    # RR-113: close siblings of the phrases above
+    "if it were me", "if i were in your shoes", "don't put it off", "do not put it off", "don't hold off", "do not hold off",
+    "late mat", "wait mat", "intezaar mat", "intezar mat", "der na kijiye", "der na karo",
 )
 """Other everyday ways of giving advice or pressing the owner. Banned like the words of FR-19.
 

@@ -8,7 +8,8 @@ A key that a language does not have falls back to English.
 Each builder returns ``OutboundMessage`` objects that pass the channel limits:
 at most 3 buttons, 10 list rows, 1,024 characters of text, 20 characters for a
 button title and 24 for a row title. A card whose text would run over is sent as
-two messages; the buttons or the list go on the last one.
+text messages: a plain text message may hold 4,096 characters, the message that carries the buttons or
+the list 1,024. The text is never cut inside a sentence, and the controls go on the last message.
 """
 
 from __future__ import annotations
@@ -18,11 +19,12 @@ from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Sequence
 
 from app import clock
-from app.channel.limits import MAX_BODY, MAX_BUTTON_TITLE, MAX_BUTTONS, MAX_LIST_ROWS, MAX_ROW_TITLE
+from app.channel.limits import MAX_BODY, MAX_BUTTON_TITLE, MAX_BUTTONS, MAX_LIST_ROWS, MAX_ROW_TITLE, MAX_TEXT
 from app.channel.templates import format_date, rupees
 from app.config import get_settings
 from app.db import from_json
 from app.models import Button, ListRow, OutboundMessage, Quote, QuoteSet, RenewalDue
+from app.policy.posp import posp_line
 from app.quotes import catalog, compare, rules
 
 DEFAULT_LANGUAGE = "en"
@@ -369,8 +371,12 @@ def _count(value: float | int) -> str:
 # --------------------------------------------------------------------------
 
 
-def split_text(text: str, limit: int = MAX_BODY) -> list[str]:
-    """Cut long text into pieces of at most ``limit`` characters, at a line, sentence or word end."""
+def split_text(text: str, limit: int = MAX_TEXT) -> list[str]:
+    """Cut long text into pieces of at most ``limit`` characters, at a line, sentence or word end.
+
+    The default is the length of a plain WhatsApp text message, so an answer of up to 4,096 characters goes
+    out as one message instead of two or three.
+    """
     pieces: list[str] = []
     rest = (text or "").strip()
     while len(rest) > limit:
@@ -390,14 +396,18 @@ def split_text(text: str, limit: int = MAX_BODY) -> list[str]:
 
 
 def _pack(paragraphs: Sequence[str], limit: int = MAX_BODY) -> list[str]:
-    """Join paragraphs with line breaks into as few texts of at most ``limit`` characters as possible."""
+    """Join paragraphs with line breaks into as few texts of at most ``limit`` characters as possible.
+
+    A line break is put only between two paragraphs. A paragraph longer than ``limit`` is cut at a sentence or
+    word end into pieces that each start a message of their own, so no line break is ever added inside one.
+    """
     texts: list[str] = []
     current = ""
     for paragraph in paragraphs:
-        for piece in split_text(paragraph, limit):
+        for index, piece in enumerate(split_text(paragraph, limit)):
             if not current:
                 current = piece
-            elif len(current) + 1 + len(piece) <= limit:
+            elif index == 0 and len(current) + 1 + len(piece) <= limit:
                 current = f"{current}\n{piece}"
             else:
                 texts.append(current)
@@ -405,6 +415,35 @@ def _pack(paragraphs: Sequence[str], limit: int = MAX_BODY) -> list[str]:
     if current:
         texts.append(current)
     return texts
+
+
+def _text_pieces(paragraphs: Sequence[str]) -> list[str]:
+    """The paragraphs as the texts of one card, fewest messages first, no sentence cut.
+
+    A card that fits in one message, or in two of 1,024 characters, is packed as it always was. A longer
+    one puts its closing paragraphs in the last message (it carries the controls, so 1,024 characters at
+    most) and everything before them in plain text messages of up to 4,096 characters each. Lines are
+    joined only between paragraphs; when the closing paragraph is itself too long, its first part is
+    put back together with spaces, as it was written, and the last 1,024 characters or fewer stay with the controls.
+    """
+    packed = _pack(paragraphs, MAX_BODY) or [""]
+    if len(packed) <= 2:
+        return packed
+    head = [paragraph for paragraph in paragraphs if paragraph and paragraph.strip()]
+    last = head.pop()
+    tail: list[str] = []
+    if len(last) > MAX_BODY:
+        pieces = split_text(last, MAX_BODY)
+        tail = [pieces[-1]]
+        head.append(" ".join(pieces[:-1]))
+    else:
+        tail = [last]
+        size = len(last)
+        while head and size + 1 + len(head[-1]) <= MAX_BODY:
+            size += 1 + len(head[-1])
+            tail.insert(0, head.pop())
+    texts = _pack(head, MAX_TEXT) + ["\n".join(tail)]
+    return texts if len(texts) < len(packed) else packed
 
 
 def _messages(
@@ -417,7 +456,8 @@ def _messages(
     link_url: str | None = None,
 ) -> list[OutboundMessage]:
     """The paragraphs as one message, or more when the text is long; the controls go on the last."""
-    texts = _pack(paragraphs) or [""]
+    controls = bool(rows or link_url or buttons)
+    texts = _text_pieces(paragraphs) if controls else (_pack(paragraphs, MAX_TEXT) or [""])
     messages = [OutboundMessage(kind="text", category="session", text=text) for text in texts[:-1]]
     last = texts[-1]
     if rows:
@@ -754,8 +794,11 @@ def summary_card(
         ),
         text_for("summary.premium", lang, premium=rupees(quote.premium.total or 0)),
         text_for("summary.kyc", lang),
-        text_for("summary.hold", lang, hold=hold_text(quote_set.valid_until)),
     ]
+    person = posp_line(renewal_row)
+    if person:
+        paragraphs.append(person)
+    paragraphs.append(text_for("summary.hold", lang, hold=hold_text(quote_set.valid_until)))
     buttons = [
         _button("confirm_pay", "button.confirm_pay", lang),
         _button("change", "button.change", lang),

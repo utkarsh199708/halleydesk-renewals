@@ -383,7 +383,9 @@ def test_with_the_flag_on_help_me_choose_shows_no_sample_figure(conn, make_renew
 @pytest.mark.parametrize("sort, sample", [("claims", "91.8"), ("garages", "16,000")])
 def test_with_the_flag_off_the_sorted_card_still_sorts_on_sample_figures(conn, make_renewal, monkeypatch, sort, sample) -> None:
     monkeypatch.setenv("RENEWALS_HELP_ME_CHOOSE_ROW", "on")
-    assert sample in _shown_text(_tap(_reminded(make_renewal)["id"], f"sort:{sort}"))
+    renewal = _reminded(make_renewal)
+    _tap(renewal["id"], "choose_for")  # RR-102: the sort buttons are on the question card this row opens
+    assert sample in _shown_text(_tap(renewal["id"], f"sort:{sort}"))
 
 
 @pytest.mark.parametrize("sort, sample", [("claims", "91.8"), ("garages", "16,000")])
@@ -391,6 +393,7 @@ def test_with_the_flag_on_the_sorted_card_is_in_price_order_with_no_sample_figur
     monkeypatch.setenv("RENEWALS_HELP_ME_CHOOSE_ROW", "on")
     monkeypatch.setenv(FLAG, "on")
     renewal = _reminded(make_renewal)
+    _tap(renewal["id"], "choose_for")  # RR-102: the sort buttons are on the question card this row opens
     sent = _tap(renewal["id"], f"sort:{sort}")
     text = _shown_text(sent)
     assert sample not in text and "sample figure" not in text and "samples, not published" not in text

@@ -246,7 +246,7 @@ def test_rohan_mehta_renews_from_reminder_to_policy(demo: Demo, conn: Any, clien
     assert len(told) == 1 and "do not see a payment" in told[0]["body"]["text"]
     assert demo.state(rohan) == "payment_pending"
     assert counts(conn, rohan) == {"policies": 0, "paid_payments": 0, "payments": 1, "renewed_policy_rows": 0}
-    assert not any(item["template_name"] in ("payment_received", "policy_issued") for item in demo.messages(rohan))
+    assert not any(item["template_name"] in ("payment_received", "policy_issued", "payment_received_policy_issued") for item in demo.messages(rohan))
     assert demo.detail(rohan)["policy"] is None
     assert demo.summary()["funnel"]["counts"]["issued"] == issued_before
 
@@ -264,12 +264,11 @@ def test_rohan_mehta_renews_from_reminder_to_policy(demo: Demo, conn: Any, clien
     assert paid_page.status_code == 200 and "received" in paid_page.text.lower()
     assert demo.state(rohan) == "issued"
 
-    # 10. The receipt and the policy message, both templates.
+    # 10. The receipt and the policy message, one template (RR-96: issued in the same minute as the payment).
     arrived = demo.messages(rohan, after=last_seen)
-    receipt = only(arrived, template_name="payment_received")
-    policy_message = only(arrived, template_name="policy_issued")
-    assert receipt["category"] == policy_message["category"] == "template"
-    assert receipt["id"] < policy_message["id"]
+    receipt = policy_message = only(arrived, template_name="payment_received_policy_issued")
+    assert receipt["category"] == "template"
+    assert not [item for item in arrived if item["template_name"] in ("payment_received", "policy_issued")]
     assert "(Demo: simulated payment.)" in receipt["body"]["text"] and "DEMO-PAY-" in receipt["body"]["text"]
     policy_text = policy_message["body"]["text"]
     assert "standing in for the v2.0 platform" in policy_text
@@ -396,17 +395,15 @@ def test_dev_placeholder_fails_then_pays_with_the_window_closed(demo: Demo, conn
     assert counts(conn, dev)["policies"] == 0
     assert demo.detail(dev)["payment"]["status"] == "failed"
 
-    # Second attempt with the same link: paid. The receipt and the policy both arrive, window still closed.
+    # Second attempt with the same link: paid. The receipt and the policy arrive as one template, window still closed.
     clock.advance(minutes=1)
     last_seen = demo.last_id(dev)
     assert demo.conversation(dev)["window_open"] is False
     paid_page = demo.pay(link_url, "paid")
     assert paid_page.status_code == 200 and "received" in paid_page.text.lower()
     arrived = demo.messages(dev, after=last_seen)
-    receipt = only(arrived, template_name="payment_received")
-    policy_message = only(arrived, template_name="policy_issued")
-    assert receipt["category"] == policy_message["category"] == "template"
-    assert receipt["status"] == policy_message["status"] == "sent"
+    receipt = policy_message = only(arrived, template_name="payment_received_policy_issued")
+    assert receipt["category"] == "template" and receipt["status"] == "sent"
     assert "standing in for the v2.0 platform" in policy_message["body"]["text"]
     assert demo.state(dev) == "issued"
     assert demo.conversation(dev)["window_open"] is False

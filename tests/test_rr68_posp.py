@@ -15,14 +15,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from app import audit, clock, db
-from app.models import PremiumBreakdown, Quote, RenewalDue, make_quote_id
+from app.models import (
+    QUALIFIED_ROLES,
+    PremiumBreakdown,
+    Quote,
+    RenewalDue,
+    ResponsiblePerson,
+    make_quote_id,
+)
 from app.payments import get_provider
 from app.payments.service import apply_event, create_payment
 from app.policy.issue import PolicyRefused, issue_policy
 from app.policy.pdf import build_policy_pdf
-from app.policy.posp import posp_line, resolve_person
+from app.policy.posp import MAX_NAME, MAX_PERSON_ID, clean_person, posp_line, resolve_person
 from app.v2 import get_adapter
 from app.v2.builders import build_renewed_policy
 from app.v2.importer import import_due
@@ -127,6 +135,37 @@ def test_a_blank_or_partial_person_is_no_person(renewal_record, block):
     assert resolve_person(record) is None
 
 
+@pytest.mark.parametrize("field", ["person_id", "name"])
+@pytest.mark.parametrize("value", [True, {"a": 1}, ["x"]], ids=["bool", "mapping", "list"])
+def test_a_non_string_id_or_name_is_never_coerced(renewal_record, field, value):
+    # A non-string id/name is refused, not str()-coerced into the text "True", "{'a': 1}" or "['x']".
+    block = {"person_id": "POSP-DEMO-0099", "name": "Tara Placeholder (sample POSP)", "role": "POSP"}
+    block[field] = value
+    assert clean_person(block) is None
+    assert resolve_person(renewal_record(qualified_person=block, dealer=UNKNOWN_DEALER)) is None
+
+
+def test_a_person_id_or_name_over_the_length_cap_is_no_person(renewal_record):
+    block = {"person_id": "POSP-DEMO-0099", "name": "Tara Placeholder (sample POSP)", "role": "POSP"}
+    over_id = dict(block, person_id="P" * (MAX_PERSON_ID + 1))
+    over_name = dict(block, name="N" * (MAX_NAME + 1))
+    assert clean_person(over_id) is None and clean_person(over_name) is None
+    assert resolve_person(renewal_record(qualified_person=over_id, dealer=UNKNOWN_DEALER)) is None
+    assert resolve_person(renewal_record(qualified_person=over_name, dealer=UNKNOWN_DEALER)) is None
+    # Exactly at the cap is still accepted, and a 1 MB id is refused without being printed or written back.
+    assert clean_person(dict(block, person_id="P" * MAX_PERSON_ID))["person_id"] == "P" * MAX_PERSON_ID
+    assert clean_person(dict(block, name="N" * MAX_NAME))["name"] == "N" * MAX_NAME
+    assert clean_person(dict(block, person_id="P" * (1024 * 1024))) is None
+
+
+def test_responsible_person_role_reuses_the_qualified_roles():
+    for role in QUALIFIED_ROLES:
+        person = ResponsiblePerson(person_id="POSP-DEMO-0001", name="Priya Sample (sample POSP)", role=role)
+        assert person.role == role
+    with pytest.raises(ValidationError):
+        ResponsiblePerson(person_id="POSP-DEMO-0001", name="Priya Sample (sample POSP)", role="agent")
+
+
 PARTIAL_BLOCKS = [
     {"person_id": "POSP-DEMO-0099", "name": "", "role": "POSP"},
     {"person_id": "POSP-DEMO-0099", "name": "   ", "role": "POSP"},
@@ -203,8 +242,8 @@ def test_issue_is_refused_when_no_person_is_named(conn, make_renewal):
 
 
 async def test_a_paid_renewal_with_no_person_is_flagged_for_a_person(conn, make_renewal):
-    from app.engine import conversation
-    from app.engine.conversation import handle_payment_event
+    from app.engine.conversation import REASON_NO_PERSON, handle_payment_event, release
+    from app.policy.posp import REFUSAL as NO_PERSON
 
     renewal = make_renewal(state="payment_pending", dealer=UNKNOWN_DEALER)
     payment = make_payment(conn, renewal)
@@ -215,15 +254,28 @@ async def test_a_paid_renewal_with_no_person_is_flagged_for_a_person(conn, make_
 
     assert result["outcome"] == "needs a person"
     row = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal["id"],)).fetchone())
-    # The engine's existing failure path: the payment stands, a person holds the case, no policy.
-    # (Its transaction is rolled back whole, so the renewal state is not moved on to "issued".)
-    assert row["state"] != "issued" and row["handled_by"] == "operator"
+    # The payment stands and the renewal stops at "paid" — never stranded at payment_pending with a
+    # paid payment — with a person holding the case and the refusal surfaced to them, not just logged.
+    assert row["state"] == "paid" and row["handled_by"] == "operator"
     assert conn.execute("SELECT status FROM payments WHERE id = ?", (payment["id"],)).fetchone()["status"] == "paid"
-    assert row["handoff_reason"] == conversation.REASON_PAID_NOT_ISSUED
+    # The reason fits the 200-character handoff cap whole (never cut mid-sentence) and says what to do;
+    # the full refusal text is what the issue call raises, not what is stored as the reason.
+    assert row["handoff_reason"] == REASON_NO_PERSON and len(REASON_NO_PERSON) <= 200
+    assert row["handoff_reason"] in NO_PERSON or "qualified person" in row["handoff_reason"].lower()
     assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 0
     events = [json.loads(r["payload"])["event"] for r in conn.execute(
         "SELECT payload FROM v2_outbox WHERE kind = 'status' AND renewal_id = ?", (renewal["id"],))]
-    assert "needs_person" in events and "issued" not in events
+    assert "needs_person" in events and "paid" in events and "issued" not in events
+
+    # Once the v2.0 data names the person, the hand-back can issue the held policy.
+    record = db.from_json(conn.execute("SELECT record FROM renewals WHERE id = ?", (renewal["id"],)).fetchone()["record"])
+    record["qualified_person"] = ROHAN_PERSON
+    conn.execute("UPDATE renewals SET record = ? WHERE id = ?", (db.to_json(record), renewal["id"]))
+    conn.commit()
+    released = release(renewal["id"])
+    assert released["policy"] == "issued" and released["handled_by"] == "assistant"
+    assert conn.execute("SELECT COUNT(*) FROM policies").fetchone()[0] == 1
+    assert dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal["id"],)).fetchone())["state"] == "issued"
 
 
 # ------------------------------------------------------------------ OUT: on the policy and written back
@@ -236,6 +288,42 @@ def test_the_policy_and_its_document_name_the_person(conn, make_renewal):
     data = build_policy_pdf(policy)
     assert b"POSP-DEMO-0001" in data and b"Priya Sample (sample POSP)" in data.replace(b"\\(", b"(").replace(b"\\)", b")")
     assert b"Qualified person (POSP)" in data.replace(b"\\(", b"(").replace(b"\\)", b")")
+
+
+def test_a_devangari_name_is_drawn_not_a_question_mark(conn, make_renewal):
+    person = {"person_id": "POSP-DEMO-0099", "name": "अनुराग शर्मा", "role": "POSP"}
+    _, payment = paid_renewal(conn, make_renewal, record={"qualified_person": person})
+    policy = issue_policy(conn, payment["id"])
+    data = build_policy_pdf(policy)
+    # The qualified-person line is outside latin-1, so it is drawn through the embedded font as a
+    # UTF-16BE hex string: the Devanagari name is present, and Mukta (which covers it) is embedded.
+    value = "अनुराग शर्मा  |  ID POSP-DEMO-0099"
+    assert f"<{value.encode('utf-16-be').hex().upper()}>".encode() in data
+    assert b"Mukta-Regular" in data
+    # The font must actually map every code point drawn: each is in /W and has a non-zero CIDToGIDMap entry.
+    import re
+
+    widths = {code for code, _width in re.findall(rb"(\d+) \[(\d+)\]", re.search(rb"/W \[(.*?)\] /CIDToGIDMap", data).group(1))}
+    cid_obj = int(re.search(rb"/CIDToGIDMap (\d+) 0 R", data).group(1))
+    body = data.split(f"\n{cid_obj} 0 obj\n".encode())[1].split(b"stream\n", 1)[1].split(b"\nendstream")[0]
+    for char in set(value):
+        code = ord(char)
+        assert str(code).encode() in widths, hex(code)
+        assert body[2 * code : 2 * code + 2] != b"\x00\x00", hex(code)
+
+
+def test_a_latin_only_policy_does_not_embed_the_font(conn, make_renewal):
+    _, payment = paid_renewal(conn, make_renewal)
+    data = build_policy_pdf(issue_policy(conn, payment["id"]))
+    assert b"Mukta" not in data and b"/F3" not in data
+    assert len(data) < 20_000
+
+
+def test_a_devanagari_policy_embeds_the_font_deflated(conn, make_renewal):
+    person = {"person_id": "POSP-DEMO-0099", "name": "अनुराग शर्मा", "role": "POSP"}
+    _, payment = paid_renewal(conn, make_renewal, record={"qualified_person": person})
+    data = build_policy_pdf(issue_policy(conn, payment["id"]))
+    assert b"Mukta-Regular" in data and len(data) < 250_000  # deflated; no subsetting library is a dependency
 
 
 def test_the_person_is_captured_at_issue_and_kept(conn, make_renewal, monkeypatch):
@@ -259,7 +347,9 @@ def test_the_renewed_policy_writes_the_person_back(conn, make_renewal):
 
 
 def test_no_write_back_without_a_person(conn, make_renewal):
-    renewal, payment = paid_renewal(conn, make_renewal, dealer=UNKNOWN_DEALER)
+    # A policy issued before the rule stores no person. The dealer (DLR-014) has a current person,
+    # but "as printed on the policy" wins: nothing is invented and nothing is written back.
+    renewal, payment = paid_renewal(conn, make_renewal)
     conn.execute(  # an old policy, issued before the rule, with no person anywhere
         "INSERT INTO policies (renewal_id, payment_id, policy_number, policy, issued_at) VALUES (?, ?, ?, ?, ?)",
         (renewal["id"], payment["id"], "DEMO-SBI_GENERAL-2026-000777",
@@ -269,8 +359,12 @@ def test_no_write_back_without_a_person(conn, make_renewal):
                                  "total": 1}}),
          clock.iso()),
     )
-    with pytest.raises(ValueError, match="qualified person"):
-        build_renewed_policy(conn, renewal["id"])
+    payload = build_renewed_policy(conn, renewal["id"])
+    assert payload.qualified_person is None  # not the dealer's current person
+    ack = get_adapter().push_renewed_policy(conn, payload)
+    assert ack.accepted
+    stored = json.loads(conn.execute("SELECT payload FROM v2_outbox WHERE kind = 'renewed_policy'").fetchone()["payload"])
+    assert stored["qualified_person"] is None
 
 
 # ------------------------------------------------------------------ the summary line helper
@@ -285,6 +379,28 @@ def test_posp_line_reads_a_policy_a_record_a_model_and_a_row(conn, make_renewal,
     assert posp_line({"qualified_person": ROHAN_PERSON}) == expected  # an issued policy
     assert posp_line(renewal_record(dealer=UNKNOWN_DEALER)) is None
     assert posp_line(None) is None
+
+
+def test_the_summary_card_and_policy_message_name_the_person(conn, make_renewal):
+    from app.channel import templates
+    from app.engine import cards
+    from app.quotes import compare, store
+
+    def summary(renewal):
+        quote_set = store.current_quote_set(conn, renewal["id"])
+        quote = next(q for q in quote_set.quotes if q.insurer_code == "HDFC_ERGO")
+        return cards.summary_card(renewal, quote, quote_set)[0].text
+
+    assert "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001" in summary(make_renewal())
+    assert "Qualified person" not in summary(make_renewal(dealer=UNKNOWN_DEALER))
+
+    message = templates.render(
+        "policy_issued", make_renewal(),
+        insurer="SBI_GENERAL", policy_number="DEMO-SBI_GENERAL-2026-000123",
+        period_start="2026-12-26", period_end="2027-12-25",
+        person_line="Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
+    )
+    assert "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001" in message.text
 
 
 # ------------------------------------------------------------------ placeholder text is no person (gate round 3)

@@ -1,0 +1,6 @@
+{
+  "vehicles": [
+    {"make": "Cedar", "model": "A1", "variant": "Field", "fuel": "diesel", "cubic_capacity": 1498, "ex_showroom_price": 1120000, "brand_tier": "passenger"},
+    {"make": "Cedar", "model": "E2", "variant": "Current", "fuel": "electric", "cubic_capacity": 0, "ex_showroom_price": 1790000, "brand_tier": "luxury"}
+  ]
+}

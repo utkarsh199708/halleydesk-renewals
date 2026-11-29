@@ -28,6 +28,8 @@ REFUSAL = (
     "issued. A person must check the responsible POSP or BQP: correct it in v2.0 and on this renewal's record "
     "(a renewal already in the book is not read again from v2.0), then issue the policy."
 )
+MAX_PERSON_ID = 128  # a longer registration id is refused, not truncated or printed (RR-133)
+MAX_NAME = 200  # a longer qualified-person name is refused (RR-133)
 # Words that stand for "nobody" (also what a mishandled null becomes), compared in lower case with
 # spaces and punctuation removed. A name or id that is only one of these is no person.
 PLACEHOLDERS = frozenset({
@@ -114,12 +116,19 @@ def is_empty_block(block: Any) -> bool:
 
 
 def clean_person(block: Any) -> dict[str, str] | None:
-    """``{person_id, name, role}`` with a readable id and name and the role POSP or BQP, else None."""
+    """``{person_id, name, role}`` with a readable id and name and the role POSP or BQP, else None.
+
+    The id and name must be strings (a non-string value is never str()-coerced into an id or
+    name), readable after invisible characters are dropped, and within their length caps.
+    """
     data = _as_mapping(block)
     if not data:
         return None
     raw = {key: _scalar_text(data.get(key)) for key in FIELDS}
     if raw["person_id"] is None or raw["name"] is None:
+        return None
+    # An oversized id or name is refused on the raw text, before it is normalized, printed or written back.
+    if len(raw["person_id"]) > MAX_PERSON_ID or len(raw["name"]) > MAX_NAME:
         return None
     person = {key: _visible(value) for key, value in raw.items()}
     if not _readable(person["person_id"]) or not _readable(person["name"]):
@@ -147,6 +156,9 @@ def _from_platform(dealer_code: Any) -> dict[str, str] | None:
         return None
     from app.v2 import get_adapter
 
+    # ``qualified_person_for`` is a fourth, read-only adapter call beside the three contract calls
+    # (documented in docs/v2-adapter-contract.md). It is optional on purpose: an adapter that does
+    # not implement it fails closed here, so every record without a block is refused, never guessed.
     lookup = getattr(get_adapter(), "qualified_person_for", None)
     return clean_person(lookup(str(dealer_code))) if callable(lookup) else None
 
@@ -171,12 +183,32 @@ def resolve_person(source: Any) -> dict[str, str] | None:
     return _from_platform(dealer_code or data.get("dealer_code"))
 
 
+def person_as_printed(policy: Any) -> dict[str, str] | None:
+    """The qualified person stored on an issued policy, or None when the policy names none.
+
+    Only what is printed on the policy counts ("as printed on the policy", PRD 7.3): the dealer's
+    current person in v2.0 is never substituted for a policy issued before the rule.
+    """
+    data = _as_mapping(policy)
+    return clean_person(data.get("qualified_person")) if data else None
+
+
 def posp_line(policy_or_renewal: Any) -> str | None:
     """One line naming the qualified person, for the summary card and the policy message; None when none.
 
+    For an issued policy the person is read only from the policy itself ("as printed on the
+    policy"), so a policy issued before the rule shows no line. For a renewal record or row the
+    dealer's person in v2.0 fills in only when the record carries no block at all.
+
     For example ``Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001``.
     """
-    person = resolve_person(policy_or_renewal)
+    data = _as_mapping(policy_or_renewal)
+    if not data:
+        return None
+    if "policy_number" in data:  # an issued policy carries its number at the top level
+        person = person_as_printed(policy_or_renewal)
+    else:
+        person = resolve_person(policy_or_renewal)
     if person is None:
         return None
     return f"Qualified person ({person['role']}): {person['name']}, ID {person['person_id']}"

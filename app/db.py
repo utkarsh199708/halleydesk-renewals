@@ -20,6 +20,7 @@ it gets the table the next time it is opened.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.config import get_settings
+from app.tenancy import TenantScopeError
 
 BUSY_TIMEOUT_MS = 5000
 
@@ -223,7 +225,8 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
         from app import storage
 
         return storage.connect()
-    target = Path(path) if path is not None else get_settings().db_path
+    settings = get_settings()
+    target = Path(path) if path is not None else settings.db_path
     if ":memory:" in str(target):
         raise ValueError("An in-memory database is not supported. Use a file (a temporary one in tests).")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -246,7 +249,22 @@ def connect(path: str | Path | None = None) -> sqlite3.Connection:
     ).fetchone()[0]
     if found < len(TABLES):
         init_schema(conn)
+    # SQLite's application_id is stored in the database header. It binds an
+    # existing file to one tenant without adding a business table or row.
+    expected_scope = _tenant_application_id(settings.tenant_id)
+    actual_scope = int(conn.execute("PRAGMA application_id").fetchone()[0])
+    if actual_scope == 0:
+        conn.execute(f"PRAGMA application_id = {expected_scope}")
+    elif actual_scope != expected_scope:
+        conn.close()
+        raise TenantScopeError("The selected database belongs to a different tenant.")
     return conn
+
+
+def _tenant_application_id(tenant_id: str) -> int:
+    """Stable positive SQLite header id for a configured tenant."""
+    value = int.from_bytes(hashlib.blake2s(tenant_id.encode("utf-8"), digest_size=4).digest(), "big") & 0x7FFFFFFF
+    return value or 1
 
 
 def init_schema(conn: sqlite3.Connection) -> None:

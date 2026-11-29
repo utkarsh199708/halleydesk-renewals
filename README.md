@@ -208,7 +208,7 @@ The access code must be set to a non-empty value and passed into the container (
 |---|---|
 | `run.py`, `scripts/start.ps1`, `scripts/start.sh` | The one-command start (makes `.venv`, installs, starts, or `--check`). |
 | `app/main.py`, `app/__main__.py` | The web application and `python -m app`. |
-| `app/config.py`, `app/runtime.py`, `app/security.py`, `app/clock.py` | Settings, small saved state, signed links and the access code, the demo's clock. |
+| `app/config.py`, `app/tenancy.py`, `app/runtime.py`, `app/security.py`, `app/clock.py` | Tenant profiles, settings, small saved state, signed links and the access code, the demo's clock. |
 | `app/db.py`, `app/models.py`, `app/interfaces.py`, `app/audit.py`, `app/metrics.py`, `app/seed.py` | The database, shared contracts, the audit log, funnel and turnaround queries, and the reset. |
 | `app/engine/` | The conversation engine: consent and STOP words, the state machine, the fixed cards for taps, reminders. |
 | `app/ai/` | The assistant: Claude with its tools, the references that code fills in for every figure (`claims.py`), the check on figures (`figures.py`, `grounding.py`) and on what they are said to be (`binding.py`), the simulated assistant, the knowledge base. |
@@ -218,17 +218,21 @@ The access code must be set to a non-empty value and passed into the container (
 | `app/policy/` | Policy issue and the sample policy PDF. |
 | `app/v2/` | The mock adapter to the customer's platform: renewals due in, status and policy out. |
 | `app/api/` | The HTTP routes: phone, console, pay page, policy PDF, reset, Integration tab, health. |
-| `app/data/` | The sample data: insurer panel, dealers, vehicles, reminder schedule, the renewals-due feed, the knowledge base. |
+| `app/data/` | The sample data: tenant profiles, per-tenant insurer panels, dealers, OEM vehicle catalogues and renewal feeds, the reminder schedule and knowledge base. |
 | `web/` | The pages (`index.html`, `phone.html`, `console.html`) with plain CSS and JavaScript; there is no build step. |
 | `scripts/` | The checks before a call, the start scripts and the feed generator. |
 | `tests/` | The automated tests. |
-| `docs/` | The PRD and build plan, the demo script, the deployment, platform and WhatsApp notes, the live model check. |
+| `docs/` | The PRD and build plan, the demo script, tenant configuration, deployment, platform and WhatsApp notes, the live model check. |
 
 ## How the real WhatsApp channel and the real platform plug in
 
 **WhatsApp.** The engine sends and receives only through the channel interface, so the real WhatsApp Business channel is one more class behind the same call; the engine, cards and tests do not change. What it needs from the customer, and what is still to confirm with the provider, is in [docs/whatsapp-go-live.md](docs/whatsapp-go-live.md).
 
 **The customer's platform (v2.0).** The mock adapter has three calls: renewals due (in), status (out) and renewed policy (out). In a pilot, prices, the payment link and issuance also come from v2.0 through two proposed calls, or through a link into the customer's own renewal journey. Everything the technology team needs is in [docs/v2-adapter-contract.md](docs/v2-adapter-contract.md).
+
+## Tenant configuration
+
+The registry, tenant-specific databases, OEM catalogues, insurer panels and synthetic profiles are described in [docs/multi-tenancy.md](docs/multi-tenancy.md). The `demo` profile remains the default.
 
 ## What is not in the first build
 
@@ -237,16 +241,16 @@ Each of these is another path that can break live, so it is built only after thr
 - The WhatsApp Cloud API mapping (`docs/whatsapp-go-live.md` says what it is).
 - CSV export of the book and the audit trail.
 - Sending a reminder to a selection of rows (it is one row at a time).
-- More than one snooze choice (there is one: 3 days).
+- A fourth snooze choice (there are three under Remind me later: 3 days, 7 days, a day before it ends).
 - Re-pricing when a price hold ends (the hold is 7 days; after that a tap gets a fixed line).
 - "Help me choose" asking a question and re-sorting (there is one fixed card).
 - Changing cover by taps for every add-on, or third-party-only (there is one toggle: zero depreciation).
 - The money-and-timing tiles, and sorting the dealer table.
-- A queue for messages blocked by quiet hours (they are refused with the reason).
+- A retry worker for a reminder the channel refuses (it is written down and shown on the console).
 
 ## Known limits
 
-- It is one process with one SQLite file. Run exactly one copy; a restart on a hosted service starts again from the sample data.
+- Every request uses one configured tenant's SQLite file. The `demo` profile keeps `var/renewals.db`; synthetic profiles have separate files under `var/tenants/`. Pin a deployment with `RENEWALS_TENANT_ID`, or have a trusted ingress set `X-Tenant-ID` as described in [docs/multi-tenancy.md](docs/multi-tenancy.md).
 - Seeded history is sample data. The turnaround time of a live run is a stopwatch on a simulated payment and issue, so it is **not** evidence of the pilot's turnaround time. Say so on every call.
 - The assistant gives information, not advice. It can ask for the standard price card or for a person, and nothing else: it cannot choose, confirm, pay, issue, opt out or change a price.
 - Customer data goes to the model provider when Claude is on (conversation text and tool results, processed outside India; mobile numbers are not sent).

@@ -231,6 +231,9 @@
    ],
    "turns": [
     {
+     "action": "remind"
+    },
+    {
      "owner": {
       "tap": "see_options",
       "title": "View policy details"

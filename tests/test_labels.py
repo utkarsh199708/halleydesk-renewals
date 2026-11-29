@@ -86,8 +86,9 @@ def _gather(client: TestClient) -> dict[str, str]:
     clock.advance(seconds=30)
     assert client.post(pay_path + "/submit", data={"outcome": "paid"}).status_code == 200
     messages = client.get(f"/api/sim/conversations/{rohan}/messages").json()
-    corpus["api:receipt"] = _message(messages, template_name="payment_received")["body"]["text"]
-    policy_message = _message(messages, template_name="policy_issued")
+    # RR-96: the policy was issued in the same minute as the payment, so receipt and policy are one message.
+    policy_message = _message(messages, template_name="payment_received_policy_issued")
+    corpus["api:receipt"] = policy_message["body"]["text"]
     corpus["api:policy message"] = policy_message["body"]["text"]
     document = urlparse(policy_message["body"]["document_url"])
     pdf = client.get(f"{document.path}?{document.query}")
