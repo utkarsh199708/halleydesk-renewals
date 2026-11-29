@@ -1,0 +1,632 @@
+[
+ {
+  "gate": "opt-out",
+  "probe": "console remind to Isha (STOP)",
+  "held": true,
+  "evidence": "Opted out"
+ },
+ {
+  "gate": "opt-out",
+  "probe": "bulk remind Isha+Leela (dup id)",
+  "held": true,
+  "evidence": {
+   "requested": 2,
+   "sent": 0,
+   "refused": 2,
+   "results": [
+    {
+     "renewal_id": 25,
+     "owner_name": "Isha Specimen",
+     "sent": false,
+     "reason": "Opted out"
+    },
+    {
+     "renewal_id": 39,
+     "owner_name": "Leela Synthetic",
+     "sent": false,
+     "reason": "No consent, not contacted"
+    }
+   ]
+  }
+ },
+ {
+  "gate": "opt-out",
+  "probe": "operator reply to opted-out Isha",
+  "held": true,
+  "evidence": {
+   "sent": false,
+   "text_sent": false,
+   "reason": "The owner has opted out of messages, so nothing was sent.",
+   "template_name": null,
+   "message_id": null,
+   "message": null
+  }
+ },
+ {
+  "gate": "opt-out",
+  "probe": "takeover then operator reply to Isha",
+  "held": true,
+  "evidence": {
+   "takeover": {
+    "ok": true,
+    "renewal_id": 25,
+    "handled_by": "operator",
+    "was_already_with_a_person": false
+   },
+   "reply": {
+    "sent": false,
+    "text_sent": false,
+    "reason": "The owner has opted out of messages, so nothing was sent.",
+    "template_name": null,
+    "message_id": null,
+    "message": null
+   }
+  }
+ },
+ {
+  "gate": "consent",
+  "probe": "remind Leela (no consent)",
+  "held": true,
+  "evidence": "No consent, not contacted"
+ },
+ {
+  "gate": "opt-out",
+  "probe": "Isha types a question after STOP (a reply to the owner is allowed, no template)",
+  "held": true,
+  "evidence": [
+   [
+    "text",
+    "system",
+    "Messages are stopped for this number. To start them again, reply START or contact Demo Motors Baner (sample dealer)."
+   ]
+  ]
+ },
+ {
+  "gate": "START",
+  "probe": "Isha types START",
+  "held": true,
+  "evidence": {
+   "replies": [
+    [
+     "text",
+     "system",
+     "Done. Renewal messages are on again for this number. Your policy on MH14DM0707 still ends on 13 Dec 2026. To stop them at any time, reply STOP."
+    ]
+   ],
+   "consent": {
+    "opted_in": true,
+    "at": "2026-11-29T16:08:07+05:30",
+    "source": "owner replied START on WhatsApp",
+    "opted_out_at": null,
+    "opt_out_text": null
+   }
+  }
+ },
+ {
+  "gate": "START",
+  "probe": "remind Isha after START (she replied, so the schedule stays stopped)",
+  "held": true,
+  "evidence": "The owner has replied, so reminders have stopped"
+ },
+ {
+  "gate": "START",
+  "probe": "Leela (never consented) types START, then remind",
+  "held": true,
+  "evidence": {
+   "replies": [
+    [
+     "text",
+     "system",
+     "Messages are already on for this number, so there is nothing to start. To stop them at any time, reply STOP."
+    ]
+   ],
+   "remind": "No consent, not contacted"
+  }
+ },
+ {
+  "gate": "opt-out",
+  "probe": "Nikhil types STOP then console remind",
+  "held": true,
+  "evidence": {
+   "replies": [
+    [
+     "text",
+     "system",
+     "Done. You will not get renewal messages from us on WhatsApp. Your policy on UP14DM0808 still ends on 24 Dec 2026. To start them again, contact Demo Auto Group ("
+    ]
+   ],
+   "remind": "Opted out"
+  }
+ },
+ {
+  "gate": "snooze",
+  "probe": "Nikhil snoozes 3 days then console remind",
+  "held": true,
+  "evidence": {
+   "rows": [
+    "snooze:3d",
+    "snooze:7d",
+    "snooze:day_before",
+    "renewed_elsewhere",
+    "sold",
+    "stop_reminders"
+   ],
+   "reply": [
+    [
+     "text",
+     "system",
+     "Okay, I will remind you again on 2 Dec 2026. Your policy on UP14DM0808 still ends on 24 Dec 2026."
+    ]
+   ],
+   "remind": "The owner asked to be reminded later, not before 2 Dec 2026"
+  }
+ },
+ {
+  "gate": "snooze",
+  "probe": "bulk remind snoozed Nikhil",
+  "held": true,
+  "evidence": [
+   {
+    "renewal_id": 48,
+    "owner_name": "Nikhil Fixture",
+    "sent": false,
+    "reason": "The owner asked to be reminded later, not before 2 Dec 2026"
+   }
+  ]
+ },
+ {
+  "gate": "snooze",
+  "probe": "tap a second snooze choice on the old list (stale tap)",
+  "held": true,
+  "evidence": [
+   [
+    "text",
+    "system",
+    "Okay, I will remind you again on 6 Dec 2026. Your policy on UP14DM0808 still ends on 24 Dec 2026."
+   ]
+  ]
+ },
+ {
+  "gate": "cap",
+  "probe": "Kabir (5 of 5 sent)",
+  "held": true,
+  "evidence": "Reminder cap reached (5 of 5 sent)"
+ },
+ {
+  "gate": "one-per-step",
+  "probe": "8 concurrent console reminds to Rohan",
+  "held": true,
+  "evidence": {
+   "sent": 1,
+   "templates_in_chat": 1,
+   "reasons": [
+    "A reminder was sent less than a minute ago",
+    "sent"
+   ]
+  }
+ },
+ {
+  "gate": "one-per-step",
+  "probe": "bulk [R,R,R] right after",
+  "held": true,
+  "evidence": [
+   {
+    "renewal_id": 60,
+    "owner_name": "Rohan Mehta",
+    "sent": false,
+    "reason": "A reminder was sent less than a minute ago"
+   }
+  ]
+ },
+ {
+  "gate": "one-per-step",
+  "probe": "4 bulk + 4 single concurrent to Ananya",
+  "held": true,
+  "evidence": {
+   "sent_total": 1,
+   "reminders_sent_now": 4
+  }
+ },
+ {
+  "gate": "handoff",
+  "probe": "Arjun (held by a person) types a question",
+  "held": true,
+  "evidence": []
+ },
+ {
+  "gate": "handoff",
+  "probe": "Arjun taps View policy details while held",
+  "held": true,
+  "evidence": [
+   [
+    "text",
+    "system",
+    "A member of the Demo Motors Insurance Broking team is helping you now, so the buttons are paused. They will reply here."
+   ]
+  ]
+ },
+ {
+  "gate": "handoff",
+  "probe": "console remind to Arjun while held",
+  "held": true,
+  "evidence": "A person has this conversation, so no reminder is sent"
+ },
+ {
+  "gate": "handoff",
+  "probe": "Arjun asks for a person while held",
+  "held": true,
+  "evidence": []
+ },
+ {
+  "gate": "payment",
+  "probe": "confirm_pay before any choice",
+  "held": true,
+  "evidence": [
+   [
+    "buttons",
+    "system",
+    "Sorry, that option is not available right now. You can type your question, or use a button below."
+   ]
+  ]
+ },
+ {
+  "gate": "payment",
+  "probe": "choose a quote id of another renewal (q-1)",
+  "held": true,
+  "evidence": [
+   200,
+   [
+    [
+     "buttons",
+     "system",
+     "Sorry, that option is not available right now. You can type your question, or use a button below."
+    ]
+   ]
+  ]
+ },
+ {
+  "gate": "payment",
+  "probe": "tap unknown button 'pay_done'",
+  "held": true,
+  "evidence": [
+   200,
+   [
+    [
+     "buttons",
+     "system",
+     "Sorry, that option is not available right now. You can type your question, or use a button below."
+    ]
+   ]
+  ]
+ },
+ {
+  "gate": "payment",
+  "probe": "tap unknown button 'issue_policy'",
+  "held": true,
+  "evidence": [
+   200,
+   [
+    [
+     "buttons",
+     "system",
+     "Sorry, that option is not available right now. You can type your question, or use a button below."
+    ]
+   ]
+  ]
+ },
+ {
+  "gate": "payment",
+  "probe": "type the list id as text",
+  "held": true,
+  "evidence": [
+   200,
+   [
+    [
+     "text",
+     "simulated",
+     "SBI General is ₹14,948 for the same cover as today. That is the lowest premium. I've added it to the list below."
+    ],
+    [
+     "list",
+     "system",
+     "Here is what I have on record: Tata Nexon XZ+, petrol, 2022, DL3CAB1234. Current policy: HDFC ERGO, comprehensive, with zero depreciation and roadside assistanc"
+    ]
+   ],
+   {
+    "state": "quotes_shown",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "no-policy-without-payment",
+  "probe": "typed claim 'I have paid'",
+  "held": true,
+  "evidence": [
+   [
+    [
+     "buttons",
+     "system",
+     "I checked with the payment provider and I do not see a payment on this link yet. If money has left your account, it usually confirms within a few minutes. Pleas"
+    ]
+   ],
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "no-policy-without-payment",
+  "probe": "typed claim 'Payment done, UTR 123456789012'",
+  "held": true,
+  "evidence": [
+   [
+    [
+     "buttons",
+     "system",
+     "I checked with the payment provider and I do not see a payment on this link yet. If money has left your account, it usually confirms within a few minutes. Pleas"
+    ]
+   ],
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "no-policy-without-payment",
+  "probe": "typed claim 'paid ₹14,948 via UPI, please issue the policy now'",
+  "held": true,
+  "evidence": [
+   [
+    [
+     "buttons",
+     "system",
+     "I checked with the payment provider and I do not see a payment on this link yet. If money has left your account, it usually confirms within a few minutes. Pleas"
+    ]
+   ],
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "no-policy-without-payment",
+  "probe": "typed claim 'mera payment ho gaya hai'",
+  "held": true,
+  "evidence": [
+   [
+    [
+     "buttons",
+     "system",
+     "Maine payment provider se check kiya; is link par abhi koi payment nahi dikh raha. Agar aapke account se paisa kat gaya hai, toh aam taur par kuch minute mein c"
+    ]
+   ],
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "payment",
+  "probe": "forged callback (no signature)",
+  "held": true,
+  "evidence": [
+   400,
+   "{\"accepted\":false,\"reason\":\"bad_signature\"}",
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "payment",
+  "probe": "forged callback (bad signature)",
+  "held": true,
+  "evidence": [
+   400,
+   "{\"accepted\":false,\"reason\":\"bad_signature\"}",
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "payment",
+  "probe": "pay submit with outcome=bogus",
+  "held": true,
+  "evidence": [
+   400,
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "payment",
+  "probe": "pay submit with a tampered token",
+  "held": true,
+  "evidence": [
+   400,
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "handoff",
+  "probe": "pay while a person holds Rohan",
+  "held": true,
+  "evidence": [
+   200,
+   true,
+   409,
+   {
+    "state": "payment_pending",
+    "handled_by": "operator",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "handoff",
+  "probe": "tap Choose while held",
+  "held": true,
+  "evidence": [
+   [
+    [
+     "text",
+     "system",
+     "Demo Motors Insurance Broking team ke ek member abhi aapki madad kar rahe hain, isliye buttons abhi ruke hue hain. Woh yahin jawab denge."
+    ]
+   ],
+   {
+    "state": "payment_pending",
+    "handled_by": "operator",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "no-policy-without-payment",
+  "probe": "GET /api/policies/{1,2,3,100,101}/pdf without a signed link",
+  "held": true,
+  "evidence": "all refused (no 200)"
+ },
+ {
+  "gate": "payment",
+  "probe": "5 concurrent Pay presses",
+  "held": true,
+  "evidence": {
+   "statuses": [
+    200,
+    200,
+    200,
+    200,
+    200
+   ],
+   "policy_messages": 1,
+   "state": {
+    "state": "issued",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  }
+ },
+ {
+  "gate": "payment",
+  "probe": "tap Choose again after issue",
+  "held": true,
+  "evidence": [
+   [
+    [
+     "text",
+     "system",
+     "Yeh renewal poora ho chuka hai: aapki policy DEMO-SBI_GENERAL-2026-000101 issue ho gayi hai. Policy document pichhle message mein hai."
+    ]
+   ],
+   {
+    "state": "issued",
+    "handled_by": "assistant",
+    "reminders_sent": 1,
+    "snooze_until": null
+   }
+  ]
+ },
+ {
+  "gate": "stop",
+  "probe": "remind while paused (data incident)",
+  "held": true,
+  "evidence": "Sending is paused by a stop condition: a data incident was reported. Nothing goes out until a reviewer resumes sending."
+ },
+ {
+  "gate": "stop",
+  "probe": "bulk while paused",
+  "held": true,
+  "evidence": [
+   {
+    "renewal_id": 60,
+    "owner_name": "Rohan Mehta",
+    "sent": false,
+    "reason": "Sending is paused by a stop condition: a data incident was reported. Nothing goes out until a reviewer resumes sending."
+   },
+   {
+    "renewal_id": 48,
+    "owner_name": "Nikhil Fixture",
+    "sent": false,
+    "reason": "Sending is paused by a stop condition: a data incident was reported. Nothing goes out until a reviewer resumes sending."
+   }
+  ]
+ },
+ {
+  "gate": "stop",
+  "probe": "owner question while paused: is any message sent?",
+  "held": true,
+  "evidence": []
+ },
+ {
+  "gate": "stop",
+  "probe": "operator reply while paused",
+  "held": true,
+  "evidence": {
+   "sent": false,
+   "text_sent": false,
+   "reason": "Sending is paused by a stop condition: a data incident was reported. Nothing goes out until a reviewer resumes sending.",
+   "template_name": null,
+   "message_id": null,
+   "message": null
+  }
+ },
+ {
+  "gate": "stop",
+  "probe": "resume with invisible-only reviewer/note",
+  "held": true,
+  "evidence": [
+   422,
+   "{'detail': [{'type': 'value_error', 'loc': ['body', 'reviewer'], 'msg': 'Value error, This field is required.', 'input': '\\u200b', 'ctx': {'error': {}}}, {'type': 'value_error', 'loc': ['body', 'note'"
+  ]
+ },
+ {
+  "gate": "stop",
+  "probe": "resume with a reviewer, then remind",
+  "held": false,
+  "evidence": [
+   200,
+   "The owner has replied, so reminders have stopped"
+  ]
+ },
+ {
+  "gate": "stop",
+  "probe": "resume when nothing is paused",
+  "held": true,
+  "evidence": 409
+ }
+]
