@@ -1,0 +1,33 @@
+== RENEWALS_QUIET_HOURS=09:00-21:00 (port 4607)
+RESET FAILED on http://127.0.0.1:4607: 500 {'detail': 'The demo could not be reset. See the server log.'}
+3 Kabir Sample due 0 assistant None
+14 Ananya Deshpande due 0 assistant None
+15 Dev Placeholder due 0 assistant None
+17 Farah Testcase due 0 assistant None
+19 Vikram Mock due 0 assistant None
+25 Isha Specimen due 0 assistant None
+28 Om Template due 0 assistant None
+32 Arjun Demo due 0 assistant None
+34 Meera Example due 0 assistant None
+39 Leela Synthetic due 0 assistant None
+48 Nikhil Fixture due 0 assistant None
+60 Rohan Mehta due 0 assistant None
+rows 60 unique names 60
+RuntimeError: Seeding: reminder 1 for renewal 3 was refused: Quiet hours (09:00-21:00 India time) are on: RENEWALS_QUIET_HOURS
+
+== RENEWALS_REMINDER_CAP=3 (port 4608)
+RESET FAILED on http://127.0.0.1:4608: 500 {'detail': 'The demo could not be reset. See the server log.'}
+3 Kabir Sample reminded 3 assistant None
+14 Ananya Deshpande due 0 assistant None
+15 Dev Placeholder due 0 assistant None
+17 Farah Testcase due 0 assistant None
+19 Vikram Mock due 0 assistant None
+25 Isha Specimen due 0 assistant None
+28 Om Template due 0 assistant None
+32 Arjun Demo due 0 assistant None
+34 Meera Example due 0 assistant None
+39 Leela Synthetic due 0 assistant None
+48 Nikhil Fixture due 0 assistant None
+60 Rohan Mehta due 0 assistant None
+rows 60 unique names 60
+RuntimeError: Seeding: reminder 4 for renewal 3 was refused: Reminder cap reached (3 of 3 sent)
