@@ -6,7 +6,8 @@
 //   first full render.
 // * The pinned "This renewal" strip ticks every second from the reminder, using the
 //   server's clock (the summary's `now`), until the policy is issued.
-// * The renewal detail panel lives in /js/console-detail.js.
+// * The renewal detail drawer lives in /js/console-detail.js. It opens from a book row,
+//   a handoff, the strip, or an audit row.
 //
 // Every piece of text from the server is written with textContent. Nothing here builds
 // HTML from a string. Insurers are plain text badges.
@@ -23,6 +24,7 @@ import {
   formatDuration,
   formatShare,
   formatTime,
+  header,
   initDetail,
   insurerBadge,
   jsonBlock,
@@ -46,19 +48,26 @@ const MODE_FALLBACK = {
   prices: "sample rate card (stand-in for v2.0)",
   issuance: "simulated (stand-in for v2.0)",
 };
+const DEFAULT_MARKS = [
+  "Reminder sent", "First reply", "Quotes shown", "Insurer chosen", "Payment confirmed", "Policy issued",
+];
 
 const el = {
+  body: document.querySelector(".console-body"),
+  shellMain: document.querySelector(".shell-main"),
   partner: document.getElementById("partner-name"),
   modes: document.getElementById("hdr-modes"),
   dealer: document.getElementById("dealer-filter"),
-  reset: document.getElementById("reset-demo"),
+  resets: Array.from(document.querySelectorAll("[data-reset]")),
   notice: document.getElementById("notice"),
+  strip: document.getElementById("this-renewal"),
   stripWho: document.getElementById("strip-who"),
   stripOpen: document.getElementById("strip-open"),
   stripMarks: document.getElementById("strip-marks"),
   stripClock: document.getElementById("strip-clock"),
-  strip: document.getElementById("this-renewal"),
+  funnelSection: document.getElementById("funnel"),
   funnelRows: document.getElementById("funnel-rows"),
+  tatSection: document.getElementById("tat"),
   engagedMedian: document.getElementById("tat-engaged-median"),
   engagedSub: document.getElementById("tat-engaged-sub"),
   renewalTat: document.getElementById("tat-renewal"),
@@ -66,27 +75,42 @@ const el = {
   beforeExpiry: document.getElementById("tat-before-expiry"),
   baselineValue: document.getElementById("baseline-value"),
   baselineLabel: document.getElementById("baseline-label"),
-  bookSource: document.getElementById("book-source"),
   baselineForm: document.getElementById("baseline-form"),
   baselineInput: document.getElementById("baseline-input"),
+  baselineSave: document.getElementById("baseline-save"),
   baselineError: document.getElementById("baseline-error"),
+  baselineSaved: document.getElementById("baseline-saved"),
   stages: document.getElementById("tat-stages"),
+  needsSection: document.getElementById("needs-person"),
   needsList: document.getElementById("needs-list"),
   needsCount: document.getElementById("needs-count"),
+  bookSection: document.getElementById("book"),
   bookRows: document.getElementById("book-rows"),
   bookCount: document.getElementById("book-count"),
+  bookSource: document.getElementById("book-source"),
   stateFilter: document.getElementById("state-filter"),
   dealerRows: document.getElementById("dealer-rows"),
+  dealersSection: document.getElementById("dealers"),
   mixRows: document.getElementById("mix-rows"),
   mixStayed: document.getElementById("mix-stayed"),
+  mixSection: document.getElementById("insurer-mix"),
   integrationLabel: document.getElementById("integration-label"),
   integrationCalls: document.getElementById("integration-calls"),
   integrationIn: document.getElementById("integration-in"),
   integrationOut: document.getElementById("integration-out"),
   integrationPilot: document.getElementById("integration-pilot"),
+  integrationPanels: Array.from(document.querySelectorAll("#tab-integration .panel")),
   auditRows: document.getElementById("audit-rows"),
   auditCount: document.getElementById("audit-count"),
+  auditPanel: document.querySelector("#tab-audit .panel"),
   tabs: Array.from(document.querySelectorAll(".tab")),
+  tablist: document.querySelector(".console-tabs"),
+  glider: document.querySelector(".tab-glider"),
+  panels: {
+    "tab-renewals": document.getElementById("tab-renewals"),
+    "tab-integration": document.getElementById("tab-integration"),
+    "tab-audit": document.getElementById("tab-audit"),
+  },
 };
 
 const state = {
@@ -96,12 +120,16 @@ const state = {
   drawn: new Map(),       // section -> JSON of the data last drawn, to skip unchanged redraws
   rowNotes: new Map(),    // renewal id -> {text, kind}: the answer to the last Send reminder
   names: new Map(),       // renewal id -> owner name, for the audit tab
+  handoffs: new Map(),    // renewal id -> whether a team member has taken the open handoff
   openJson: new Set(),    // keys of the JSON boxes opened on the Integration tab
+  scroll: new Map(),      // tab -> scroll offset of the main column
   live: null,             // the summary's live block
   serverOffsetMs: 0,      // server clock minus this browser's clock
+  announced: new Set(),   // live renewals whose issue was already announced politely
   resetting: false,
   noticeFromPoll: false,
   noticeTimer: null,
+  savedTimer: null,
   ready: false,
   running: null,          // the refresh in progress, so two never overlap
   again: false,
@@ -123,7 +151,8 @@ function changed(name, value) {
 function showNotice(text, kind = "info", fromPoll = false) {
   window.clearTimeout(state.noticeTimer);
   el.notice.textContent = text;
-  el.notice.className = `con-notice is-${kind}`;
+  el.notice.className = `notice notice--${kind}`;
+  el.notice.setAttribute("role", kind === "danger" ? "alert" : "status");
   el.notice.hidden = false;
   state.noticeFromPoll = fromPoll;
   if (!fromPoll && kind !== "danger") {
@@ -148,21 +177,45 @@ function cell(text, className = "") {
   return make("td", className, text);
 }
 
-function emptyRow(columns, text) {
-  const row = make("tr");
-  const td = make("td", "muted", text);
+/** A table row that says why there is nothing to show. */
+function emptyRow(columns, title, text, action) {
+  const row = make("tr", "table-empty");
+  const td = make("td");
   td.colSpan = columns;
+  const box = make("div", "empty");
+  box.append(make("div", "empty-title", title));
+  if (text) {
+    box.append(make("div", "empty-text", text));
+  }
+  if (action) {
+    const buttonNode = button(action.label, "btn btn-secondary btn-small empty-action");
+    buttonNode.addEventListener("click", action.run);
+    box.append(buttonNode);
+  }
+  td.append(box);
   row.append(td);
   return row;
 }
 
-function bar(fraction, className = "bar") {
+/** A bar: a 6px track with a fill whose width is set after insertion so it animates. */
+function bar(fraction, className, index = 0) {
   const track = make("span", `${className}-track`);
   const fill = make("span", `${className}-fill`);
   const share = Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) : 0;
-  fill.style.width = `${(share * 100).toFixed(1)}%`;
+  fill.style.width = "0%";
+  fill.style.transitionDelay = `${Math.min(index, 8) * 20}ms`;
+  fill.dataset.target = `${(share * 100).toFixed(1)}%`;
   track.append(fill);
   return track;
+}
+
+/** Move every pending bar to its final width, after the browser has painted 0. */
+function releasingBars(root) {
+  window.requestAnimationFrame(() => {
+    for (const fill of root.querySelectorAll("[data-target]")) {
+      fill.style.width = fill.dataset.target;
+    }
+  });
 }
 
 // ---- header -----------------------------------------------------------------------
@@ -186,8 +239,9 @@ function drawHeader(header) {
     item.dataset.mode = row.key;
     if (row.key === "assistant") {
       const status = header.assistant_status || {};
-      const kind = status.last === "fallback" ? " is-warn" : status.mode === "simulated" ? " is-sim" : "";
-      item.className += kind;
+      if (status.last === "fallback") {
+        item.classList.add("is-warn");
+      }
     }
     item.append(make("span", "mode-label", `${row.label}:`), document.createTextNode(" "), make("span", "mode-text", text));
     el.modes.append(item);
@@ -234,14 +288,21 @@ function drawStrip(live, receivedAt) {
     el.strip.classList.toggle("is-live", Boolean(state.live));
     el.strip.classList.toggle("is-done", Boolean(state.live && state.live.issued));
     el.stripMarks.replaceChildren();
-    const marks = state.live ? live.marks : [
-      "Reminder sent", "First reply", "Quotes shown", "Insurer chosen", "Payment confirmed", "Policy issued",
-    ].map((label, index) => ({ name: `T${index}`, label, reached: false }));
+    const marks = state.live ? live.marks : DEFAULT_MARKS.map((label, index) => ({ name: `T${index}`, label, reached: false }));
+    let currentFound = false;
     for (const mark of marks) {
-      const item = make("li", "strip-mark" + (mark.reached ? " is-reached" : ""));
+      const current = Boolean(state.live && !live.issued && !mark.reached && !currentFound);
+      if (current) {
+        currentFound = true;
+      }
+      const item = make("li", "stepper-step" + (mark.reached ? " is-done" : current ? " is-current" : ""));
       item.dataset.mark = mark.name;
-      item.append(make("span", "strip-mark-dot", mark.reached ? "✓" : ""), make("span", "strip-mark-label", mark.label));
-      item.append(make("span", "strip-mark-at", mark.reached ? formatClock(mark.at) : "-"));
+      if (current) {
+        item.setAttribute("aria-current", "step");
+      }
+      const dot = make("span", "stepper-dot", mark.reached ? "✓" : "");
+      dot.setAttribute("aria-hidden", "true");
+      item.append(dot, make("span", "stepper-label", mark.label), make("span", "stepper-time", mark.reached ? formatClock(mark.at) : ""));
       el.stripMarks.append(item);
     }
     if (state.live) {
@@ -252,13 +313,29 @@ function drawStrip(live, receivedAt) {
       );
       el.stripOpen.hidden = false;
       el.stripOpen.dataset.id = String(live.renewal_id);
+      el.stripOpen.setAttribute("aria-label", `Open the renewal for ${live.owner_name}`);
     } else {
       el.stripWho.replaceChildren();
       el.stripOpen.hidden = true;
     }
+    if (state.live && state.live.issued) {
+      announceIssue(state.live);
+    }
   }
   tickClock();
-  placeDetail();
+}
+
+/** Announce a finished journey once, in words, not on every poll. */
+function announceIssue(live) {
+  const key = `${live.started_at}:${live.reminder_to_policy_seconds}`;
+  if (state.announced.has(key)) {
+    return;
+  }
+  state.announced.add(key);
+  showNotice(
+    `Policy issued. Reminder to policy: ${formatDuration(live.reminder_to_policy_seconds)}. First reply to policy: ${formatDuration(live.reply_to_policy_seconds)}.`,
+    "ok",
+  );
 }
 
 /** Redraw the strip's clock line: ticking until the policy, then the two final times. */
@@ -267,6 +344,7 @@ function tickClock() {
   if (!live) {
     if (el.stripClock.textContent !== NO_REMINDER) {
       el.stripClock.replaceChildren(document.createTextNode(NO_REMINDER));
+      delete el.stripClock.dataset.key;
     }
     return;
   }
@@ -289,14 +367,8 @@ function tickClock() {
   el.stripClock.dataset.key = "ticking";
   el.stripClock.replaceChildren(
     make("span", "strip-tick", formatDuration(seconds)),
-    document.createTextNode(" since the reminder. The clock stops when the policy is issued."),
+    document.createTextNode(" since the reminder."),
   );
-}
-
-/** Keep the detail panel just under the pinned strip, so the clock stays in view. */
-function placeDetail() {
-  const bottom = Math.max(0, Math.round(el.strip.getBoundingClientRect().bottom));
-  document.documentElement.style.setProperty("--detail-top", `${bottom}px`);
 }
 
 // ---- funnel and TAT ----------------------------------------------------------------
@@ -308,7 +380,10 @@ function drawFunnel(funnel) {
   const stages = (funnel && funnel.stages) || [];
   const top = Math.max(1, ...stages.map((stage) => stage.count || 0));
   el.funnelRows.replaceChildren();
-  for (const stage of stages) {
+  if (!stages.length) {
+    el.funnelRows.append(make("li", "muted", "No stages yet."));
+  }
+  stages.forEach((stage, index) => {
     const item = make("li", "funnel-row");
     item.dataset.stage = stage.key;
     const rate = stage.rate_from_previous === null || stage.rate_from_previous === undefined
@@ -316,12 +391,14 @@ function drawFunnel(funnel) {
       : `${formatShare(stage.rate_from_previous)} of previous`;
     item.append(
       make("span", "funnel-label", stage.label),
-      bar((stage.count || 0) / top),
       make("span", "funnel-count", String(stage.count)),
-      make("span", "funnel-rate muted", rate),
+      make("span", "funnel-rate", rate),
+      bar((stage.count || 0) / top, "funnel", index),
     );
     el.funnelRows.append(item);
-  }
+  });
+  el.funnelSection.removeAttribute("aria-busy");
+  releasingBars(el.funnelRows);
 }
 
 function drawTat(tat) {
@@ -331,8 +408,8 @@ function drawTat(tat) {
   const engaged = tat.engaged || {};
   const renewal = tat.renewal || {};
   if (engaged.count) {
-    el.engagedMedian.textContent = `${formatDuration(engaged.median)} median`;
-    el.engagedSub.textContent = `90th percentile ${formatDuration(engaged.p90)} · ${engaged.count} issued renewals`;
+    el.engagedMedian.textContent = formatDuration(engaged.median);
+    el.engagedSub.textContent = `median · 90th percentile ${formatDuration(engaged.p90)} · ${engaged.count} issued renewals`;
   } else {
     el.engagedMedian.textContent = "-";
     el.engagedSub.textContent = "No issued renewals yet.";
@@ -355,31 +432,52 @@ function drawTat(tat) {
   const stages = tat.stages || [];
   const top = Math.max(1, ...stages.map((stage) => stage.median || 0));
   el.stages.replaceChildren();
-  for (const stage of stages) {
+  stages.forEach((stage, index) => {
     const item = make("li", "stage-row");
     item.dataset.stage = stage.key;
     item.append(
       make("span", "stage-label", stage.label),
-      bar((stage.median || 0) / top, "stagebar"),
       make("span", "stage-value", stage.count ? formatDuration(stage.median) : "-"),
+      bar((stage.median || 0) / top, "stagebar", index),
     );
     el.stages.append(item);
-  }
+  });
+  el.tatSection.removeAttribute("aria-busy");
+  releasingBars(el.stages);
 }
 
 async function saveBaseline(event) {
   event.preventDefault();
   const text = el.baselineInput.value.trim();
   el.baselineError.hidden = true;
+  el.baselineError.textContent = "";
+  el.baselineInput.removeAttribute("aria-invalid");
+  window.clearTimeout(state.savedTimer);
+  el.baselineSaved.textContent = "";
+  el.baselineSave.disabled = true;
+  el.baselineSave.classList.add("is-loading");
+  el.baselineSave.setAttribute("aria-busy", "true");
+  el.baselineSave.textContent = "Saving...";
   try {
     const result = await postJSON("/api/console/baseline", { text });
     el.baselineValue.textContent = (result && result.text) || "Not entered yet";
     el.baselineValue.classList.toggle("is-empty", !(result && result.text));
     el.baselineInput.value = "";
+    el.baselineInput.removeAttribute("aria-invalid");
+    el.baselineInput.removeAttribute("aria-describedby");
+    el.baselineSaved.textContent = "Saved.";
     state.drawn.delete("tat");
+    state.savedTimer = window.setTimeout(() => { el.baselineSaved.textContent = ""; }, 5000);
   } catch (error) {
     el.baselineError.textContent = errorText(error);
     el.baselineError.hidden = false;
+    el.baselineInput.setAttribute("aria-invalid", "true");
+    el.baselineInput.setAttribute("aria-describedby", "baseline-error");
+  } finally {
+    el.baselineSave.disabled = false;
+    el.baselineSave.classList.remove("is-loading");
+    el.baselineSave.removeAttribute("aria-busy");
+    el.baselineSave.textContent = "Save";
   }
 }
 
@@ -387,48 +485,76 @@ async function saveBaseline(event) {
 
 function drawNeeds(rows) {
   const list = rows || [];
+  // The book says who holds an open handoff, so keep the takeover state by renewal.
+  const open = new Set(list.map((row) => row.renewal_id));
+  for (const id of state.handoffs.keys()) {
+    if (!open.has(id)) {
+      state.handoffs.delete(id);
+    }
+  }
+  for (const row of list) {
+    state.handoffs.set(row.renewal_id, Boolean(row.taken_over));
+  }
   // The wait moves every poll; redraw only when the list itself changes, and update waits in place.
-  const shape = list.map((row) => [row.renewal_id, row.reason, row.handled_by, row.since, row.summary]);
+  const shape = list.map((row) => [row.renewal_id, row.reason, row.handled_by, row.taken_over, row.since, row.summary]);
   if (changed("needs", shape)) {
     el.needsList.replaceChildren();
     el.needsCount.textContent = list.length ? `${list.length} open` : "";
     if (!list.length) {
-      el.needsList.append(make("p", "muted", "No conversation needs a person right now."));
-    }
-    const table = make("table", "table");
-    if (list.length) {
+      const empty = make("div", "empty");
+      empty.append(
+        make("div", "empty-title", "Nothing needs a person"),
+        make("div", "empty-text", "No conversation needs a person right now."),
+      );
+      el.needsList.append(empty);
+    } else {
+      const table = make("table", "table");
       const head = make("tr");
       for (const label of ["Owner", "Reason", "Waiting", "With", ""]) {
-        head.append(make("th", "", label));
+        head.append(header(label));
       }
       const thead = make("thead");
       thead.append(head);
       const tbody = make("tbody");
       for (const row of list) {
-        const tr = make("tr");
+        const tr = make("tr", "needs-row");
         tr.dataset.id = String(row.renewal_id);
-        const who = make("td");
-        who.append(make("strong", "", row.owner_name), make("div", "muted", row.dealer_code || ""));
-        const reason = make("td");
+        tr.tabIndex = 0;
+        tr.setAttribute("aria-haspopup", "dialog");
+        tr.setAttribute("aria-expanded", detailId() === row.renewal_id ? "true" : "false");
+        tr.addEventListener("click", (event) => {
+          if (!event.target.closest("button")) {
+            openRow(row.renewal_id, tr);
+          }
+        });
+        tr.addEventListener("keydown", (event) => {
+          if ((event.key === "Enter" || event.key === " ") && event.target === tr) {
+            event.preventDefault();
+            openRow(row.renewal_id, tr);
+          }
+        });
+        const who = make("td", "needs-owner");
+        who.append(make("strong", "", row.owner_name), make("div", "needs-dealer", row.dealer_code || ""));
+        const reason = make("td", "needs-reason");
         reason.append(make("div", "", row.reason));
         if (row.summary) {
-          reason.append(make("div", "needs-summary muted", row.summary));
+          reason.append(make("div", "needs-summary", row.summary));
         }
-        const actions = make("td", "nowrap");
-        const open = button("Open");
-        open.addEventListener("click", () => openDetail(row.renewal_id));
+        const actions = make("td", "needs-actions");
         if (!row.taken_over) {
           // Nobody from the team has acted yet: offer the takeover here.
           const take = button("Take over", "btn btn-primary btn-small");
-          take.addEventListener("click", () => takeOver(row.renewal_id));
-          actions.append(take, document.createTextNode(" "));
+          take.addEventListener("click", () => takeOver(row.renewal_id, take));
+          actions.append(take);
         }
+        const open = button("Open", "btn btn-secondary btn-small");
+        open.addEventListener("click", () => openRow(row.renewal_id, open));
         actions.append(open);
         tr.append(
           who,
           reason,
-          make("td", "needs-wait nowrap", formatDuration(row.wait_seconds)),
-          cell(row.taken_over ? "A team member" : "Waiting for a person"),
+          make("td", "needs-wait", formatDuration(row.wait_seconds)),
+          make("td", "needs-with", row.taken_over ? "A team member" : "Waiting for a person"),
           actions,
         );
         tbody.append(tr);
@@ -436,6 +562,7 @@ function drawNeeds(rows) {
       table.append(thead, tbody);
       el.needsList.append(table);
     }
+    el.needsSection.removeAttribute("aria-busy");
   } else {
     for (const row of list) {
       const node = el.needsList.querySelector(`tr[data-id="${row.renewal_id}"] .needs-wait`);
@@ -446,14 +573,23 @@ function drawNeeds(rows) {
   }
 }
 
-async function takeOver(renewalId) {
+async function takeOver(renewalId, control) {
+  control.disabled = true;
+  control.classList.add("is-loading");
+  control.setAttribute("aria-busy", "true");
+  control.textContent = "Taking over...";
   try {
     await postJSON(`/api/console/conversations/${renewalId}/takeover`, {});
-    await openDetail(renewalId);
+    await openRow(renewalId, control);
   } catch (error) {
     showNotice(errorText(error), "danger");
+  } finally {
+    control.disabled = false;
+    control.classList.remove("is-loading");
+    control.removeAttribute("aria-busy");
+    control.textContent = "Take over";
+    refreshSoon();
   }
-  refreshSoon();
 }
 
 // ---- the renewal book ------------------------------------------------------------------
@@ -463,63 +599,83 @@ function drawBook(book) {
   for (const row of rows) {
     state.names.set(row.id, row.owner_name);
   }
-  if (!changed("book", [rows, [...state.rowNotes]])) {
+  if (!changed("book", [rows, [...state.rowNotes], [...state.handoffs]])) {
     return;
   }
+  // A poll that changes the book must not drop the operator's place or focus.
+  const active = document.activeElement;
+  const focusedRow = active && active.closest ? active.closest("#book-rows tr[data-id]") : null;
+  const focusedId = focusedRow ? focusedRow.dataset.id : null;
+  const focusedSend = Boolean(active && active.classList && active.classList.contains("book-send"));
   el.bookSource.textContent = book && book.source ? `Source: ${book.source}` : BOOK_SOURCE;
   el.bookCount.textContent = `${rows.length} ${rows.length === 1 ? "renewal" : "renewals"}`;
   const body = document.createDocumentFragment();
   if (!rows.length) {
-    body.append(emptyRow(8, "No renewal matches these filters."));
+    const filtered = Boolean(state.dealer || state.stateFilter);
+    body.append(emptyRow(
+      8,
+      "No renewal matches these filters.",
+      filtered ? "Change the dealer or state filter to see more." : "There are no renewals in the book.",
+      filtered ? { label: "Clear filters", run: clearFilters } : null,
+    ));
   }
   for (const row of rows) {
     const tr = make("tr", "book-row" + (detailId() === row.id ? " is-open" : ""));
     tr.dataset.id = String(row.id);
     tr.tabIndex = 0;
+    tr.setAttribute("aria-haspopup", "dialog");
+    tr.setAttribute("aria-expanded", detailId() === row.id ? "true" : "false");
     tr.addEventListener("click", (event) => {
       if (!event.target.closest("button")) {
-        openDetail(row.id);
+        openRow(row.id, tr);
       }
     });
     tr.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && event.target === tr) {
-        openDetail(row.id);
+      if ((event.key === "Enter" || event.key === " ") && event.target === tr) {
+        event.preventDefault();
+        openRow(row.id, tr);
       }
     });
 
-    const owner = make("td");
-    owner.append(make("strong", "", row.owner_name));
+    const owner = make("td", "book-owner");
+    owner.append(make("strong", "book-name", row.owner_name));
     if (row.is_sample_history) {
       owner.append(document.createTextNode(" "), make("span", "sim-label", SAMPLE_HISTORY));
     }
-    // The masked mobile sits under the name, so the table fits the split view at 1280 px.
-    owner.append(make("div", "muted mono nowrap book-mobile", row.mobile));
-    const vehicle = make("td");
-    vehicle.append(make("div", "", row.vehicle), make("div", "muted mono", row.registration));
-    const dealer = make("td");
+    // The masked mobile sits under the name, so the table fits the split view.
+    const mobile = make("div", "muted mono", row.mobile);
+    mobile.classList.add("book-mobile");
+    owner.append(mobile);
+    const vehicle = make("td", "book-vehicle");
+    vehicle.append(make("div", "", row.vehicle), make("div", "book-reg", row.registration));
+    const dealer = make("td", "book-dealer");
     dealer.append(make("div", "", row.dealer_name));
     if (row.luxury) {
-      dealer.append(make("span", "badge", "Luxury"));
+      dealer.append(make("span", "badge badge-outline", "Luxury"));
     }
-    const expiry = make("td", "nowrap");
+    const expiry = make("td", "book-expiry");
     const days = Number(row.days_left);
     expiry.append(
       make("div", "", formatTime(row.expiry_date)),
-      make("div", "muted", days < 0 ? `ended ${-days} days ago` : days === 0 ? "ends today" : `in ${days} days`),
+      make("div", "book-relative", days < 0 ? `ended ${-days} days ago` : days === 0 ? "ends today" : `in ${days} days`),
     );
     const stateCell = make("td");
     stateCell.append(stateBadge(row.state));
     if (row.handled_by === "operator") {
-      stateCell.append(make("div", "muted", "with a person"));
+      const taken = state.handoffs.get(row.id);
+      stateCell.append(make("div", "book-substate", taken === false ? "Waiting for a person" : "With a person"));
     }
-    const consent = make("td", "", row.consent && row.consent.opted_in ? "Yes" : "No");
+    const consent = make("td", "book-consent");
     if (row.consent && row.consent.opted_out_at) {
-      consent.textContent = "Opted out";
+      consent.append(make("span", "badge badge-warn", "Opted out"));
+    } else {
+      consent.textContent = row.consent && row.consent.opted_in ? "Yes" : "No consent, not contacted";
     }
-    const contact = make("td", row.contactable ? "" : "muted", row.contactable ? "Can be contacted" : row.reason || "-");
+    const contact = make("td", "book-contact" + (row.contactable ? "" : " muted"), row.contactable ? "Can be contacted" : row.reason || "-");
 
-    const actions = make("td", "nowrap");
-    const send = button("Send reminder");
+    const actions = make("td", "book-action");
+    const send = button("Send reminder", "btn btn-secondary btn-small book-send");
+    send.setAttribute("aria-label", `Send reminder to ${row.owner_name}`);
     send.addEventListener("click", () => sendReminder(row.id, send));
     actions.append(send);
     const note = state.rowNotes.get(row.id);
@@ -530,27 +686,54 @@ function drawBook(book) {
     body.append(tr);
   }
   el.bookRows.replaceChildren(body);
+  el.bookSection.removeAttribute("aria-busy");
+  if (focusedId) {
+    const row = el.bookRows.querySelector(`tr[data-id="${focusedId}"]`);
+    const target = focusedSend && row ? row.querySelector(".book-send") : row;
+    if (target) {
+      target.focus({ preventScroll: true });
+    }
+  }
+}
+
+function clearFilters() {
+  state.dealer = "";
+  state.stateFilter = "";
+  el.dealer.value = "";
+  el.stateFilter.value = "";
+  refreshSoon();
 }
 
 async function sendReminder(renewalId, control) {
   control.disabled = true;
+  control.classList.add("is-loading");
+  control.setAttribute("aria-busy", "true");
+  control.textContent = "Sending...";
   try {
     const result = await postJSON(`/api/console/renewals/${renewalId}/remind`, {});
     if (result && result.sent) {
       state.rowNotes.set(renewalId, { text: `Sent (reminder ${result.step})`, kind: "ok" });
     } else {
       const reason = result && result.reason;
-      state.rowNotes.set(renewalId, { text: reason ? `Refused: ${reason}` : "Refused", kind: "danger" });
+      state.rowNotes.set(renewalId, { text: reason ? "Refused: " + reason : "Refused", kind: "danger" });
     }
   } catch (error) {
     state.rowNotes.set(renewalId, { text: errorText(error), kind: "danger" });
+  } finally {
+    control.disabled = false;
+    control.classList.remove("is-loading");
+    control.removeAttribute("aria-busy");
+    control.textContent = "Send reminder";
+    state.drawn.delete("book");
+    await refreshSoon();
+    const again = el.bookRows.querySelector(`tr[data-id="${renewalId}"] .book-send`);
+    if (again) {
+      again.focus({ preventScroll: true });
+    }
   }
-  control.disabled = false;
-  state.drawn.delete("book");
-  refreshSoon();
 }
 
-// ---- dealers and insurer mix (P1) --------------------------------------------------------
+// ---- dealers and insurer mix --------------------------------------------------------
 
 function drawDealers(dealers) {
   if (!changed("dealers", dealers)) {
@@ -559,12 +742,14 @@ function drawDealers(dealers) {
   el.dealerRows.replaceChildren();
   for (const item of dealers || []) {
     const tr = make("tr");
-    const name = make("td");
-    name.append(make("div", "", item.dealer_name));
-    const sub = make("div", "muted", [item.dealer_code, item.city].filter(Boolean).join(" · "));
-    name.append(sub);
+    const name = make("td", "dealer-name");
+    const dealerTitle = make("div", "dealer-title", item.dealer_name);
+    dealerTitle.title = item.dealer_name;
+    name.append(dealerTitle);
+    name.append(make("div", "dealer-sub", [item.dealer_code, item.city].filter(Boolean).join(" · ")));
     if (item.luxury) {
-      name.append(make("span", "badge", "Luxury"));
+      const tag = make("span", "badge badge-outline", "Luxury");
+      name.append(tag);
     }
     tr.append(
       name,
@@ -572,15 +757,16 @@ function drawDealers(dealers) {
       cell(String(item.sent), "num"),
       cell(String(item.issued), "num"),
       cell(formatShare(item.completion_rate), "num"),
-      cell(formatDuration(item.median_engaged_seconds), "nowrap"),
+      cell(item.median_engaged_seconds === null || item.median_engaged_seconds === undefined ? "-" : formatDuration(item.median_engaged_seconds), "num nowrap"),
       cell(String(item.open_handoffs), "num"),
       cell(String(item.opt_outs), "num"),
     );
     el.dealerRows.append(tr);
   }
   if (!(dealers || []).length) {
-    el.dealerRows.append(emptyRow(8, "No dealers yet."));
+    el.dealerRows.append(emptyRow(8, "No dealer data yet.", "Dealers come from the renewals due feed."));
   }
+  el.dealersSection.removeAttribute("aria-busy");
 }
 
 function drawMix(mix) {
@@ -601,11 +787,12 @@ function drawMix(mix) {
     el.mixRows.append(tr);
   }
   if (!rows.length) {
-    el.mixRows.append(emptyRow(3, "No choices yet."));
+    el.mixRows.append(emptyRow(3, "No choices yet.", "Insurer choices appear as owners reach that step."));
   }
+  el.mixSection.removeAttribute("aria-busy");
 }
 
-// ---- the Integration tab ------------------------------------------------------------------
+// ---- the Integration tab ---------------------------------------------------------------
 
 function jsonBox(key, summaryParts, value, openByDefault) {
   const box = make("details", "json-box");
@@ -640,7 +827,7 @@ function drawIntegration(data) {
     item.append(
       make("span", `badge ${call.direction === "IN" ? "badge-info" : "badge-ok"}`, call.direction),
       make("code", "call-sig", call.signature),
-      make("div", "muted", call.description),
+      make("div", "call-desc", call.description),
     );
     el.integrationCalls.append(item);
   }
@@ -678,6 +865,9 @@ function drawIntegration(data) {
   });
 
   drawPilot(data.pilot || {});
+  for (const node of el.integrationPanels) {
+    node.removeAttribute("aria-busy");
+  }
 }
 
 function drawPilot(pilot) {
@@ -688,7 +878,7 @@ function drawPilot(pilot) {
   const table = make("table", "table");
   const head = make("tr");
   for (const label of ["Capability", "In this demo", "In the pilot", "Status"]) {
-    head.append(make("th", "", label));
+    head.append(header(label));
   }
   const thead = make("thead");
   thead.append(head);
@@ -712,48 +902,48 @@ function drawPilot(pilot) {
     item.append(
       make("span", "badge badge-warn", call.label || PROPOSED),
       make("code", "call-sig", call.signature),
-      make("div", "call-returns mono", `-> ${call.returns}`),
+      make("div", "call-returns", `-> ${call.returns}`),
     );
     if (call.then) {
-      item.append(make("div", "call-returns mono", call.then));
+      item.append(make("div", "call-returns", call.then));
     }
     root.append(item);
   }
   if (pilot.deep_link) {
     root.append(make("h3", "pilot-sub", "If v2.0 has no such calls"));
     const item = make("div", "call proposed");
-    item.append(make("span", "badge badge-warn", pilot.deep_link.label || PROPOSED), make("div", "", pilot.deep_link.text));
+    item.append(make("span", "badge badge-warn", pilot.deep_link.label || PROPOSED), make("div", "call-desc", pilot.deep_link.text));
     root.append(item);
   }
   if (pilot.never) {
     root.append(make("p", "pilot-never", pilot.never));
   }
   if (pilot.outbox_note) {
-    root.append(make("p", "muted", pilot.outbox_note));
+    root.append(make("p", "muted pilot-note", pilot.outbox_note));
   }
 }
 
-// ---- the Audit tab (P1) -----------------------------------------------------------------
+// ---- the Audit tab ----------------------------------------------------------------------
 
 function drawAudit(data) {
   if (!changed("audit", data)) {
     return;
   }
   const rows = (data && data.rows) || [];
-  el.auditCount.textContent = `${rows.length} newest rows`;
+  el.auditCount.textContent = rows.length ? `${rows.length} rows` : "";
   el.auditRows.replaceChildren();
   for (const row of rows) {
     const tr = make("tr");
     const renewal = make("td");
     if (row.renewal_id !== null && row.renewal_id !== undefined) {
       const link = button(state.names.get(row.renewal_id) || `#${row.renewal_id}`, "linkish");
-      link.addEventListener("click", () => openDetail(row.renewal_id));
+      link.addEventListener("click", () => openRow(row.renewal_id, link));
       renewal.append(link);
     } else {
       renewal.textContent = "-";
     }
     tr.append(
-      cell(formatTime(row.at, true), "nowrap"),
+      cell(formatTime(row.at, true), "nowrap audit-time"),
       renewal,
       cell(row.actor, "mono"),
       cell(row.action, "mono"),
@@ -762,24 +952,90 @@ function drawAudit(data) {
     el.auditRows.append(tr);
   }
   if (!rows.length) {
-    el.auditRows.append(emptyRow(5, "No audit rows yet."));
+    el.auditRows.append(emptyRow(5, "No audit rows yet.", "Actions in the demo appear here."));
   }
+  el.auditPanel.removeAttribute("aria-busy");
 }
 
 // ---- tabs -------------------------------------------------------------------------------
 
-function selectTab(name) {
-  state.tab = name;
-  for (const tab of el.tabs) {
-    const active = tab.dataset.tab === name;
-    tab.classList.toggle("is-active", active);
-    tab.setAttribute("aria-selected", active ? "true" : "false");
-    document.getElementById(tab.dataset.tab).hidden = !active;
+/** The element that scrolls the main column: the body in compact, the main column on desktop. */
+function mainScroller() {
+  if (!el.body || !el.shellMain) {
+    return null;
   }
+  return getComputedStyle(el.body).overflowY === "auto" ? el.body : el.shellMain;
+}
+
+/** Move the indicator under (or beside) the active tab. */
+function positionGlider(instant = false) {
+  const active = el.tabs.find((tab) => tab.getAttribute("aria-selected") === "true");
+  if (!active || !el.glider || !el.tablist) {
+    return;
+  }
+  if (instant) {
+    el.glider.style.transition = "none";
+  }
+  el.glider.style.width = `${active.offsetWidth}px`;
+  el.glider.style.height = `${active.offsetHeight}px`;
+  el.glider.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
+  el.tablist.classList.add("is-placed");
+  if (instant) {
+    void el.glider.offsetWidth;
+    el.glider.style.transition = "";
+  }
+}
+
+function selectTab(name, focusTab = false) {
+  const scroller = mainScroller();
+  if (state.tab !== name) {
+    state.scroll.set(state.tab, scroller ? scroller.scrollTop : 0);
+  }
+  state.tab = name;
+  for (const tabNode of el.tabs) {
+    const active = tabNode.dataset.tab === name;
+    tabNode.classList.toggle("is-active", active);
+    tabNode.setAttribute("aria-selected", active ? "true" : "false");
+    tabNode.tabIndex = active ? 0 : -1;
+    if (active && focusTab) {
+      tabNode.focus();
+    }
+  }
+  for (const [tabName, panelNode] of Object.entries(el.panels)) {
+    const active = tabName === name;
+    panelNode.hidden = !active;
+    panelNode.tabIndex = active ? 0 : -1;
+  }
+  if (scroller) {
+    scroller.scrollTop = state.scroll.get(name) || 0;
+  }
+  window.requestAnimationFrame(() => positionGlider());
   refreshSoon();
 }
 
-// ---- polling --------------------------------------------------------------------------------
+// ---- rows and the drawer ---------------------------------------------------------------
+
+function syncOpenRows() {
+  const openId = detailId();
+  for (const selector of ["#book-rows tr[data-id]", "#needs-list tr[data-id]"]) {
+    for (const tr of document.querySelectorAll(selector)) {
+      const open = Number(tr.dataset.id) === openId;
+      tr.classList.toggle("is-open", open);
+      tr.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+  }
+}
+
+async function openRow(renewalId, trigger) {
+  try {
+    await openDetail(renewalId, trigger);
+  } catch (error) {
+    showNotice(errorText(error), "danger");
+  }
+  syncOpenRows();
+}
+
+// ---- polling ---------------------------------------------------------------------------
 
 function query(params) {
   const parts = Object.entries(params)
@@ -846,13 +1102,30 @@ async function runRefresh() {
 
 /** Refresh now, after an action; a failure is shown in the notice line. */
 function refreshSoon() {
-  runRefresh().catch((error) => {
+  return runRefresh().catch((error) => {
     showNotice(errorText(error), "danger", true);
     console.error(error);
   });
 }
 
+function setResetBusy(busy) {
+  for (const buttonNode of el.resets) {
+    buttonNode.disabled = busy;
+    buttonNode.classList.toggle("is-loading", busy);
+    if (busy) {
+      buttonNode.setAttribute("aria-busy", "true");
+      buttonNode.textContent = "Resetting...";
+    } else {
+      buttonNode.removeAttribute("aria-busy");
+      buttonNode.textContent = "Reset demo";
+    }
+  }
+}
+
 async function resetDemo() {
+  if (state.resetting) {
+    return;
+  }
   const sure = window.confirm(
     "Reset the demo? Every conversation, payment and policy goes back to the starting data set, and the typed-in baseline is cleared.",
   );
@@ -860,17 +1133,21 @@ async function resetDemo() {
     return;
   }
   state.resetting = true;
-  el.reset.disabled = true;
-  el.reset.textContent = "Resetting...";
+  setResetBusy(true);
   showNotice("Resetting the demo. This takes a few seconds...", "info");
   try {
     await postJSON("/api/demo/reset", {});
     resetDetail();
     state.rowNotes.clear();
     state.names.clear();
+    state.handoffs.clear();
     state.openJson.clear();
     state.drawn.clear();
+    state.announced.clear();
+    state.scroll.clear();
     el.baselineInput.value = "";
+    el.baselineError.hidden = true;
+    el.baselineSaved.textContent = "";
     state.dealer = "";
     state.stateFilter = "";
     el.dealer.value = "";
@@ -882,19 +1159,22 @@ async function resetDemo() {
     showNotice(errorText(error), "danger");
   } finally {
     state.resetting = false;
-    el.reset.disabled = false;
-    el.reset.textContent = "Reset demo";
+    setResetBusy(false);
   }
 }
 
 // ---- start ------------------------------------------------------------------------------
 
 function boot() {
-  initDetail(() => {
-    state.drawn.delete("book");
-    refreshSoon();
+  initDetail({
+    onChange: () => {
+      state.drawn.delete("book");
+      refreshSoon();
+    },
+    onVisibility: () => syncOpenRows(),
   });
   fillStates();
+  positionGlider(true);
 
   el.dealer.addEventListener("change", () => {
     state.dealer = el.dealer.value;
@@ -904,23 +1184,45 @@ function boot() {
     state.stateFilter = el.stateFilter.value;
     refreshSoon();
   });
-  el.reset.addEventListener("click", resetDemo);
+  for (const buttonNode of el.resets) {
+    buttonNode.addEventListener("click", resetDemo);
+  }
   el.baselineForm.addEventListener("submit", saveBaseline);
-  el.stripOpen.addEventListener("click", () => openDetail(Number(el.stripOpen.dataset.id)));
+  el.stripOpen.addEventListener("click", () => openRow(Number(el.stripOpen.dataset.id), el.stripOpen));
   for (const tab of el.tabs) {
     tab.addEventListener("click", () => {
-      // The detail panel lies over the right half of the console. Moving to another tab closes
-      // it, so the Integration and Audit tabs are never read under a panel left open.
+      // The drawer lies over the right half of the console. Moving to another tab closes
+      // it, so the Integration and Audit tabs are never read under a drawer left open.
       if (tab.dataset.tab !== state.tab) {
         closeDetail();
       }
       selectTab(tab.dataset.tab);
     });
   }
+  for (const tab of el.tabs) {
+    tab.addEventListener("keydown", (event) => {
+      const index = el.tabs.indexOf(tab);
+      let next = null;
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        next = el.tabs[(index + 1) % el.tabs.length];
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        next = el.tabs[(index - 1 + el.tabs.length) % el.tabs.length];
+      } else if (event.key === "Home") {
+        next = el.tabs[0];
+      } else if (event.key === "End") {
+        next = el.tabs[el.tabs.length - 1];
+      }
+      if (next) {
+        event.preventDefault();
+        selectTab(next.dataset.tab, true);
+      }
+    });
+  }
   window.setInterval(tickClock, 1000);
-  window.addEventListener("scroll", placeDetail, { passive: true });
-  window.addEventListener("resize", placeDetail);
-  placeDetail();
+  if (window.ResizeObserver && el.tablist) {
+    new ResizeObserver(() => positionGlider(true)).observe(el.tablist);
+  }
+  window.addEventListener("resize", () => positionGlider(true));
 
   poll(runRefresh, POLL_MS, (error) => showNotice(errorText(error), "danger", true));
 }
