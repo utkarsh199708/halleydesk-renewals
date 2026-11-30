@@ -1,0 +1,71 @@
+/* The split demo stage (/): the phone sits in a 430px device card on the light stage. */
+
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.split-icon {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-muted);
+}
+
+.split-note {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+}
+
+.split-phone {
+  container-type: inline-size;
+  container-name: phone-pane;
+}
+
+.split-phone-body {
+  flex: 1 1 auto;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-4);
+}
+
+.split-device {
+  display: flex;
+  flex-direction: column;
+  width: min(430px, 100%);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--stage-phone-line);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-overlay);
+}
+
+.split-device iframe {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--surface-1);
+}
+
+/* a narrow phone pane gives the light phone the whole pane, no frame */
+@container phone-pane (max-width: 640px) {
+  .split-phone-body {
+    padding: 0;
+  }
+
+  .split-device {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
