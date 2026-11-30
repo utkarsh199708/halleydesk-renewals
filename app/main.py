@@ -31,6 +31,7 @@ BANNER_TEXT = "Demo. Sample data. No real messages, payments or policies."
 # a module script served that way. Fix the two types the frontend needs.
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("image/svg+xml", ".svg")
 
 _PLACEHOLDER = """<!doctype html>
 <html lang="en">

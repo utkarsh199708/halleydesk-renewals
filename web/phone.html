@@ -4,27 +4,42 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Owner's phone: Ria Renewals demo</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/phone.css">
 </head>
 <body class="phone-page">
 <div class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
 
-<div class="sim-bar">
+<div class="phone-app">
+<aside class="side" aria-label="Owners">
+  <div class="brand-lockup">
+    <svg class="hd-mark" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <g transform="translate(0 1.9) scale(0.1266)"><path fill="#0F1A3A" d="M0 2h24v124H0zM67 2h25v46H67zM67 79h25v47H67zM92 0a64 64 0 0 1 0 128v-24a40 40 0 0 0 0-80z"/><path fill="#ED6864" d="M24 56h72v16H24z"/><circle fill="#ED6864" cx="107" cy="64" r="17"/></g>
+    </svg>
+    <div class="brand-text">
+      <div class="brand-name">Renewals</div>
+    </div>
+  </div>
   <label class="sim-bar-field">
     <span>Viewing as</span>
     <select id="owner-switcher" class="input" aria-label="Choose which owner's phone to show">
       <option value="">Loading owners...</option>
     </select>
   </label>
-</div>
+</aside>
 
 <main class="phone" aria-label="Owner's phone">
   <header class="phone-head">
-    <div class="phone-avatar" id="partner-initial" aria-hidden="true">R</div>
+    <div class="phone-avatar" aria-hidden="true">
+      <svg class="hd-mark" viewBox="0 0 20 20" focusable="false">
+        <g transform="translate(0 1.9) scale(0.1266)"><path fill="#0F1A3A" d="M0 2h24v124H0zM67 2h25v46H67zM67 79h25v47H67zM92 0a64 64 0 0 1 0 128v-24a40 40 0 0 0 0-80z"/><path fill="#ED6864" d="M24 56h72v16H24z"/><circle fill="#ED6864" cx="107" cy="64" r="17"/></g>
+      </svg>
+      <span id="partner-initial" class="visually-hidden">R</span>
+    </div>
     <div class="phone-title">
       <div class="phone-name" id="partner-name">Renewals</div>
-      <div class="phone-sub">Automated renewal assistant</div>
+      <div class="phone-sub" id="phone-sub">Renewal conversation</div>
     </div>
     <span class="phone-sim-label" title="No message leaves this computer">Simulated channel</span>
   </header>
@@ -36,11 +51,17 @@
   </section>
 
   <form id="composer" class="composer" autocomplete="off">
-    <label class="visually-hidden" for="composer-input">Type a message</label>
-    <input id="composer-input" class="composer-input" type="text" maxlength="2000"
-           placeholder="Type a message" enterkeyhint="send">
-    <span id="composer-count" class="composer-count" aria-live="polite" hidden></span>
-    <button class="composer-send" type="submit" aria-label="Send">Send</button>
+    <div class="composer-box">
+      <label class="visually-hidden" for="composer-input">Type a message</label>
+      <input id="composer-input" class="composer-input" type="text" maxlength="2000"
+             placeholder="Type a message" enterkeyhint="send">
+      <span id="composer-count" class="composer-count" aria-live="polite" hidden></span>
+      <button class="composer-send" type="submit" aria-label="Send">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M8 13V3M8 3L4 7M8 3l4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
   </form>
 
   <div id="sheet" class="sheet" hidden>
@@ -55,6 +76,7 @@
     </div>
   </div>
 </main>
+</div>
 
 <script type="module" src="/js/phone.js"></script>
 </body>

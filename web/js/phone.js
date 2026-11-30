@@ -34,6 +34,7 @@ const el = {
   send: document.querySelector(".composer-send"),
   notice: document.getElementById("notice"),
   partnerName: document.getElementById("partner-name"),
+  phoneSub: document.getElementById("phone-sub"),
   partnerInitial: document.getElementById("partner-initial"),
   sheet: document.getElementById("sheet"),
   sheetTitle: document.getElementById("sheet-title"),
@@ -132,16 +133,14 @@ function errorText(error) {
 
 // ---- the partner name in the header ---------------------------------------
 
-async function loadPartner() {
-  try {
-    const health = await getJSON("/healthz");
-    const name = health && typeof health.partner === "string" ? health.partner.trim() : "";
-    if (name) {
-      el.partnerName.textContent = name;
-      el.partnerInitial.textContent = name.charAt(0).toUpperCase();
-    }
-  } catch (error) {
-    // The header keeps its neutral placeholder; the chat does not depend on it.
+function showPerson(id) {
+  const item = state.conversations.find((row) => row.id === id);
+  const name = item && item.owner_name ? item.owner_name : "Conversation";
+  el.partnerName.textContent = name;
+  el.partnerInitial.textContent = name.charAt(0).toUpperCase();
+  if (el.phoneSub) {
+    const sub = item ? [item.vehicle, item.registration].filter(Boolean).join(" · ") : "";
+    el.phoneSub.textContent = sub || "Renewal conversation";
   }
 }
 
@@ -232,6 +231,7 @@ function select(id) {
   } else {
     el.empty.hidden = false;
   }
+  showPerson(id);
   setBusy(false);
 }
 
@@ -658,7 +658,6 @@ window.addEventListener("hashchange", () => {
 // ---- start ------------------------------------------------------------------
 
 async function boot() {
-  loadPartner();
   let selected;
   try {
     selected = await loadConversations();

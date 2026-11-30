@@ -4,35 +4,47 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Operations console: Ria Renewals demo</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/console.css">
 </head>
 <body class="console-page">
+<div class="shell">
+<aside class="side" aria-label="Console">
+  <div class="brand-lockup">
+    <svg class="hd-mark" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <g transform="translate(0 1.9) scale(0.1266)"><path fill="#0F1A3A" d="M0 2h24v124H0zM67 2h25v46H67zM67 79h25v47H67zM92 0a64 64 0 0 1 0 128v-24a40 40 0 0 0 0-80z"/><path fill="#ED6864" d="M24 56h72v16H24z"/><circle fill="#ED6864" cx="107" cy="64" r="17"/></g>
+    </svg>
+    <div class="brand-text">
+      <div class="brand-name">Renewals</div>
+      <div class="con-partner" id="partner-name">Demo Motors Insurance Broking</div>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Console views">
+    <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="tab-renewals">Renewals</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-integration">Integration</button>
+    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-audit">Audit</button>
+  </nav>
+  <label class="con-filter">
+    <span>Dealer</span>
+    <select id="dealer-filter" class="input" aria-label="Show one dealer only">
+      <option value="">All dealers</option>
+    </select>
+  </label>
+  <div class="side-foot">
+    <ul id="hdr-modes" class="modes" aria-label="What is real and what is simulated">
+      <li class="mode" data-mode="assistant"><span class="mode-label">Assistant:</span> <span class="mode-text">checking...</span></li>
+      <li class="mode" data-mode="channel"><span class="mode-label">Channel:</span> <span class="mode-text">Simulated</span></li>
+      <li class="mode" data-mode="prices"><span class="mode-label">Prices:</span> <span class="mode-text">sample rate card (stand-in for v2.0)</span></li>
+      <li class="mode" data-mode="payments"><span class="mode-label">Payments:</span> <span class="mode-text">Simulated</span></li>
+      <li class="mode" data-mode="issuance"><span class="mode-label">Issuance:</span> <span class="mode-text">simulated (stand-in for v2.0)</span></li>
+      <li class="mode" data-mode="adapter"><span class="mode-label">v2.0 adapter:</span> <span class="mode-text">Mock (file)</span></li>
+    </ul>
+  </div>
+  <button type="button" id="reset-demo" class="btn side-action">Reset demo</button>
+</aside>
+<div class="shell-main">
 <div class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
-
-<header class="con-header">
-  <div class="con-brand">
-    <div class="con-partner" id="partner-name">Demo Motors Insurance Broking</div>
-    <div class="con-sub">Renewals operations console</div>
-  </div>
-  <ul id="hdr-modes" class="modes" aria-label="What is real and what is simulated">
-    <li class="mode" data-mode="assistant"><span class="mode-label">Assistant:</span> <span class="mode-text">checking...</span></li>
-    <li class="mode" data-mode="channel"><span class="mode-label">Channel:</span> <span class="mode-text">Simulated</span></li>
-    <li class="mode" data-mode="prices"><span class="mode-label">Prices:</span> <span class="mode-text">sample rate card (stand-in for v2.0)</span></li>
-    <li class="mode" data-mode="payments"><span class="mode-label">Payments:</span> <span class="mode-text">Simulated</span></li>
-    <li class="mode" data-mode="issuance"><span class="mode-label">Issuance:</span> <span class="mode-text">simulated (stand-in for v2.0)</span></li>
-    <li class="mode" data-mode="adapter"><span class="mode-label">v2.0 adapter:</span> <span class="mode-text">Mock (file)</span></li>
-  </ul>
-  <div class="con-actions">
-    <label class="con-filter">
-      <span>Dealer</span>
-      <select id="dealer-filter" class="input" aria-label="Show one dealer only">
-        <option value="">All dealers</option>
-      </select>
-    </label>
-    <button type="button" id="reset-demo" class="btn">Reset demo</button>
-  </div>
-</header>
 
 <div id="notice" class="con-notice" role="status" aria-live="polite" hidden></div>
 
@@ -45,12 +57,6 @@
   <ol class="strip-marks" id="strip-marks" aria-label="The six marks"></ol>
   <div class="strip-clock" id="strip-clock" aria-live="off">Send a reminder to start the clock.</div>
 </section>
-
-<nav class="tabs" role="tablist" aria-label="Console views">
-  <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="tab-renewals">Renewals</button>
-  <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-integration">Integration</button>
-  <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-audit">Audit</button>
-</nav>
 
 <main class="con-main">
   <div id="tab-renewals" class="tab-panel" role="tabpanel">
@@ -211,6 +217,8 @@
     </section>
   </div>
 </main>
+</div>
+</div>
 
 <aside id="detail" class="detail" aria-label="Renewal detail" hidden></aside>
 

@@ -17,17 +17,18 @@ from app.config import DEFAULT_PARTNER_NAME, ROOT
 
 DEMO_LABEL = "DEMO. Simulated payment. No money moves."
 
-_CSS = """body{font-family:Inter,system-ui,Segoe UI,Roboto,sans-serif;background:#F7F7F8;color:#18181B;margin:0;display:flex;
-min-height:100vh;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}.card{background:#fff;border-radius:8px;
-border:1px solid #E4E4E7;padding:24px;max-width:380px;width:92%;box-sizing:border-box}h1{font-size:16px;font-weight:600;margin:0 0 4px}
-.sub{color:#71717A;font-size:13px;margin-bottom:16px}.row{display:flex;justify-content:space-between;font-size:14px;
-margin:6px 0}.row span:first-child{color:#71717A}.amt{font-size:24px;font-weight:600;margin:16px 0}
-button{width:100%;border:0;border-radius:6px;height:36px;font-size:14px;font-weight:500;color:#fff;background:#18181B;cursor:pointer;margin-top:8px}
-button:hover{background:#3F3F46}button.quiet{background:#fff;color:#18181B;border:1px solid #E4E4E7}button.quiet:hover{background:#F4F4F5}
-.badge{display:inline-block;background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;border-radius:4px;padding:1px 6px;font-size:12px;margin-bottom:12px}
-.ok{color:#15803D;font-size:14px;font-weight:500;line-height:1.5}.bad{color:#B91C1C;font-size:14px;font-weight:500;line-height:1.5}
-p{color:#52525B;font-size:14px;line-height:1.5;margin:8px 0}form{margin:0}a{color:#18181B}
-button:disabled{opacity:.5;cursor:default}"""
+_CSS = """body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:#09090b;color:#f4f4f5;margin:0;display:flex;
+min-height:100vh;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}.card{background:#16161a;border:1px solid #2a2a30;border-radius:8px;
+padding:24px;max-width:420px;width:92%;box-sizing:border-box}h1{font-size:20px;font-weight:600;margin:0 0 4px;letter-spacing:-0.01em;line-height:1.25}
+.sub{color:#a1a1aa;font-size:13px;margin-bottom:16px}.row{display:flex;justify-content:space-between;font-size:14px;
+margin:6px 0}.row span:first-child{color:#a1a1aa}.amt{font-size:28px;font-weight:600;margin:16px 0;letter-spacing:-0.01em}
+button{width:100%;border:0;border-radius:6px;height:32px;font-size:14px;font-weight:500;color:#09090b;background:#f4f4f5;cursor:pointer;margin-top:8px}
+button:hover{background:#e4e4e7}button.quiet{background:#16161a;color:#f4f4f5;border:1px solid #3f3f46}button.quiet:hover{background:#232328}
+.badge{display:inline-block;background:#1c1406;color:#fbbf24;border:0;border-radius:4px;padding:1px 8px;font-size:11px;font-weight:500;margin-bottom:16px}
+.ok{color:#4ade80;font-size:14px;font-weight:500;line-height:1.5}.bad{color:#f87171;font-size:14px;font-weight:500;line-height:1.5}
+p{color:#a1a1aa;font-size:14px;line-height:1.5;margin:8px 0}form{margin:0}a{color:#a8b6e8}
+button:focus-visible{outline:2px solid #a8b6e8;outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}"""
 
 # One press, one payment attempt. The buttons are switched off just after the form has gone, not
 # before: a button that is already disabled when the form is read would drop its "outcome" value.
