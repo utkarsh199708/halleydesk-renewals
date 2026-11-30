@@ -9,6 +9,47 @@
 <link rel="stylesheet" href="/css/console.css">
 </head>
 <body class="console-page">
+<svg class="icon-sprite" aria-hidden="true" focusable="false" hidden>
+  <symbol id="i-renewals" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.5 8a5.5 5.5 0 0 1 9.4-3.9l1.6 1.4"/><path d="M13.5 2.5v3h-3"/>
+    <path d="M13.5 8a5.5 5.5 0 0 1-9.4 3.9l-1.6-1.4"/><path d="M2.5 13.5v-3h3"/>
+  </symbol>
+  <symbol id="i-integration" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6.5 9.5l3-3"/><path d="M9.7 3.2l.8-.8a2.8 2.8 0 0 1 4 4l-.8.8"/>
+    <path d="M6.3 12.8l-.8.8a2.8 2.8 0 0 1-4-4l.8-.8"/>
+  </symbol>
+  <symbol id="i-audit" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.8 4h10.4M2.8 8h6.4M2.8 12h4.2"/><path d="M10.4 10.8l1.3 1.3 2.5-2.5"/>
+  </symbol>
+  <symbol id="i-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+    <circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14"/>
+  </symbol>
+  <symbol id="i-reset" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 8a5 5 0 1 1 1.6 3.7"/><path d="M3 3.6V8h4.4"/>
+  </symbol>
+  <symbol id="i-close" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+    <path d="M4 4l8 8M12 4l-8 8"/>
+  </symbol>
+  <symbol id="i-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 2L7.2 8.8"/><path d="M14 2L9.5 14 7.2 8.8 2 6.5z"/>
+  </symbol>
+  <symbol id="i-takeover" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="8" cy="5" r="2.5"/><path d="M3 13.5c0-2.6 2.2-4.1 5-4.1s5 1.5 5 4.1"/>
+  </symbol>
+  <symbol id="i-handback" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M13 12.5V8a3 3 0 0 0-3-3H4"/><path d="M6.5 2.5L4 5l2.5 2.5"/>
+  </symbol>
+  <symbol id="i-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="8" cy="8" r="6"/><path d="M5.2 8.2l1.9 1.9 3.7-3.9"/>
+  </symbol>
+  <symbol id="i-info" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+    <circle cx="8" cy="8" r="6"/><path d="M8 7.4v4"/><path d="M8 4.9v.2"/>
+  </symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 2.4l6.4 11H1.6z"/><path d="M8 6.2v3.4"/><path d="M8 11.6v.2"/>
+  </symbol>
+</svg>
+<template id="tpl-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-info"></use></svg></template>
 <a class="skip-link" href="#console-main">Skip to the main panels</a>
 <div class="console-shell">
 <div class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
@@ -29,9 +70,9 @@
 
     <nav class="tabs console-tabs" role="tablist" aria-label="Console views">
       <span class="tab-glider" aria-hidden="true"></span>
-      <button type="button" class="tab is-active" id="tab-renewals-tab" role="tab" aria-selected="true" aria-controls="tab-renewals" tabindex="0" data-tab="tab-renewals">Renewals</button>
-      <button type="button" class="tab" id="tab-integration-tab" role="tab" aria-selected="false" aria-controls="tab-integration" tabindex="-1" data-tab="tab-integration">Integration</button>
-      <button type="button" class="tab" id="tab-audit-tab" role="tab" aria-selected="false" aria-controls="tab-audit" tabindex="-1" data-tab="tab-audit">Audit</button>
+      <button type="button" class="tab is-active" id="tab-renewals-tab" role="tab" aria-selected="true" aria-controls="tab-renewals" tabindex="0" data-tab="tab-renewals"><svg class="icon nav-icon" aria-hidden="true" focusable="false"><use href="#i-renewals"></use></svg>Renewals</button>
+      <button type="button" class="tab" id="tab-integration-tab" role="tab" aria-selected="false" aria-controls="tab-integration" tabindex="-1" data-tab="tab-integration"><svg class="icon nav-icon" aria-hidden="true" focusable="false"><use href="#i-integration"></use></svg>Integration</button>
+      <button type="button" class="tab" id="tab-audit-tab" role="tab" aria-selected="false" aria-controls="tab-audit" tabindex="-1" data-tab="tab-audit"><svg class="icon nav-icon" aria-hidden="true" focusable="false"><use href="#i-audit"></use></svg>Audit</button>
     </nav>
 
     <div class="dealer-filter">
@@ -44,13 +85,18 @@
       <span class="sim-label scope-sample">Sample data</span>
     </div>
 
-    <button type="button" class="btn btn-secondary btn-small reset-demo reset-top" data-reset>Reset demo</button>
+    <button type="button" class="btn btn-secondary btn-small reset-demo reset-top" data-reset><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-reset"></use></svg><span class="btn-label">Reset demo</span></button>
   </aside>
 
-  <main class="shell-main" id="console-main" tabindex="-1">
-    <h1 class="visually-hidden">Operations console</h1>
+  <main class="shell-main" id="console-main" tabindex="-1" aria-label="Operations console">
     <div class="strip-pin">
-    <div id="notice" class="notice con-notice" role="status" aria-live="polite" hidden></div>
+    <div id="notice" class="notice con-notice" hidden>
+      <svg class="icon notice-icon" aria-hidden="true" focusable="false"><use href="#i-info"></use></svg>
+      <span class="notice-text" id="notice-text" role="status" aria-live="polite"></span>
+      <button type="button" class="notice-dismiss" id="notice-dismiss" aria-label="Dismiss">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"></use></svg>
+      </button>
+    </div>
 
     <section id="this-renewal" class="strip" aria-label="This renewal">
       <div class="strip-inner">
@@ -75,7 +121,41 @@
     <div class="con-main">
       <div class="con-content">
         <div id="tab-renewals" class="tab-panel" role="tabpanel" aria-labelledby="tab-renewals-tab" tabindex="0">
-          <div class="grid-2">
+          <header class="tab-head">
+            <div class="tab-head-text">
+              <h1 class="page-title">Renewals</h1>
+              <p class="page-subline">Every renewal due from the v2.0 adapter, with the stopwatch and the funnel.</p>
+            </div>
+            <div class="live-updated" id="live-updated" aria-live="off">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span>Updated <span class="live-time" id="live-time">-</span></span>
+            </div>
+          </header>
+
+          <section id="kpi-band" class="kpi-band" aria-label="Renewal totals" aria-busy="true">
+            <div class="metric-tile kpi">
+              <div class="metric-label">Renewals due</div>
+              <div class="metric-value" id="kpi-due">-</div>
+              <div class="metric-sub">from the v2.0 adapter</div>
+            </div>
+            <div class="metric-tile kpi">
+              <div class="metric-label">Reminders sent</div>
+              <div class="metric-value" id="kpi-sent">-</div>
+              <div class="metric-sub">since the last reset</div>
+            </div>
+            <div class="metric-tile kpi">
+              <div class="metric-label">Completion</div>
+              <div class="metric-value" id="kpi-completion">-</div>
+              <div class="metric-sub" id="kpi-completion-sub">issued of reminded</div>
+            </div>
+            <div class="metric-tile kpi">
+              <div class="metric-label">Median engaged TAT</div>
+              <div class="metric-value" id="kpi-tat">-</div>
+              <div class="metric-sub">first reply to policy</div>
+            </div>
+          </section>
+
+          <div class="grid-2 grid-2--stretch">
             <section id="funnel" class="panel" aria-labelledby="funnel-title" aria-busy="true">
               <div class="panel-head">
                 <h2 id="funnel-title">Funnel</h2>
@@ -154,18 +234,25 @@
             <div class="panel-head">
               <h2 id="book-title" tabindex="-1">Renewal book</h2>
               <span class="sim-label" id="book-source">Source: v2.0 adapter (mock file)</span>
-              <div class="panel-actions book-actions">
-                <span class="muted book-count" id="book-count"></span>
-                <label class="state-filter" for="state-filter">
-                  <span class="filter-label">State</span>
-                  <select id="state-filter" class="input input--sm" aria-label="Show one state only">
-                    <option value="">All states</option>
-                  </select>
-                </label>
-              </div>
             </div>
             <p class="panel-note">Renewals due come from the v2.0 adapter; none are created here. Rows marked sample history are seeded background. Open a row for its detail.</p>
-            <div class="table-wrap">
+            <div class="book-toolbar">
+              <div class="search-field">
+                <svg class="icon search-icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg>
+                <input id="book-search" class="input input--sm book-search" type="search" placeholder="Search owner, registration or dealer" aria-label="Search owner, registration or dealer" autocomplete="off" spellcheck="false">
+                <button type="button" class="search-clear" id="book-search-clear" aria-label="Clear search" hidden>
+                  <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"></use></svg>
+                </button>
+              </div>
+              <span class="muted book-count" id="book-count"></span>
+              <label class="state-filter" for="state-filter">
+                <span class="filter-label">State</span>
+                <select id="state-filter" class="input input--sm" aria-label="Show one state only">
+                  <option value="">All states</option>
+                </select>
+              </label>
+            </div>
+            <div class="table-wrap book-scroll">
               <table class="table book-table">
                 <thead>
                   <tr>
@@ -228,6 +315,12 @@
         </div>
 
         <div id="tab-integration" class="tab-panel" role="tabpanel" aria-labelledby="tab-integration-tab" tabindex="-1" hidden>
+          <header class="tab-head">
+            <div class="tab-head-text">
+              <h1 class="page-title">Integration</h1>
+              <p class="page-subline">The three calls of the demo contract, with the exact JSON the mock read and was sent.</p>
+            </div>
+          </header>
           <section class="panel" aria-labelledby="integration-title" aria-busy="true">
             <div class="panel-head">
               <h2 id="integration-title">Integration with v2.0</h2>
@@ -279,6 +372,12 @@
         </div>
 
         <div id="tab-audit" class="tab-panel" role="tabpanel" aria-labelledby="tab-audit-tab" tabindex="-1" hidden>
+          <header class="tab-head">
+            <div class="tab-head-text">
+              <h1 class="page-title">Audit trail</h1>
+              <p class="page-subline">The append-only record of every action, newest first.</p>
+            </div>
+          </header>
           <section class="panel" aria-labelledby="audit-title" aria-busy="true">
             <div class="panel-head">
               <h2 id="audit-title">Audit trail</h2>
@@ -311,7 +410,7 @@
       <li class="mode" data-mode="issuance"><span class="mode-label">Issuance:</span> <span class="mode-text">simulated (stand-in for v2.0)</span></li>
       <li class="mode" data-mode="adapter"><span class="mode-label">v2.0 adapter:</span> <span class="mode-text">Mock (file)</span></li>
     </ul>
-    <button type="button" id="reset-demo" class="btn btn-secondary btn-small reset-demo reset-foot" data-reset>Reset demo</button>
+    <button type="button" id="reset-demo" class="btn btn-secondary btn-small reset-demo reset-foot" data-reset><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-reset"></use></svg><span class="btn-label">Reset demo</span></button>
   </footer>
 </div>
 

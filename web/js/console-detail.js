@@ -71,11 +71,36 @@ export function make(tag, className, text) {
   return node;
 }
 
-/** A button with its text. */
-export function button(text, className = "btn btn-small") {
-  const node = make("button", className, text);
+/** A button with its text and, optionally, an icon from the page's inline sprite. */
+export function button(text, className = "btn btn-small", iconName = null) {
+  const node = make("button", className);
   node.type = "button";
+  if (iconName) {
+    node.append(icon(iconName));
+  }
+  node.append(make("span", "btn-label", text));
   return node;
+}
+
+/** An icon cloned from the hidden template, pointing at one symbol of the inline sprite. */
+export function icon(name) {
+  const template = document.getElementById("tpl-icon");
+  const node = template.content.firstElementChild.cloneNode(true);
+  node.querySelector("use").setAttribute("href", `#i-${name}`);
+  return node;
+}
+
+/** Set the words on a button built by `button()`, keeping its icon. */
+export function setLabel(node, text) {
+  if (!node) {
+    return;
+  }
+  const label = node.querySelector(".btn-label");
+  if (label) {
+    label.textContent = text;
+  } else {
+    node.textContent = text;
+  }
 }
 
 /** A column heading, with its scope, for the tables the scripts build. */
@@ -167,6 +192,18 @@ export function stateBadge(stateName) {
   return make("span", "badge" + kind, STATE_LABELS[stateName] || stateName || "-");
 }
 
+/** The initials of an owner's name, for the drawer avatar: "Rohan Mehta" -> "RM". */
+function initials(name) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) {
+    return "";
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 2).toUpperCase();
+  }
+  return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+}
+
 /** A value as formatted JSON in a code block. */
 export function jsonBlock(value) {
   return make("pre", "code-block", JSON.stringify(value, null, 2));
@@ -234,7 +271,7 @@ function setBusy(control, label) {
   control.classList.add("is-loading");
   control.setAttribute("aria-busy", "true");
   if (label) {
-    control.textContent = label;
+    setLabel(control, label);
   }
 }
 
@@ -246,7 +283,7 @@ function clearBusy(control, label) {
   control.classList.remove("is-loading");
   control.removeAttribute("aria-busy");
   if (label) {
-    control.textContent = label;
+    setLabel(control, label);
   }
 }
 
@@ -301,24 +338,27 @@ export function initDetail(options = {}) {
   panelEl.setAttribute("aria-describedby", "detail-sub");
 
   const head = make("div", "drawer-head");
+  const avatar = make("span", "drawer-avatar");
+  avatar.setAttribute("aria-hidden", "true");
   const titles = make("div", "drawer-titles");
   const title = make("h2", "drawer-title", "Renewal");
   title.id = "detail-title";
   title.tabIndex = -1;
+  const meta = make("div", "drawer-meta");
+  const state = make("span", "drawer-state");
   const sub = make("div", "drawer-sub");
   sub.id = "detail-sub";
-  titles.append(title, sub);
-  const close = button("Close", "btn btn-secondary btn-small drawer-close");
+  meta.append(state, sub);
+  titles.append(title, meta);
+  const close = button("Close", "btn btn-secondary btn-small drawer-close", "close");
   close.setAttribute("aria-label", "Close the renewal detail");
   close.addEventListener("click", () => closeDetail());
-  head.append(titles, close);
+  head.append(avatar, titles, close);
 
   const body = make("div", "drawer-body");
   const badges = make("div", "detail-badges");
   const note = make("div", "notice detail-note");
   note.hidden = true;
-  note.setAttribute("role", "status");
-  note.setAttribute("aria-live", "polite");
   const actions = make("div", "detail-actions");
   const reply = buildReplyForm();
   const content = make("div", "detail-content");
@@ -327,7 +367,7 @@ export function initDetail(options = {}) {
   panelEl.append(head, body);
   root.append(backdrop, panelEl);
   panel.panelEl = panelEl;
-  panel.els = { title, sub, close, body, badges, note, actions, reply, replyInput: reply.fields.replyInput, replySend: reply.fields.replySend, content };
+  panel.els = { avatar, title, sub, state, close, body, badges, note, actions, reply, replyInput: reply.fields.replyInput, replySend: reply.fields.replySend, content };
 
   root.hidden = true;
   document.addEventListener("keydown", onKeydown);
@@ -348,7 +388,7 @@ function buildReplyForm() {
   const row = make("div", "reply-row");
   const send = make("button", "btn btn-primary btn-small", "Send reply");
   send.type = "submit";
-  const handBack = button("Hand back to the assistant", "btn btn-secondary btn-small");
+  const handBack = button("Hand back to the assistant", "btn btn-secondary btn-small", "handback");
   handBack.addEventListener("click", () => act("release", handBack));
   row.append(send, handBack);
   reply.append(label, input, row);
@@ -508,6 +548,8 @@ export async function refreshDetail() {
 function showLoading() {
   const els = panel.els;
   els.title.textContent = "Renewal";
+  els.avatar.textContent = "";
+  els.state.replaceChildren();
   els.sub.textContent = "";
   els.badges.replaceChildren();
   els.note.hidden = true;
@@ -528,9 +570,26 @@ function setNote(text, kind) {
 function renderNote() {
   const els = panel.els;
   els.note.hidden = !panel.note;
-  els.note.className = "notice detail-note" + (panel.note ? ` notice--${panel.note.kind}` : "");
-  els.note.setAttribute("role", panel.note && panel.note.kind === "danger" ? "alert" : "status");
-  els.note.textContent = panel.note ? panel.note.text : "";
+  const kind = panel.note ? panel.note.kind : "info";
+  els.note.className = "notice detail-note" + (panel.note ? ` notice--${kind}` : "");
+  els.note.replaceChildren();
+  if (!panel.note) {
+    return;
+  }
+  const mark = icon(kind === "ok" ? "check" : kind === "danger" || kind === "warn" ? "alert" : "info");
+  mark.classList.add("notice-icon");
+  const text = make("span", "notice-text", panel.note.text);
+  text.setAttribute("role", kind === "danger" ? "alert" : "status");
+  text.setAttribute("aria-live", kind === "danger" ? "assertive" : "polite");
+  const dismiss = make("button", "notice-dismiss");
+  dismiss.type = "button";
+  dismiss.setAttribute("aria-label", "Dismiss");
+  dismiss.append(icon("close"));
+  dismiss.addEventListener("click", () => {
+    panel.note = null;
+    renderNote();
+  });
+  els.note.append(mark, text, dismiss);
 }
 
 function redraw() {
@@ -641,10 +700,15 @@ function draw() {
   const renewal = data.renewal || {};
   const els = panel.els;
 
-  els.title.textContent = renewal.owner_name || "Renewal";
-  els.sub.textContent = [summary.vehicle, summary.registration, summary.dealer_name].filter(Boolean).join(" · ");
+  const owner = renewal.owner_name || "Renewal";
+  els.title.textContent = owner;
+  els.avatar.textContent = initials(owner);
+  const state = stateBadge(renewal.state);
+  state.classList.add("badge-dot");
+  els.state.replaceChildren(state);
+  els.sub.textContent = [summary.registration, summary.dealer_name].filter(Boolean).join(" · ");
 
-  els.badges.replaceChildren(stateBadge(renewal.state));
+  els.badges.replaceChildren();
   if (summary.luxury) {
     els.badges.append(make("span", "badge badge-outline", "Luxury"));
   }
@@ -663,7 +727,7 @@ function draw() {
   els.actions.replaceChildren();
   const withPerson = renewal.handled_by === "operator";
   if (!withPerson) {
-    const take = button("Take over", "btn btn-primary btn-small");
+    const take = button("Take over", "btn btn-primary btn-small", "takeover");
     take.addEventListener("click", () => act("takeover", take));
     els.actions.append(take);
   }
@@ -962,7 +1026,7 @@ function drawNextReminder(data) {
   if (!data.contactable && data.reason) {
     children.push(make("p", "msg-warn", `No reminder can be sent now: ${data.reason}`));
   }
-  const send = button("Send reminder", "btn btn-secondary btn-small");
+  const send = button("Send reminder", "btn btn-secondary btn-small", "send");
   send.addEventListener("click", () => act("remind", send));
   children.push(send);
   const node = section("Next reminder", ...children);
@@ -972,7 +1036,7 @@ function drawNextReminder(data) {
 
 function drawConsent(consent) {
   return section(
-    "Consent record",
+    "Consent",
     facts([
       ["WhatsApp consent", consent.opted_in ? "Yes" : "No consent, not contacted"],
       ["Given on", consent.at ? formatTime(consent.at) : null],
@@ -985,7 +1049,7 @@ function drawConsent(consent) {
 
 function drawQuotes(quotes) {
   if (!quotes) {
-    return section("Quotes", make("p", "muted", "No prices shown yet."));
+    return section("Quote set", make("p", "muted", "No prices shown yet."));
   }
   const inputs = quotes.inputs || {};
   const table = make("table", "table");
@@ -1028,7 +1092,7 @@ function drawQuotes(quotes) {
   if (Array.isArray(inputs.unanswered) && inputs.unanswered.length) {
     children.push(make("p", "muted", `No price from: ${inputs.unanswered.join(", ")}`));
   }
-  return section("Quotes", ...children);
+  return section("Quote set", ...children);
 }
 
 function drawPayment(payment) {
@@ -1102,5 +1166,5 @@ function drawAudit(rows) {
   table.append(thead, tbody);
   const wrap = make("div", "table-wrap audit-mini-wrap");
   wrap.append(table);
-  return section(`Audit entries (${rows.length}, newest first)`, wrap);
+  return section("Audit", wrap);
 }

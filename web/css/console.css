@@ -124,6 +124,7 @@
 .console-tabs .tab {
   position: relative;
   z-index: 1;
+  gap: var(--space-2);
   min-height: 24px;
   padding: 0 10px;
   border-radius: var(--radius-sm);
@@ -246,11 +247,59 @@
 }
 
 #notice.notice {
+  align-items: center;
+  min-height: var(--control-h);
   margin: 0;
   padding: 8px var(--space-4);
   border-width: 0 0 1px;
   border-left-width: 2px;
   border-radius: 0;
+}
+
+#notice .notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#notice .notice-icon {
+  flex: 0 0 16px;
+  margin-top: 0;
+}
+
+#notice.notice--ok .notice-icon {
+  color: var(--ok);
+}
+
+#notice.notice--warn .notice-icon {
+  color: var(--warn);
+}
+
+#notice.notice--danger .notice-icon {
+  color: var(--danger);
+}
+
+#notice.notice--info .notice-icon {
+  color: var(--info);
+}
+
+.notice-dismiss {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 -6px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.notice-dismiss:hover {
+  background: var(--surface-3);
+  color: var(--ink);
 }
 
 .strip-inner {
@@ -352,6 +401,143 @@
   container-name: main;
 }
 
+/* ==========================================================================
+   Icons (one inline sprite in console.html, 16px grid, 1.6 stroke)
+   ========================================================================== */
+
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.icon {
+  display: inline-block;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+  pointer-events: none;
+}
+
+.console-tabs .tab .icon {
+  color: var(--ink-muted);
+  transition: color var(--dur-1) var(--ease-out);
+}
+
+.console-tabs .tab:hover .icon {
+  color: var(--ink-soft);
+}
+
+.console-tabs .tab.is-active .icon,
+.console-tabs .tab[aria-selected="true"] .icon {
+  color: var(--accent);
+}
+
+.btn.is-loading > .icon {
+  display: none;
+}
+
+/* ==========================================================================
+   Page head (one per tab) and the live indicator
+   ========================================================================== */
+
+.tab-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+.tab-head-text {
+  min-width: 0;
+}
+
+.page-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-20);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: var(--line-20);
+}
+
+.page-subline {
+  margin: 2px 0 0;
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+}
+
+.live-updated {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: 2px;
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+  line-height: var(--line-12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.live-dot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.live-time {
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+/* ==========================================================================
+   KPI band (Renewals tab)
+   ========================================================================== */
+
+.kpi-band {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.kpi-band .kpi {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-height: 96px;
+  padding: 12px 14px;
+}
+
+.kpi-band .metric-value {
+  font-size: var(--text-24);
+  letter-spacing: -0.02em;
+  line-height: var(--line-24);
+}
+
+@container console (max-width: 719px) {
+  .kpi-band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page-subline {
+    display: none;
+  }
+}
+
+@container console (max-width: 419px) {
+  .kpi-band {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .tab-panel {
   display: flex;
   flex-direction: column;
@@ -374,6 +560,20 @@
 @container main (min-width: 736px) {
   .grid-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .grid-2--stretch {
+    align-items: stretch;
+  }
+
+  .grid-2--stretch > .panel {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .grid-2--stretch #funnel .funnel {
+    flex: 1 1 auto;
+    align-content: space-between;
   }
 }
 
@@ -764,8 +964,113 @@
    Renewal book
    ========================================================================== */
 
-.book-actions {
-  gap: var(--space-3);
+.book-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  margin-bottom: var(--space-3);
+}
+
+.search-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 300px;
+  align-items: center;
+  min-width: 0;
+  max-width: 420px;
+}
+
+.search-field .search-icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  color: var(--ink-muted);
+  transform: translateY(-50%);
+}
+
+.book-search {
+  width: 100%;
+  padding-left: 32px;
+  padding-right: 32px;
+}
+
+.book-search::-webkit-search-cancel-button,
+.book-search::-webkit-search-decoration {
+  display: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.search-clear:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+.search-clear .icon {
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+}
+
+.book-toolbar .book-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.book-toolbar .state-filter {
+  flex: 0 0 auto;
+}
+
+@container console (max-width: 719px) {
+  .search-field {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .book-toolbar .book-count {
+    margin-left: 0;
+  }
+
+  .book-toolbar .state-filter {
+    margin-left: auto;
+  }
+}
+
+.book-scroll {
+  overscroll-behavior: contain;
+}
+
+@container main (min-width: 1120px) {
+  .book-scroll {
+    max-height: 600px;
+    overflow: auto;
+  }
+
+  .book-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+  }
 }
 
 .state-filter {
@@ -1537,7 +1842,41 @@ html.drawer-open .console-body {
 }
 
 .drawer-titles {
+  flex: 1 1 auto;
   min-width: 0;
+}
+
+.drawer-avatar {
+  display: inline-grid;
+  flex: 0 0 36px;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font-size: var(--text-12);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: var(--line-12);
+}
+
+.drawer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.drawer-meta .badge {
+  flex: 0 0 auto;
+}
+
+.drawer-meta .drawer-sub {
+  margin-top: 0;
 }
 
 .drawer-title {
@@ -1580,6 +1919,32 @@ html.drawer-open .console-body {
 
 .detail-note {
   margin: 0;
+}
+
+.detail-note .notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.detail-note .notice-icon {
+  flex: 0 0 16px;
+  margin-top: 1px;
+}
+
+.detail-note.notice--ok .notice-icon {
+  color: var(--ok);
+}
+
+.detail-note.notice--warn .notice-icon {
+  color: var(--warn);
+}
+
+.detail-note.notice--danger .notice-icon {
+  color: var(--danger);
+}
+
+.detail-note.notice--info .notice-icon {
+  color: var(--info);
 }
 
 .detail-actions {

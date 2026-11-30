@@ -32,6 +32,7 @@ import {
   openDetail,
   refreshDetail,
   resetDetail,
+  setLabel,
   stateBadge,
 } from "/js/console-detail.js";
 
@@ -60,6 +61,16 @@ const el = {
   dealer: document.getElementById("dealer-filter"),
   resets: Array.from(document.querySelectorAll("[data-reset]")),
   notice: document.getElementById("notice"),
+  noticeText: document.getElementById("notice-text"),
+  noticeIcon: document.querySelector("#notice .notice-icon use"),
+  noticeDismiss: document.getElementById("notice-dismiss"),
+  liveTime: document.getElementById("live-time"),
+  kpiBand: document.getElementById("kpi-band"),
+  kpiDue: document.getElementById("kpi-due"),
+  kpiSent: document.getElementById("kpi-sent"),
+  kpiCompletion: document.getElementById("kpi-completion"),
+  kpiCompletionSub: document.getElementById("kpi-completion-sub"),
+  kpiTat: document.getElementById("kpi-tat"),
   strip: document.getElementById("this-renewal"),
   stripWho: document.getElementById("strip-who"),
   stripOpen: document.getElementById("strip-open"),
@@ -88,6 +99,8 @@ const el = {
   bookRows: document.getElementById("book-rows"),
   bookCount: document.getElementById("book-count"),
   bookSource: document.getElementById("book-source"),
+  bookSearch: document.getElementById("book-search"),
+  bookSearchClear: document.getElementById("book-search-clear"),
   stateFilter: document.getElementById("state-filter"),
   dealerRows: document.getElementById("dealer-rows"),
   dealersSection: document.getElementById("dealers"),
@@ -116,6 +129,8 @@ const el = {
 const state = {
   dealer: "",
   stateFilter: "",
+  search: "",
+  book: { rows: [], count: 0 },
   tab: "tab-renewals",
   drawn: new Map(),       // section -> JSON of the data last drawn, to skip unchanged redraws
   rowNotes: new Map(),    // renewal id -> {text, kind}: the answer to the last Send reminder
@@ -150,19 +165,20 @@ function changed(name, value) {
 /** Show a line under the header. A problem with polling stays until a poll works again. */
 function showNotice(text, kind = "info", fromPoll = false) {
   window.clearTimeout(state.noticeTimer);
-  el.notice.textContent = text;
-  el.notice.className = `notice notice--${kind}`;
-  el.notice.setAttribute("role", kind === "danger" ? "alert" : "status");
+  el.noticeText.textContent = text;
+  el.notice.className = `notice notice--${kind} con-notice`;
+  el.noticeText.setAttribute("role", kind === "danger" ? "alert" : "status");
+  el.noticeText.setAttribute("aria-live", kind === "danger" ? "assertive" : "polite");
+  el.noticeIcon.setAttribute("href", kind === "ok" ? "#i-check" : kind === "danger" || kind === "warn" ? "#i-alert" : "#i-info");
   el.notice.hidden = false;
   state.noticeFromPoll = fromPoll;
-  if (!fromPoll && kind !== "danger") {
-    state.noticeTimer = window.setTimeout(hideNotice, 5000);
-  }
+  state.noticeTimer = window.setTimeout(hideNotice, kind === "danger" ? 10000 : 6000);
 }
 
 function hideNotice() {
+  window.clearTimeout(state.noticeTimer);
   el.notice.hidden = true;
-  el.notice.textContent = "";
+  el.noticeText.textContent = "";
   state.noticeFromPoll = false;
 }
 
@@ -270,6 +286,32 @@ function fillStates() {
     option.value = key;
     el.stateFilter.append(option);
   }
+}
+
+// ---- page head and the KPI band ------------------------------------------------------
+
+/** The "Updated HH:MM:SS" line: the server's own clock, refreshed on every poll. */
+function drawLive(now) {
+  const text = formatClock(now);
+  if (el.liveTime.textContent !== text) {
+    el.liveTime.textContent = text;
+  }
+}
+
+/** Four measured facts about the renewals in view. No trends, no deltas. */
+function drawKpi(summary, book) {
+  const counts = (summary.funnel && summary.funnel.counts) || {};
+  const tat = summary.tat || {};
+  const engaged = tat.engaged || {};
+  const due = book && typeof book.count === "number" ? book.count : ((book && book.rows) || []).length;
+  const issued = tat.issued === undefined || tat.issued === null ? 0 : tat.issued;
+  const reminded = tat.reminded === undefined || tat.reminded === null ? 0 : tat.reminded;
+  el.kpiDue.textContent = String(due);
+  el.kpiSent.textContent = counts.sent === undefined || counts.sent === null ? "-" : String(counts.sent);
+  el.kpiCompletion.textContent = formatShare(tat.completion_rate);
+  el.kpiCompletionSub.textContent = `${issued} of ${reminded} issued`;
+  el.kpiTat.textContent = engaged.count ? formatDuration(engaged.median) : "-";
+  el.kpiBand.removeAttribute("aria-busy");
 }
 
 // ---- the "This renewal" strip ------------------------------------------------------
@@ -543,7 +585,7 @@ function drawNeeds(rows) {
         const actions = make("td", "needs-actions");
         if (!row.taken_over) {
           // Nobody from the team has acted yet: offer the takeover here.
-          const take = button("Take over", "btn btn-primary btn-small");
+          const take = button("Take over", "btn btn-primary btn-small", "takeover");
           take.addEventListener("click", () => takeOver(row.renewal_id, take));
           actions.append(take);
         }
@@ -577,7 +619,7 @@ async function takeOver(renewalId, control) {
   control.disabled = true;
   control.classList.add("is-loading");
   control.setAttribute("aria-busy", "true");
-  control.textContent = "Taking over...";
+  setLabel(control, "Taking over...");
   try {
     await postJSON(`/api/console/conversations/${renewalId}/takeover`, {});
     await openRow(renewalId, control);
@@ -587,39 +629,54 @@ async function takeOver(renewalId, control) {
     control.disabled = false;
     control.classList.remove("is-loading");
     control.removeAttribute("aria-busy");
-    control.textContent = "Take over";
+    setLabel(control, "Take over");
     refreshSoon();
   }
 }
 
 // ---- the renewal book ------------------------------------------------------------------
 
+/** True when one loaded book row matches the search over owner, masked mobile, registration, dealer and vehicle. */
+function matchesSearch(row) {
+  const needle = state.search.trim().toLowerCase();
+  if (!needle) {
+    return true;
+  }
+  return [row.owner_name, row.mobile, row.registration, row.dealer_name, row.vehicle]
+    .some((value) => String(value || "").toLowerCase().includes(needle));
+}
+
 function drawBook(book) {
-  const rows = (book && book.rows) || [];
+  state.book = book || { rows: [], count: 0 };
+  const rows = state.book.rows || [];
   for (const row of rows) {
     state.names.set(row.id, row.owner_name);
   }
-  if (!changed("book", [rows, [...state.rowNotes], [...state.handoffs]])) {
+  if (!changed("book", [rows, [...state.rowNotes], [...state.handoffs], state.search])) {
     return;
   }
+  const visible = rows.filter(matchesSearch);
   // A poll that changes the book must not drop the operator's place or focus.
   const active = document.activeElement;
   const focusedRow = active && active.closest ? active.closest("#book-rows tr[data-id]") : null;
   const focusedId = focusedRow ? focusedRow.dataset.id : null;
   const focusedSend = Boolean(active && active.classList && active.classList.contains("book-send"));
   el.bookSource.textContent = book && book.source ? `Source: ${book.source}` : BOOK_SOURCE;
-  el.bookCount.textContent = `${rows.length} ${rows.length === 1 ? "renewal" : "renewals"}`;
+  el.bookCount.textContent = `Showing ${visible.length} of ${rows.length}`;
   const body = document.createDocumentFragment();
-  if (!rows.length) {
+  if (!visible.length) {
+    const searching = Boolean(state.search.trim());
     const filtered = Boolean(state.dealer || state.stateFilter);
     body.append(emptyRow(
       8,
-      "No renewal matches these filters.",
-      filtered ? "Change the dealer or state filter to see more." : "There are no renewals in the book.",
-      filtered ? { label: "Clear filters", run: clearFilters } : null,
+      searching ? "No renewals match this search." : "No renewal matches these filters.",
+      searching
+        ? "Try another owner, registration or dealer."
+        : filtered ? "Change the dealer or state filter to see more." : "There are no renewals in the book.",
+      searching ? { label: "Clear search", run: clearSearch } : filtered ? { label: "Clear filters", run: clearFilters } : null,
     ));
   }
-  for (const row of rows) {
+  for (const row of visible) {
     const tr = make("tr", "book-row" + (detailId() === row.id ? " is-open" : ""));
     tr.dataset.id = String(row.id);
     tr.tabIndex = 0;
@@ -674,7 +731,7 @@ function drawBook(book) {
     const contact = make("td", "book-contact" + (row.contactable ? "" : " muted"), row.contactable ? "Can be contacted" : row.reason || "-");
 
     const actions = make("td", "book-action");
-    const send = button("Send reminder", "btn btn-secondary btn-small book-send");
+    const send = button("Send reminder", "btn btn-secondary btn-small book-send", "send");
     send.setAttribute("aria-label", `Send reminder to ${row.owner_name}`);
     send.addEventListener("click", () => sendReminder(row.id, send));
     actions.append(send);
@@ -704,11 +761,26 @@ function clearFilters() {
   refreshSoon();
 }
 
+/** Filter the loaded rows by the search text; no extra request. */
+function setSearch(value) {
+  state.search = value;
+  el.bookSearchClear.hidden = !value;
+  state.drawn.delete("book");
+  drawBook(state.book);
+}
+
+/** Reset the book search over the rows already loaded; no extra request. */
+function clearSearch() {
+  el.bookSearch.value = "";
+  setSearch("");
+  el.bookSearch.focus();
+}
+
 async function sendReminder(renewalId, control) {
   control.disabled = true;
   control.classList.add("is-loading");
   control.setAttribute("aria-busy", "true");
-  control.textContent = "Sending...";
+  setLabel(control, "Sending...");
   try {
     const result = await postJSON(`/api/console/renewals/${renewalId}/remind`, {});
     if (result && result.sent) {
@@ -723,7 +795,7 @@ async function sendReminder(renewalId, control) {
     control.disabled = false;
     control.classList.remove("is-loading");
     control.removeAttribute("aria-busy");
-    control.textContent = "Send reminder";
+    setLabel(control, "Send reminder");
     state.drawn.delete("book");
     await refreshSoon();
     const again = el.bookRows.querySelector(`tr[data-id="${renewalId}"] .book-send`);
@@ -1058,9 +1130,11 @@ async function refresh() {
   }
   drawHeader(summary.header || {});
   fillDealers(summary.dealers);
+  drawLive(summary.now);
   drawStrip(summary.live, receivedAt);
   drawFunnel(summary.funnel);
   drawTat(summary.tat || {});
+  drawKpi(summary, book);
   drawNeeds(summary.needs_person);
   drawBook(book);
   drawDealers(summary.dealers);
@@ -1114,10 +1188,10 @@ function setResetBusy(busy) {
     buttonNode.classList.toggle("is-loading", busy);
     if (busy) {
       buttonNode.setAttribute("aria-busy", "true");
-      buttonNode.textContent = "Resetting...";
+      setLabel(buttonNode, "Resetting...");
     } else {
       buttonNode.removeAttribute("aria-busy");
-      buttonNode.textContent = "Reset demo";
+      setLabel(buttonNode, "Reset demo");
     }
   }
 }
@@ -1150,8 +1224,12 @@ async function resetDemo() {
     el.baselineSaved.textContent = "";
     state.dealer = "";
     state.stateFilter = "";
+    state.search = "";
     el.dealer.value = "";
     el.stateFilter.value = "";
+    el.bookSearch.value = "";
+    el.bookSearchClear.hidden = true;
+    state.book = { rows: [], count: 0 };
     state.resetting = false;
     await runRefresh();
     showNotice("The demo is reset.", "ok");
@@ -1184,6 +1262,15 @@ function boot() {
     state.stateFilter = el.stateFilter.value;
     refreshSoon();
   });
+  el.noticeDismiss.addEventListener("click", hideNotice);
+  el.bookSearch.addEventListener("input", () => setSearch(el.bookSearch.value));
+  el.bookSearch.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && el.bookSearch.value) {
+      event.preventDefault();
+      clearSearch();
+    }
+  });
+  el.bookSearchClear.addEventListener("click", clearSearch);
   for (const buttonNode of el.resets) {
     buttonNode.addEventListener("click", resetDemo);
   }
