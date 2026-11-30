@@ -9,29 +9,300 @@
 <link rel="stylesheet" href="/css/console.css">
 </head>
 <body class="console-page">
-<div class="shell">
-<aside class="side" aria-label="Console">
-  <div class="brand-lockup">
-    <svg class="hd-mark" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <g transform="translate(0 1.9) scale(0.1266)"><path fill="#0F1A3A" d="M0 2h24v124H0zM67 2h25v46H67zM67 79h25v47H67zM92 0a64 64 0 0 1 0 128v-24a40 40 0 0 0 0-80z"/><path fill="#ED6864" d="M24 56h72v16H24z"/><circle fill="#ED6864" cx="107" cy="64" r="17"/></g>
-    </svg>
-    <div class="brand-text">
-      <div class="brand-name">Renewals</div>
-      <div class="con-partner" id="partner-name">Demo Motors Insurance Broking</div>
+<a class="skip-link" href="#console-main">Skip to the main panels</a>
+<div class="console-shell">
+<div class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
+
+<div class="console-body">
+  <aside class="side" aria-label="Console">
+    <div class="side-brand">
+      <div class="brand-lockup">
+        <svg class="hd-mark" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+          <g transform="translate(0 1.9) scale(0.1266)"><path fill="#0F1A3A" d="M0 2h24v124H0zM67 2h25v46H67zM67 79h25v47H67zM92 0a64 64 0 0 1 0 128v-24a40 40 0 0 0 0-80z"/><path fill="#ED6864" d="M24 56h72v16H24z"/><circle fill="#ED6864" cx="107" cy="64" r="17"/></g>
+        </svg>
+        <div class="brand-text">
+          <div class="brand-name">Renewals</div>
+          <div class="brand-partner" id="partner-name">Demo Motors Insurance Broking</div>
+        </div>
+      </div>
     </div>
-  </div>
-  <nav class="tabs" role="tablist" aria-label="Console views">
-    <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="tab-renewals">Renewals</button>
-    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-integration">Integration</button>
-    <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tab-audit">Audit</button>
-  </nav>
-  <label class="con-filter">
-    <span>Dealer</span>
-    <select id="dealer-filter" class="input" aria-label="Show one dealer only">
-      <option value="">All dealers</option>
-    </select>
-  </label>
-  <div class="side-foot">
+
+    <nav class="tabs console-tabs" role="tablist" aria-label="Console views">
+      <span class="tab-glider" aria-hidden="true"></span>
+      <button type="button" class="tab is-active" id="tab-renewals-tab" role="tab" aria-selected="true" aria-controls="tab-renewals" tabindex="0" data-tab="tab-renewals">Renewals</button>
+      <button type="button" class="tab" id="tab-integration-tab" role="tab" aria-selected="false" aria-controls="tab-integration" tabindex="-1" data-tab="tab-integration">Integration</button>
+      <button type="button" class="tab" id="tab-audit-tab" role="tab" aria-selected="false" aria-controls="tab-audit" tabindex="-1" data-tab="tab-audit">Audit</button>
+    </nav>
+
+    <div class="dealer-filter">
+      <label class="console-filter" for="dealer-filter">
+        <span class="filter-label">Dealer</span>
+        <select id="dealer-filter" class="input input--sm" aria-label="Show one dealer only">
+          <option value="">All dealers</option>
+        </select>
+      </label>
+      <span class="sim-label scope-sample">Sample data</span>
+    </div>
+
+    <button type="button" class="btn btn-secondary btn-small reset-demo reset-top" data-reset>Reset demo</button>
+  </aside>
+
+  <main class="shell-main" id="console-main" tabindex="-1">
+    <h1 class="visually-hidden">Operations console</h1>
+    <div class="strip-pin">
+    <div id="notice" class="notice con-notice" role="status" aria-live="polite" hidden></div>
+
+    <section id="this-renewal" class="strip" aria-label="This renewal">
+      <div class="strip-inner">
+        <div class="strip-head">
+          <h2 class="strip-title">This renewal</h2>
+          <div class="strip-who" id="strip-who"></div>
+          <button type="button" class="btn btn-secondary btn-small strip-open" id="strip-open" aria-haspopup="dialog" hidden>Open</button>
+          <div class="strip-clock" id="strip-clock" aria-live="off">Send a reminder to start the clock.</div>
+        </div>
+        <ol class="stepper strip-marks" id="strip-marks" aria-label="The six marks">
+          <li class="stepper-step"><span class="stepper-dot" aria-hidden="true"></span><span class="stepper-label">Reminder sent</span><span class="stepper-time">-</span></li>
+          <li class="stepper-step"><span class="stepper-dot" aria-hidden="true"></span><span class="stepper-label">First reply</span><span class="stepper-time">-</span></li>
+          <li class="stepper-step"><span class="stepper-dot" aria-hidden="true"></span><span class="stepper-label">Quotes shown</span><span class="stepper-time">-</span></li>
+          <li class="stepper-step"><span class="stepper-dot" aria-hidden="true"></span><span class="stepper-label">Insurer chosen</span><span class="stepper-time">-</span></li>
+          <li class="stepper-step"><span class="stepper-dot" aria-hidden="true"></span><span class="stepper-label">Payment confirmed</span><span class="stepper-time">-</span></li>
+          <li class="stepper-step"><span class="stepper-dot" aria-hidden="true"></span><span class="stepper-label">Policy issued</span><span class="stepper-time">-</span></li>
+        </ol>
+      </div>
+    </section>
+    </div>
+
+    <div class="con-main">
+      <div class="con-content">
+        <div id="tab-renewals" class="tab-panel" role="tabpanel" aria-labelledby="tab-renewals-tab" tabindex="0">
+          <div class="grid-2">
+            <section id="funnel" class="panel" aria-labelledby="funnel-title" aria-busy="true">
+              <div class="panel-head">
+                <h2 id="funnel-title">Funnel</h2>
+                <span class="sim-label">Sample data</span>
+              </div>
+              <p class="panel-note">Every renewal, counted once per stage, from the audit trail. Rates are from the stage before.</p>
+              <ol class="funnel" id="funnel-rows">
+                <li class="skeleton-stack" aria-hidden="true">
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                </li>
+              </ol>
+            </section>
+
+            <section id="tat" class="panel" aria-labelledby="tat-title" aria-busy="true">
+              <div class="panel-head">
+                <h2 id="tat-title">Turnaround time</h2>
+                <span class="sim-label">Sample data</span>
+              </div>
+              <p class="panel-note">Engaged is the owner's first reply to the issued policy. Renewal is the first reminder to the issued policy.</p>
+              <div class="tat-grid">
+                <div class="metric tat-headline">
+                  <div class="metric-label">Engaged turnaround time</div>
+                  <div class="metric-value" id="tat-engaged-median">-</div>
+                  <div class="metric-sub" id="tat-engaged-sub">Owner's first reply to the policy issued.</div>
+                </div>
+                <dl class="tat-side">
+                  <div><dt>Renewal turnaround: first reminder to policy</dt><dd id="tat-renewal">-</dd></div>
+                  <div><dt>Completion rate: issued of reminded</dt><dd id="tat-completion">-</dd></div>
+                  <div><dt>Renewed before expiry</dt><dd id="tat-before-expiry">-</dd></div>
+                </dl>
+                <div class="baseline metric-tile metric-tile--outline" id="baseline-tile">
+                  <div class="baseline-title">Your process today</div>
+                  <div class="baseline-value" id="baseline-value">Not entered yet</div>
+                  <div class="baseline-label sim-label" id="baseline-label">entered by you, not measured</div>
+                  <form class="baseline-form" id="baseline-form" autocomplete="off">
+                    <label class="visually-hidden" for="baseline-input">Your turnaround time today</label>
+                    <input id="baseline-input" class="input input--sm" type="text" maxlength="40" placeholder="For example: 6 days">
+                    <button type="submit" class="btn btn-secondary btn-small" id="baseline-save">Save</button>
+                  </form>
+                  <div class="baseline-error field-error" id="baseline-error" role="alert" hidden></div>
+                  <div class="baseline-saved" id="baseline-saved" role="status" aria-live="polite"></div>
+                </div>
+              </div>
+              <h3 class="tat-stages-title">Median time per stage</h3>
+              <ol class="stage-rows" id="tat-stages">
+                <li class="skeleton-stack" aria-hidden="true">
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                </li>
+              </ol>
+            </section>
+          </div>
+
+          <section id="needs-person" class="panel" aria-labelledby="needs-title" aria-busy="true">
+            <div class="panel-head">
+              <h2 id="needs-title">Needs a person</h2>
+              <span class="muted needs-count" id="needs-count"></span>
+            </div>
+            <p class="panel-note">Open handoffs, oldest first. While a person has a conversation the assistant stays silent.</p>
+            <div id="needs-list">
+              <div class="skeleton-stack" aria-hidden="true">
+                <span class="skeleton skeleton--text"></span>
+                <span class="skeleton skeleton--text"></span>
+              </div>
+            </div>
+          </section>
+
+          <section id="book" class="panel" aria-labelledby="book-title" aria-busy="true">
+            <div class="panel-head">
+              <h2 id="book-title" tabindex="-1">Renewal book</h2>
+              <span class="sim-label" id="book-source">Source: v2.0 adapter (mock file)</span>
+              <div class="panel-actions book-actions">
+                <span class="muted book-count" id="book-count"></span>
+                <label class="state-filter" for="state-filter">
+                  <span class="filter-label">State</span>
+                  <select id="state-filter" class="input input--sm" aria-label="Show one state only">
+                    <option value="">All states</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <p class="panel-note">Renewals due come from the v2.0 adapter; none are created here. Rows marked sample history are seeded background. Open a row for its detail.</p>
+            <div class="table-wrap">
+              <table class="table book-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Owner and mobile</th><th scope="col">Vehicle</th><th scope="col">Dealer</th><th scope="col">Expiry</th>
+                    <th scope="col">State</th><th scope="col">Consent</th><th scope="col">Contact</th>
+                    <th scope="col" aria-label="Actions"></th>
+                  </tr>
+                </thead>
+                <tbody id="book-rows">
+                  <tr class="skeleton-row" aria-hidden="true"><td colspan="8"><span class="skeleton skeleton--text"></span></td></tr>
+                  <tr class="skeleton-row" aria-hidden="true"><td colspan="8"><span class="skeleton skeleton--text"></span></td></tr>
+                  <tr class="skeleton-row" aria-hidden="true"><td colspan="8"><span class="skeleton skeleton--text"></span></td></tr>
+                  <tr class="skeleton-row" aria-hidden="true"><td colspan="8"><span class="skeleton skeleton--text"></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="grid-2">
+            <section id="dealers" class="panel" aria-labelledby="dealers-title" aria-busy="true">
+              <div class="panel-head">
+                <h2 id="dealers-title">Dealers</h2>
+                <span class="sim-label">Sample data</span>
+              </div>
+              <div class="table-wrap">
+                <table class="table dealer-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Dealer</th><th scope="col" class="num">Due</th><th scope="col" class="num">Sent</th><th scope="col" class="num">Issued</th><th scope="col" class="num">Completion</th>
+                      <th scope="col" class="num" title="Median engaged turnaround time">Median TAT</th><th scope="col" class="num" title="Open handoffs">Handoffs</th><th scope="col" class="num">Opt-outs</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dealer-rows">
+                    <tr class="skeleton-row" aria-hidden="true"><td colspan="8"><span class="skeleton skeleton--text"></span></td></tr>
+                    <tr class="skeleton-row" aria-hidden="true"><td colspan="8"><span class="skeleton skeleton--text"></span></td></tr>
+                    <tr class="skeleton-row" aria-hidden="true"><td colspan="8"><span class="skeleton skeleton--text"></span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section id="insurer-mix" class="panel" aria-labelledby="mix-title" aria-busy="true">
+              <div class="panel-head">
+                <h2 id="mix-title">Insurer mix</h2>
+                <span class="sim-label">Sample data</span>
+              </div>
+              <p class="panel-note" id="mix-stayed">No owner has chosen an insurer yet.</p>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead><tr><th scope="col">Insurer chosen</th><th scope="col" class="num">Owners</th><th scope="col" class="num">Share</th></tr></thead>
+                  <tbody id="mix-rows">
+                    <tr class="skeleton-row" aria-hidden="true"><td colspan="3"><span class="skeleton skeleton--text"></span></td></tr>
+                    <tr class="skeleton-row" aria-hidden="true"><td colspan="3"><span class="skeleton skeleton--text"></span></td></tr>
+                    <tr class="skeleton-row" aria-hidden="true"><td colspan="3"><span class="skeleton skeleton--text"></span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div id="tab-integration" class="tab-panel" role="tabpanel" aria-labelledby="tab-integration-tab" tabindex="-1" hidden>
+          <section class="panel" aria-labelledby="integration-title" aria-busy="true">
+            <div class="panel-head">
+              <h2 id="integration-title">Integration with v2.0</h2>
+              <span class="sim-label" id="integration-label">Mock v2.0 adapter. No real system called.</span>
+            </div>
+            <p class="panel-note">The three calls of the demo contract, and the exact JSON the mock read and was sent, newest first.</p>
+            <div class="calls" id="integration-calls">
+              <div class="skeleton-stack" aria-hidden="true">
+                <span class="skeleton skeleton--text"></span>
+                <span class="skeleton skeleton--text"></span>
+                <span class="skeleton skeleton--text"></span>
+              </div>
+            </div>
+          </section>
+          <div class="grid-2">
+            <section class="panel" aria-labelledby="in-title" aria-busy="true">
+              <div class="panel-head"><h2 id="in-title">IN: renewals due</h2></div>
+              <div id="integration-in" class="json-list">
+                <div class="skeleton-stack" aria-hidden="true">
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                </div>
+              </div>
+            </section>
+            <section class="panel" aria-labelledby="out-title" aria-busy="true">
+              <div class="panel-head"><h2 id="out-title">OUT: status and renewed policy</h2></div>
+              <div id="integration-out" class="json-list">
+                <div class="skeleton-stack" aria-hidden="true">
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                  <span class="skeleton skeleton--text"></span>
+                </div>
+              </div>
+            </section>
+          </div>
+          <section class="panel pilot" aria-labelledby="pilot-title" aria-busy="true">
+            <div class="panel-head">
+              <h2 id="pilot-title">In the pilot</h2>
+              <span class="badge badge-warn">Proposed, not in this demo</span>
+            </div>
+            <div id="integration-pilot">
+              <div class="skeleton-stack" aria-hidden="true">
+                <span class="skeleton skeleton--text"></span>
+                <span class="skeleton skeleton--text"></span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div id="tab-audit" class="tab-panel" role="tabpanel" aria-labelledby="tab-audit-tab" tabindex="-1" hidden>
+          <section class="panel" aria-labelledby="audit-title" aria-busy="true">
+            <div class="panel-head">
+              <h2 id="audit-title">Audit trail</h2>
+              <span class="muted audit-count" id="audit-count"></span>
+            </div>
+            <p class="panel-note">Append-only. Newest first. Nothing on this page can change or delete a row.</p>
+            <div class="table-wrap audit-scroll">
+              <table class="table audit-table table--sticky">
+                <thead><tr><th scope="col">Time</th><th scope="col">Renewal</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Detail</th></tr></thead>
+                <tbody id="audit-rows">
+                  <tr class="skeleton-row" aria-hidden="true"><td colspan="5"><span class="skeleton skeleton--text"></span></td></tr>
+                  <tr class="skeleton-row" aria-hidden="true"><td colspan="5"><span class="skeleton skeleton--text"></span></td></tr>
+                  <tr class="skeleton-row" aria-hidden="true"><td colspan="5"><span class="skeleton skeleton--text"></span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="side-foot">
+    <div class="foot-label">What is real</div>
     <ul id="hdr-modes" class="modes" aria-label="What is real and what is simulated">
       <li class="mode" data-mode="assistant"><span class="mode-label">Assistant:</span> <span class="mode-text">checking...</span></li>
       <li class="mode" data-mode="channel"><span class="mode-label">Channel:</span> <span class="mode-text">Simulated</span></li>
@@ -40,187 +311,12 @@
       <li class="mode" data-mode="issuance"><span class="mode-label">Issuance:</span> <span class="mode-text">simulated (stand-in for v2.0)</span></li>
       <li class="mode" data-mode="adapter"><span class="mode-label">v2.0 adapter:</span> <span class="mode-text">Mock (file)</span></li>
     </ul>
-  </div>
-  <button type="button" id="reset-demo" class="btn side-action">Reset demo</button>
-</aside>
-<div class="shell-main">
-<div class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
-
-<div id="notice" class="con-notice" role="status" aria-live="polite" hidden></div>
-
-<section id="this-renewal" class="strip" aria-label="This renewal">
-  <div class="strip-head">
-    <h2 class="strip-title">This renewal</h2>
-    <div class="strip-who" id="strip-who"></div>
-    <button type="button" class="btn btn-small" id="strip-open" hidden>Open</button>
-  </div>
-  <ol class="strip-marks" id="strip-marks" aria-label="The six marks"></ol>
-  <div class="strip-clock" id="strip-clock" aria-live="off">Send a reminder to start the clock.</div>
-</section>
-
-<main class="con-main">
-  <div id="tab-renewals" class="tab-panel" role="tabpanel">
-    <div class="grid-2">
-      <section id="funnel" class="card panel" aria-labelledby="funnel-title">
-        <div class="panel-head">
-          <h2 id="funnel-title">Funnel</h2>
-          <span class="sim-label">Sample data</span>
-        </div>
-        <p class="panel-note">Every renewal, counted once per stage, from the audit trail. Rates are from the stage before.</p>
-        <ol class="funnel-rows" id="funnel-rows"></ol>
-      </section>
-
-      <section id="tat" class="card panel" aria-labelledby="tat-title">
-        <div class="panel-head">
-          <h2 id="tat-title">Turnaround time</h2>
-          <span class="sim-label">Sample data</span>
-        </div>
-        <div class="tat-grid">
-          <div class="tat-headline">
-            <div class="tat-kicker">Engaged TAT: owner's first reply to policy issued</div>
-            <div class="tat-big" id="tat-engaged-median">-</div>
-            <div class="tat-sub" id="tat-engaged-sub"></div>
-          </div>
-          <dl class="tat-side">
-            <div><dt>Renewal TAT: first reminder to policy</dt><dd id="tat-renewal">-</dd></div>
-            <div><dt>Completion rate (issued of reminded)</dt><dd id="tat-completion">-</dd></div>
-            <div><dt>Renewed before expiry</dt><dd id="tat-before-expiry">-</dd></div>
-          </dl>
-          <div class="baseline" id="baseline-tile">
-            <div class="baseline-title">Your process today</div>
-            <div class="baseline-value" id="baseline-value">Not entered yet</div>
-            <div class="baseline-label sim-label" id="baseline-label">entered by you, not measured</div>
-            <form class="baseline-form" id="baseline-form" autocomplete="off">
-              <label class="visually-hidden" for="baseline-input">Your turnaround time today</label>
-              <input id="baseline-input" class="input" type="text" maxlength="40" placeholder="For example: 6 days">
-              <button type="submit" class="btn btn-small">Save</button>
-            </form>
-            <div class="baseline-error" id="baseline-error" hidden></div>
-          </div>
-        </div>
-        <h3 class="tat-stages-title">Median time per stage</h3>
-        <ol class="stage-rows" id="tat-stages"></ol>
-      </section>
-    </div>
-
-    <section id="needs-person" class="card panel" aria-labelledby="needs-title">
-      <div class="panel-head">
-        <h2 id="needs-title">Needs a person</h2>
-        <span class="muted" id="needs-count"></span>
-      </div>
-      <p class="panel-note">Open handoffs, oldest first. While a person has a conversation the assistant stays silent.</p>
-      <div id="needs-list"></div>
-    </section>
-
-    <section id="book" class="card panel" aria-labelledby="book-title">
-      <div class="panel-head">
-        <h2 id="book-title">Renewal book</h2>
-        <span class="sim-label" id="book-source">Source: v2.0 adapter (mock file)</span>
-        <span class="muted" id="book-count"></span>
-        <label class="con-filter con-filter-inline">
-          <span>State</span>
-          <select id="state-filter" class="input" aria-label="Show one state only">
-            <option value="">All states</option>
-          </select>
-        </label>
-      </div>
-      <p class="panel-note">Renewals due come from the v2.0 adapter; none are created here. Rows marked sample history are seeded background. Click a row for its detail.</p>
-      <div class="table-wrap">
-        <table class="table book-table">
-          <thead>
-            <tr>
-              <th>Owner and mobile</th><th>Vehicle</th><th>Dealer</th><th>Expiry</th>
-              <th>State</th><th>Consent</th><th>Contact</th><th></th>
-            </tr>
-          </thead>
-          <tbody id="book-rows"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <div class="grid-2">
-      <section id="dealers" class="card panel" aria-labelledby="dealers-title">
-        <div class="panel-head">
-          <h2 id="dealers-title">Dealers</h2>
-          <span class="sim-label">Sample data</span>
-        </div>
-        <div class="table-wrap">
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Dealer</th><th>Due</th><th>Sent</th><th>Issued</th><th>Completion</th>
-                <th>Median engaged TAT</th><th>Open handoffs</th><th>Opt-outs</th>
-              </tr>
-            </thead>
-            <tbody id="dealer-rows"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <section id="insurer-mix" class="card panel" aria-labelledby="mix-title">
-        <div class="panel-head">
-          <h2 id="mix-title">Insurer mix</h2>
-          <span class="sim-label">Sample data</span>
-        </div>
-        <p class="panel-note" id="mix-stayed"></p>
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>Insurer chosen</th><th>Owners</th><th>Share</th></tr></thead>
-            <tbody id="mix-rows"></tbody>
-          </table>
-        </div>
-      </section>
-    </div>
-  </div>
-
-  <div id="tab-integration" class="tab-panel" role="tabpanel" hidden>
-    <section class="card panel">
-      <div class="panel-head">
-        <h2>Integration with v2.0</h2>
-        <span class="sim-label" id="integration-label">Mock v2.0 adapter. No real system called.</span>
-      </div>
-      <p class="panel-note">The three calls of the demo contract, and the exact JSON the mock read and was sent, newest first.</p>
-      <div class="calls" id="integration-calls"></div>
-    </section>
-    <div class="grid-2">
-      <section class="card panel" aria-labelledby="in-title">
-        <div class="panel-head"><h2 id="in-title">IN: renewals due</h2></div>
-        <div id="integration-in" class="json-list"></div>
-      </section>
-      <section class="card panel" aria-labelledby="out-title">
-        <div class="panel-head"><h2 id="out-title">OUT: status and renewed policy</h2></div>
-        <div id="integration-out" class="json-list"></div>
-      </section>
-    </div>
-    <section class="card panel pilot" aria-labelledby="pilot-title">
-      <div class="panel-head">
-        <h2 id="pilot-title">In the pilot</h2>
-        <span class="badge badge-warn">Proposed, not in this demo</span>
-      </div>
-      <div id="integration-pilot"></div>
-    </section>
-  </div>
-
-  <div id="tab-audit" class="tab-panel" role="tabpanel" hidden>
-    <section class="card panel">
-      <div class="panel-head">
-        <h2>Audit trail</h2>
-        <span class="muted" id="audit-count"></span>
-      </div>
-      <p class="panel-note">Append-only. Newest first. Nothing on this page can change or delete a row.</p>
-      <div class="table-wrap">
-        <table class="table audit-table">
-          <thead><tr><th>Time</th><th>Renewal</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead>
-          <tbody id="audit-rows"></tbody>
-        </table>
-      </div>
-    </section>
-  </div>
-</main>
-</div>
+    <button type="button" id="reset-demo" class="btn btn-secondary btn-small reset-demo reset-foot" data-reset>Reset demo</button>
+  </footer>
 </div>
 
-<aside id="detail" class="detail" aria-label="Renewal detail" hidden></aside>
+<aside id="detail" class="drawer" aria-label="Renewal detail" hidden></aside>
+</div>
 
 <script type="module" src="/js/console.js"></script>
 </body>
