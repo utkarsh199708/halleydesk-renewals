@@ -3,9 +3,9 @@
 // * The owner switcher lists the conversations from GET /api/sim/conversations, the
 //   demo's lead owners first.
 // * The chat polls GET /api/sim/conversations/{id}/messages?after=<last id> every second.
-// * Typed text posts {kind: "text"}; a tap on a reply button or list row posts
-//   {kind: "button" | "list", id}. The owner's own message shows at once, and a typing
-//   indicator runs while the post is pending.
+// * Typed text posts {kind: "text"}; a tap on a quick reply or a sheet row posts
+//   {kind: "button" | "list", id}. The owner's own message shows at once in a pending
+//   state, and a typing indicator runs while the post is pending.
 //
 // Every piece of message text is written with textContent. Nothing here builds HTML
 // from a string, so text in a message can never become markup or a script.
@@ -16,13 +16,18 @@ const POLL_MS = 1000;
 const FULL_CHECK_EVERY = 10;     // every tenth poll re-reads the whole chat, to notice a demo reset
 const MAX_TEXT = 2000;           // characters, the same cap as the server (FR-56)
 const COUNT_FROM = 1800;         // show the character count from here
+const COUNT_WARN = 1900;         // amber count from here
 const LEAD_OWNERS = ["Rohan Mehta", "Ananya Deshpande"];  // the demo script's two leads, listed first
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const SHEET_CLOSE_MS = 160;      // the sheet's leave animation in base.css (--dur-2)
 
 const LABELS = {
   simulated: "Simulated assistant",
   operator: "Team member",
 };
+
+// A tap during a handoff is answered with this line; the handoff message asks the owner to wait.
+const PAUSED_TEXT = /buttons are paused|stay quiet until .*hand/i;
 
 const el = {
   switcher: document.getElementById("owner-switcher"),
@@ -33,9 +38,8 @@ const el = {
   count: document.getElementById("composer-count"),
   send: document.querySelector(".composer-send"),
   notice: document.getElementById("notice"),
-  partnerName: document.getElementById("partner-name"),
-  phoneSub: document.getElementById("phone-sub"),
-  partnerInitial: document.getElementById("partner-initial"),
+  paused: document.getElementById("paused"),
+  app: document.querySelector(".phone-app"),
   sheet: document.getElementById("sheet"),
   sheetTitle: document.getElementById("sheet-title"),
   sheetRows: document.getElementById("sheet-rows"),
@@ -43,7 +47,7 @@ const el = {
 
 const state = {
   conversations: [],
-  current: null,     // the conversation shown: {id, gen, lastId, ids: Set, lastDay}
+  current: null,     // the conversation shown: {id, gen, lastId, ids: Set, lastDay, loaded}
   gen: 0,            // bumped on every switch, so late answers for another chat are dropped
   pending: [],       // the owner's messages shown before the server has stored them: {text, node}
   sending: false,
@@ -51,6 +55,9 @@ const state = {
   polls: 0,
   ready: false,
   noticeKind: null,  // "poll" or "send": which problem the notice is about
+  paused: false,     // a team member holds the conversation, so taps answer with a pause note
+  sheetOpener: null, // the list button that opened the sheet, so focus can return
+  sheetTimer: null,
 };
 
 // ---- small helpers ------------------------------------------------------
@@ -108,7 +115,8 @@ function scrollToBottom() {
 
 function showNotice(text, kind, isError = false) {
   el.notice.textContent = text;
-  el.notice.classList.toggle("is-error", isError);
+  el.notice.className = "phone-notice notice " + (isError ? "notice--danger" : "notice--info");
+  el.notice.setAttribute("role", isError ? "alert" : "status");
   el.notice.hidden = false;
   state.noticeKind = kind;
 }
@@ -131,16 +139,26 @@ function errorText(error) {
   return (error && error.message) || "Something went wrong. Trying again...";
 }
 
-// ---- the partner name in the header ---------------------------------------
+// ---- the handoff pause ---------------------------------------------------
 
-function showPerson(id) {
-  const item = state.conversations.find((row) => row.id === id);
-  const name = item && item.owner_name ? item.owner_name : "Conversation";
-  el.partnerName.textContent = name;
-  el.partnerInitial.textContent = name.charAt(0).toUpperCase();
-  if (el.phoneSub) {
-    const sub = item ? [item.vehicle, item.registration].filter(Boolean).join(" · ") : "";
-    el.phoneSub.textContent = sub || "Renewal conversation";
+/** Show or hide the "a team member has this conversation" strip for the current chat. */
+function setPaused(on) {
+  state.paused = Boolean(on);
+  el.paused.hidden = !state.paused;
+}
+
+/** A person holding the conversation pauses the taps; an assistant reply resumes them. */
+function notePaused(message) {
+  if (message.direction === "in") {
+    return;  // the owner's own message never changes who is handling the conversation
+  }
+  const body = message.body && typeof message.body === "object" ? message.body : {};
+  if (message.answered_by === "operator") {
+    setPaused(true);
+  } else if (message.answered_by === "simulated" || message.answered_by === "model") {
+    setPaused(false);
+  } else if (PAUSED_TEXT.test(String(body.text || ""))) {
+    setPaused(true);
   }
 }
 
@@ -211,17 +229,22 @@ async function loadConversations() {
 // ---- switching conversations ------------------------------------------------
 
 function resetChat() {
-  closeSheet();
+  closeSheet(false);
   state.pending = [];
   hideTyping();
+  setPaused(false);
   el.chat.replaceChildren(el.empty);
   el.empty.hidden = true;
+  el.chat.scrollTop = 0;
 }
 
 function select(id) {
   state.gen += 1;
   resetChat();
-  state.current = id ? { id, gen: state.gen, lastId: 0, ids: new Set(), lastDay: "" } : null;
+  state.current = id
+    ? { id, gen: state.gen, lastId: 0, ids: new Set(), lastDay: "", loaded: false }
+    : null;
+  clearNotice();
   if (id) {
     try {
       window.history.replaceState(null, "", "#c=" + id);
@@ -231,8 +254,8 @@ function select(id) {
   } else {
     el.empty.hidden = false;
   }
-  showPerson(id);
   setBusy(false);
+  updateSendState();
 }
 
 // ---- drawing messages -------------------------------------------------------
@@ -260,14 +283,19 @@ function metaLine(message) {
   return meta;
 }
 
-function replyButton(button) {
-  const node = make("button", "ctl", button.title);
-  node.type = "button";
-  node.disabled = state.sending;
-  node.addEventListener("click", () => {
-    send({ kind: "button", id: String(button.id), text: String(button.title) }, button.title);
-  });
-  return node;
+/** A tap-only option under a bubble: quick replies, not part of the message text. */
+function quickReplies(buttons) {
+  const wrap = make("div", "quick-replies");
+  for (const button of buttons.slice(0, 3)) {
+    const node = make("button", "quick-reply", button.title);
+    node.type = "button";
+    node.disabled = state.sending;
+    node.addEventListener("click", () => {
+      send({ kind: "button", id: String(button.id), text: String(button.title) }, button.title);
+    });
+    wrap.append(node);
+  }
+  return wrap;
 }
 
 function listButton(body) {
@@ -277,7 +305,8 @@ function listButton(body) {
   node.disabled = state.sending;
   node.append(make("span", "ctl-mark", "☰"), make("span", "", label));
   node.setAttribute("aria-haspopup", "dialog");
-  node.addEventListener("click", () => openSheet(label, Array.isArray(body.rows) ? body.rows : []));
+  node.setAttribute("aria-expanded", "false");
+  node.addEventListener("click", () => openSheet(label, Array.isArray(body.rows) ? body.rows : [], node));
   return node;
 }
 
@@ -313,7 +342,7 @@ function documentLink(body) {
 }
 
 /** One stored message as a chat row: bubble, then any controls under it. */
-function messageNode(message) {
+function messageNode(message, isNew) {
   const body = message.body && typeof message.body === "object" ? message.body : {};
   const fromOwner = message.direction === "in";
   const row = make("div", "msg " + (fromOwner ? "msg-out-owner" : "msg-in"));
@@ -324,6 +353,10 @@ function messageNode(message) {
   }
   if (message.answered_by === "operator") {
     row.classList.add("msg-operator");
+  }
+  if (isNew) {
+    row.classList.add("is-new");
+    row.addEventListener("animationend", () => row.classList.remove("is-new"), { once: true });
   }
 
   const bubble = make("div", "bubble");
@@ -348,13 +381,11 @@ function messageNode(message) {
     if (body.link_url) {
       controls.append(linkButton(body));
     }
-    if (Array.isArray(body.buttons)) {
-      for (const button of body.buttons.slice(0, 3)) {
-        controls.append(replyButton(button));
-      }
-    }
     if (controls.childElementCount) {
       row.append(controls);
+    }
+    if (Array.isArray(body.buttons) && body.buttons.length) {
+      row.append(quickReplies(body.buttons));
     }
   }
   return row;
@@ -363,7 +394,7 @@ function messageNode(message) {
 /** Remove the shown-at-once copy of an owner's message once the stored one arrives. */
 function settlePending(message) {
   if (!state.pending.length) {
-    return;
+    return false;
   }
   const text = String((message.body && message.body.text) || "").trim();
   let index = state.pending.findIndex((item) => item.text.trim() === text);
@@ -372,6 +403,7 @@ function settlePending(message) {
   }
   const [item] = state.pending.splice(index, 1);
   item.node.remove();
+  return true;
 }
 
 /** Keep the not-yet-stored owner messages and the typing indicator at the bottom. */
@@ -395,15 +427,19 @@ function render(conv, messages) {
     }
     conv.ids.add(message.id);
     conv.lastId = Math.max(conv.lastId, Number(message.id) || 0);
-    if (message.direction === "in") {
-      settlePending(message);
+    const body = message.body && typeof message.body === "object" ? message.body : {};
+    if (message.direction === "in" && !String(body.text || "").trim()) {
+      continue;  // a tap stored without its label: nothing to show on the owner's side
     }
+    const settled = message.direction === "in" ? settlePending(message) : false;
+    notePaused(message);
     addDay(conv, message.at);
-    el.chat.append(messageNode(message));
+    el.chat.append(messageNode(message, conv.loaded && !settled));
   }
+  conv.loaded = true;
   el.empty.hidden = true;
   keepTailLast();
-  if (stick || state.sending) {
+  if (stick) {
     scrollToBottom();
   }
 }
@@ -447,7 +483,6 @@ async function fetchNew(full) {
 }
 
 async function reloadAfterReset() {
-  const keep = state.current ? state.current.id : null;
   const selected = await loadConversations();
   select(selected);
   if (state.current) {
@@ -480,7 +515,7 @@ function onPollError(error) {
 
 // ---- sending ------------------------------------------------------------
 
-function showTyping() {
+function showTyping(stick) {
   if (state.typing) {
     return;
   }
@@ -491,7 +526,9 @@ function showTyping() {
   row.append(bubble);
   state.typing = row;
   el.chat.append(row);
-  scrollToBottom();
+  if (stick) {
+    scrollToBottom();
+  }
 }
 
 function hideTyping() {
@@ -501,15 +538,20 @@ function hideTyping() {
   }
 }
 
+function updateSendState() {
+  const hasText = el.input.value.trim().length > 0;
+  el.send.disabled = state.sending || !state.current || !hasText;
+}
+
 function setBusy(busy) {
   state.sending = busy;
-  el.send.disabled = busy || !state.current;
-  for (const node of el.chat.querySelectorAll("button.ctl")) {
+  for (const node of el.chat.querySelectorAll("button.ctl, button.quick-reply")) {
     node.disabled = busy;
   }
   for (const node of el.sheetRows.querySelectorAll("button")) {
     node.disabled = busy;
   }
+  updateSendState();
 }
 
 function pendingNode(text) {
@@ -529,12 +571,14 @@ async function send(payload, shownText) {
     return;
   }
   closeSheet();
-  const item = { text: String(shownText || payload.text || ""), node: pendingNode(String(shownText || payload.text || "")) };
+  const text = String(shownText || payload.text || "");
+  const stick = nearBottom();
+  const item = { text, node: pendingNode(text) };
   state.pending.push(item);
   el.empty.hidden = true;
   el.chat.append(item.node);
   setBusy(true);
-  showTyping();
+  showTyping(stick);
   clearNotice("send");
 
   let failed = null;
@@ -557,25 +601,73 @@ async function send(payload, shownText) {
   }
   setBusy(false);
   if (state.pending.includes(item)) {
+    state.pending.splice(state.pending.indexOf(item), 1);
     if (failed) {
       item.node.classList.remove("msg-pending");
       item.node.classList.add("msg-failed");
       const meta = item.node.querySelector(".bubble-meta");
       meta.replaceChildren(make("span", "", "Not sent"));
     } else {
-      state.pending.splice(state.pending.indexOf(item), 1);
       item.node.remove();
     }
   }
   if (failed) {
     showNotice(errorText(failed).replace(" Trying again...", ""), "send", true);
   }
-  scrollToBottom();
+  if (nearBottom()) {
+    scrollToBottom();
+  }
 }
 
 // ---- the list sheet -------------------------------------------------------
 
-function openSheet(title, rows) {
+function sheetFocusables() {
+  return [...el.sheet.querySelectorAll("button:not([disabled]), a[href]")];
+}
+
+function closeSheet(restore = true) {
+  if (el.sheet.hidden) {
+    el.app.inert = false;
+    return;
+  }
+  if (state.sheetTimer !== null) {
+    return;  // already leaving
+  }
+  const opener = state.sheetOpener;
+  el.sheet.classList.add("is-closing");
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  state.sheetTimer = window.setTimeout(() => {
+    el.sheet.hidden = true;
+    el.sheet.classList.remove("is-closing");
+    el.app.inert = false;
+    state.sheetTimer = null;
+    state.sheetOpener = null;
+    if (opener) {
+      opener.setAttribute("aria-expanded", "false");
+    }
+    if (restore) {
+      if (opener && opener.isConnected && !opener.disabled) {
+        opener.focus();
+      } else {
+        el.input.focus();
+      }
+    }
+  }, reduce ? 0 : SHEET_CLOSE_MS);
+}
+
+function openSheet(title, rows, opener) {
+  if (state.sheetTimer !== null) {
+    window.clearTimeout(state.sheetTimer);
+    state.sheetTimer = null;
+  }
+  el.sheet.classList.remove("is-closing");
+  if (state.sheetOpener && state.sheetOpener !== opener) {
+    state.sheetOpener.setAttribute("aria-expanded", "false");
+  }
+  state.sheetOpener = opener || null;
+  if (opener) {
+    opener.setAttribute("aria-expanded", "true");
+  }
   el.sheetTitle.textContent = title;
   el.sheetRows.replaceChildren();
   for (const row of rows) {
@@ -594,14 +686,16 @@ function openSheet(title, rows) {
     el.sheetRows.append(item);
   }
   el.sheet.hidden = false;
-  const first = el.sheetRows.querySelector("button");
-  if (first) {
-    first.focus();
+  el.app.inert = true;
+  const firstRow = el.sheetRows.querySelector("button:not([disabled])");
+  if (firstRow) {
+    firstRow.focus();
+  } else {
+    const close = el.sheet.querySelector(".sheet-close");
+    if (close) {
+      close.focus();
+    }
   }
-}
-
-function closeSheet() {
-  el.sheet.hidden = true;
 }
 
 el.sheet.addEventListener("click", (event) => {
@@ -611,8 +705,29 @@ el.sheet.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !el.sheet.hidden) {
+  if (el.sheet.hidden) {
+    return;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
     closeSheet();
+    return;
+  }
+  if (event.key !== "Tab") {
+    return;
+  }
+  const focusables = sheetFocusables();
+  if (!focusables.length) {
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
   }
 });
 
@@ -622,9 +737,14 @@ function updateCount() {
   const length = el.input.value.length;
   el.count.hidden = length < COUNT_FROM;
   el.count.textContent = `${length}/${MAX_TEXT}`;
+  el.count.classList.toggle("is-warn", length >= COUNT_WARN && length < MAX_TEXT);
+  el.count.classList.toggle("is-danger", length >= MAX_TEXT);
 }
 
-el.input.addEventListener("input", updateCount);
+el.input.addEventListener("input", () => {
+  updateCount();
+  updateSendState();
+});
 
 el.composer.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -634,6 +754,7 @@ el.composer.addEventListener("submit", (event) => {
   }
   el.input.value = "";
   updateCount();
+  updateSendState();
   send({ kind: "text", text }, text);
   el.input.focus();
 });

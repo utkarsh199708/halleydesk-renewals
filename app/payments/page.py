@@ -17,18 +17,40 @@ from app.config import DEFAULT_PARTNER_NAME, ROOT
 
 DEMO_LABEL = "DEMO. Simulated payment. No money moves."
 
-_CSS = """body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:#09090b;color:#f4f4f5;margin:0;display:flex;
-min-height:100vh;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}.card{background:#16161a;border:1px solid #2a2a30;border-radius:8px;
-padding:24px;max-width:420px;width:92%;box-sizing:border-box}h1{font-size:20px;font-weight:600;margin:0 0 4px;letter-spacing:-0.01em;line-height:1.25}
-.sub{color:#a1a1aa;font-size:13px;margin-bottom:16px}.row{display:flex;justify-content:space-between;font-size:14px;
-margin:6px 0}.row span:first-child{color:#a1a1aa}.amt{font-size:28px;font-weight:600;margin:16px 0;letter-spacing:-0.01em}
-button{width:100%;border:0;border-radius:6px;height:32px;font-size:14px;font-weight:500;color:#09090b;background:#f4f4f5;cursor:pointer;margin-top:8px}
-button:hover{background:#e4e4e7}button.quiet{background:#16161a;color:#f4f4f5;border:1px solid #3f3f46}button.quiet:hover{background:#232328}
-.badge{display:inline-block;background:#1c1406;color:#fbbf24;border:0;border-radius:4px;padding:1px 8px;font-size:11px;font-weight:500;margin-bottom:16px}
-.ok{color:#4ade80;font-size:14px;font-weight:500;line-height:1.5}.bad{color:#f87171;font-size:14px;font-weight:500;line-height:1.5}
-p{color:#a1a1aa;font-size:14px;line-height:1.5;margin:8px 0}form{margin:0}a{color:#a8b6e8}
-button:focus-visible{outline:2px solid #a8b6e8;outline-offset:2px}
-button:disabled{opacity:.45;cursor:default}"""
+_CSS = """
+*{box-sizing:border-box}
+body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+background:#F3F5F7;color:#141920;margin:0;display:flex;flex-direction:column;min-height:100vh;
+min-height:100dvh;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.banner{min-height:28px;padding:4px 16px;border-bottom:1px solid #F0E3C4;background:#FFF8E8;
+color:#6B4A00;font-size:12px;font-weight:500;letter-spacing:.01em;line-height:16px;text-align:center}
+.wrap{flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:100%;max-width:420px;padding:24px;border:1px solid #E3E7ED;border-radius:8px;background:#FFFFFF}
+.badge{display:inline-block;margin-bottom:16px;padding:1px 8px;border-radius:4px;background:#FFF3D1;
+color:#7A4E00;font-size:11px;font-weight:500;line-height:16px}
+h1{margin:0 0 4px;color:#141920;font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:26px}
+.sub{margin:0 0 16px;color:#5D6877;font-size:12px;line-height:18px}
+.row{display:flex;justify-content:space-between;gap:16px;margin:6px 0;font-size:13px;line-height:20px}
+.row span:first-child{color:#5D6877}
+.row span:last-child{color:#141920;text-align:right}
+.amt{margin:16px 0;color:#141920;font-size:32px;font-weight:600;letter-spacing:-.02em;line-height:36px;
+font-variant-numeric:tabular-nums}
+form{margin:0}
+button{width:100%;min-height:40px;margin-top:8px;padding:0 12px;border:1px solid #2E4FD7;border-radius:6px;
+background:#2E4FD7;color:#FFFFFF;font-size:14px;font-weight:500;line-height:20px;cursor:pointer;
+transition:background-color 120ms ease-out,border-color 120ms ease-out,color 120ms ease-out}
+button:hover{background:#2441B8;border-color:#2441B8}
+button.quiet{border-color:#CBD3DE;background:#FFFFFF;color:#141920}
+button.quiet:hover{background:#F8F9FB;border-color:#CBD3DE}
+button:focus-visible{outline:2px solid #141920;outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+p{color:#5D6877;font-size:12px;line-height:18px;margin:8px 0}
+.ok{margin:8px 0;padding:8px 10px;border:1px solid #BFE3CE;border-radius:6px;background:#E6F5EC;
+color:#1B6E45;font-size:13px;font-weight:500;line-height:20px}
+.bad{margin:8px 0;padding:8px 10px;border:1px solid #EFC4BF;border-radius:6px;background:#FCEAE8;
+color:#AE2A22;font-size:13px;font-weight:500;line-height:20px}
+a{color:#2E4FD7}
+"""
 
 # One press, one payment attempt. The buttons are switched off just after the form has gone, not
 # before: a button that is already disabled when the form is read would drop its "outcome" value.
@@ -78,8 +100,10 @@ def _shell(title: str, body: str) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{escape(title)}</title><style>{_CSS}</style></head><body><main class=\"card\">"
-        f'<div class="badge">{escape(DEMO_LABEL)}</div>{body}</main></body></html>'
+        f"<title>{escape(title)}</title><style>{_CSS}</style></head><body>"
+        '<div class="banner">Demo. Sample data. No real messages, payments or policies.</div>'
+        f'<main class="wrap"><div class="card"><div class="badge">{escape(DEMO_LABEL)}</div>{body}</div></main>'
+        "</body></html>"
     )
 
 
