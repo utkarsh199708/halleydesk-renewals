@@ -151,11 +151,38 @@
   background: var(--info);
 }
 
+/* ---- icons: cloned from the hidden templates in phone.html --------------- */
+
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.icon-fallback {
+  width: 14px;
+  height: 14px;
+}
+
 /* ---- the conversation --------------------------------------------------- */
 
 .chat {
   flex: 1 1 auto;
   scrollbar-gutter: stable;
+}
+
+/* A new turn from the same author sits 4px under the previous one; a change of
+   author keeps the full 10px. The meta line stays at the end of each bubble. */
+.chat .msg-in + .msg-in,
+.chat .msg-out-owner + .msg-out-owner {
+  margin-top: -6px;
 }
 
 .chat .empty {
@@ -183,10 +210,65 @@
   margin-top: var(--space-1);
 }
 
+/* chips: one line, ellipsis-safe, with a quieter hover and an accent press */
+.chat .quick-reply {
+  max-width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-1) var(--ease-out),
+    border-color var(--dur-1) var(--ease-out),
+    color var(--dur-1) var(--ease-out);
+}
+
+.chat .quick-reply:hover:not(:disabled) {
+  border-color: var(--line-hover);
+  background: var(--surface-3);
+}
+
 .chat .quick-reply:active:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent-weak);
   color: var(--accent-weak-ink);
+}
+
+.chat .quick-reply:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.chat .quick-reply:disabled {
+  opacity: 0.45;
+  cursor: wait;
+}
+
+/* the list button is one full-width row with a leading list mark and a trailing chevron */
+.ctl-list {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  font-size: var(--text-14);
+}
+
+.ctl-list .icon:first-child,
+.ctl .icon {
+  color: var(--ink-muted);
+}
+
+.ctl-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctl-list .icon:last-child {
+  margin-left: auto;
 }
 
 .chat .doc {
@@ -200,10 +282,59 @@
   padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
 }
 
+/* disabled send: unmistakably inert but still visible, never a second hover target */
+.composer-send:disabled {
+  pointer-events: none;
+  background: var(--surface-3);
+  color: var(--ink-disabled);
+  opacity: 1;
+}
+
+.composer-send:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 /* ---- the options sheet -------------------------------------------------- */
 
 /* inside the split the sheet follows the 430px device, not the whole pane */
 html.embedded .sheet {
   position: absolute;
   inset: 0;
+}
+
+.sheet-head {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 0;
+}
+
+/* one hairline between rows, none above the first or below the last */
+.sheet-rows .sheet-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sheet-rows li:last-child .sheet-row {
+  border-bottom: 0;
+}
+
+.sheet-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sheet-row .icon {
+  color: var(--ink-muted);
+}
+
+.sheet-row:active:not(:disabled) {
+  background: var(--accent-weak);
+}
+
+.sheet-row:disabled {
+  pointer-events: none;
 }

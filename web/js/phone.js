@@ -74,6 +74,17 @@ function make(tag, className, text) {
   return node;
 }
 
+/** Clone a static inline-SVG icon from the hidden templates in phone.html (never built in JS). */
+function icon(name) {
+  const template = document.getElementById("tpl-" + name);
+  if (!template) {
+    const spacer = make("span", "icon-fallback");
+    spacer.setAttribute("aria-hidden", "true");
+    return spacer;
+  }
+  return template.content.firstElementChild.cloneNode(true);
+}
+
 /** A link target we are willing to open: http or https only, resolved against this page. */
 function safeUrl(value) {
   if (typeof value !== "string" || !value) {
@@ -300,10 +311,10 @@ function quickReplies(buttons) {
 
 function listButton(body) {
   const label = body.list_button || "Options";
-  const node = make("button", "ctl");
+  const node = make("button", "ctl ctl-list");
   node.type = "button";
   node.disabled = state.sending;
-  node.append(make("span", "ctl-mark", "☰"), make("span", "", label));
+  node.append(icon("list"), make("span", "ctl-label", label), icon("chevron"));
   node.setAttribute("aria-haspopup", "dialog");
   node.setAttribute("aria-expanded", "false");
   node.addEventListener("click", () => openSheet(label, Array.isArray(body.rows) ? body.rows : [], node));
@@ -320,7 +331,7 @@ function linkButton(body) {
   node.href = href;
   node.target = "_blank";
   node.rel = "noopener noreferrer";
-  node.append(make("span", "ctl-mark", "↗"), make("span", "", title));
+  node.append(icon("external"), make("span", "ctl-label", title));
   return node;
 }
 
@@ -674,10 +685,12 @@ function openSheet(title, rows, opener) {
     const node = make("button", "sheet-row");
     node.type = "button";
     node.disabled = state.sending;
-    node.append(make("span", "sheet-row-title", row.title));
+    const text = make("span", "sheet-row-text");
+    text.append(make("span", "sheet-row-title", row.title));
     if (row.description) {
-      node.append(make("span", "sheet-row-desc", row.description));
+      text.append(make("span", "sheet-row-desc", row.description));
     }
+    node.append(text, icon("chevron"));
     node.addEventListener("click", () => {
       send({ kind: "list", id: String(row.id), text: String(row.title) }, row.title);
     });
