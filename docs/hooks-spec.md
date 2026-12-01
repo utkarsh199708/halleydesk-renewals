@@ -160,6 +160,7 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - Also out of scope (round 12): environment dumps by interpreters beyond awk, gawk, mawk, nawk, perl, node, nodejs, ruby and php (for example `python -c` dumps are judged by the existing rule, other languages are not), and `git` restoring the hygiene files through a patch (`git apply`, `git stash pop`) rather than `checkout`, `restore` or `checkout-index`. A script file that does any of this is never seen by the hooks.
 - Also out of scope (round 13): restoring the hygiene files with `git reset --hard <rev>`, `git stash pop` or `git apply` (a whole-tree change, not a file restore); a kill sent from an interpreter (`python -c 'os.kill(...)'`) or by a script file; and `pkill` / `killall` patterns that match a launcher only through a process name other than the ones listed in 4.r (a differently named wrapper script around the launcher).
 - Also out of scope (round 15): whole-tree changes that also replace the hygiene files (`git read-tree -u --reset <rev>`, `git switch -f --detach <rev>`, like `git reset --hard`); a pid finder or kill sent through a tool the hooks do not name (for example a process listing read with `python -c`); `gh` extensions are denied rather than judged, and the list of built-in gh commands (KNOWN_GH in guard_git.py) must be extended when gh gains a command.
+- Also out of scope (round 20): inline code that executes data it reads from stdin, such as `awk '{system($0)}'`, `perl -ne 'system($_)'`, `python3 -c 'import os,sys; os.system(sys.stdin.read())'` or `xargs -I{} sh -c '{}'` fed by a pipe. The hook reads the code on the command line, not what a pipe feeds it, so a static hook cannot judge these; the fixed refspec, command word and path rules still apply to anything written out in the line itself. Also out of scope: REPLs and tools that were not named in 4.k (a new one needs an entry in `STDIN_PROGRAMS`).
 
 ### 4.w Round 7 rules
 
@@ -257,6 +258,12 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 
 - One quote-aware, nesting-aware pattern extracts the bodies of `$(...)`, backticks, `<(...)` and `>(...)` and rewrites a process substitution to a `/dev/fd/63` word, so a `)` or `(` inside quotes in a body (`cat <(echo ")"; git push origin HEAD:main)`) does not hide it. A line with more `<(` / `>(` openers than readable bodies is unsure.
 - Interpreter options are read from a table per interpreter, and an option the table does not list makes a call with no code option unsure (python `--check-hash-based-pycs` is listed as valued; perl `-I` takes a separate value; node `--title` is valued; an unlisted node, python, perl, ruby or php flag is not). The word after an unknown option is never taken to be the script. Names such as `python3-dbg`, `python3.12`, `pypy3`, `nodejs`, `jruby` and `perl5.38` are read with the table of their family.
+
+### 4.k Round 20 rules
+
+- python `-i` (alone or grouped, `-ic`, `-Ei`), node `-i` / `--interactive` and php `-a` run an interactive loop on stdin whatever else is on the line, so they make the call unsure even with `-c`, `-e` or a script file. `python3.13t` and the other free-threaded names are read with the python table.
+- Programs outside the interpreter table that run a program or command from stdin are unsure: `sed` with an `e` command or an `s///e` flag; `awk`, `gawk`, `mawk`, `nawk` with `-f -`, `-f /dev/stdin` or `--file=-`; `make -f -`; `bun` or `deno` given `-` or `/dev/stdin`; and the programs in `STDIN_PROGRAMS` (`irb`, `pry`, `ipython`, `bpython`, `ptpython`, `ed`, `ex`, `dc`, `sqlite3`, `expect`, `tclsh`, `lua`, `luajit`, `julia`, `ghci`, `swipl`, `at`, `batch`) unless they are given code (`-e`, `-c`) or enough operands to name a script or database. `busybox` is a wrapper: `busybox awk -f -` is judged as `awk -f -`.
+- A line that has a substitution (`$(`, a backtick, `<(` or `>(`) and the word `case` is unsure: a case pattern's `)` ends the substitution body early, so what follows would be read as plain arguments.
 
 ## 5. Shape of the change (when it is built)
 

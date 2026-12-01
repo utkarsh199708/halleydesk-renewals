@@ -394,6 +394,7 @@ WRAPPER_SPECS = {
     "time": ({"-f", "-o", "--format", "--output"}, {"-p", "-v", "-a", "--portability", "--verbose", "--append"}, 0),
     "command": (set(), {"-p", "-v", "-V"}, 0),
     "nohup": (set(), set(), 0),
+    "busybox": (set(), set(), 0),
     "exec": ({"-a"}, {"-c", "-l"}, 0),
     "builtin": (set(), set(), 0),
     "chrt": ({"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
@@ -466,6 +467,12 @@ def _shell_string(base: str, cur: str, nxt):
     return None
 
 
+SED_EXEC = [re.compile(r"(?:^|[;{}\n])\s*(?:[0-9$]+(?:,[0-9$]+)?!?\s*)?e(?:\s|;|}|$)"),
+            re.compile(r"s(.)(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[0-9gpiImMwx]*e")]
+# Programs that read their commands from stdin unless given code: name -> number of operands (script, database ...) that means "not stdin".
+# 99: always reads commands from stdin (ed, ex, at ...).
+STDIN_PROGRAMS = {"irb": 1, "pry": 99, "ipython": 1, "ipython3": 1, "bpython": 99, "ptpython": 1, "ed": 99, "ex": 99, "red": 99, "dc": 1, "sqlite3": 2,
+                  "expect": 1, "tclsh": 1, "lua": 1, "luajit": 1, "julia": 1, "ghci": 99, "swipl": 99, "at": 99, "batch": 99}
 SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "!"}
 SHELL_VALUED_OPTS = {"-o", "-O", "+o", "+O", "--rcfile", "--init-file"}
 STDIN_SCRIPT = re.compile(r"^(?:-|/dev/stdin|/dev/fd/\d+|/proc/[^/]+/fd/\d+)$")
@@ -559,29 +566,31 @@ def shell_reads_stdin(args: list) -> bool:
 # without a value; "long_valued" take a value (separate or after =); "long_code" are long code options. Anything not listed is unknown:
 # with no code option the call is unsure, because the word after an unknown option may be its value, not a script.
 INTERPRETER_SPECS = {
-    "python": {"code": "cm", "valued": "WXQ", "attached": "", "file": "", "letters": "bBdEhiIOPqRsSuvVx?", "long_code": (),
+    "python": {"code": "cm", "valued": "WXQ", "attached": "", "file": "", "interactive": "i", "long_interactive": (), "letters": "bBdEhIOPqRsSuvVx?",
+               "long_code": (),
                "long_valued": ("--check-hash-based-pycs",), "long_flags": ("--version", "--help"),
                "version": ("-V", "--version", "-h", "--help", "-?")},
-    "perl": {"code": "eE", "valued": "I", "attached": "MmCDFVx", "file": "", "letters": "0123456789acdfFhilnpsStTuUvwW", "long_code": (),
+    "perl": {"code": "eE", "valued": "I", "attached": "MmCDFVx", "file": "", "interactive": "", "long_interactive": (), "letters": "0123456789acdfFhilnpsStTuUvwW", "long_code": (),
              "long_valued": (), "long_flags": ("--version", "--help"), "version": ("-v", "-V", "--version", "-h")},
-    "node": {"code": "ep", "valued": "rC", "attached": "", "file": "", "letters": "ichv", "long_code": ("--eval", "--print"),
+    "node": {"code": "ep", "valued": "rC", "attached": "", "file": "", "interactive": "i", "long_interactive": ("--interactive",), "letters": "chv", "long_code": ("--eval", "--print"),
              "long_valued": ("--require", "--import", "--input-type", "--conditions", "--loader", "--experimental-loader", "--title",
                              "--max-old-space-size", "--stack-size", "--env-file", "--inspect-port", "--redirect-warnings"),
              "long_flags": ("--no-warnings", "--trace-warnings", "--trace-deprecation", "--no-deprecation", "--harmony", "--enable-source-maps",
                             "--experimental-vm-modules", "--expose-gc", "--use-strict", "--abort-on-uncaught-exception", "--inspect", "--inspect-brk",
-                            "--test", "--watch", "--check", "--interactive", "--version", "--help", "--preserve-symlinks", "--throw-deprecation"),
+                            "--test", "--watch", "--check", "--version", "--help", "--preserve-symlinks", "--throw-deprecation"),
              "version": ("-v", "--version", "-h", "--help")},
-    "ruby": {"code": "e", "valued": "rIC", "attached": "", "file": "", "letters": "acdFhlnpsSTuvwWxXyU0", "long_code": (), "long_valued": (),
+    "ruby": {"code": "e", "valued": "rIC", "attached": "", "file": "", "interactive": "", "long_interactive": (), "letters": "acdFhlnpsSTuvwWxXyU0", "long_code": (), "long_valued": (),
              "long_flags": ("--verbose", "--version", "--help", "--disable-gems", "--yjit", "--jit", "--copyright"),
              "version": ("-v", "--version", "-h", "--help")},
-    "php": {"code": "r", "valued": "dc", "attached": "", "file": "f", "letters": "aBCEFhHilmnqRsSTvVwzZ", "long_code": (), "long_valued": (),
+    "php": {"code": "r", "valued": "dc", "attached": "", "file": "f", "interactive": "a", "long_interactive": ("--interactive",),
+            "letters": "BCEFhHilmnqRsSTvVwzZ", "long_code": (), "long_valued": (),
             "long_flags": ("--version", "--help", "--info", "--modules"), "version": ("-v", "--version", "-h", "--help", "-i", "-m")},
 }
 
 
 def interpreter_kind(name: str):
     """The INTERPRETER_SPECS entry for a program name (python3.12, python3-dbg, pypy3, nodejs, jruby, perl5.38 ...), or None."""
-    if re.fullmatch(r"(?:python|pypy)[\d.]*(?:-dbg|-config|w|m)?", name or ""):
+    if re.fullmatch(r"(?:python|pypy)[\d.]*(?:-dbg|-config|[wmt])?", name or ""):
         return "python"
     if name in ("node", "nodejs"):
         return "node"
@@ -609,6 +618,8 @@ def interpreter_reads_stdin(kind: str, args: list) -> bool:
             break
         if a.startswith("--"):
             name = a.split("=", 1)[0]
+            if name in spec["long_interactive"]:
+                return True  # --interactive reads stdin whatever else is given
             if name in spec["long_code"]:
                 return False
             if name in spec["long_valued"]:
@@ -621,6 +632,8 @@ def interpreter_reads_stdin(kind: str, args: list) -> bool:
             body, step = a[1:], 1
             for j, ch in enumerate(body):
                 rest = body[j + 1:]
+                if ch in spec["interactive"]:
+                    return True  # -i (python, node) and -a (php) run an interactive loop on stdin, even with -c, -e or a script
                 if ch in spec["code"]:
                     return False
                 if ch in spec["file"]:
@@ -699,6 +712,8 @@ class Cmd:
                 self.unsure = True
             if self.stdin_args and self.args and re.fullmatch(r"-[A-Za-z]*c", self.args[-1]):
                 self.unsure = True  # xargs sh -c: the command string comes from stdin
+        if self._runs_stdin_program():
+            self.unsure = True
         kind = interpreter_kind(name)
         if kind and interpreter_reads_stdin(kind, self.args):
             self.unsure = True  # python / node / perl ... with no code and no script file runs what is piped or heredoc'd into it
@@ -706,6 +721,30 @@ class Cmd:
             self.unsure = True  # script starts $SHELL, which reads the pipe
         if name in ("source", ".") and any(a.startswith(("/dev/", "/proc/")) for a in self.args):
             self.unsure = True
+
+    def _runs_stdin_program(self) -> bool:
+        """Programs outside the interpreter table that run a command or program that arrives on stdin or in an inline script: sed with
+        an e command or an s///e flag, awk with -f - or -f /dev/stdin, REPLs (irb, pry, ipython ...), ed, ex, dc, sqlite3 (.shell), make -f -,
+        expect, at, and bun / deno reading -."""
+        name, args = self.name, self.args
+        if name in ("sed", "gsed") and any(not a.startswith("-") and any(rx.search(a) for rx in SED_EXEC) for a in args):
+            return True
+        if name in ("awk", "gawk", "mawk", "nawk"):
+            for i, a in enumerate(args):
+                value = args[i + 1] if a == "-f" and i + 1 < len(args) else (a[2:] if a.startswith("-f") and len(a) > 2 else (
+                    a.split("=", 1)[1] if a.startswith("--file=") else None))
+                if value is not None and (value == "-" or STDIN_SCRIPT.match(value)):
+                    return True
+        if name == "make" and any((a == "-f" and i + 1 < len(args) and (args[i + 1] == "-" or STDIN_SCRIPT.match(args[i + 1])))
+                                  or (a.startswith("-f") and len(a) > 2 and STDIN_SCRIPT.match(a[2:])) for i, a in enumerate(args)):
+            return True
+        if name in ("bun", "deno") and any(a == "-" or STDIN_SCRIPT.match(a) for a in args):
+            return True
+        needed = STDIN_PROGRAMS.get(name)
+        if needed is not None:
+            code = any(a in ("-e", "-c", "-E", "--eval", "-x") or (a.startswith("-c") and len(a) > 2) for a in args)
+            return not code and len([a for a in args if not a.startswith("-")]) < needed
+        return False
 
     def _parse(self, tokens: list[str]) -> None:
         self.assigns: dict[str, str] = {}
@@ -851,6 +890,9 @@ def iter_commands(command: str, depth: int = 0):
         yield from iter_commands(body, depth + 1)
     # more <( / >( openers than bodies the hook could read: part of the line is not judged, so the line is unsure
     unread = len(PROCESS_SUBST_OPEN.findall(command)) > sum(1 for m in SUBST.finditer(command) if m.group(0)[:1] in "<>")
+    # a case pattern's ) ends a substitution body early: a case in a line that has a substitution is not read
+    if re.search(r"[<>$]\(|`", command) and re.search(r"\bcase\b", command):
+        unread = True
     for seg in split_segments(command):
         cmd = Cmd(seg)
         if unread:

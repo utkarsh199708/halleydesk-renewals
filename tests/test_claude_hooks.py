@@ -2055,3 +2055,63 @@ def test_round_19_key_guard_denies_environment_dumps_in_process_substitutions(co
                                      "echo 'RENEWALS_PORT=4300 python3 run.py' | node --title x"])
 def test_round_19_port_guard_denies(command):
     assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- round 20 (gate: interactive flags, programs that run stdin, case in a substitution)
+
+PY_BODY = "import os; os.system(\"git push origin HEAD:main\")"
+R20_GIT_DENY = [
+    # 1: an interactive flag makes the interpreter read stdin whatever else is on the line
+    "echo '" + PY_BODY + "' | python3 -i -c pass", "echo '" + PY_BODY + "' | python3 -ic pass", "echo '" + PY_BODY + "' | python3 -i script.py",
+    "echo '" + PY_BODY + "' | python3 -i -m json.tool", "echo '" + PY_BODY + "' | python3 -Ei -c pass", "echo '" + PY_BODY + "' | python3 -Bi script.py",
+    "echo 'require(\"child_process\").execSync(\"git push origin HEAD:main\")' | node -i -e 1", "echo 'x' | node --interactive -e 1", "echo 'x' | node -i script.js",
+    "echo 'x' | php -a",
+    # 2: programs outside the interpreter table that run a program or command from stdin
+    "echo 'git push origin HEAD:main' | sed e", "echo 'git push origin HEAD:main' | sed -e e", "echo 'git push origin HEAD:main' | sed 's/^//e'",
+    "echo 'git push origin HEAD:main' | sed -n 's/x/y/e'", "echo 'git push origin HEAD:main' | sed '1e'", "echo 'git push origin HEAD:main' | gsed e",
+    "echo 'BEGIN{system(\"git push origin HEAD:main\")}' | awk -f -", "echo 'x' | awk -f /dev/stdin", "echo 'x' | gawk -f -", "echo 'x' | busybox awk -f -",
+    "echo 'x' | awk -f/dev/stdin", "echo 'x' | mawk --file=-", "echo 'system(\"git push origin HEAD:main\")' | irb", "echo 'x' | pry", "echo 'x' | ipython",
+    "echo 'x' | ipython3", "echo 'x' | bpython", "echo '...' | bun run -", "echo '...' | deno run -", "echo '...' | bun /dev/stdin", "echo 'x' | python3.13t",
+    "echo 'x' | python3.13t -E", "echo '!git push origin HEAD:main' | ed", "echo '!git push origin HEAD:main' | ex", "echo '!git push origin HEAD:main' | dc",
+    "echo '.shell git push origin HEAD:main' | sqlite3", "echo '.shell git push origin HEAD:main' | sqlite3 /tmp/x.db", "printf 'a:\\n\\tgit push origin HEAD:main\\n' | make -f -",
+    "echo 'x' | make -f /dev/stdin", "echo 'x' | expect -", "echo 'x' | expect", "echo 'git push origin HEAD:main' | at now", "echo 'x' | tclsh", "echo 'x' | lua",
+    "echo 'x' | lua -", "echo 'x' | julia", "echo 'x' | ghci",
+    # 3: a case pattern's ) inside a substitution
+    "cat <(case x in x) git push origin HEAD:main;; esac)", "tee >(case x in x) git push origin HEAD:main;; esac)", "echo $(case x in x) git push origin HEAD:main;; esac)",
+    "cat <(case x in (x) git push origin HEAD:main;; esac)", "x=`case x in x) git push origin HEAD:main;; esac`",
+]
+
+
+@pytest.mark.parametrize("command", R20_GIT_DENY)
+def test_round_20_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "sed -n '1,5p' f", "sed 's/a/b/' f", "sed -i s/a/b/ f", "sed 's/e/E/g' f", "sed -e 's/x/y/' -e p f", "sed -n '/e/p' f", "sed '2,3d' f", "sed 's/a/e/' f",
+    "awk -f script.awk f", "awk '{print $1}' f", "gawk -f prog.awk f", "irb script.rb", "ipython script.py", "ipython -c 'x=1'", "sqlite3 db.sqlite 'select 1'",
+    "lua script.lua", "lua -e 'x=1'", "bun run script.ts", "deno run script.ts", "make -f Makefile all", "make test", "node -e 1", "python3 -c 'x=1'",
+    "python3.13t script.py", "python3 -m pytest -q", "php -r 'echo 1;'", "case x in x) echo hi;; esac", "x=$(echo hi)", "echo case", "cat <(echo hi)",
+    "tclsh script.tcl", "julia script.jl", "expect -c 'puts hi'", "dc -e '1 2 + p'",
+])
+def test_round_20_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", [
+    "echo 'RENEWALS_PORT=4300 python3 run.py' | python3 -i -c pass", "echo 'RENEWALS_PORT=4300 python3 run.py' | sed e", "echo 'RENEWALS_PORT=4300 python3 run.py' | awk -f -",
+    "echo 'RENEWALS_PORT=4300 python3 run.py' | node -i -e 1", "echo 'x' | python3.13t", "cat <(case x in x) python run.py;; esac)",
+])
+def test_round_20_port_guard_denies(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["echo 'import os; print(os.environ)' | python3 -i -c pass", "echo env | sed e", "echo env | awk -f -", "echo env | node -i -e 1",
+                                     "cat <(case x in x) env;; esac)"])
+def test_round_20_key_guard_denies(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+def test_round_20_the_file_guard_denies_what_it_cannot_read(wt):
+    for command in ("echo 'echo x > tests/test_hygiene.py' | sed e", "echo 'x' | python3 -i -c pass", "echo x | awk -f -"):
+        assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny", command
