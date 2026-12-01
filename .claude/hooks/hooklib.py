@@ -140,6 +140,86 @@ def strip_heredocs(command: str, quoted_only: bool = False) -> str:
     return (QUOTED_HEREDOC if quoted_only else HEREDOC).sub(lambda m: " " + m.group(3), command)
 
 
+_ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'",
+                '"': '"', "?": "?"}
+
+
+def _decode_ansi_body(body: str) -> str:
+    """The text of the inside of $'...': backslash escapes as bash reads them."""
+    out, i, n = [], 0, len(body)
+    while i < n:
+        c = body[i]
+        if c != "\\" or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        nxt = body[i + 1]
+        if nxt in _ANSI_SIMPLE:
+            out.append(_ANSI_SIMPLE[nxt])
+            i += 2
+        elif nxt in "xuU":
+            width = {"x": 2, "u": 4, "U": 8}[nxt]
+            digits = re.match(r"[0-9A-Fa-f]{1,%d}" % width, body[i + 2:])
+            if digits:
+                out.append(chr(int(digits.group(0), 16) or 32))
+                i += 2 + len(digits.group(0))
+            else:
+                out.append("\\" + nxt)
+                i += 2
+        elif nxt in "01234567":
+            digits = re.match(r"[0-7]{1,3}", body[i + 1:])
+            out.append(chr(int(digits.group(0), 8) or 32))
+            i += 1 + len(digits.group(0))
+        elif nxt == "c" and i + 2 < n:
+            out.append(chr(ord(body[i + 2]) & 0x1f or 32))
+            i += 3
+        else:
+            out.append("\\" + nxt)
+            i += 2
+    return "".join(out)
+
+
+def decode_ansi_c(text: str) -> str:
+    """Rewrite each $'...' word (ANSI-C quoting, where \\' does not end the string) as an ordinary single-quoted word with the escapes
+    decoded, so that the tokenizer, the comment stripper and bash agree about where a quote ends."""
+    out, i, n, state = [], 0, len(text), None
+    while i < n:
+        c = text[i]
+        if state == "'":
+            out.append(c)
+            if c == "'":
+                state = None
+            i += 1
+            continue
+        if state == '"':
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                state = None
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if c == "$" and text[i + 1:i + 2] == "'":
+            j = i + 2
+            while j < n and text[j] != "'":
+                j += 2 if text[j] == "\\" else 1
+            if j < n:
+                out.append(shlex.quote(_decode_ansi_body(text[i + 2:j])))
+                i = j + 1
+                continue
+        if c in "'\"":
+            state = c
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def strip_comments(text: str) -> str:
     """Remove shell comments: a # that starts a word outside quotes (not $#, ${#x}, a#b or \\#) runs to the end of its line.
     The shell never runs a comment, so a guard must not read it as arguments (env # list is just env)."""
@@ -173,7 +253,7 @@ def strip_comments(text: str) -> str:
 
 def split_segments(command: str) -> list[list[str]]:
     """Simple commands of a shell line as token lists, split at ; && || | & and newlines. Heredoc bodies are dropped."""
-    text = strip_comments(strip_heredocs(command)).replace("\n", " ; ")
+    text = strip_comments(decode_ansi_c(strip_heredocs(command))).replace("\n", " ; ")
     # an extended glob inside a word (HEAD:@(main), x+(a|b)) is a pattern, not a subshell: make it a bracket glob so it stays one word
     text = re.sub(r"(?<!\$)([@+!?*])\(([^()]*)\)", r"\1[\2]", text)
     # a process substitution <(...) / >(...) is a /dev/fd path as an argument; its body is judged separately (see substitutions())
@@ -394,6 +474,7 @@ WRAPPER_SPECS = {
     "time": ({"-f", "-o", "--format", "--output"}, {"-p", "-v", "-a", "--portability", "--verbose", "--append"}, 0),
     "command": (set(), {"-p", "-v", "-V"}, 0),
     "nohup": (set(), set(), 0),
+    "busybox": (set(), set(), 0),
     "exec": ({"-a"}, {"-c", "-l"}, 0),
     "builtin": (set(), set(), 0),
     "chrt": ({"-T", "-P", "-D", "--sched-runtime", "--sched-period", "--sched-deadline"},
@@ -464,6 +545,138 @@ def _shell_string(base: str, cur: str, nxt):
     if base in SCAN_FOR_C and re.match(r"^-[A-Za-z]*c.+", cur) and not cur.startswith("--"):
         return cur.split("c", 1)[1]
     return None
+
+
+_SED_ADDR = r"(?:\d+(?:~\d+)?|\$|/(?:\\.|[^/\\])*/[IM]*)"
+SED_EXEC = [re.compile(r"(?:^|[;{}\n])\s*(?:" + _SED_ADDR + r"(?:\s*,\s*(?:" + _SED_ADDR + r"|\+\d+|~\d+))?\s*!?\s*)?e(?:\s|;|}|$)"),
+            re.compile(r"s(.)(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[0-9gpiImMwx]*e")]
+STDIN_PROGRAM_VALUED = {"irb": {"-r", "-I", "-E", "-W", "-f"}, "lua": {"-l", "-e"}, "luajit": {"-l", "-e", "-j", "-O"}, "julia": {"-L", "-J", "-p", "-t", "-C", "-O"},
+                        "sqlite3": {"-init", "-cmd", "-separator", "-newline", "-nullvalue", "-vfs"}, "ipython": {"--profile"}, "ipython3": {"--profile"}}
+STDIN_PROGRAM_CODE = {"lldb": ("-o", "--one-line"), "psql": ("-c", "--command", "-f", "--file"), "R": ("-e",), "octave": ("--eval",), "guile": ("-c",),
+                      "racket": ("-e",), "erl": ("-eval",), "iex": ("-e", "--eval"), "sbcl": ("--eval",), "clisp": ("-x",), "irb": (), "ipython": ("-c", "-m"), "ipython3": ("-c", "-m"), "lua": ("-e",), "luajit": ("-e",), "julia": ("-e", "-E", "--eval"),
+                      "dc": ("-e",), "expect": ("-c",)}
+STDIN_PROGRAM_INTERACTIVE = {"lua", "luajit", "julia", "ipython", "ipython3", "ptpython", "bpython"}
+VIM_NAMES = {"vim", "vi", "nvim", "view", "rvim", "gvim", "vimx", "ex"}
+PYTHON_STDIN_MODULES = {"pdb", "code", "idlelib", "IPython", "ipdb", "bdb"}
+# Programs that read their commands from stdin unless given code: name -> number of operands (script, database ...) that means "not stdin".
+# 99: always reads commands from stdin (ed, ex, at ...).
+STDIN_PROGRAMS = {"irb": 1, "pry": 99, "ipython": 1, "ipython3": 1, "bpython": 99, "ptpython": 1, "ed": 99, "ex": 99, "red": 99, "dc": 1, "sqlite3": 2,
+                  "expect": 1, "tclsh": 1, "lua": 1, "luajit": 1, "julia": 1, "ghci": 99, "swipl": 99, "at": 99, "batch": 99, "m4": 1, "gdb": 99, "lldb": 99, "jshell": 1, "jrunscript": 1,
+                  "psql": 99, "R": 99, "octave": 99, "guile": 99, "racket": 99, "erl": 99, "iex": 99, "sbcl": 99, "clisp": 99}
+def sed_script_executes(script: str) -> bool:
+    """True when a sed script has an e command (after any address: N, N~M, $, /re/, \\cREc, ranges, !) or an s///e flag. The address
+    regular expression is scanned the way sed does: a backslash escapes, a bracket expression may hold the delimiter, and \\cREc
+    uses any character as the delimiter. A script that cannot be scanned counts as executing."""
+    n = len(script)
+
+    def skip_regex(i: int, delim: str) -> int:
+        while i < n:
+            c = script[i]
+            if c == "\\":
+                i += 2
+            elif c == "[":
+                j = i + 1
+                j += 1 if j < n and script[j] == "^" else 0
+                j += 1 if j < n and script[j] == "]" else 0
+                while j < n and script[j] != "]":
+                    j += 1
+                i = j + 1
+            elif c == delim:
+                return i + 1
+            else:
+                i += 1
+        return -1
+
+    def skip_plain(i: int, delim: str) -> int:
+        while i < n:
+            if script[i] == "\\":
+                i += 2
+            elif script[i] == delim:
+                return i + 1
+            else:
+                i += 1
+        return -1
+
+    def address(i: int) -> int:
+        """Index after one address starting at i, i itself if there is none, -1 if it cannot be scanned."""
+        if i < n and script[i].isdigit():
+            while i < n and script[i].isdigit():
+                i += 1
+            if i < n and script[i] == "~":
+                i += 1
+                while i < n and script[i].isdigit():
+                    i += 1
+            return i
+        if i < n and script[i] == "$":
+            return i + 1
+        if i < n and script[i] in "/\\":
+            start = i + 2 if script[i] == "\\" else i + 1
+            if script[i] == "\\" and i + 1 >= n:
+                return -1
+            end = skip_regex(start, script[i + 1] if script[i] == "\\" else "/")
+            if end < 0:
+                return -1
+            while end < n and script[end] in "IM":
+                end += 1
+            return end
+        return i
+
+    i = 0
+    while i < n:
+        while i < n and script[i] in " \t\n;{}":
+            i += 1
+        if i >= n:
+            break
+        j = address(i)
+        if j < 0:
+            return True
+        if j != i:
+            i = j
+            while i < n and script[i] in " \t":
+                i += 1
+            if i < n and script[i] == ",":
+                i += 1
+                while i < n and script[i] in " \t":
+                    i += 1
+                if i < n and script[i] in "+~":
+                    i += 1
+                    while i < n and script[i].isdigit():
+                        i += 1
+                else:
+                    k = address(i)
+                    if k < 0:
+                        return True
+                    i = k
+            while i < n and script[i] in " \t!":
+                i += 1
+        if i >= n:
+            break
+        c = script[i]
+        if c == "e" and (i + 1 >= n or script[i + 1] in " \t\n;}"):
+            return True
+        if c == "s" and i + 1 < n:
+            delim = script[i + 1]
+            first = skip_regex(i + 2, delim)
+            second = skip_plain(first, delim) if first >= 0 else -1
+            if second < 0:
+                return True
+            while second < n and (script[second].isalnum()):
+                if script[second] == "e":
+                    return True
+                second += 1
+            i = second
+        elif c == "y" and i + 1 < n:
+            first = skip_plain(i + 2, script[i + 1])
+            second = skip_plain(first, script[i + 1]) if first >= 0 else -1
+            if second < 0:
+                return True
+            i = second
+        elif c in "aicrRwWbtTlLqQ":
+            while i < n and script[i] != "\n":
+                i += 2 if script[i] == "\\" else 1
+        else:
+            i += 1
+    return False
 
 
 SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "!"}
@@ -553,26 +766,63 @@ def shell_reads_stdin(args: list) -> bool:
     return r["script"] is None or bool(STDIN_SCRIPT.match(r["script"]))
 
 
-# Interpreters that run a program from stdin when they are given no code and no script file. Per interpreter: the option letters that
-# take code on the command line, the letters whose value is the next word (or the rest of the word), the letters whose value is the
-# rest of the word, a script-file option, and the flags that only print a version or help.
+# Interpreters that run a program from stdin when they are given no code and no script file. Per interpreter: "code" letters take the
+# program on the command line; "valued" letters take the next word (or the rest of the word) as a value; "attached" letters take the
+# rest of the word; "file" letters name the script; "letters" are every other flag the interpreter knows; "long_flags" are long flags
+# without a value; "long_valued" take a value (separate or after =); "long_code" are long code options. Anything not listed is unknown:
+# with no code option the call is unsure, because the word after an unknown option may be its value, not a script.
 INTERPRETER_SPECS = {
-    "python": {"code": "cm", "valued": "WXQ", "attached": "", "file": "", "long_code": (), "long_valued": (), "version": ("-V", "--version", "-h", "--help", "-?")},
-    "perl": {"code": "eE", "valued": "", "attached": "IMmCDFVx", "file": "", "long_code": (), "long_valued": (), "version": ("-v", "-V", "--version", "-h")},
-    "node": {"code": "ep", "valued": "rC", "attached": "", "file": "", "long_code": ("--eval", "--print"),
-             "long_valued": ("--require", "--import", "--input-type", "--conditions", "--loader", "--experimental-loader"),
+    "python": {"code": "cm", "valued": "WXQ", "attached": "", "file": "", "interactive": "i", "long_interactive": (), "letters": "bBdEhIOPqRsSuvVx?",
+               "long_code": (),
+               "long_valued": ("--check-hash-based-pycs",), "long_flags": ("--version", "--help"),
+               "version": ("-V", "--version", "-h", "--help", "-?")},
+    "perl": {"code": "eE", "valued": "I", "attached": "MmCDFVx", "file": "", "interactive": "d", "long_interactive": (), "letters": "0123456789acfFhilnpsStTuUvwW", "long_code": (),
+             "long_valued": (), "long_flags": ("--version", "--help"), "version": ("-v", "-V", "--version", "-h")},
+    "node": {"code": "ep", "valued": "rC", "attached": "", "file": "", "interactive": "i", "long_interactive": ("--interactive",), "after_code": True, "letters": "chv", "long_code": ("--eval", "--print"),
+             "long_valued": ("--require", "--import", "--input-type", "--conditions", "--loader", "--experimental-loader", "--title",
+                             "--max-old-space-size", "--stack-size", "--env-file", "--inspect-port", "--redirect-warnings"),
+             "long_flags": ("--no-warnings", "--trace-warnings", "--trace-deprecation", "--no-deprecation", "--harmony", "--enable-source-maps",
+                            "--experimental-vm-modules", "--expose-gc", "--use-strict", "--abort-on-uncaught-exception", "--inspect", "--inspect-brk",
+                            "--test", "--watch", "--check", "--version", "--help", "--preserve-symlinks", "--throw-deprecation"),
              "version": ("-v", "--version", "-h", "--help")},
-    "ruby": {"code": "e", "valued": "rIC", "attached": "", "file": "", "long_code": (), "long_valued": (), "version": ("-v", "--version", "-h", "--help")},
-    "php": {"code": "r", "valued": "dc", "attached": "", "file": "f", "long_code": (), "long_valued": (), "version": ("-v", "--version", "-h", "--help", "-i", "-m")},
+    "ruby": {"code": "e", "valued": "rIC", "attached": "", "file": "", "interactive": "", "long_interactive": (), "letters": "acdFhlnpsSTuvwWxXyU0", "long_code": (), "long_valued": (),
+             "long_flags": ("--verbose", "--version", "--help", "--disable-gems", "--yjit", "--jit", "--copyright"),
+             "version": ("-v", "--version", "-h", "--help")},
+    "php": {"code": "r", "valued": "dc", "attached": "", "file": "f", "interactive": "a", "long_interactive": ("--interactive",), "after_code": True,
+            "letters": "BCEFhHilmnqRsSTvVwzZ", "long_code": (), "long_valued": (),
+            "long_flags": ("--version", "--help", "--info", "--modules"), "version": ("-v", "--version", "-h", "--help", "-i", "-m")},
 }
 
 
+def interpreter_kind(name: str):
+    """The INTERPRETER_SPECS entry for a program name (python3.12, python3-dbg, pypy3, nodejs, jruby, perl5.38 ...), or None."""
+    if re.fullmatch(r"(?:python|pypy)[\d.]*(?:-dbg|-config|[wmt])?", name or ""):
+        return "python"
+    if name in ("node", "nodejs"):
+        return "node"
+    for kind in ("perl", "ruby", "php"):
+        if re.fullmatch(kind + r"[\d.]*", name or "") or (kind == "ruby" and name == "jruby"):
+            return kind
+    return None
+
+
 def interpreter_reads_stdin(kind: str, args: list) -> bool:
-    """True when the interpreter would run a program that comes from stdin: no code option, no script file, or a script file that is
-    - or /dev/stdin or /dev/fd/N or /proc/.../fd/N (also what a process substitution becomes). The values of options such as
-    python -W and -X, node -r and php -d are not script files."""
+    """True when the interpreter would run a program that comes from stdin: no code option, no script file, a script file that is -,
+    /dev/stdin, /dev/fd/N or /proc/.../fd/N (also what a process substitution becomes), or an option the table does not list (the
+    word after it may be its value, not a script). The values of options such as python -W and -X, perl -I, node -r and php -d are
+    not script files."""
     spec = INTERPRETER_SPECS[kind]
-    script, i = None, 0
+    script, i, unknown = None, 0, False
+
+    def after_code(position: int) -> bool:
+        """node and php go on reading options after the code option: a later -i / --interactive / -a still runs the REPL on stdin."""
+        if not spec.get("after_code"):
+            return False
+        for later in args[position + 1:]:
+            if later in spec["long_interactive"] or (later.startswith("-") and not later.startswith("--") and any(ch in spec["interactive"] for ch in later[1:])):
+                return True
+        return False
+
     while i < len(args):
         a = args[i]
         if a in spec["version"]:
@@ -584,16 +834,24 @@ def interpreter_reads_stdin(kind: str, args: list) -> bool:
             break
         if a.startswith("--"):
             name = a.split("=", 1)[0]
+            if name in spec["long_interactive"]:
+                return True  # --interactive reads stdin whatever else is given
             if name in spec["long_code"]:
-                return False
-            i += 2 if (name in spec["long_valued"] and "=" not in a) else 1
+                return after_code(i)
+            if name in spec["long_valued"]:
+                i += 1 if "=" in a else 2
+            else:
+                unknown = unknown or not (name in spec["long_flags"] or "=" in a)
+                i += 1
             continue
         if a.startswith("-"):
             body, step = a[1:], 1
             for j, ch in enumerate(body):
                 rest = body[j + 1:]
+                if ch in spec["interactive"]:
+                    return True  # -i (python, node) and -a (php) run an interactive loop on stdin, even with -c, -e or a script
                 if ch in spec["code"]:
-                    return False
+                    return after_code(i)
                 if ch in spec["file"]:
                     script = rest or (args[i + 1] if i + 1 < len(args) else None)
                     break
@@ -603,13 +861,15 @@ def interpreter_reads_stdin(kind: str, args: list) -> bool:
                     if not rest:
                         step = 2
                     break
+                if ch not in spec["letters"]:
+                    unknown = True
             if script is not None:
                 break
             i += step
             continue
         script = a
         break
-    return script is None or bool(STDIN_SCRIPT.match(script))
+    return script is None or unknown or bool(STDIN_SCRIPT.match(script))
 
 
 class Cmd:
@@ -668,13 +928,94 @@ class Cmd:
                 self.unsure = True
             if self.stdin_args and self.args and re.fullmatch(r"-[A-Za-z]*c", self.args[-1]):
                 self.unsure = True  # xargs sh -c: the command string comes from stdin
-        kind = "python" if re.fullmatch(r"python[\d.]*", name or "") else ("node" if name in ("node", "nodejs") else name)
-        if kind in INTERPRETER_SPECS and interpreter_reads_stdin(kind, self.args):
+        if self._runs_stdin_program():
+            self.unsure = True
+        kind = interpreter_kind(name)
+        if kind and interpreter_reads_stdin(kind, self.args):
             self.unsure = True  # python / node / perl ... with no code and no script file runs what is piped or heredoc'd into it
         if name == "script" and not any(re.fullmatch(r"-[A-Za-z]*c|--command(?:=.*)?", a) for a in self.args):
             self.unsure = True  # script starts $SHELL, which reads the pipe
         if name in ("source", ".") and any(a.startswith(("/dev/", "/proc/")) for a in self.args):
             self.unsure = True
+
+    def _runs_stdin_program(self) -> bool:
+        """Programs outside the interpreter table that run a command or program that arrives on stdin or in an inline script: sed with
+        an e command or an s///e flag (also a sed script read from stdin), awk with a program file on stdin (-f -, -W exec, --file, -i,
+        -E), REPLs (irb, pry, ipython ...), ed, ex, vim -e / -es, dc, sqlite3 (.shell), m4, gdb, make -f -, expect, at, bun / deno
+        reading - or repl, and python -m pdb / code."""
+        name, args = self.name, self.args
+
+        def from_stdin(value) -> bool:
+            return value is not None and (value == "-" or bool(STDIN_SCRIPT.match(value)))
+
+        if name in ("sed", "gsed"):
+            # the script is the value of -e / --expression, or the first operand when there is no -e and no -f; the other operands are files
+            scripts = _option_values(args, ("--expression",), ("e",))
+            if not scripts and not _option_values(args, ("--file",), ("f",)):
+                first = next((a for a in args if not a.startswith("-")), None)
+                scripts = [first] if first is not None else []
+            if any(sed_script_executes(sc) for sc in scripts):
+                return True
+            if any(from_stdin(v) for v in _option_values(args, ("--file",), ("f",))):
+                return True
+        if name in ("awk", "gawk", "mawk", "nawk"):
+            if any(from_stdin(v) for v in _option_values(args, ("--file", "--include", "--exec"), ("f", "i", "E"))):
+                return True
+            for i, a in enumerate(args):
+                word, following = (args[i + 1] if i + 1 < len(args) else "", args[i + 2] if i + 2 < len(args) else None) if a == "-W" else (
+                    (a[2:], args[i + 1] if i + 1 < len(args) else None) if a.startswith("-W") and len(a) > 2 else (None, None))
+                if word:
+                    option, _, value = word.partition("=")
+                    # mawk accepts any unique prefix of -W exec (e, ex, exe, exec) and exec=FILE
+                    if option and "exec".startswith(option) and from_stdin(value if "=" in word else following):
+                        return True
+        if name == "make" and any(from_stdin(v) for v in _option_values(args, ("--file", "--makefile"), ("f",))):
+            return True
+        if name == "m4":
+            valued, operands, skip = {"-D", "-U", "-I", "-t", "-l", "-L", "-H", "-N", "-o", "-s"}, [], False
+            for a in args:
+                if skip:
+                    skip = False
+                elif a in valued:
+                    skip = True
+                elif a == "-" or not a.startswith("-"):
+                    operands.append(a)
+            if any(x in ("--version", "--help", "-V") for x in args):
+                return False
+            return not operands or any(from_stdin(o) for o in operands)
+        if name in ("bun", "deno") and (args[:1] == ["repl"] or any(from_stdin(a) for a in args)):
+            return True
+        if name in VIM_NAMES and any(re.fullmatch(r"-[A-Za-z]*[eE][A-Za-z]*", a) for a in args):
+            return True  # vim -e / -es / -E is ex mode: it reads commands, :! included, from stdin
+        if interpreter_kind(name) == "python":
+            for i, a in enumerate(args):
+                module = args[i + 1] if a == "-m" and i + 1 < len(args) else (a[2:] if a.startswith("-m") and len(a) > 2 else None)
+                if module and module.split(".")[0] in PYTHON_STDIN_MODULES:
+                    return True
+        if name == "git" and self.stdin_args and parse_git(self) is None:
+            return True  # xargs git: the subcommand itself comes from stdin
+        if name == "su" and not any(a in ("-c", "--command") or a.startswith("--command=") for a in args):
+            return True  # su without -c starts a login shell that reads the pipe
+        needed = STDIN_PROGRAMS.get(name)
+        if needed is not None:
+            if any(x in ("--version", "-V", "--help", "-h") for x in args):
+                return False
+            if name in STDIN_PROGRAM_INTERACTIVE and "-i" in args:
+                return True
+            if any(STDIN_SCRIPT.match(a) and a != "-" for a in args):
+                return True  # a script, input or command file that is stdin
+            valued, operands, skip = STDIN_PROGRAM_VALUED.get(name, set()), 0, False
+            for a in args:
+                if skip:
+                    skip = False
+                elif a in valued:
+                    skip = True
+                elif not a.startswith("-"):
+                    operands += 1
+            code_options = STDIN_PROGRAM_CODE.get(name, ("-e", "-c", "-E", "--eval", "-x"))
+            code = any(a in code_options or (a.startswith("-c") and len(a) > 2 and "-c" in code_options) for a in args)
+            return not code and operands < needed
+        return False
 
     def _parse(self, tokens: list[str]) -> None:
         self.assigns: dict[str, str] = {}
@@ -815,11 +1156,14 @@ def iter_commands(command: str, depth: int = 0):
     """Every simple command in a shell line, including those inside sh -c strings, eval and substitutions."""
     if depth > 4:
         return
-    command = strip_comments(strip_heredocs(command))
+    command = strip_comments(decode_ansi_c(strip_heredocs(command)))
     for body in substitutions(command):
         yield from iter_commands(body, depth + 1)
     # more <( / >( openers than bodies the hook could read: part of the line is not judged, so the line is unsure
     unread = len(PROCESS_SUBST_OPEN.findall(command)) > sum(1 for m in SUBST.finditer(command) if m.group(0)[:1] in "<>")
+    # a case pattern's ) ends a substitution body early: a case in a line that has a substitution is not read
+    if re.search(r"[<>$]\(|`", command) and re.search(r"\bcase\b", command):
+        unread = True
     for seg in split_segments(command):
         cmd = Cmd(seg)
         if unread:
