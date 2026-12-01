@@ -4,15 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ria Renewals: demo</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/shell.css">
 </head>
 <body class="split-page">
 <div id="banner" class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
+
+<!-- Pane marks: static inline SVG, nothing fetched and no icon font. -->
+<svg class="icon-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+  <symbol id="i-phone" viewBox="0 0 16 16">
+    <rect x="4.25" y="2.25" width="7.5" height="11.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/>
+    <path d="M6.75 4.5h2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+    <circle cx="8" cy="11" r=".9" fill="currentColor"/>
+  </symbol>
+  <symbol id="i-console" viewBox="0 0 16 16">
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/>
+    <path d="M1.75 5.75h12.5" fill="none" stroke="currentColor" stroke-width="1.3"/>
+    <path d="M4.25 8.5 6 10 4.25 11.5M7.5 11.5h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+</svg>
+
 <main class="split">
-  <section class="split-phone" aria-label="Owner's phone, simulated channel">
-    <iframe id="phone-frame" src="/phone" title="Owner's phone (simulated channel)"></iframe>
+  <section class="split-pane split-phone" aria-labelledby="phone-pane-label">
+    <div class="split-pane-head">
+      <svg class="split-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><use href="#i-phone"/></svg>
+      <h1 class="split-label" id="phone-pane-label">Owner's phone</h1>
+      <span class="split-note">Simulated channel</span>
+    </div>
+    <div class="split-phone-body">
+      <div class="split-device theme-light">
+        <iframe id="phone-frame" src="/phone" title="Owner's phone (simulated channel)"></iframe>
+      </div>
+    </div>
   </section>
-  <section class="split-console" aria-label="Operations console">
+  <section class="split-pane split-console" aria-labelledby="console-pane-label">
+    <div class="split-pane-head">
+      <svg class="split-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><use href="#i-console"/></svg>
+      <h2 class="split-label" id="console-pane-label">Operations console</h2>
+      <span class="split-note">Sample data</span>
+    </div>
     <iframe id="console-frame" src="/console" title="Operations console"></iframe>
   </section>
 </main>

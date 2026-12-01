@@ -28,6 +28,14 @@ function mount() {
   const section = make("section", "grievances");
   section.id = "grievances";
   section.setAttribute("aria-label", "Open grievances");
+  // In the console the list sits at the top of the Renewals tab, under its page header.
+  const tab = document.getElementById("tab-renewals");
+  const tabHead = tab && tab.querySelector(".tab-head");
+  if (tabHead) {
+    section.classList.add("panel");
+    tabHead.after(section);
+    return section;
+  }
   const main = document.querySelector("main") || document.body;
   main.insertBefore(section, main.firstChild);
   return section;
