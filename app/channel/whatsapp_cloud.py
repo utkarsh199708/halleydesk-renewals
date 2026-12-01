@@ -112,7 +112,7 @@ TOKEN_ERROR_CODES = frozenset({190})
 
 BLOCKED_TEMPLATE_STATUSES = frozenset({"PENDING", "REJECTED", "PAUSED", "DISABLED", "PENDING_DELETION", "DELETED"})
 STATUS_RANK = {"sending": 0, "unknown": 0, "sent": 1, "delivered": 2, "read": 3}
-PAYMENT_TEMPLATES = ("payment_received", "policy_issued", "payment_received_no_policy", "payment_received_hold_ended")
+PAYMENT_TEMPLATES = ("payment_received", "policy_issued", "payment_received_policy_issued", "payment_received_no_policy", "payment_received_hold_ended")
 """The same list as ``app.engine.send.PAYMENT_TEMPLATES`` (kept here, not imported: the engine imports the channel)."""
 
 
@@ -426,15 +426,18 @@ _ISSUED = "Your policy is issued. {{1}}, policy number {{2}}, valid {{3}} to {{4
 _ISSUED_PARAMS = (("insurer name", "Sample Insurer"), ("policy number", "DEMO-SAMPLE-2026-000000"),
                   ("start date", "26 Dec 2026"), ("end date", "25 Dec 2027"), _P_DEALER)
 _ISSUED_TAIL = "\nRenewed through {{5}}. Reply here any time if you need help."
+_RECEIPT = "Payment of {{1}} received. Reference {{2}}."
+_RECEIPT_PARAMS = (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"))
+_ISSUED_AFTER_RECEIPT = "Your policy is issued. {{3}}, policy number {{4}}, valid {{5}} to {{6}}."
+_ISSUED_TAIL_AFTER_RECEIPT = "\nRenewed through {{7}}. Reply here any time if you need help."
 
 TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
     "renewal_first": (
         CloudTemplate(
             "renewal_first", "renewal_first",
             "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.",
-                       "Your policy expires on {{5}}; cover ends on that date.",
-                       "You bought this policy through {{6}}.", _STOP]),
-            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_DATE, _P_DEALER), _ENDS, _REMINDER_BUTTONS,
+                       "You bought this policy through {{5}}.", _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_DEALER), _ENDS, _REMINDER_BUTTONS,
         ),
     ),
     "renewal_followup": (
@@ -450,9 +453,8 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
         CloudTemplate(
             "renewal_last_week", "renewal_last_week",
             "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.",
-                       "Your policy expires on {{5}}; cover ends on that date. No Claim Bonus is kept only if the "
-                       "policy is renewed within {{6}} of expiry.", _STOP]),
-            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_DATE, _P_GRACE), _ENDS, _REMINDER_BUTTONS,
+                       "No Claim Bonus is kept only if the policy is renewed within {{5}} of expiry.", _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_GRACE), _ENDS, _REMINDER_BUTTONS,
         ),
     ),
     "renewal_lapsed": (
@@ -482,6 +484,18 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
                       _ISSUED + " The policy document is attached." + _ISSUED_TAIL, _ISSUED_PARAMS,
                       quick_replies=(("report_claim", "Report a claim"),), document_header=True),
         CloudTemplate("policy_issued", "policy_issued", _ISSUED + _ISSUED_TAIL, _ISSUED_PARAMS,
+                      quick_replies=(("report_claim", "Report a claim"),)),
+    ),
+    # RR-96: the receipt and the policy message as one template, when the policy is issued in the same minute as the
+    # payment. The wording is the two above joined by a line break, the policy's figures renumbered {{3}} to {{7}}.
+    "payment_received_policy_issued": (
+        CloudTemplate("payment_received_policy_issued_document", "payment_received_policy_issued",
+                      _RECEIPT + "\n" + _ISSUED_AFTER_RECEIPT + " The policy document is attached." + _ISSUED_TAIL_AFTER_RECEIPT,
+                      _RECEIPT_PARAMS + _ISSUED_PARAMS,
+                      quick_replies=(("report_claim", "Report a claim"),), document_header=True),
+        CloudTemplate("payment_received_policy_issued", "payment_received_policy_issued",
+                      _RECEIPT + "\n" + _ISSUED_AFTER_RECEIPT + _ISSUED_TAIL_AFTER_RECEIPT,
+                      _RECEIPT_PARAMS + _ISSUED_PARAMS,
                       quick_replies=(("report_claim", "Report a claim"),)),
     ),
     "payment_failed": (

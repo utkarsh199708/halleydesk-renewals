@@ -241,12 +241,12 @@ Each of these is another path that can break live, so it is built only after thr
 - The WhatsApp Cloud API mapping (`docs/whatsapp-go-live.md` says what it is).
 - CSV export of the book and the audit trail.
 - Sending a reminder to a selection of rows (it is one row at a time).
-- More than one snooze choice (there is one: 3 days).
+- A fourth snooze choice (there are three under Remind me later: 3 days, 7 days, a day before it ends).
 - Re-pricing when a price hold ends (the hold is 7 days; after that a tap gets a fixed line).
 - "Help me choose" asking a question and re-sorting (there is one fixed card).
 - Changing cover by taps for every add-on, or third-party-only (there is one toggle: zero depreciation).
 - The money-and-timing tiles, and sorting the dealer table.
-- A queue for messages blocked by quiet hours (they are refused with the reason).
+- A retry worker for a reminder the channel refuses (it is written down and shown on the console).
 
 ## Known limits
 

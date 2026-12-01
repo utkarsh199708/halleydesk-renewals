@@ -53,6 +53,9 @@ def actions(conn, renewal_id: int, *names: str) -> list[str]:
     return [item["action"] for item in audit.list(conn, renewal_id) if not names or item["action"] in names]
 
 
+from tests.test_rr_engine_bugs_optout import offer_card  # RR-102: a tap counts only from the last card
+
+
 def tap(tap_id: str) -> InboundMessage:
     return InboundMessage(kind="list" if tap_id.startswith("choose:") else "button", id=tap_id, text="")
 
@@ -430,6 +433,7 @@ async def test_a_reply_that_arrives_while_the_reminder_is_queued(conn, waiting) 
 
 async def test_a_choice_made_while_the_reminder_is_queued(conn, waiting) -> None:
     clock.set_fixed(at(25, 23, 15))
+    offer_card(waiting["id"], "see_options", "remind_later", "not_my_car", kind="buttons")  # an earlier reminder
     shown = await handle_inbound(waiting["id"], tap("see_options"), assistant=Stub())
     choose = next(item["id"] for message in shown for item in message["body"].get("rows", [])
                   if item["id"].startswith("choose:"))
@@ -443,6 +447,7 @@ async def test_a_choice_made_while_the_reminder_is_queued(conn, waiting) -> None
 
 async def test_a_payment_made_while_the_reminder_is_queued(conn, waiting) -> None:
     clock.set_fixed(at(25, 23, 15))
+    offer_card(waiting["id"], "see_options", "remind_later", "not_my_car", kind="buttons")  # an earlier reminder
     shown = await handle_inbound(waiting["id"], tap("see_options"), assistant=Stub())
     choose = next(item["id"] for message in shown for item in message["body"].get("rows", [])
                   if item["id"].startswith("choose:"))
@@ -456,7 +461,8 @@ async def test_a_payment_made_while_the_reminder_is_queued(conn, waiting) -> Non
     clock.set_fixed(at(26, 9, 0))
     assert tick().dropped == [(waiting["id"], 1)]
     assert "paid" in queue(conn)[0]["outcome"]
-    assert reminders_to(conn, waiting["id"]) == ["payment_received", "policy_issued"]  # no reminder among them
+    # no reminder among them: the receipt and the policy went as one message (RR-96)
+    assert reminders_to(conn, waiting["id"]) == ["payment_received_policy_issued"]
 
 
 def test_a_person_who_took_over_while_the_reminder_is_queued(conn, waiting) -> None:
@@ -517,6 +523,7 @@ async def test_a_snooze_tapped_while_the_asked_for_reminder_is_queued(conn, make
     clock.set_fixed(at(25, 22, 0))
     assert tick().queued == [(renewal["id"], 2)]
     clock.set_fixed(at(25, 23, 0))
+    offer_card(renewal["id"], "snooze:3d", "snooze:7d", "snooze:day_before")  # the Remind me later list
     await handle_inbound(renewal["id"], tap("snooze:3d"), assistant=Stub())
 
     clock.set_fixed(at(26, 9, 0))
@@ -570,7 +577,7 @@ def test_the_console_button_in_quiet_hours_queues_when_the_scheduler_is_on(conn,
     clock.set_fixed(at(26, 9, 0))
     assert tick().sent == [(renewal["id"], 1)]
     (sent,) = audit.list(conn, renewal["id"], action="reminder_sent")
-    assert sent["actor"] == "system" and sent["detail"]["queued_by"] == "operator"
+    assert sent["actor"] == "operator" and sent["detail"]["queued_by"] == "operator"
 
 
 def test_the_console_route_reports_a_queued_reminder_as_a_normal_answer(conn, make_renewal, quiet_nights) -> None:

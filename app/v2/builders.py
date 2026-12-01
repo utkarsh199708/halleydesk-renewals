@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from app import audit, clock, db
 from app.models import RenewedPolicy, StatusUpdate
-from app.policy.posp import clean_person, resolve_person
+from app.policy.posp import person_as_printed
 
 DOCUMENT_LINK_SECONDS = 7 * 24 * 3600  # how long the signed policy document link lasts
 PERSON_ACTIONS = ("operator_takeover", "operator_reply")
@@ -88,9 +88,10 @@ def _premium_from_quote(conn: sqlite3.Connection, payment: Mapping[str, Any]) ->
 def build_renewed_policy(conn: sqlite3.Connection, renewal_id: int, *, n: int = 1) -> RenewedPolicy:
     """The ``RenewedPolicy`` of PRD 7.3 for an issued renewal.
 
-    Raises ValueError when the renewal has no policy or no paid payment yet, or when no
-    qualified person is named (RR-68): the one copied onto the policy at issue, else the
-    renewal's person in the v2.0 data (for a policy issued before the rule).
+    Raises ValueError when the renewal has no policy or no paid payment yet. The person is the
+    one copied onto the policy at issue ("as printed on the policy", RR-68); a policy issued
+    before the rule carries none and is written back with ``qualified_person`` None — the dealer's
+    current person in v2.0 is never substituted for it.
     """
     renewal = conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
     if renewal is None:
@@ -105,9 +106,10 @@ def build_renewed_policy(conn: sqlite3.Connection, renewal_id: int, *, n: int = 
     record = db.from_json(renewal["record"], {})
     policy = db.from_json(policy_row["policy"], {})
     premium = dict(policy.get("premium") or _premium_from_quote(conn, payment))
-    person = clean_person(policy.get("qualified_person")) or resolve_person(record)
-    if person is None:
-        raise ValueError("The renewed policy names no qualified person (POSP or BQP); nothing is written back.")
+    # "As printed on the policy" (PRD 7.3): only the person stored on the policy is written back.
+    # A policy issued before the rule carries none, so it is written back with no person; the
+    # dealer's current person in v2.0 is never substituted for it.
+    person = person_as_printed(policy)
     url, expires_at = _document_link(policy_row["id"])
 
     issued_at = clock.parse(policy_row["issued_at"])

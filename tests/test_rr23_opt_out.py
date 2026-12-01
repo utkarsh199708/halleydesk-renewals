@@ -44,7 +44,7 @@ NO_TITLE = "No, keep them"
 
 CONFIRMATION = (
     "Done. You will not get renewal messages from us on WhatsApp. "
-    f"Your policy on DL3CAB1234 still ends on 25 Dec 2026. To start them again, contact {DEALER}."
+    f"Your policy on DL3CAB1234 still ends on 25 Dec 2026. To start them again, reply START or contact {DEALER}."
 )
 BREAK_REPLY = (
     "I can't pause the messages for a set time from a typed message, so nothing has changed. "
@@ -736,8 +736,8 @@ def test_start_from_an_owner_who_has_not_opted_out_changes_nothing(phone, conn, 
     assert (after["consent_at"], after["consent_source"]) == (before["consent_at"], before["consent_source"])
     assert actions(conn, rohan, "opted_out", "opted_in", "handoff_raised") == []
     assert "opted_in" not in statuses(conn, rohan)
-    # The journey is where it was: the next tap works.
-    (card,) = phone.tap(rohan, "see_options")
+    # The journey is where it was: the next tap on the prices card works (RR-102: a tap from the last card).
+    (card,) = phone.tap(rohan, "see_all")
     assert card["kind"] == "list"
 
 
@@ -820,6 +820,7 @@ def test_a_closure_tap_still_closes_with_the_card_open_and_the_card_still_works_
     before = row(conn, rohan)
     assert before["state"] == "engaged" and before["closed_reason"] is None and before["opted_out_at"] is None
 
+    phone.tap(rohan, "remind_later")                   # RR-102: Sold is a row of the Remind me later list
     (closed,) = phone.tap(rohan, "sold")
     assert closed["body"]["text"] == (
         "Thank you for telling me. I have closed this renewal and won't send more reminders about this car."
@@ -828,7 +829,7 @@ def test_a_closure_tap_still_closes_with_the_card_open_and_the_card_still_works_
     assert after["state"] == "closed" and after["closed_reason"] == "sold" and after["opted_out_at"] is None
     (done,) = phone.tap(rohan, YES, YES_TITLE)
     assert done["body"]["text"] == (
-        f"Done. You will not get renewal messages from us on WhatsApp. To start them again, contact {PARTNER}."
+        f"Done. You will not get renewal messages from us on WhatsApp. To start them again, reply START or contact {PARTNER}."
     )
     assert row(conn, rohan)["opted_out_at"] is not None
 
@@ -836,6 +837,8 @@ def test_a_closure_tap_still_closes_with_the_card_open_and_the_card_still_works_
 @pytest.mark.parametrize("tap_id", ["not_my_car", "sold", "renewed_elsewhere"])
 def test_the_closure_taps_close_as_before(phone, conn, rohan, tap_id) -> None:
     phone.drive_to(rohan, "reminded")
+    if tap_id != "not_my_car":                         # RR-102: these two are rows of the Remind me later list
+        phone.tap(rohan, "remind_later")
     phone.tap(rohan, tap_id)
     after = row(conn, rohan)
     assert after["state"] == "closed" and after["closed_reason"] == tap_id and after["opted_out_at"] is None

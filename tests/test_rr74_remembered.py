@@ -28,6 +28,9 @@ def tap(tap_id):
     return InboundMessage(kind="button", id=tap_id, text="")
 
 
+from tests.test_rr_engine_bugs_optout import offer_card  # RR-102: a tap counts only from the last card
+
+
 def text(body):
     return InboundMessage(kind="text", text=body)
 
@@ -44,6 +47,7 @@ def language(conn, renewal_id):
 ])
 async def test_a_typed_message_does_not_change_the_chosen_language(conn, make_renewal, choice, typed) -> None:
     renewal_id = make_renewal(state="reminded", reminders_sent=1)["id"]
+    offer_card(renewal_id, "lang:en", "lang:hi", "lang:mr")  # the language card (RR-102: the last card)
     await handle_inbound(renewal_id, tap(f"lang:{choice}"), assistant=Stub())
     await handle_inbound(renewal_id, text(typed), assistant=Stub())
     assert language(conn, renewal_id) == choice
@@ -59,6 +63,7 @@ async def test_without_a_choice_detection_still_works(conn, make_renewal) -> Non
 
 async def test_the_choice_reaches_later_reminders(conn, make_renewal) -> None:
     renewal_id = make_renewal(state="reminded", reminders_sent=1)["id"]
+    offer_card(renewal_id, "lang:en", "lang:hi", "lang:mr")  # the language card (RR-102: the last card)
     await handle_inbound(renewal_id, tap("lang:mr"), assistant=Stub())
     await handle_inbound(renewal_id, text("ok"), assistant=Stub())
     row = conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone()

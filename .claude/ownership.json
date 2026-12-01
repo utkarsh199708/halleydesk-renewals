@@ -1,0 +1,15 @@
+{
+  "_comment": "One writer per set of files (H-07). Derived from the orchestration brief's Owns column. Update this file when a new RR task starts. The task is taken from the git branch name (a branch matches when it equals or contains an entry's 'branch'). Writes to a file the branch does not own warn only; writes into a different Renewals worktree are blocked. owns patterns are relative to the checkout root: '**' crosses directories, '*' does not.",
+  "shared_docs": ["README.md", "docs/KNOWN_ISSUES.md", "docs/PRD.md"],
+  "tasks": [
+    {"id": "RR-20b", "branch": "rr-20b-live-check", "owns": ["scripts/llm_smoke.py", "docs/llm-smoke.md"]},
+    {"id": "RR-21", "branch": "rr-21-linux-docker", "owns": ["Dockerfile", ".dockerignore", "scripts/start.sh", "scripts/start.ps1", "docs/deploy-cloud-run.md", "tests/test_launcher.py"]},
+    {"id": "RR-22", "branch": "rr-22-structured-claims", "owns": ["app/ai/**", "tests/test_structured_claims.py"]},
+    {"id": "RR-23", "branch": "rr-23-opt-out", "owns": ["app/engine/consent.py", "app/engine/cards.py", "app/engine/conversation.py", "tests/test_rr23_*"]},
+    {"id": "RR-24 reset-chat", "branch": "rr-24-reset-chat", "owns": ["app/api/sim.py", "app/seed.py", "web/js/api.js", "web/js/phone.js", "tests/test_phone_reset.py"]},
+    {"id": "RR-24 timing-strip", "branch": "rr-24-timing-strip", "owns": ["web/js/console.js", "web/js/console-detail.js", "web/css/console.css", "tests/test_console_strip_clock.py", "tests/test_console_page.py"]},
+    {"id": "RR-24 payment-handoff", "branch": "rr-24-payment-handoff", "owns": ["app/api/pay.py", "app/engine/conversation.py", "app/payments/page.py", "tests/test_engine.py"]},
+    {"id": "RR-76", "branch": "rr-76-ui-smoke", "owns": ["scripts/ui_smoke.py", "tests/test_ui_smoke.py", "tests/test_ui_smoke_tool.py"]},
+    {"id": "RR-hooks", "branch": "rr-hooks-guardrails", "owns": [".claude/**", "tests/test_claude_hooks.py", "docs/hooks-spec.md"]}
+  ]
+}

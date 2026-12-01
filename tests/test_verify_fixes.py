@@ -591,11 +591,13 @@ def test_the_simulated_assistant_says_how_to_stop_and_that_nothing_is_stopped(ph
 def test_stop_after_a_closure_repeats_nothing_about_the_policy(phone, conn, rohan, tap_id) -> None:
     assert phone.remind(rohan)["sent"] is True
     clock.advance(minutes=1)
+    if tap_id != "not_my_car":  # RR-102: sold and renewed_elsewhere are rows of the Remind me later list
+        phone.tap(rohan, "remind_later")
     phone.tap(rohan, tap_id)
     clock.advance(minutes=1)
     (confirmation,) = phone.say(rohan, "STOP")
     assert confirmation["body"]["text"] == (
-        f"Done. You will not get renewal messages from us on WhatsApp. To start them again, contact {PARTNER}."
+        f"Done. You will not get renewal messages from us on WhatsApp. To start them again, reply START or contact {PARTNER}."
     )
     clock.advance(minutes=1)
     (again,) = phone.say(rohan, "hello?")
@@ -612,7 +614,7 @@ def test_stop_on_an_open_renewal_keeps_the_fixed_wording_of_the_specification(ph
     (confirmation,) = phone.say(rohan, "STOP")
     assert confirmation["body"]["text"] == (
         "Done. You will not get renewal messages from us on WhatsApp. Your policy on DL3CAB1234 still ends on "
-        "25 Dec 2026. To start them again, contact Demo Motors Dwarka (sample dealer)."
+        "25 Dec 2026. To start them again, reply START or contact Demo Motors Dwarka (sample dealer)."
     )
 
 
@@ -621,7 +623,7 @@ def test_stop_on_an_open_renewal_keeps_the_fixed_wording_of_the_specification(ph
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("how", ["something_wrong", "call me", "takeover"])
+@pytest.mark.parametrize("how", ["talk_to_person", "call me", "takeover"])  # RR-102: a tap any card allows
 def test_the_pay_link_is_on_hold_while_a_person_holds_the_conversation(phone, conn, client, rohan, how) -> None:
     """PRD 4.8: a handoff may be about the record itself, and neither a tap nor the link may carry the owner
     past the person to a payment. Before the fix the page took the payment and a policy was issued on the
@@ -634,7 +636,7 @@ def test_the_pay_link_is_on_hold_while_a_person_holds_the_conversation(phone, co
     if how == "takeover":
         assert client.post(f"/api/console/conversations/{rohan}/takeover").json()["handled_by"] == "operator"
     else:
-        handed = phone.tap(rohan, how) if how == "something_wrong" else phone.say(rohan, how)
+        handed = phone.tap(rohan, how) if how == "talk_to_person" else phone.say(rohan, how)
         assert texts(handed)[-1].endswith(
             "I'll stay quiet until they hand back. The payment link is paused until then; nothing can be charged on it."
         )
@@ -693,7 +695,7 @@ def test_with_the_hold_over_compare_and_see_all_show_no_old_prices(phone, conn, 
 def test_compare_still_answers_while_the_link_is_good(phone, rohan) -> None:
     phone.drive_to(rohan, "payment_pending")
     clock.advance(days=1)
-    replies = phone.tap(rohan, "compare")
+    replies = phone.tap(rohan, "compare")  # RR-102: Compare only shows, so it counts from the earlier prices card
     assert texts(replies)[0].startswith("The cover is the same in all 4.")
 
 
@@ -750,7 +752,7 @@ def test_already_paid_after_a_closure_does_not_point_to_a_policy(phone, conn, cl
     link = phone.link(rohan)
     payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (rohan,)).fetchone())
     clock.advance(minutes=1)
-    phone.tap(rohan, "not_my_car")
+    close_as_owner(conn, rohan, "not_my_car")
     headers, body = get_provider().build_event(payment, "paid")
     assert client.post("/api/payments/callback", content=body, headers=headers).status_code == 200
     assert conn.execute("SELECT COUNT(*) FROM policies WHERE renewal_id = ?", (rohan,)).fetchone()[0] == 0
@@ -792,6 +794,10 @@ def test_pay_and_ok_pay_on_the_summary_name_the_button_and_never_hand_off(phone,
     assert audit.list(conn, rohan, action="handoff_raised") == []
     assert conn.execute("SELECT COUNT(*) FROM payments WHERE renewal_id = ?", (rohan,)).fetchone()[0] == 0
     clock.advance(minutes=1)
+    # RR-102: the list came again after "option 2", so the summary is no longer the last card. Choose again
+    # (a Choose row counts from any list, PRD 4.5), then Confirm and pay on the summary.
+    rows = [item["id"] for item in replies[-1]["body"]["rows"] if item["id"].endswith("-SBI_GENERAL")]
+    phone.tap(rohan, rows[0])
     (link,) = phone.tap(rohan, "confirm_pay")
     assert link["kind"] == "link_button" and row(conn, rohan)["state"] == "payment_pending"
 
@@ -1024,3 +1030,14 @@ def test_a_bare_internal_name_outside_a_link_is_still_caught() -> None:
     from app.ai.grounding import find_internal_names
     text = "The difference_vs_current is shown at https://example.com/a?t=ek3_i3 for you."
     assert find_internal_names(text) == ["difference_vs_current"]
+
+
+def close_as_owner(conn: Any, renewal_id: int, reason: str) -> None:
+    """Close the renewal through the engine's building block, as an owner's closure tap does. Since RR-102 a
+    closure tap from an older card no longer acts while a payment link is open (no card offers one then), but
+    a closure that still happens must cancel the link all the same."""
+    from app import db
+    from app.engine import conversation
+
+    with db.transaction(conn):
+        assert conversation.close_renewal(conn, renewal_id, reason, "owner")

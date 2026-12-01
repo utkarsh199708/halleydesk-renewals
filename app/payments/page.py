@@ -16,17 +16,77 @@ from app.quotes import catalog
 
 DEMO_LABEL = "DEMO. Simulated payment. No money moves."
 
-_CSS = """body{font-family:Inter,system-ui,Segoe UI,Roboto,sans-serif;background:#F7F7F8;color:#18181B;margin:0;display:flex;
-min-height:100vh;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}.card{background:#fff;border-radius:8px;
-border:1px solid #E4E4E7;padding:24px;max-width:380px;width:92%;box-sizing:border-box}h1{font-size:16px;font-weight:600;margin:0 0 4px}
-.sub{color:#71717A;font-size:13px;margin-bottom:16px}.row{display:flex;justify-content:space-between;font-size:14px;
-margin:6px 0}.row span:first-child{color:#71717A}.amt{font-size:24px;font-weight:600;margin:16px 0}
-button{width:100%;border:0;border-radius:6px;height:36px;font-size:14px;font-weight:500;color:#fff;background:#18181B;cursor:pointer;margin-top:8px}
-button:hover{background:#3F3F46}button.quiet{background:#fff;color:#18181B;border:1px solid #E4E4E7}button.quiet:hover{background:#F4F4F5}
-.badge{display:inline-block;background:#FFFBEB;color:#B45309;border:1px solid #FDE68A;border-radius:4px;padding:1px 6px;font-size:12px;margin-bottom:12px}
-.ok{color:#15803D;font-size:14px;font-weight:500;line-height:1.5}.bad{color:#B91C1C;font-size:14px;font-weight:500;line-height:1.5}
-p{color:#52525B;font-size:14px;line-height:1.5;margin:8px 0}form{margin:0}a{color:#18181B}
-button:disabled{opacity:.5;cursor:default}"""
+_CSS = """
+*{box-sizing:border-box}
+:root{color-scheme:light;--bg:#F3F5F7;--surface-1:#FFFFFF;--surface-2:#F8F9FB;--surface-3:#EEF1F5;
+--line:#E3E7ED;--line-strong:#CBD3DE;--ink:#141920;--ink-soft:#39424F;--ink-muted:#5D6877;
+--accent:#2E4FD7;--accent-hover:#2441B8;--accent-active:#1D369B;--focus-ring:#141920;
+--ok:#1B6E45;--ok-bg:#E6F5EC;--ok-line:#BFE3CE;--warn:#7A4E00;--warn-bg:#FFF3D1;--warn-line:#EBD49B;
+--danger:#AE2A22;--danger-bg:#FCEAE8;--danger-line:#EFC4BF;
+--banner-bg:#FFF8E8;--banner-ink:#6B4A00;--banner-line:#F0E3C4;
+--font-sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+--font-mono:ui-monospace,"Cascadia Mono","Segoe UI Mono","SFMono-Regular",Menlo,Consolas,monospace}
+body{font-family:var(--font-sans);background:var(--bg);color:var(--ink);margin:0;display:flex;
+flex-direction:column;min-height:100vh;min-height:100dvh;font-variant-numeric:tabular-nums;
+-webkit-font-smoothing:antialiased}
+.banner{display:flex;align-items:center;justify-content:center;min-height:28px;padding:4px 16px;
+border-bottom:1px solid var(--banner-line);background:var(--banner-bg);color:var(--banner-ink);
+font-size:12px;font-weight:500;letter-spacing:.01em;line-height:16px;text-align:center}
+.wrap{flex:1 1 auto;display:flex;align-items:center;justify-content:center;padding:24px 16px}
+.card{width:100%;max-width:420px;padding:24px;border:1px solid var(--line);border-radius:8px;background:var(--surface-1)}
+.badge{display:inline-flex;align-items:center;min-height:20px;margin-bottom:16px;padding:0 6px;
+border:1px solid var(--warn-line);border-radius:4px;background:var(--warn-bg);color:var(--warn);
+font-size:11px;font-weight:500;line-height:16px}
+h1{margin:0;color:var(--ink);font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:26px}
+.sub{margin:2px 0 0;color:var(--ink-muted);font-size:12px;line-height:18px}
+.facts{margin:20px 0 0;padding:0;border-top:1px solid var(--line)}
+.fact{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:10px 0;
+border-bottom:1px solid var(--line);font-size:13px;line-height:20px}
+.fact:last-child{border-bottom:0;padding-bottom:0}
+.fact dt{color:var(--ink-muted)}
+.fact dd{margin:0;color:var(--ink);font-weight:500;text-align:right;overflow-wrap:anywhere}
+.fact--mono dd{font-family:var(--font-mono);font-size:12px;letter-spacing:.01em}
+.amount{margin:20px 0 0}
+.amount-label{color:var(--ink-muted);font-size:11px;font-weight:500;letter-spacing:.06em;
+line-height:16px;text-transform:uppercase}
+.amt{margin:2px 0 0;color:var(--ink);font-size:32px;font-weight:600;letter-spacing:-.02em;line-height:36px;
+font-variant-numeric:tabular-nums}
+.state{display:flex;align-items:flex-start;gap:8px;margin:16px 0 0;padding:10px 12px;
+border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--ink);
+font-size:13px;line-height:20px}
+.state-word{flex:0 0 auto;font-weight:600}
+.state-ok{border-color:var(--ok-line);background:var(--ok-bg)}
+.state-ok .state-word{color:var(--ok)}
+.state-bad{border-color:var(--danger-line);background:var(--danger-bg)}
+.state-bad .state-word{color:var(--danger)}
+form{display:grid;gap:8px;margin:20px 0 0}
+button{width:100%;min-height:40px;padding:0 12px;border:1px solid var(--accent);border-radius:6px;
+background:var(--accent);color:#FFFFFF;font-size:14px;font-weight:500;line-height:20px;cursor:pointer;
+transition:background-color 120ms ease-out,border-color 120ms ease-out,color 120ms ease-out}
+button:hover:not(:disabled){border-color:var(--accent-hover);background:var(--accent-hover)}
+button:active:not(:disabled){border-color:var(--accent-active);background:var(--accent-active)}
+button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+button.quiet{border-color:var(--line-strong);background:var(--surface-1);color:var(--ink)}
+button.quiet:hover:not(:disabled){border-color:var(--line-strong);background:var(--surface-2)}
+button.quiet:active:not(:disabled){border-color:var(--line-strong);background:var(--surface-3)}
+button:disabled{opacity:.45;cursor:progress}
+form[data-sent] button{pointer-events:none;cursor:progress}
+form[data-sent] button[value="paid"]::before{content:"";display:inline-block;width:12px;height:12px;
+margin-right:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;
+vertical-align:-2px;animation:spin 800ms linear infinite}
+.form-note{display:flex;align-items:flex-start;gap:8px;margin:16px 0 0;padding:10px 12px;
+border:1px solid var(--danger-line);border-radius:6px;background:var(--danger-bg);color:var(--ink);
+font-size:13px;line-height:20px}
+.form-note strong{color:var(--danger);font-weight:600;white-space:nowrap}
+.legal{margin:16px 0 0;padding-top:12px;border-top:1px solid var(--line);color:var(--ink-muted);
+font-size:12px;line-height:18px}
+p{margin:12px 0 0;color:var(--ink-soft);font-size:13px;line-height:20px}
+a{color:var(--accent)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){
+*,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
+}
+"""
 
 # One press, one payment attempt. The buttons are switched off just after the form has gone, not
 # before: a button that is already disabled when the form is read would drop its "outcome" value.
@@ -70,8 +130,10 @@ def _shell(title: str, body: str) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>{escape(title)}</title><style>{_CSS}</style></head><body><main class=\"card\">"
-        f'<div class="badge">{escape(DEMO_LABEL)}</div>{body}</main></body></html>'
+        f"<title>{escape(title)}</title><style>{_CSS}</style></head><body>"
+        '<div class="banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>'
+        f'<main class="wrap"><div class="card"><div class="badge">{escape(DEMO_LABEL)}</div>{body}</div></main>'
+        "</body></html>"
     )
 
 
@@ -85,19 +147,25 @@ def payment_page(view: dict[str, Any], token: str, partner_name: str = DEFAULT_P
     action = escape(f"/pay/{token}/submit", quote=True)
     note = ""
     if view.get("failed_before"):
-        note = '<p class="bad">The last attempt did not go through. You can try again.</p>'
+        note = (
+            '<p class="form-note" role="status"><strong>Not completed</strong>'
+            "<span>The last attempt did not go through. You can try again.</span></p>"
+        )
     body = (
         f"<h1>{escape(view['insurer'])}: payment</h1>"
         f'<div class="sub">Renewal arranged through {escape(partner_name)}</div>'
-        f'<div class="row"><span>Insurer</span><span>{escape(view["insurer"])}</span></div>'
-        f'<div class="row"><span>Vehicle</span><span>{escape(view["vehicle"])}</span></div>'
-        f'<div class="row"><span>Registration</span><span>{escape(view["registration"])}</span></div>'
-        f'<div class="amt">₹{escape(amount)}</div>{note}'
+        '<dl class="facts">'
+        f'<div class="fact"><dt>Insurer</dt><dd>{escape(view["insurer"])}</dd></div>'
+        f'<div class="fact"><dt>Vehicle</dt><dd>{escape(view["vehicle"])}</dd></div>'
+        f'<div class="fact fact--mono"><dt>Registration</dt><dd>{escape(view["registration"])}</dd></div>'
+        "</dl>"
+        '<div class="amount"><div class="amount-label">Amount due</div>'
+        f'<div class="amt">₹{escape(amount)}</div></div>{note}'
         f'<form method="post" action="{action}">'
         f'<button type="submit" name="outcome" value="paid">Pay ₹{escape(amount)}</button>'
         '<button type="submit" name="outcome" value="failed" class="quiet">Simulate a failed payment</button>'
         "</form>"
-        "<p>This page stands in for the payment page of the customer's own platform. "
+        '<p class="legal">This page stands in for the payment page of the customer\'s own platform. '
         "Do not enter any card details anywhere in this demo.</p>"
         f"{_ONE_SUBMIT}"
     )
@@ -106,10 +174,20 @@ def payment_page(view: dict[str, Any], token: str, partner_name: str = DEFAULT_P
 
 def success_page(view: dict[str, Any]) -> str:
     """Shown after a payment is confirmed."""
+    amount = escape(inr(view["amount"]))
+    insurer = escape(view["insurer"])
+    reference = escape(view["reference"])
     body = (
-        '<h1>Payment received</h1><p class="ok">'
-        f"₹{escape(inr(view['amount']))} to {escape(view['insurer'])}. Reference {escape(view['reference'])}."
-        "</p><p>You can close this page. Your policy will arrive in the chat.</p>"
+        "<h1>Payment received</h1>"
+        '<div class="amount"><div class="amount-label">Amount paid</div>'
+        f'<div class="amt">₹{amount}</div></div>'
+        '<dl class="facts">'
+        f'<div class="fact"><dt>Paid to</dt><dd>{insurer}</dd></div>'
+        f'<div class="fact fact--mono"><dt>Reference</dt><dd>{reference}</dd></div>'
+        "</dl>"
+        '<p class="state state-ok" role="status"><span class="state-word">Paid</span>'
+        "<span>No money moves.</span></p>"
+        '<p class="legal">You can close this page. Your policy will arrive in the chat.</p>'
     )
     return _shell("Payment received", body)
 
@@ -144,9 +222,10 @@ def already_paid_page(view: dict[str, Any]) -> str:
             f"A member of the {escape(partner)} team will contact you about it."
         )
     body = (
-        '<h1>Already paid</h1><p class="ok">'
-        f"This payment of ₹{escape(inr(view['amount']))} to {escape(view['insurer'])} is already done."
-        f"</p><p>Reference {escape(view['reference'])}. {rest}</p>"
+        "<h1>Already paid</h1>"
+        '<p class="state state-ok" role="status"><span class="state-word">Paid</span>'
+        f"<span>This payment of ₹{escape(inr(view['amount']))} to {escape(view['insurer'])} is already done.</span></p>"
+        f'<p class="legal">Reference {escape(view["reference"])}. {rest}</p>'
     )
     return _shell("Already paid", body)
 
@@ -155,10 +234,13 @@ def failed_page(view: dict[str, Any], token: str) -> str:
     """Shown after a failed attempt, with a way to try again."""
     action = escape(f"/pay/{token}", quote=True)
     body = (
-        '<h1>Payment did not go through</h1><p class="bad">'
-        "The payment was not completed and nothing was charged.</p>"
-        f'<p>You can try again with the same link.</p><form method="get" action="{action}">'
-        '<button type="submit">Try again</button></form>'
+        "<h1>Payment did not go through</h1>"
+        '<p class="state state-bad" role="status"><span class="state-word">Not completed</span>'
+        "<span>The payment was not completed and nothing was charged.</span></p>"
+        '<div class="amount"><div class="amount-label">Amount due</div>'
+        f'<div class="amt">₹{escape(inr(view["amount"]))}</div></div>'
+        f'<form method="get" action="{action}"><button type="submit">Try again</button></form>'
+        '<p class="legal">You can try again with the same link.</p>'
     )
     return _shell("Payment did not go through", body)
 

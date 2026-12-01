@@ -4,7 +4,7 @@ For the technology team of the broker. This document describes everything the re
 
 The product itself is a renewal chat for vehicle owners. It reads policies that are about to end, writes to the owner, and tells v2.0 what happened. It does not connect to insurers, hold money or issue policies; section 7 says what that means for prices, payment and issuance in a pilot.
 
-## 1. The three calls
+## 1. The three calls, plus one lookup
 
 This is the whole of the demo contract.
 
@@ -12,6 +12,7 @@ This is the whole of the demo contract.
 fetch_renewals_due(due_from, due_to, cursor=None, limit=200) -> {items: [RenewalDue], next_cursor}
 push_status(StatusUpdate) -> Ack
 push_renewed_policy(RenewedPolicy) -> Ack
+qualified_person_for(dealer_code) -> {person_id, name, role} | null
 ```
 
 | Call | Direction | What it does |
@@ -19,6 +20,7 @@ push_renewed_policy(RenewedPolicy) -> Ack
 | `fetch_renewals_due` | IN, we read | Returns the policies that end between two dates, a page at a time. `next_cursor` is null on the last page. |
 | `push_status` | OUT, we send | Tells v2.0 each step an owner reaches (reminded, replied, chose an insurer, paid, issued, opted out, opted back in, needs a person, closed). |
 | `push_renewed_policy` | OUT, we send | Sends the renewed policy with the dealer code, the payment reference and the journey times. |
+| `qualified_person_for` | IN, we read | A read-only lookup of the qualified person (POSP or BQP) v2.0 holds for a dealer, used only when a renewal item carries no `qualified_person` block (see the note in section 2). It is a fourth adapter call beside the three pushes; an adapter that does not implement it simply makes every such record fail closed — refused, never guessed. |
 
 Dates are ISO dates (`2026-12-25`). Times are ISO date-times with an offset, in India time (`2026-11-25T10:30:00+05:30`). Money is whole rupees, as integers.
 
@@ -64,7 +66,7 @@ Unknown extra fields are accepted, kept and listed: they are stored with the rec
 
 **The `_demo` block is mock-only.** The sample file may carry a `_demo` block per item (`expires_in_days`, `scenario`, `state_at_reset`, `history`). It exists so that dates in the demo are always relative to today. It is not part of the contract: v2.0 does not send it and we do not need it.
 
-**The qualified person (RR-68).** Every renewed policy names the responsible qualified person, a POSP (Point of Sales Person) or BQP (Broker Qualified Person), with their registration id and name. We take the person from `qualified_person` on the item; only when an item carries no block at all (absent, null, or every value blank) do we ask v2.0 for the dealer's person, through the optional call described below. A block that is present but incomplete (a missing or blank id or name, a role other than `POSP` or `BQP`, or an id or name made only of invisible characters, or a placeholder such as `N/A`, `None`, `null`, `TBD` or `Unknown`) is never replaced by the dealer's person. A block of the wrong type (a number for the id is read as text; a string, list or other value in place of the object) never stops the import: it is kept and judged when the policy is issued. If no complete, readable person is found this way, the policy is **not issued**: the engine brings in a person from the operations team instead, and nobody is made up. The person is printed on the policy document and written back in `RenewedPolicy.qualified_person`.
+**The qualified person (RR-68).** Every renewed policy names the responsible qualified person, a POSP (Point of Sales Person) or BQP (Broker Qualified Person), with their registration id and name. We take the person from `qualified_person` on the item; only when an item carries no block at all (absent, null, or every value blank) do we ask v2.0 for the dealer's person, through the optional call described below. A block that is present but incomplete (a missing or blank id or name, a role other than `POSP` or `BQP`, or an id or name made only of invisible characters, or a placeholder such as `N/A`, `None`, `null`, `TBD` or `Unknown`) is never replaced by the dealer's person. A block of the wrong type (a number for the id is read as text; a string, list or other value in place of the object) never stops the import: it is kept and judged when the policy is issued. If no complete, readable person is found this way, the policy is **not issued**: the engine brings in a person from the operations team instead, and nobody is made up. The person is printed on the policy document and written back in `RenewedPolicy.qualified_person` **as printed on the policy**: a policy issued before the rule (which stores no person) is written back with `qualified_person` null, and the dealer's current person is never substituted for it. A registration id longer than 128 characters or a name longer than 200 is refused, not truncated.
 
 **The dealer lookup is an optional fourth call, proposed, not one of the three above.** In the demo the mock adapter answers `qualified_person_for(dealer_code) -> {person_id, name, role} or null`. It is not part of the `PlatformAdapter` interface yet. An adapter without it is safe: every item that comes without a `qualified_person` block is refused at issue. So a real v2.0 should send the block on every item, and offer the call only as a fallback.
 
@@ -160,7 +162,7 @@ The key is built as `<renewal_id>-<event>-<n>`, where `n` counts how often that 
 | `renewal_id`, `idempotency_key` | string | |
 | `previous_policy_number` | string | The expiring policy from the IN record. |
 | `dealer_code` | string | So the dealer keeps the credit. |
-| `qualified_person.person_id`, `qualified_person.name`, `qualified_person.role` | string | The responsible POSP or BQP, as printed on the policy. Always sent; a policy without one is never issued (to confirm with compliance: the rule reported from 1 January 2027). |
+| `qualified_person.person_id`, `qualified_person.name`, `qualified_person.role` | string | The responsible POSP or BQP, as printed on the policy. Null for a policy issued before the rule, which stored no person. A policy without one is never issued (to confirm with compliance: the rule reported from 1 January 2027). |
 | `new_policy.policy_number` | string | Demo format `DEMO-<INSURER_CODE>-<YEAR>-<6 digits>`. |
 | `new_policy.insurer_code`, `new_policy.cover_type` | string | |
 | `new_policy.start_date`, `new_policy.end_date` | date | |

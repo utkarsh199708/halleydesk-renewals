@@ -124,8 +124,11 @@ def fix_fail1() -> Iterator[None]:
 
 
 def _messages_with(conn: Any, renewal_id: int, template: str) -> int:
-    return conn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND template_name = ?",
-                        (renewal_id, template)).fetchone()[0]
+    """Messages of this template; the combined receipt-and-policy message (RR-96) counts as both of its parts."""
+    names = (template, "payment_received_policy_issued") if template in ("payment_received", "policy_issued") else (template,)
+    marks = ", ".join("?" for _ in names)
+    return conn.execute(f"SELECT COUNT(*) FROM messages WHERE renewal_id = ? AND template_name IN ({marks})",
+                        (renewal_id, *names)).fetchone()[0]
 
 
 @contextlib.contextmanager

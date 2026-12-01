@@ -246,7 +246,7 @@ def test_the_window_also_closes_24_hours_after_the_owners_last_message_as_meta_t
 def test_over_a_limit_raises_the_limit_error_and_sends_nothing(conn, make_renewal, cloud_env) -> None:
     renewal = make_renewal(**_open())
     with pytest.raises(ChannelLimitError):
-        _send(conn, renewal["id"], _text("z" * 1025))
+        _send(conn, renewal["id"], _text("z" * 4097))  # RR-96: a plain text message may hold 4,096 characters
     assert _posts(cloud_env) == [] and _count(conn) == 0
 
 
@@ -268,7 +268,8 @@ def test_a_reminder_outside_the_window_goes_as_the_approved_template(conn, make_
     body = next(c for c in template["components"] if c["type"] == "body")
     values = [p["text"] for p in body["parameters"]]
     assert values[0] == "Rohan" and values[2] == "Tata Nexon (DL3C••1234)"
-    assert values[3].startswith("ends on ") and values[5] == "Demo Motors Dwarka (sample dealer)"
+    assert values[3].startswith("ends on ") and values[4] == "Demo Motors Dwarka (sample dealer)"
+    assert len(values) == 5  # RR-124: the end date is inside "ends on ...", not a parameter of its own
     quick = [c for c in template["components"] if c["type"] == "button"]
     assert [(c["index"], c["parameters"][0]["payload"]) for c in quick] == [
         ("0", "see_options"), ("1", "remind_later"), ("2", "not_my_car")]
@@ -303,7 +304,7 @@ def test_a_lapsed_reminder_with_no_bonus_uses_its_own_cloud_template(conn, make_
     assert spec.name == "renewal_lapsed_no_ncb"
 
 
-@pytest.mark.parametrize("name", ["payment_received", "policy_issued"])
+@pytest.mark.parametrize("name", ["payment_received", "policy_issued", "payment_received_policy_issued"])
 def test_a_template_still_carrying_a_demo_line_is_refused_rather_than_sent_to_a_real_owner(conn, make_renewal, name) -> None:
     renewal = make_renewal()
     message = render(name, _row(conn, renewal["id"]), amount=12345, provider_ref="DEMO-PAY-00A0B0")

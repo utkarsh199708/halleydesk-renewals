@@ -370,6 +370,7 @@ async def _drive(cast: _Cast, scenario: str, renewal_id: int) -> None:
         await cast.tap(renewal_id, cast.ago(days=2), "see_options", "View policy details")
     elif scenario == "closed_sold":
         cast.reminders(renewal_id, 1)
+        await cast.tap(renewal_id, cast.ago(days=1, minutes=1), "remind_later", "Remind me later")  # sold is on that list (RR-102)
         await cast.tap(renewal_id, cast.ago(days=1), "sold", "I sold the car")
     else:
         raise RuntimeError(f"Seeding: no journey is written for the scenario {scenario!r}.")

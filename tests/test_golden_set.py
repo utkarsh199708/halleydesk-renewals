@@ -178,7 +178,7 @@ def test_model_only_labels_are_skipped_and_counted(driver: Driver) -> None:
 def test_a_figure_that_is_not_allowed_is_caught(driver: Driver) -> None:
     case = {
         "id": "figures", "title": "figures", "owner": "Rohan Mehta", "tags": [], "demo_steps": [],
-        "turns": [{"owner": {"tap": "see_options", "title": "View policy details"}, "labels": {"allowed_figures": ["₹1"], "rules_only_ok": True}}],
+        "turns": [{"action": "remind"}, {"owner": {"tap": "see_options", "title": "View policy details"}, "labels": {"allowed_figures": ["₹1"], "rules_only_ok": True}}],
     }
     result = run_case(driver, case)
     assert any("allowed_figures" in failure for failure in result.failures), result.failures
@@ -225,14 +225,14 @@ def test_personas_are_clearly_invented_not_famous_names() -> None:
 
 
 def test_a_choose_tap_that_is_not_on_the_card_fails_cleanly(driver: Driver) -> None:
-    turns = [{"owner": {"tap": "see_options"}, "labels": {"must_not_handoff": True, "rules_only_ok": True}},
+    turns = [{"action": "remind"}, {"owner": {"tap": "see_options"}, "labels": {"must_not_handoff": True, "rules_only_ok": True}},
              {"owner": {"tap": "choose", "insurer": "NOT_AN_INSURER"}, "labels": {"must_not_handoff": True, "rules_only_ok": True}}]
     result = run_case(driver, _case(turns))
     assert any("NOT_AN_INSURER" in f for f in result.failures), result.failures
 
 
 def test_a_language_label_with_nothing_to_check_is_flagged(driver: Driver) -> None:
-    turns = [{"owner": {"tap": "see_options"}, "labels": {"language": "en", "rules_only_ok": True}}]
+    turns = [{"action": "remind"}, {"owner": {"tap": "see_options"}, "labels": {"language": "en", "rules_only_ok": True}}]
     result = run_case(driver, _case(turns))
     assert any("language" in f and "no assistant" in f for f in result.failures), result.failures
 
@@ -254,9 +254,9 @@ def test_seed_figures_come_from_the_tool_results_of_the_seed(driver: Driver) -> 
 
 
 def test_a_wrong_allowed_figure_list_still_fails(driver: Driver) -> None:
-    turns = [{"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["@seed"], "rules_only_ok": True}}]
+    turns = [{"action": "remind"}, {"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["@seed"], "rules_only_ok": True}}]
     assert run_case(driver, _case(turns)).failures == []
-    ananya_seed_on_rohan = [{"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["₹34,501"], "rules_only_ok": True}}]
+    ananya_seed_on_rohan = [{"action": "remind"}, {"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["₹34,501"], "rules_only_ok": True}}]
     assert run_case(driver, _case(ananya_seed_on_rohan)).failures != []
 
 
@@ -283,7 +283,7 @@ def test_every_model_only_label_really_fails_on_the_simulated_assistant(driver: 
 ])
 def test_seed_figures_accept_the_differences_the_product_states(driver: Driver, owner: str, text: str) -> None:
     """A difference between two quotes is grounded for the product, so a reply that states it passes @seed."""
-    turns = [{"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["@seed"], "rules_only_ok": True}},
+    turns = [{"action": "remind"}, {"owner": {"tap": "see_options"}, "labels": {"allowed_figures": ["@seed"], "rules_only_ok": True}},
              {"owner": {"text": text}, "labels": {"allowed_figures": ["@seed"], "rules_only_ok": False}}]
     result = run_case(driver, _case(turns, owner=owner))
     assert result.failures == [], result.failures

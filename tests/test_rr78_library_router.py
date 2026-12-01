@@ -123,19 +123,53 @@ def test_simulated_mode_never_reaches_the_library(conn, make_renewal, monkeypatc
 # ------------------------------------------------------------------ switched on: inside the bounds
 
 
-def test_a_correct_model_reply_on_a_library_question_still_gets_the_library_answer(conn, make_renewal, switched_on,
-                                                                                    monkeypatch) -> None:
-    """Gate round 7: every library topic is fixed. A correct, in-bounds reply on NCB is replaced by the library answer
-    too, and the audit row says why (``fixed`` and nothing else)."""
+INSIDE_ZERO_DEP = "Zero dep is an add-on: the depreciation on replaced parts is not cut from a claim."
+
+
+def test_a_model_reply_inside_the_bounds_goes_out_unchanged(conn, make_renewal, switched_on, monkeypatch) -> None:
+    """Every bounded topic is fixed since gate round 8, so the only reply inside the bounds is the library's own
+    answer: when the model gives exactly that, it goes out unchanged, as the model's."""
+    library_answer, _ = approved.answer_text(approved.library()["zero_dep"], "en", [], today=clock.now())
+    client = fake_model(monkeypatch, message(text_block(library_answer)))
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "how does zero dep work?"))
+
+    assert len(client.requests) == 1
+    assert reply["answered_by"] == "model"
+    assert reply["body"]["text"] == library_answer
+    assert audit_rows(conn, renewal["id"], "reply_blocked") == []
+    status = approved.library_status()
+    assert status["checked"] == 1 and status["inside"] == 1 and status["replaced"] == 0
+    assert status["by_topic"] == {"zero_dep": {"inside": 1, "replaced": 0}}
+
+
+def test_a_correct_free_zero_dep_reply_gets_the_library_answer(conn, make_renewal, switched_on, monkeypatch) -> None:
+    """Gate round 8: zero dep takes the library wording only, so even a correct free reply is replaced."""
+    fake_model(monkeypatch, message(text_block(INSIDE_ZERO_DEP)))
+    renewal = make_renewal(state="quotes_shown")
+
+    (reply,) = texts(engine_turn(renewal["id"], "how does zero dep work?"))
+
+    expected, _ = approved.answer_text(approved.library()["zero_dep"], "en", [], today=clock.now())
+    assert reply["answered_by"] == "simulated" and reply["body"]["text"] == expected
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["problems"] == ["fixed"] and detail["topic"] == "zero_dep"
+
+
+def test_a_harmless_ncb_reply_is_replaced_by_the_library_answer(conn, make_renewal, switched_on, monkeypatch) -> None:
+    """Gate round 7: NCB takes the library wording only, so even a correct free reply is replaced, and the audit row
+    says why (``fixed`` and nothing else)."""
     client = fake_model(monkeypatch, message(text_block(INSIDE_NCB)))
     renewal = make_renewal(state="quotes_shown")
 
     (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
 
-    assert len(client.requests) == 1
     expected, _ = approved.answer_text(approved.library()["ncb"], "en", [], today=clock.now())
     assert reply["answered_by"] == "simulated" and reply["body"]["text"] == expected
-    assert audit_rows(conn, renewal["id"], "reply_blocked")[0]["problems"] == ["fixed"]
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["problems"] == ["fixed"] and detail["topic"] == "ncb"
+    assert len(client.requests) == 1
     status = approved.library_status()
     assert status["checked"] == 1 and status["inside"] == 0 and status["replaced"] == 1
     assert status["by_topic"] == {"ncb": {"inside": 0, "replaced": 1}}
@@ -236,23 +270,26 @@ def test_fail_closed_on_each_kind_of_topic(conn, make_renewal, switched_on, monk
 
 def test_a_grievance_reply_may_give_the_configured_contact_but_not_an_invented_one(conn, make_renewal, switched_on,
                                                                                   monkeypatch) -> None:
+    """Grievance takes the library wording only (gate round 6): a model reply that gives the configured contact is
+    replaced too, by the library answer, which carries that contact; an invented contact never reaches the owner."""
     contact = approved.grievance_contact()
     known = f"A complaint about a claim goes to the insurer's grievance process; you can also write to {contact}."
     invented = "A complaint goes to the insurer's grievance process; you can also write to help@example.com."
     fake_model(monkeypatch, message(text_block(known)), message(text_block(invented)))
     first, second = make_renewal(state="quotes_shown"), make_renewal(state="quotes_shown")
 
-    (kept,) = texts(engine_turn(first["id"], "how do I complain?"))
+    (with_known,) = texts(engine_turn(first["id"], "how do I complain?"))
     (replaced,) = texts(engine_turn(second["id"], "how do I complain?"))
 
-    # Grievance takes the library wording only (review of PR #29): both replies are replaced by the library answer,
-    # which gives the configured contact; the invented one never reaches the owner.
-    expected, _ = approved.answer_text(approved.library()["grievance"], "en", [], today=clock.now())
-    assert kept["body"]["text"] == expected and kept["answered_by"] == "simulated" and contact in expected
-    assert replaced["body"]["text"] == expected and "help@example.com" not in replaced["body"]["text"]
-    assert audit_rows(conn, first["id"], "reply_blocked")[0]["problems"] == ["fixed"]
+    library_answer, _ = approved.answer_text(approved.library()["grievance"], "en", [], today=clock.now())
+    for reply in (with_known, replaced):
+        assert reply["answered_by"] == "simulated" and reply["body"]["text"] == library_answer
+        assert contact in reply["body"]["text"] and "help@example.com" not in reply["body"]["text"]
+    (first_detail,) = audit_rows(conn, first["id"], "reply_blocked")
+    assert first_detail["problems"] == ["fixed"]
     (detail,) = audit_rows(conn, second["id"], "reply_blocked")
-    assert "contact" in detail["problems"] and detail["version"] == approved.library()["grievance"].version
+    assert {"fixed", "contact"} <= set(detail["problems"])
+    assert detail["version"] == approved.library()["grievance"].version
 
 
 # ------------------------------------------------------------------ gate findings (RR-78 gate, 28 Nov 2026)
@@ -375,15 +412,18 @@ QUOTE_ANSWER = "The first option, SBI General at {{get_quotes[SBI General].premi
                                    "does my renewal include zero dep?"])
 def test_an_answer_from_the_owners_quotes_gets_the_library_answer(conn, make_renewal, switched_on, monkeypatch,
                                                                   words) -> None:
-    """Gate round 7: zero dep is fixed. An answer from the owner's quotes passes the deny-list (own case), and is
-    replaced by the library answer all the same: the only problem recorded is ``fixed``."""
+    """The model read the owner's quotes (a tool beyond the topic's own figures). Gate round 8 fixed zero dep, so
+    even its grounded answer about the owner's own case is replaced by the library answer: the precision cost the
+    gate accepted. The bounds find nothing else wrong in it (own-case reading still drops the figure check)."""
     assert approved.topic_for(words) == "zero_dep"
     fake_model(monkeypatch, message(use("get_quotes"), stop="tool_use"), message(text_block(QUOTE_ANSWER)))
     renewal = make_renewal(state="quotes_shown")
     (reply,) = texts(engine_turn(renewal["id"], words))
     assert reply["answered_by"] == "simulated"
+    assert not reply["body"]["text"].startswith("The first option")
     assert reply["body"]["text"].startswith(approved.library()["zero_dep"].answer["en"][:40])
-    assert audit_rows(conn, renewal["id"], "reply_blocked")[0]["problems"] == ["fixed"]
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["problems"] == ["fixed"]
     status = approved.library_status()
     assert status["checked"] == 1 and status["replaced"] == 1
 

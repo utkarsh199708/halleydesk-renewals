@@ -82,6 +82,11 @@ class PlatformAdapter(Protocol):
     Factory: ``app.v2.get_adapter()``. On the wire the two pushes carry only the
     payload; inside this process they also take ``conn`` and never commit, like
     every other building block.
+
+    A fourth, read-only lookup, ``qualified_person_for(dealer_code)``, is used by
+    ``app.policy.posp`` when a renewal item carries no ``qualified_person`` block. It is
+    deliberately not part of this Protocol: an adapter that does not implement it simply
+    fails closed there (the record is refused, never guessed). See docs/v2-adapter-contract.md.
     """
 
     def fetch_renewals_due(

@@ -53,7 +53,9 @@ async def test_owner_tap_lands_in_the_bucket_not_lapsed(conn, make_renewal):
 
     r = make_renewal(dealer_code="DLR-027", expiry_date=_expiry(-1), state="reminded")
     from tests.test_engine import StubAssistant, tap
+    from tests.test_rr_engine_bugs_optout import offer_card
 
+    offer_card(r["id"], "snooze:3d", "renewed_elsewhere", "sold", "stop_reminders")  # the Remind me later list (RR-102)
     await handle_inbound(r["id"], tap("renewed_elsewhere"), assistant=StubAssistant())
     row = _row(conn)
     assert row["renewed_elsewhere"] == 1 and row["lapsed"] == 0

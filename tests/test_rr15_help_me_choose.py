@@ -165,10 +165,14 @@ async def test_question_then_sort_taps_change_no_state(conn, make_renewal):
     renewal_id = make_renewal()["id"]
     send_reminder(renewal_id, "operator")
     await handle_inbound(renewal_id, _tap("see_options"), assistant=_Stub())
+    from tests.test_rr_engine_bugs_optout import offer_card
+
     before = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone())
+    offer_card(renewal_id, "choose_for")  # RR-102: the prices card's row when the flag is on
     question = await handle_inbound(renewal_id, _tap("choose_for"), assistant=_Stub())
     assert [b["id"] for b in question[0]["body"]["buttons"]] == ["sort:price", "sort:claims", "sort:garages"]
     for sort in cards_choose.SORTS:
+        offer_card(renewal_id, "sort:price", "sort:claims", "sort:garages", kind="buttons")  # the question card
         sent = await handle_inbound(renewal_id, _tap(f"sort:{sort}"), assistant=_Stub())
         text = "\n".join(m["body"].get("text", "") for m in sent)
         assert text.count("\n1. ") + text.startswith("1. ") >= 1

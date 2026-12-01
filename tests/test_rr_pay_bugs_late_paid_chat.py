@@ -121,8 +121,13 @@ def test_after_the_hand_back_the_chat_never_says_there_is_no_payment(conn, clien
     row = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone())
     assert row["state"] == "payment_pending" and _policies(conn) == 0  # nothing issued at the hand-back
 
+    from tests.test_rr_engine_bugs_optout import offer_card
+
     for step in ({"kind": "text", "text": "I have paid, where is my policy?"}, {"kind": "button", "id": "check_again"}):
         clock.advance(minutes=1)
+        if step.get("id") == "check_again":
+            # RR-102: a tap counts only from the last card; this is the payment-not-seen card that offers it
+            offer_card(renewal_id, "check_again", "talk_to_person", kind="buttons")
         last = _last_id(conn)
         _inbound(client, renewal_id, step)
         new = _out(conn, renewal_id, last)
