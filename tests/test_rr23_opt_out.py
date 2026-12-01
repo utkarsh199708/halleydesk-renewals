@@ -44,7 +44,7 @@ NO_TITLE = "No, keep them"
 
 CONFIRMATION = (
     "Done. You will not get renewal messages from us on WhatsApp. "
-    f"Your policy on DL3CAB1234 still ends on 25 Dec 2026. To start them again, contact {DEALER}."
+    f"Your policy on DL3CAB1234 still ends on 25 Dec 2026. To start them again, reply START or contact {DEALER}."
 )
 BREAK_REPLY = (
     "I can't pause the messages for a set time from a typed message, so nothing has changed. "
@@ -829,7 +829,7 @@ def test_a_closure_tap_still_closes_with_the_card_open_and_the_card_still_works_
     assert after["state"] == "closed" and after["closed_reason"] == "sold" and after["opted_out_at"] is None
     (done,) = phone.tap(rohan, YES, YES_TITLE)
     assert done["body"]["text"] == (
-        f"Done. You will not get renewal messages from us on WhatsApp. To start them again, contact {PARTNER}."
+        f"Done. You will not get renewal messages from us on WhatsApp. To start them again, reply START or contact {PARTNER}."
     )
     assert row(conn, rohan)["opted_out_at"] is not None
 
