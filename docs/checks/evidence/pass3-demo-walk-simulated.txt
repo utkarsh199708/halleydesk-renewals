@@ -1,0 +1,23 @@
+PASS  0:00 pre-call: Reset demo: Assistant: Simulated (RENEWALS_LLM=simulated) Channel: Simulated Prices: sample rate card (stand-in for v2.0) Payments: 
+PASS  0:00 header says Simulated (Claude mode not run): Assistant: Simulated (RENEWALS_LLM=simulated) Channel: Simulated Prices: sample rate card (stand-in 
+PASS  0:00 Your process today tile is empty, then save "6 days": before "Not entered yet", after "6 days"
+PASS  0:45 book source and a "No consent, not contacted" row: Source: v2.0 adapter (mock file); 1 row(s)
+PASS  1:30 open Rohan: Next reminder and consent shown: NEXT REMINDER Step | CONSENT RECORD WhatsApp consent
+PASS  1:30 Send reminder from the panel: clicked
+PASS  2:00 phone: reminder arrives, tap View policy details, card with prices: 1. HDFC ERGO: ₹15,508 (your current insurer) 2. SBI General: ₹14,948
+PASS  3:00 type "why is SBI General cheaper, what do I lose?": 0.7 s: Simulated assistant SBI General costs ₹560 less than HDFC ERGO, your current insurer: ₹14,948 against ₹15,508. The cover is the same in both (comprehensive, with zero depreciation and roadside assistance, insured value ₹ || Here is what I have on record: Tata Nexon XZ+, petrol, 2022, DL3CAB1234. Cur
+PASS  3:00 type "which one should I take?": 0.7 s: which one should I take? 4:20 pm || Simulated assistant I can't pick for you, but here is the short version. Lowest premium: SBI General, ₹14,948. Cashless at the workshop of Demo Motors Dwarka (sample dealer): HDFC ERGO and Bajaj Allianz. Highest share of
+PASS  4:30 console: click the first answer, figures numbered with tool and field: 8 figure rows
+PASS  5:15 Choose SBI General, summary, Confirm and pay, link appears: Here is your payment link for ₹14,948 to SBI General. (Demo payment page: no real money moves.) It works until 4:20 pm on 6 Dec 2026. Your policy is issued as s
+PASS  6:00 type "I have paid": nothing issued: I checked with the payment provider and I do not see a payment on this link yet. If money has left your account, it usually confirms within a few minutes. Please do not pay twice. I will message you t
+PASS  6:30 open link, press Pay; receipt, DEMO- policy, PDF; strip stops: Payment received; DEMO-SBI_GENERAL-2026-000101; strip "Reminder to policy: 0 min 10 s First reply to policy: 0 min 07 s"
+PASS  6:30 Close panel, funnel at Issued, Integration write-back, back to Renewals: funnel: Funnel Sample data Every renewal, counted once per stage, from the audit trail. Rates are from the stage before. Reminde
+PASS  7:30 Ananya: Hinglish question: Simulated assistant Ananya ji, is baar ICICI Lombard ka premium ₹34,501 hai, pichhle saal se ₹4,187 zyada (pichhle saal ₹30,314 tha). Wajah: • No Claim Bonus: March 2026 mein claim hua tha, isliye bonus 20% se 0% ho gaya
+PASS  7:30 Ananya: loan message -> why a person, then the standard handoff: Simulated assistant Removing the bank's name after a loan is closed is a change to the policy itself (an endorsement), which is outside this renewal chat. I've asked a person from Demo Motors Insurance Broking to help wi || I've asked a member of the Demo Motors Insurance Broking team to help. They work 9:30 am to 6:30
+PASS  8:30 Needs a person: Ananya waiting; Take over, reply, Send reply, Hand back: waiting label: true; reply on phone
+PASS  8:30 Close panel, Isha: Send reminder -> Refused: Opted out: Refused: Opted out
+PASS  9:15 funnel, turnaround with baseline beside it, dealers (luxury tag), insurer mix: tat ok; dealers 433 chars; mix Insurer mix Sample data 28 owners chose an insurer. 17 of th
+PASS  10:00 Integration tab: three calls with JSON, In the pilot panel; Report a claim in Rohan chat: IN fetch_renewals_due(due_from, due_to, cursor=None, limit=200) -> {items: [RenewalDue], next_cursor} Reads the policies that end in a date range, a page at a t
+
+Browser console errors (0):
+

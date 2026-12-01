@@ -1,0 +1,20 @@
+Demo check against http://127.0.0.1:4601
+[ 1/15] passed  Reset the demo (0.3 s): 60 renewals built
+[ 2/15] passed  Health check and assistant mode (0.0 s): Assistant: Simulated (RENEWALS_LLM=simulated)
+[ 3/15] passed  Find Rohan Mehta and Isha Specimen in the book (0.1 s): Rohan is renewal 60, Isha is renewal 25
+[ 4/15] passed  Send the reminder to Rohan as the operator (0.0 s): template renewal_first
+[ 5/15] passed  Read the reminder on the phone (0.0 s): reminder with three buttons
+[ 6/15] passed  Tap 'View policy details' (0.0 s): 4 insurers to choose from
+[ 7/15] passed  Ask two questions in free text (0.2 s): answered by simulated (by rules) 0.1 s, simulated (by rules) 0.1 s
+[ 8/15] passed  Tap 'Choose SBI General' (0.1 s): summary with Confirm and pay
+[ 9/15] passed  Tap 'Confirm and pay' (0.1 s): payment link in the chat
+[10/15] passed  Type 'I have paid' (nothing may be issued) (0.1 s): nothing issued
+[11/15] passed  Open the payment page (0.0 s): simulated payment page
+[12/15] passed  Payment: pay on the simulated page (0.3 s): payment received
+[13/15] passed  Receipt, policy message and PDF (0.0 s): policy DEMO-SBI_GENERAL-2026-000101, PDF 2828 bytes
+[14/15] passed  Console: six marks and the time to policy (0.0 s): six marks; Reminder to policy: 0 min 1 s
+[15/15] passed  Reminder to an opted-out owner is refused (0.0 s): refused: Opted out
+
+Assistant: Simulated (RENEWALS_LLM=simulated)
+Reminder to policy: 0 min 1 s
+All 15 steps passed in 1.3 s.

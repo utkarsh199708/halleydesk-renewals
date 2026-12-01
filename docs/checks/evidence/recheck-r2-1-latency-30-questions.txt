@@ -1,0 +1,12 @@
+tap see_options at start: 0.03 s
+question  1:  0.14 s (status 200)
+question  5:  0.90 s (status 200)
+question 10:  1.61 s (status 200)
+question 15:  3.83 s (status 200)
+question 20:  7.07 s (status 200)
+question 25: 23.80 s (status 200)
+question 30: 18.47 s (status 200)
+tap compare after 30 questions: 17.45 s (status 200)
+tap help_me_choose after 30 questions: 16.75 s (status 200)
+another owner's first tap (Nikhil see_options): 0.01 s
+/healthz while the chat ran: 15 polls, median 14.73 s, max 51.85 s
