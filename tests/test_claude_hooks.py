@@ -2115,3 +2115,65 @@ def test_round_20_key_guard_denies(command, wt):
 def test_round_20_the_file_guard_denies_what_it_cannot_read(wt):
     for command in ("echo 'echo x > tests/test_hygiene.py' | sed e", "echo 'x' | python3 -i -c pass", "echo x | awk -f -"):
         assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny", command
+
+
+# ---------------------------------------------------------------------------------------------------- round 21 (gate: options after code, sed and awk forms, ANSI-C quoting, xargs git)
+
+NODE_PUSH = "require(\"child_process\").execSync(\"git push origin HEAD:main\")"
+R21_GIT_DENY = [
+    # 1: node (and php) parse options after the code option; -i / --interactive / -a still runs the REPL on stdin
+    "echo '" + NODE_PUSH + "' | node -e 1 -i", "echo 'x' | node -e 1 --interactive", "echo 'x' | node -p 1 -i", "echo 'x' | node -e 1 -i", "echo 'x' | php -r 1 -a",
+    # 2: sed e in more forms, and a sed script from stdin
+    "echo 'git push origin HEAD:main' | sed '/^/e'", "echo 'git push origin HEAD:main' | sed '1~1e'", "echo 'git push origin HEAD:main' | sed '0,/x/e'",
+    "echo 'git push origin HEAD:main' | sed -ee", "echo 'git push origin HEAD:main' | sed --expression=e", "echo 'git push origin HEAD:main' | sed '$!e'",
+    "echo 'git push origin HEAD:main' | sed '/x/,/y/e'", "echo '1e git push origin HEAD:main' | sed -f - /etc/hostname", "echo 'x' | sed -f /dev/stdin README.md",
+    "echo 'x' | sed --file=- f", "echo 'x' | sed -nf - f", "echo 'git push origin HEAD:main' | sed -n '/x/{e\n}'",
+    # 3: awk program from stdin
+    "echo 'x' | mawk -W exec /dev/stdin", "echo 'x' | mawk -Wexec /dev/stdin", "echo 'x' | mawk -W exec -", "echo 'x' | gawk --file -",
+    "echo 'x' | gawk -i /dev/stdin 'BEGIN{}'", "echo 'x' | gawk -E -", "echo 'x' | gawk --include=/dev/stdin 'BEGIN{}'", "echo 'x' | gawk --exec /dev/stdin",
+    # 4: option values are not operands
+    "echo 'system(\"git push origin HEAD:main\")' | irb -r json", "echo 'x' | irb -I .", "echo 'x' | irb -E utf-8", "echo 'x' | lua -l json", "echo 'x' | lua -i script.lua",
+    "echo 'x' | julia -i -e 1", "echo 'x' | julia -L x.jl", "echo 'x' | sqlite3 -init x", "echo 'x' | ipython --profile=x",
+    # 5: other installed tools that run what is piped into them
+    "echo 'syscmd(git push origin HEAD:main)' | m4", "echo 'x' | m4 -", "echo 'shell git push origin HEAD:main' | gdb -q -nx", "echo '!git push origin HEAD:main' | vim -es -u NONE",
+    "echo 'x' | vi -es", "echo 'x' | vi -e", "echo 'x' | vim -E", "echo 'x' | nvim -es", "echo 'x' | bun repl", "echo 'x' | deno repl",
+    "echo 'import os; os.system(\"git push origin HEAD:main\")' | python3 -m pdb -c continue /dev/null", "echo 'x' | python3 -m code", "echo 'x' | python3 -mpdb",
+    "echo 'x' | perl -d -e 1", "echo 'x' | perl -de 0",
+    # 6: ANSI-C quoting: \' inside $'...' does not end the string
+    "echo $'\\'' ; git push origin HEAD:main # '", "echo $'\\'' ; git push --force origin HEAD:rr-x # '", "echo $'\\'' ; git -c alias.p=push p origin HEAD:main # '",
+    "cat <(echo $'\\'' ; git push origin HEAD:main # ')", "echo $'\\\\' ; git push origin HEAD:main # '", "echo $'a\\'b' ; git push origin HEAD:main # '",
+    # 7: xargs git with the subcommand on stdin
+    "echo 'push origin HEAD:main' | xargs git", "echo 'push origin HEAD:main' | xargs git -C /tmp/x", "echo 'push origin HEAD:main' | xargs git -c user.name=x",
+    "echo 'push origin HEAD:main' | xargs -n1 git", "echo 'push origin HEAD:main' | xargs -0 git --no-pager",
+]
+
+
+@pytest.mark.parametrize("command", R21_GIT_DENY)
+def test_round_21_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "python3 -c pass -i", "node -e 1", "node -p 1 foo", "node script.js -i", "php -r 'echo 1;'", "sed '/e /p' f", "sed -n '/e/p' f", "sed 's/e/E/' f", "sed -e 's/a/b/' f",
+    "sed -f script.sed f", "sed '1,3d' f", "sed -n '$p' f", "sed -n '/x/,/y/p' f", "gawk -i inplace '{print}' f", "awk -W version", "mawk -W exec prog.awk f",
+    "gawk --file prog.awk f", "irb -r json script.rb", "lua -l json script.lua", "julia -L x.jl script.jl", "sqlite3 -init x db 'select 1'", "m4 macros.m4",
+    "gdb --version", "vim file.txt", "vim -u NONE file", "python3 -m pytest -q", "python3 -m json.tool f", "perl -e 1", "bun run x.ts", "deno run x.ts", "ipython -c 'x=1'",
+    "echo $'a\\tb'", "echo $'it\\'s'", "git commit -m $'line1\\nline2' --dry-run", "printf $'%s\\n' x", "echo $'\\\\'", "echo 'it'\\''s'",
+    "echo . | xargs git status", "echo . | xargs -n1 git log --oneline -1", "git status",
+])
+def test_round_21_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", ["echo $'\\'' ; RENEWALS_PORT=4300 python run.py # '", "echo 'x' | node -e 1 -i", "echo 'x' | mawk -W exec -", "echo 'x' | sed '/^/e'"])
+def test_round_21_port_guard_denies(command):
+    assert decision(run_hook("guard_port.py", bash(command))) == "deny"
+
+
+@pytest.mark.parametrize("command", ["echo $'\\'' ; env # '", "echo env | node -e 1 -i", "echo env | sed '/^/e'", "echo env | irb -r json", "echo env | gdb -q -nx"])
+def test_round_21_key_guard_denies(command, wt):
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+
+
+def test_round_21_the_file_guard_reads_ansi_c_quotes_too(wt):
+    assert decision(run_hook("guard_files.py", bash("echo $'\\'' ; echo x > tests/test_hygiene.py # '"), cwd=wt)) == "deny"
