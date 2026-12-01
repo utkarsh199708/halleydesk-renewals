@@ -59,9 +59,10 @@ def test_every_reminder_has_the_three_neutral_buttons(make_renewal, name) -> Non
     assert [(b.id, b.title) for b in message.buttons] == NEUTRAL_BUTTONS
 
 
-def test_the_first_reminder_states_the_end_date_and_what_lapsing_means(make_renewal) -> None:
+def test_the_first_reminder_states_the_end_date_once_with_the_days_left(make_renewal) -> None:
     text = _render(make_renewal, "renewal_first").text
-    assert "in 30 days" in text and "cover ends on that date" in text
+    assert "in 30 days" in text and len(re.findall(r"\d{1,2} [A-Z][a-z]{2} \d{4}", text)) == 1
+    assert "cover ends on that date" not in text and "expires on" not in text  # RR-124: the end date is stated once
     assert "Demo Motors" in text  # the factual dealer line stays
 
 

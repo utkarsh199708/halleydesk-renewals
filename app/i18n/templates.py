@@ -30,14 +30,13 @@ def _body(name: str, facts: Any, lang: str, english: OutboundMessage, params: di
     date = format_date(facts.expiry)
     stop = t("tpl.stop", lang)
     if name == "renewal_first":
-        return [intro("tpl.name_first"), _ends(facts, lang, days_left), t("tpl.expires", lang, date=date),
+        return [intro("tpl.name_first"), _ends(facts, lang, days_left),
                 t("tpl.bought_through", lang, dealer=facts.dealer_name), stop]
     if name == "renewal_followup":
         return [intro("tpl.name_again"), _ends(facts, lang, days_left), t("tpl.followup_body", lang), stop]
     if name == "renewal_last_week":
         grace = int(get_settings().ncb_grace_days)
-        return [intro("tpl.name_first"), _ends(facts, lang, days_left), t("tpl.expires", lang, date=date),
-                t("tpl.ncb_grace", lang, grace=grace), stop]
+        return [intro("tpl.name_first"), _ends(facts, lang, days_left), t("tpl.ncb_grace", lang, grace=grace), stop]
     if name == "renewal_lapsed":
         lines = [intro("tpl.name_first"), t("tpl.lapsed", lang, vehicle=facts.vehicle_masked, date=date),
                  t("tpl.third_party_law", lang)]
