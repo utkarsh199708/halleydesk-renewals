@@ -597,7 +597,7 @@ def test_stop_after_a_closure_repeats_nothing_about_the_policy(phone, conn, roha
     clock.advance(minutes=1)
     (confirmation,) = phone.say(rohan, "STOP")
     assert confirmation["body"]["text"] == (
-        f"Done. You will not get renewal messages from us on WhatsApp. To start them again, contact {PARTNER}."
+        f"Done. You will not get renewal messages from us on WhatsApp. To start them again, reply START or contact {PARTNER}."
     )
     clock.advance(minutes=1)
     (again,) = phone.say(rohan, "hello?")
@@ -614,7 +614,7 @@ def test_stop_on_an_open_renewal_keeps_the_fixed_wording_of_the_specification(ph
     (confirmation,) = phone.say(rohan, "STOP")
     assert confirmation["body"]["text"] == (
         "Done. You will not get renewal messages from us on WhatsApp. Your policy on DL3CAB1234 still ends on "
-        "25 Dec 2026. To start them again, contact Demo Motors Dwarka (sample dealer)."
+        "25 Dec 2026. To start them again, reply START or contact Demo Motors Dwarka (sample dealer)."
     )
 
 

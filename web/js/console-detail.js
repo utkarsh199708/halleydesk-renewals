@@ -1,13 +1,15 @@
-// The renewal detail panel of the operations console (PRD section 6 item 6, FR-43, FR-34, FR-61),
-// and the small helpers the console's main script shares.
+// The renewal detail drawer of the operations console (PRD section 6 item 6, FR-43, FR-34,
+// FR-61), and the small helpers the console's main script shares.
 //
-// The panel (#detail) opens one click from a book row or a "Needs a person" row and shows:
-// the six-mark timeline, the conversation with who said what, sends that were refused with
-// their reason, the next reminder with its Send button, the consent record, quotes, payment,
-// policy with its document link, and the audit entries. While a person holds the conversation
-// it also shows a reply box and a Hand back button. Clicking an assistant message opens the
-// message view: the reply with each figure highlighted and matched to its source, and the
-// tool calls (name, input, result) behind it.
+// The drawer (#detail) opens one click from a book row, a handoff row, the pinned strip or an
+// audit row and shows: the six-mark timeline, the conversation with who said what, sends that
+// were refused with their reason, the next reminder with its Send button, the consent record,
+// quotes, payment, policy with its document link, and the audit entries. While a person holds
+// the conversation it also shows a reply box and a Hand back button. Opening an assistant reply
+// shows the figures with their source and the tool calls (name, input, result) behind it.
+//
+// The drawer is a modal dialog: focus moves in, Tab cycles inside, Esc closes, and focus
+// returns to the row or button that opened it.
 //
 // Every piece of text from the server is written with textContent. Nothing here builds HTML
 // from a string.
@@ -22,7 +24,22 @@ export const SPEAKERS = {
   model: "Assistant",
   simulated: "Simulated assistant",
   operator: "Team member",
-  system: "Assistant (fixed card)",
+  system: "Assistant",
+};
+
+/** The words on the buttons and rows of the fixed cards, for a tap whose text was not stored. */
+const TAP_LABELS = {
+  see_options: "See renewal options",
+  remind_later: "Remind me later",
+  not_my_car: "Not my car",
+  compare: "Compare these options",
+  help_me_choose: "Help me choose",
+  see_all: "See all insurers",
+  change_cover: "Change cover",
+  something_wrong: "Something is wrong",
+  talk_to_person: "Talk to a person",
+  confirm_pay: "Confirm and pay",
+  change: "Change something",
 };
 
 export const STATE_LABELS = {
@@ -54,10 +71,42 @@ export function make(tag, className, text) {
   return node;
 }
 
-/** A button with its text. */
-export function button(text, className = "btn btn-small") {
-  const node = make("button", className, text);
+/** A button with its text and, optionally, an icon from the page's inline sprite. */
+export function button(text, className = "btn btn-small", iconName = null) {
+  const node = make("button", className);
   node.type = "button";
+  if (iconName) {
+    node.append(icon(iconName));
+  }
+  node.append(make("span", "btn-label", text));
+  return node;
+}
+
+/** An icon cloned from the hidden template, pointing at one symbol of the inline sprite. */
+export function icon(name) {
+  const template = document.getElementById("tpl-icon");
+  const node = template.content.firstElementChild.cloneNode(true);
+  node.querySelector("use").setAttribute("href", `#i-${name}`);
+  return node;
+}
+
+/** Set the words on a button built by `button()`, keeping its icon. */
+export function setLabel(node, text) {
+  if (!node) {
+    return;
+  }
+  const label = node.querySelector(".btn-label");
+  if (label) {
+    label.textContent = text;
+  } else {
+    node.textContent = text;
+  }
+}
+
+/** A column heading, with its scope, for the tables the scripts build. */
+export function header(text, className = "") {
+  const node = make("th", className, text);
+  node.setAttribute("scope", "col");
   return node;
 }
 
@@ -138,15 +187,27 @@ export function insurerBadge(name) {
   return make("span", "badge insurer", name || "Unknown insurer");
 }
 
-/** A journey state as a badge. */
+/** A journey state as a badge. Issued and paid are ok; payment pending is info; the rest neutral. */
 export function stateBadge(stateName) {
-  const kind = { issued: " badge-ok", paid: " badge-ok", closed: "", payment_pending: " badge-info" }[stateName] || "";
+  const kind = { issued: " badge-ok", paid: " badge-ok", payment_pending: " badge-info" }[stateName] || "";
   return make("span", "badge" + kind, STATE_LABELS[stateName] || stateName || "-");
 }
 
-/** A value as formatted JSON in a <pre>. */
+/** The initials of an owner's name, for the drawer avatar: "Rohan Mehta" -> "RM". */
+function initials(name) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) {
+    return "";
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 2).toUpperCase();
+  }
+  return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+}
+
+/** A value as formatted JSON in a code block. */
 export function jsonBlock(value) {
-  return make("pre", "json", JSON.stringify(value, null, 2));
+  return make("pre", "code-block", JSON.stringify(value, null, 2));
 }
 
 /** The plain words of an ApiError (or any error) for a notice line. */
@@ -161,7 +222,7 @@ export function errorText(error) {
 }
 
 /** A same-origin link we are willing to open, or null. */
-function sameOriginUrl(value) {
+function sameOriginLink(value) {
   if (typeof value !== "string" || !value) {
     return null;
   }
@@ -198,102 +259,249 @@ function facts(pairs) {
   return list;
 }
 
-// ---- the panel --------------------------------------------------------------
+function simLine(text) {
+  return make("span", "sim-line", text);
+}
+
+/** Set a control busy: disabled, spinner, and a plain pending label. */
+function setBusy(control, label) {
+  if (!control) {
+    return;
+  }
+  control.disabled = true;
+  control.classList.add("is-loading");
+  control.setAttribute("aria-busy", "true");
+  if (label) {
+    setLabel(control, label);
+  }
+}
+
+function clearBusy(control, label) {
+  if (!control) {
+    return;
+  }
+  control.disabled = false;
+  control.classList.remove("is-loading");
+  control.removeAttribute("aria-busy");
+  if (label) {
+    setLabel(control, label);
+  }
+}
+
+function focusable(root) {
+  const selector = [
+    "a[href]",
+    "button:not([disabled])",
+    "textarea:not([disabled])",
+    "input:not([disabled])",
+    "select:not([disabled])",
+    "summary",
+    "[tabindex]:not([tabindex=\"-1\"])",
+  ].join(",");
+  return Array.from(root.querySelectorAll(selector)).filter((node) => node.offsetParent !== null || node === document.activeElement);
+}
+
+// ---- the drawer -------------------------------------------------------------
 
 const panel = {
   root: null,
+  panelEl: null,
   id: null,            // the renewal shown
   key: "",             // the last data drawn, to skip redrawing when nothing changed
   data: null,
   selected: null,      // the message id open in the message view
-  note: null,          // {text, kind} after an action in the panel
+  note: null,          // {text, kind} after an action in the drawer
   docLinks: new Map(), // renewal v2 id -> signed policy document link from the Integration data
+  trigger: null,       // the row or button that opened the drawer
+  closing: false,
+  closeTimer: null,
   onChange: () => {},
+  onVisibility: () => {},
   els: {},
 };
 
-/** Build the panel's fixed parts once. `onChange` is called after an action that changes data. */
-export function initDetail(onChange) {
+/** Build the drawer's fixed parts once. `options.onChange` runs after an action that changes data. */
+export function initDetail(options = {}) {
+  panel.onChange = options.onChange || (() => {});
+  panel.onVisibility = options.onVisibility || (() => {});
   panel.root = document.getElementById("detail");
-  panel.onChange = onChange || (() => {});
   const root = panel.root;
   root.replaceChildren();
 
-  const head = make("div", "detail-head");
-  const titles = make("div", "detail-titles");
-  const title = make("h2", "detail-title", "Renewal");
-  const sub = make("div", "detail-sub");
-  titles.append(title, sub);
-  const close = button("Close", "btn btn-small detail-close");
+  const backdrop = make("div", "drawer-backdrop");
+  backdrop.setAttribute("aria-hidden", "true");
+  backdrop.addEventListener("click", () => closeDetail());
+
+  const panelEl = make("div", "drawer-panel");
+  panelEl.setAttribute("role", "dialog");
+  panelEl.setAttribute("aria-modal", "true");
+  panelEl.setAttribute("aria-labelledby", "detail-title");
+  panelEl.setAttribute("aria-describedby", "detail-sub");
+
+  const head = make("div", "drawer-head");
+  const avatar = make("span", "drawer-avatar");
+  avatar.setAttribute("aria-hidden", "true");
+  const titles = make("div", "drawer-titles");
+  const title = make("h2", "drawer-title", "Renewal");
+  title.id = "detail-title";
+  title.tabIndex = -1;
+  const meta = make("div", "drawer-meta");
+  const state = make("span", "drawer-state");
+  const sub = make("div", "drawer-sub");
+  sub.id = "detail-sub";
+  meta.append(state, sub);
+  titles.append(title, meta);
+  const close = button("Close", "btn btn-secondary btn-small drawer-close", "close");
   close.setAttribute("aria-label", "Close the renewal detail");
-  close.addEventListener("click", closeDetail);
-  head.append(titles, close);
+  close.addEventListener("click", () => closeDetail());
+  head.append(avatar, titles, close);
 
+  const body = make("div", "drawer-body detail-body");
   const badges = make("div", "detail-badges");
-  const note = make("div", "detail-note");
-  note.setAttribute("role", "status");
+  const note = make("div", "notice detail-note");
   note.hidden = true;
-
   const actions = make("div", "detail-actions");
+  const reply = buildReplyForm();
+  const content = make("div", "detail-content");
 
-  // The reply box is built once so a half-typed reply survives the two-second refresh.
+  body.append(badges, note, actions, reply, content);
+  panelEl.append(head, body);
+  root.append(backdrop, panelEl);
+  panel.panelEl = panelEl;
+  panel.els = { avatar, title, sub, state, close, body, badges, note, actions, reply, replyInput: reply.fields.replyInput, replySend: reply.fields.replySend, content };
+
+  root.hidden = true;
+  document.addEventListener("keydown", onKeydown);
+}
+
+function buildReplyForm() {
   const reply = make("form", "reply-box");
   reply.autocomplete = "off";
   reply.hidden = true;
-  const replyLabel = make("label", "reply-label", "Reply as a team member");
-  replyLabel.htmlFor = "detail-reply-input";
-  const replyInput = make("textarea", "input reply-input");
-  replyInput.id = "detail-reply-input";
-  replyInput.maxLength = 2000;
-  replyInput.rows = 3;
-  replyInput.placeholder = "Your message to the owner";
-  const replyRow = make("div", "reply-row");
-  const replySend = make("button", "btn btn-primary btn-small", "Send reply");
-  replySend.type = "submit";
-  const handBack = button("Hand back to the assistant");
-  handBack.addEventListener("click", () => act("release"));
-  replyRow.append(replySend, handBack);
-  reply.append(replyLabel, replyInput, replyRow);
+  const label = make("label", "field-label", "Reply as a team member");
+  label.htmlFor = "detail-reply-input";
+  const input = make("textarea", "textarea reply-input");
+  input.id = "detail-reply-input";
+  input.name = "replyInput";
+  input.maxLength = 2000;
+  input.rows = 3;
+  input.placeholder = "Your message to the owner";
+  const row = make("div", "reply-row");
+  const send = make("button", "btn btn-primary btn-small", "Send reply");
+  send.type = "submit";
+  const handBack = button("Hand back to the assistant", "btn btn-secondary btn-small", "handback");
+  handBack.addEventListener("click", () => act("release", handBack));
+  row.append(send, handBack);
+  reply.append(label, input, row);
+  reply.fields = { replyInput: input, replySend: send };
   reply.addEventListener("submit", (event) => {
     event.preventDefault();
-    sendReply();
+    sendReply(send);
   });
-
-  const body = make("div", "detail-body");
-  root.append(head, badges, actions, note, reply, body);
-  panel.els = { title, sub, badges, note, actions, reply, replyInput, replySend, body };
-
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !root.hidden) {
-      closeDetail();
-    }
-  });
+  return reply;
 }
 
-/** Open the panel on one renewal and load it. */
-export async function openDetail(renewalId) {
-  if (panel.id !== renewalId) {
+function onKeydown(event) {
+  if (!panel.root || panel.root.hidden) {
+    return;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeDetail();
+    return;
+  }
+  if (event.key !== "Tab" || panel.closing) {
+    return;
+  }
+  const items = focusable(panel.panelEl);
+  if (!items.length) {
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const inside = panel.panelEl.contains(document.activeElement);
+  if (event.shiftKey && (!inside || document.activeElement === first)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (!inside || document.activeElement === last)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+/** Open the drawer on one renewal and load it. `trigger` is the row or button to return focus to. */
+export async function openDetail(renewalId, trigger = null) {
+  if (panel.closing) {
+    window.clearTimeout(panel.closeTimer);
+    panel.root.classList.remove("is-closing");
+    panel.closing = false;
+  }
+  const same = panel.id === renewalId && !panel.root.hidden;
+  if (!same) {
     panel.id = renewalId;
     panel.key = "";
     panel.data = null;
     panel.selected = null;
     panel.note = null;
+    panel.trigger = trigger || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     panel.els.replyInput.value = "";
-    panel.els.body.replaceChildren(make("p", "muted", "Loading..."));
+    panel.els.body.scrollTop = 0;  // a new renewal opens at its own top, not the last one's place
+    showLoading();
   }
   panel.root.hidden = false;
-  document.documentElement.classList.add("detail-open");
-  await refreshDetail();
+  document.documentElement.classList.add("drawer-open");
+  const shell = document.querySelector(".console-body");
+  if (shell) {
+    shell.inert = true;
+  }
+  panel.els.close.focus({ preventScroll: true });
+  try {
+    await refreshDetail();
+  } catch (error) {
+    if (panel.id !== renewalId) {
+      return;
+    }
+    setNote(errorText(error), "danger");
+    panel.els.content.replaceChildren(make("p", "muted", "The renewal could not be loaded. Trying again..."));
+    renderNote();
+  }
+  panel.onVisibility(true);
 }
 
-/** Close the panel. */
+/** Close the drawer. Focus returns to the trigger when it was inside the drawer. */
 export function closeDetail() {
-  panel.root.hidden = true;
-  panel.id = null;
-  panel.key = "";
-  panel.data = null;
-  panel.selected = null;
-  document.documentElement.classList.remove("detail-open");
+  if (!panel.root || panel.root.hidden || panel.closing) {
+    return;
+  }
+  const active = document.activeElement;
+  const restore = panel.root.contains(active) || active === document.body || active === null;
+  panel.closing = true;
+  panel.root.classList.add("is-closing");
+  panel.closeTimer = window.setTimeout(() => {
+    panel.root.hidden = true;
+    panel.root.classList.remove("is-closing");
+    panel.closing = false;
+    panel.id = null;
+    panel.key = "";
+    panel.data = null;
+    panel.selected = null;
+    panel.note = null;
+    document.documentElement.classList.remove("drawer-open");
+    const shell = document.querySelector(".console-body");
+    if (shell) {
+      shell.inert = false;
+    }
+    if (restore) {
+      const target = panel.trigger && panel.trigger.isConnected
+        ? panel.trigger
+        : document.getElementById("book-title");
+      if (target) {
+        target.focus({ preventScroll: true });
+      }
+    }
+    panel.trigger = null;
+    panel.onVisibility(false);
+  }, 170);
 }
 
 /** The renewal shown, or null. */
@@ -338,20 +546,68 @@ export async function refreshDetail() {
   draw();
 }
 
+function showLoading() {
+  const els = panel.els;
+  els.title.textContent = "Renewal";
+  els.avatar.textContent = "";
+  els.state.replaceChildren();
+  els.sub.textContent = "";
+  els.badges.replaceChildren();
+  els.note.hidden = true;
+  els.actions.replaceChildren();
+  els.reply.hidden = true;
+  const skeleton = make("div", "detail-skeleton");
+  skeleton.setAttribute("aria-hidden", "true");
+  for (let index = 0; index < 3; index += 1) {
+    skeleton.append(make("span", "skeleton skeleton--text"));
+  }
+  els.content.replaceChildren(skeleton);
+}
+
+/** A note for the drawer. `at: "remind"` draws it right under the Send reminder button (RR-122). */
 function setNote(text, kind, at = "top") {
   panel.note = text ? { text, kind, at } : null;
+}
+
+function renderNote() {
+  const els = panel.els;
+  // A note about the reminder is drawn right under the Send reminder button instead (RR-122).
+  const topNote = panel.note && panel.note.at !== "remind" ? panel.note : null;
+  els.note.hidden = !topNote;
+  const kind = topNote ? topNote.kind : "info";
+  els.note.className = "notice detail-note" + (topNote ? ` notice--${kind}` : "");
+  els.note.replaceChildren();
+  if (!topNote) {
+    return;
+  }
+  const mark = icon(kind === "ok" ? "check" : kind === "danger" || kind === "warn" ? "alert" : "info");
+  mark.classList.add("notice-icon");
+  const text = make("span", "notice-text", panel.note.text);
+  text.setAttribute("role", kind === "danger" ? "alert" : "status");
+  text.setAttribute("aria-live", kind === "danger" ? "assertive" : "polite");
+  const dismiss = make("button", "notice-dismiss");
+  dismiss.type = "button";
+  dismiss.setAttribute("aria-label", "Dismiss");
+  dismiss.append(icon("close"));
+  dismiss.addEventListener("click", () => {
+    panel.note = null;
+    renderNote();
+  });
+  els.note.append(mark, text, dismiss);
 }
 
 function redraw() {
   panel.key = "";
   if (panel.data) {
     draw();
+  } else {
+    renderNote();
   }
 }
 
-// ---- actions in the panel ------------------------------------------------------
+// ---- actions in the drawer ------------------------------------------------------
 
-async function act(what) {
+async function act(what, control) {
   const id = panel.id;
   if (id === null) {
     return;
@@ -361,6 +617,9 @@ async function act(what) {
     release: `/api/console/conversations/${id}/release`,
     remind: `/api/console/renewals/${id}/remind`,
   };
+  const labels = { takeover: "Taking over...", release: "Handing back...", remind: "Sending..." };
+  const restore = { takeover: "Take over", release: "Hand back to the assistant", remind: "Send reminder" };
+  setBusy(control, labels[what]);
   try {
     const result = await postJSON(routes[what], {});
     if (what === "remind") {
@@ -376,13 +635,20 @@ async function act(what) {
     }
   } catch (error) {
     setNote(errorText(error), "danger", what === "remind" ? "remind" : "top");
+  } finally {
+    clearBusy(control, restore[what]);
   }
   redraw();
   await refreshDetail();
+  if (what === "takeover" && !panel.els.reply.hidden) {
+    panel.els.replyInput.focus({ preventScroll: true });
+  } else if (what === "release") {
+    panel.els.title.focus({ preventScroll: true });
+  }
   panel.onChange();
 }
 
-async function sendReply() {
+async function sendReply(control) {
   const id = panel.id;
   const text = panel.els.replyInput.value.trim();
   if (id === null) {
@@ -393,7 +659,7 @@ async function sendReply() {
     redraw();
     return;
   }
-  panel.els.replySend.disabled = true;
+  setBusy(control, "Sending...");
   try {
     const result = await postJSON(`/api/console/conversations/${id}/reply`, { text });
     if (result && result.sent && result.text_sent) {
@@ -402,12 +668,12 @@ async function sendReply() {
     } else if (result && result.sent) {
       setNote(result.reason || FOLLOWUP_NOTE, "warn");
     } else {
-      setNote(`Not sent: ${(result && result.reason) || "refused"}`, "danger");
+      setNote(`Refused: ${(result && result.reason) || "the message was refused"}.`, "danger");
     }
   } catch (error) {
     setNote(errorText(error), "danger");
   } finally {
-    panel.els.replySend.disabled = false;
+    clearBusy(control, "Send reply");
   }
   redraw();
   await refreshDetail();
@@ -423,8 +689,8 @@ async function findDocumentLink(data) {
   try {
     const integration = await getJSON("/api/console/integration");
     const row = (integration.out || []).find((item) => item.kind === "renewed_policy" && item.renewal_id === v2Id);
-    const url = row && row.payload && row.payload.documents && row.payload.documents.policy_pdf_url;
-    panel.docLinks.set(v2Id, sameOriginUrl(url));
+    const link = row && row.payload && row.payload.documents && row.payload.documents.policy_pdf_url;
+    panel.docLinks.set(v2Id, sameOriginLink(link));
   } catch (error) {
     panel.docLinks.set(v2Id, null);
   }
@@ -438,12 +704,17 @@ function draw() {
   const renewal = data.renewal || {};
   const els = panel.els;
 
-  els.title.textContent = renewal.owner_name || "Renewal";
-  els.sub.textContent = [summary.vehicle, summary.registration, summary.dealer_name].filter(Boolean).join(" · ");
+  const owner = renewal.owner_name || "Renewal";
+  els.title.textContent = owner;
+  els.avatar.textContent = initials(owner);
+  const state = stateBadge(renewal.state);
+  state.classList.add("badge-dot");
+  els.state.replaceChildren(state);
+  els.sub.textContent = [summary.registration, summary.dealer_name].filter(Boolean).join(" · ");
 
-  els.badges.replaceChildren(stateBadge(renewal.state));
+  els.badges.replaceChildren();
   if (summary.luxury) {
-    els.badges.append(make("span", "badge", "Luxury"));
+    els.badges.append(make("span", "badge badge-outline", "Luxury"));
   }
   if (summary.is_sample_history) {
     els.badges.append(make("span", "sim-label", "sample history"));
@@ -454,25 +725,21 @@ function draw() {
   if (renewal.handoff_reason) {
     els.badges.append(make("span", "badge badge-info", `Reason: ${renewal.handoff_reason}`));
   }
-  els.badges.append(make("span", "muted mono", renewal.v2_renewal_id || ""));
-
-  // A note about the reminder is drawn right under the Send reminder button instead (RR-122).
-  const topNote = panel.note && panel.note.at !== "remind" ? panel.note : null;
-  els.note.hidden = !topNote;
-  els.note.className = "detail-note" + (topNote ? ` is-${topNote.kind}` : "");
-  els.note.textContent = topNote ? topNote.text : "";
+  els.badges.append(make("span", "detail-id", renewal.v2_renewal_id || ""));
+  renderNote();
 
   els.actions.replaceChildren();
   const withPerson = renewal.handled_by === "operator";
   // Offer Take over until a person has acted, even after an automatic handoff (RR-122).
   if (!withPerson || data.taken_over === false) {
-    const take = button("Take over");
-    take.addEventListener("click", () => act("takeover"));
+    const take = button("Take over", "btn btn-primary btn-small", "takeover");
+    take.addEventListener("click", () => act("takeover", take));
     els.actions.append(take);
   }
   els.reply.hidden = !withPerson;
 
-  els.body.replaceChildren(
+  const scroll = els.body.scrollTop;
+  els.content.replaceChildren(
     drawTimeline(data.timeline || []),
     drawConversation(data),
     drawNextReminder(data),
@@ -482,22 +749,47 @@ function draw() {
     drawPolicy(data),
     drawAudit(data.audit || []),
   );
+  markTimelineRail();
+  els.body.scrollTop = scroll;
+}
+
+/** Paint the vertical rail accent down to the last reached mark. */
+function markTimelineRail() {
+  const list = panel.els.content.querySelector(".detail-timeline");
+  if (!list) {
+    return;
+  }
+  const dots = list.querySelectorAll(".stepper-step.is-done .stepper-dot");
+  if (dots.length < 2) {
+    return;
+  }
+  const last = dots[dots.length - 1];
+  const listRect = list.getBoundingClientRect();
+  const dotRect = last.getBoundingClientRect();
+  list.style.setProperty("--rail-done", `${Math.round(dotRect.top - listRect.top + dotRect.height / 2)}px`);
 }
 
 function drawTimeline(marks) {
-  const list = make("ol", "timeline");
+  const list = make("ol", "stepper stepper--vertical detail-timeline");
+  let currentFound = false;
   for (const mark of marks) {
-    const item = make("li", "timeline-mark" + (mark.reached ? " is-reached" : ""));
-    item.dataset.mark = mark.name || "";
-    item.append(make("span", "timeline-dot"), make("span", "timeline-label", `${mark.name} ${mark.label}`));
-    if (mark.reached) {
-      item.append(make("span", "timeline-at", formatTime(mark.at, true)));
-      if (mark.name !== "T0") {
-        item.append(make("span", "timeline-gap muted", `+${formatDuration(mark.seconds_from_reminder)} from the reminder`));
-      }
-    } else {
-      item.append(make("span", "timeline-at muted", "not yet"));
+    const current = !mark.reached && !currentFound;
+    if (current) {
+      currentFound = true;
     }
+    const item = make("li", "stepper-step timeline-step" + (mark.reached ? " is-done" : current ? " is-current" : ""));
+    item.dataset.mark = mark.name || "";
+    if (current) {
+      item.setAttribute("aria-current", "step");
+    }
+    const dot = make("span", "stepper-dot");
+    dot.setAttribute("aria-hidden", "true");
+    const body = make("div", "timeline-body");
+    body.append(make("span", "stepper-label", mark.label));
+    if (mark.reached && mark.name !== "T0") {
+      body.append(make("span", "timeline-gap", `+${formatDuration(mark.seconds_from_reminder)} from the reminder`));
+    }
+    item.append(dot, body, make("span", "stepper-time", mark.reached ? formatTime(mark.at, true) : "not yet"));
     list.append(item);
   }
   const children = [list];
@@ -535,19 +827,20 @@ function drawConversation(data) {
   for (const item of items) {
     list.append(item.message ? messageRow(item.message) : refusedRow(item.refused));
   }
-  const hint = make("p", "panel-note", "Click an assistant reply to see the tool calls and results behind it.");
+  const hint = make("p", "panel-note", "Open an assistant reply to see the tool calls and results behind it.");
   return section("Conversation", hint, list);
 }
 
 function refusedRow(row) {
   const detail = row.detail || {};
-  const node = make("div", "msg-row is-refused");
-  const head = make("div", "msg-head");
-  head.append(
-    make("span", "msg-who", row.action === "reminder_refused" ? "Reminder not sent" : "Message not sent"),
-    make("span", "msg-at", formatTime(row.at)),
+  const node = make("div", "msg msg-refused");
+  const notice = make("div", "notice notice--danger msg-refused");
+  notice.append(
+    make("span", "notice-title", row.action === "reminder_refused" ? "Reminder not sent" : "Message not sent"),
+    document.createTextNode(" "),
+    make("span", "notice-text", `Refused: ${detail.reason || "no reason given"} · ${formatTime(row.at)}`),
   );
-  node.append(head, make("div", "msg-text", `Refused: ${detail.reason || "no reason given"}`));
+  node.append(notice);
   return node;
 }
 
@@ -559,28 +852,37 @@ function messageRow(message) {
   const body = message.body && typeof message.body === "object" ? message.body : {};
   const fromOwner = message.direction === "in";
   const who = SPEAKERS[message.answered_by] || (fromOwner ? "Owner" : "Assistant");
-  const node = make("div", "msg-row " + (fromOwner ? "is-owner" : "is-out") + ` by-${message.answered_by || "unknown"}`);
+  // msg-row, is-owner / is-out and by-<answered_by> are kept from the earlier thread markup:
+  // other scripts and the checks read them (RR-135).
+  const node = make(
+    "div",
+    "msg msg-row " + (fromOwner ? "msg-out-owner is-owner" : "msg-in is-out") + ` by-${message.answered_by || "unknown"}`,
+  );
   node.dataset.id = String(message.id);
 
-  const head = make("div", "msg-head");
-  head.append(make("span", "msg-who", who));
-  if (message.answered_by === "model") {
-    head.append(make("span", "badge badge-info", "Claude"));
+  const bubble = make("div", "bubble msg-bubble");
+  if (!fromOwner && ["simulated", "operator", "model"].includes(message.answered_by)) {
+    const label = make("span", "bubble-label", message.answered_by === "model" ? "Claude" : who);
+    if (message.answered_by === "simulated") {
+      label.classList.add("is-simulated");
+    }
+    bubble.append(label);
   }
-  if (message.template_name) {
-    head.append(make("span", "badge", `template ${message.template_name}`));
-  } else if (message.category) {
-    head.append(make("span", "badge", message.category));
-  }
-  head.append(make("span", "msg-at", formatTime(message.at)));
-  node.append(head);
 
   if (fromOwner && (message.kind === "button" || message.kind === "list")) {
-    node.append(make("div", "msg-text", `Tapped "${body.text || body.id || ""}"`));
+    const tapped = body.text || TAP_LABELS[body.id] || body.id || "";
+    bubble.append(make("div", "bubble-text", `Tapped "${tapped}"`));
   } else if (body.text) {
     const selected = panel.selected === message.id;
-    node.append(selected ? highlighted(String(body.text), message.sources || []) : make("div", "msg-text", body.text));
+    if (selected) {
+      const mark = highlighted(String(body.text), message.sources || []);
+      mark.classList.add("bubble-text");
+      bubble.append(mark);
+    } else {
+      bubble.append(make("div", "bubble-text", body.text));
+    }
   }
+
   const extras = [];
   if (Array.isArray(body.buttons) && body.buttons.length) {
     extras.push("Buttons: " + body.buttons.map((item) => item.title).join(" · "));
@@ -595,41 +897,55 @@ function messageRow(message) {
     extras.push(`Document: ${body.document_name}`);
   }
   for (const text of extras) {
-    node.append(make("div", "msg-extra", text));
+    bubble.append(make("div", "msg-extra", text));
   }
   if (message.answered_by === "operator" && message.template_name === "person_followup") {
-    node.append(make("div", "msg-warn", FOLLOWUP_NOTE));
+    bubble.append(make("div", "msg-warn", FOLLOWUP_NOTE));
   }
   if (message.status && !["sent", "received", "delivered"].includes(message.status)) {
-    node.append(make("div", "msg-warn", `Status: ${message.status}`));
+    bubble.append(make("div", "msg-warn", `Status: ${message.status}`));
   }
 
+  const meta = make("div", "bubble-meta");
+  if (message.template_name) {
+    meta.append(make("span", "bubble-tag" + (/^[a-z_]+$/.test(message.template_name) ? " is-template" : ""), message.template_name));
+  } else if (message.category) {
+    meta.append(make("span", "bubble-tag", message.category));
+  }
+  // RR-135: who answered, rules or model. Owner and person rows get no label.
+  if (!fromOwner && message.answered_by !== "operator") {
+    const kind = message.answered_by === "model" ? "model" : "rules";
+    const tag = make("span", "answered-by", `answered by ${kind}`);
+    tag.dataset.kind = kind;
+    meta.append(tag);
+  }
+  meta.append(make("span", "", formatTime(message.at)));
+  bubble.append(meta);
+  node.append(bubble);
+
   if (isAssistantReply(message)) {
-    node.classList.add("is-clickable");
-    node.tabIndex = 0;
-    node.setAttribute("role", "button");
     const count = (message.tool_calls || []).length;
-    node.setAttribute("aria-expanded", panel.selected === message.id ? "true" : "false");
-    node.title = "Show the tool calls and results behind this reply";
+    bubble.classList.add("msg-bubble-clickable");
+    bubble.tabIndex = 0;
+    bubble.setAttribute("role", "button");
+    bubble.setAttribute("aria-expanded", panel.selected === message.id ? "true" : "false");
+    bubble.title = "Show the tool calls and results behind this reply";
     const toggle = () => {
       panel.selected = panel.selected === message.id ? null : message.id;
       redraw();
     };
-    node.addEventListener("click", (event) => {
-      if (!event.target.closest(".msg-view")) {
-        toggle();
-      }
-    });
-    node.addEventListener("keydown", (event) => {
-      if ((event.key === "Enter" || event.key === " ") && event.target === node) {
+    bubble.addEventListener("click", toggle);
+    bubble.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         toggle();
       }
     });
+    const meta = make("div", "msg-row-meta");
+    meta.append(make("span", "msg-more", `${count} tool ${count === 1 ? "call" : "calls"}`));
+    node.append(meta);
     if (panel.selected === message.id) {
       node.append(messageView(message));
-    } else {
-      node.append(make("div", "msg-more", `${count} tool ${count === 1 ? "call" : "calls"}: click to see them`));
     }
   }
   return node;
@@ -637,7 +953,7 @@ function messageRow(message) {
 
 /** The reply text with each figure from `sources` marked and numbered (FR-43, P1). */
 function highlighted(text, sources) {
-  const node = make("div", "msg-text");
+  const node = make("div");
   const figures = sources
     .map((source, index) => ({ ...source, n: index + 1 }))
     .filter((source) => typeof source.figure === "string" && source.figure);
@@ -673,7 +989,7 @@ function messageView(message) {
   if (sources.length) {
     const table = make("table", "table sources-table");
     const head = make("tr");
-    head.append(make("th", "", "#"), make("th", "", "Figure"), make("th", "", "Tool"), make("th", "", "Field"));
+    head.append(header("#"), header("Figure"), header("Tool"), header("Field"));
     table.append(make("thead"));
     table.firstChild.append(head);
     const tbody = make("tbody");
@@ -685,7 +1001,9 @@ function messageView(message) {
       tbody.append(row);
     });
     table.append(tbody);
-    view.append(table);
+    const wrap = make("div", "table-wrap");
+    wrap.append(table);
+    view.append(wrap);
   } else {
     view.append(make("p", "muted", "This reply states no figures."));
   }
@@ -698,7 +1016,7 @@ function messageView(message) {
   calls.forEach((call, index) => {
     const box = make("details", "tool-call");
     box.open = true;
-    const summary = make("summary", "tool-call-name");
+    const summary = make("summary");
     summary.append(make("span", "mono", `${index + 1}. ${call.name}`));
     box.append(summary);
     box.append(make("div", "tool-call-label", "Input"), jsonBlock(call.input || {}));
@@ -740,20 +1058,24 @@ function drawNextReminder(data) {
   if (!data.contactable && data.reason) {
     children.push(make("p", "msg-warn", `No reminder can be sent now: ${data.reason}`));
   }
-  const send = button("Send reminder", "btn btn-primary btn-small");
-  send.addEventListener("click", () => act("remind"));
+  const send = button("Send reminder", "btn btn-secondary btn-small", "send");
+  send.addEventListener("click", () => act("remind", send));
   children.push(send);
   if (panel.note && panel.note.at === "remind") {
-    const note = make("div", `detail-note is-${panel.note.kind} remind-note`, panel.note.text);
-    note.setAttribute("role", "status");
+    const kind = panel.note.kind;
+    const note = make("div", `notice detail-note notice--${kind} remind-note`);
+    note.append(make("span", "notice-text", panel.note.text));
+    note.setAttribute("role", kind === "danger" ? "alert" : "status");
     children.push(note);
   }
-  return section("Next reminder", ...children);
+  const node = section("Next reminder", ...children);
+  node.classList.add("next-reminder");
+  return node;
 }
 
 function drawConsent(consent) {
   return section(
-    "Consent record",
+    "Consent",
     facts([
       ["WhatsApp consent", consent.opted_in ? "Yes" : "No consent, not contacted"],
       ["Given on", consent.at ? formatTime(consent.at) : null],
@@ -766,13 +1088,13 @@ function drawConsent(consent) {
 
 function drawQuotes(quotes) {
   if (!quotes) {
-    return section("Quotes", make("p", "muted", "No prices shown yet."));
+    return section("Quote set", make("p", "muted", "No prices shown yet."));
   }
   const inputs = quotes.inputs || {};
   const table = make("table", "table");
   const head = make("tr");
   for (const label of ["Insurer", "Premium with GST", "Insured value", "Cashless at dealer workshop", ""]) {
-    head.append(make("th", "", label));
+    head.append(header(label));
   }
   const thead = make("thead");
   thead.append(head);
@@ -793,7 +1115,10 @@ function drawQuotes(quotes) {
     tbody.append(row);
   }
   table.append(thead, tbody);
+  const wrap = make("div", "table-wrap");
+  wrap.append(table);
   const children = [
+    simLine("Sample prices: sample rate card (stand-in for v2.0)"),
     facts([
       ["Cover", inputs.cover_type],
       ["Add-ons", Array.isArray(inputs.addons) ? inputs.addons.join(", ") : null],
@@ -801,13 +1126,12 @@ function drawQuotes(quotes) {
       ["Period", inputs.period_start ? `${formatTime(inputs.period_start)} to ${formatTime(inputs.period_end)}` : null],
       ["Prices held until", formatTime(quotes.valid_until)],
     ]),
-    make("span", "sim-label", "Sample prices"),
-    table,
+    wrap,
   ];
   if (Array.isArray(inputs.unanswered) && inputs.unanswered.length) {
     children.push(make("p", "muted", `No price from: ${inputs.unanswered.join(", ")}`));
   }
-  return section("Quotes", ...children);
+  return section("Quote set", ...children);
 }
 
 function drawPayment(payment) {
@@ -820,12 +1144,12 @@ function drawPayment(payment) {
       ["Status", payment.status],
       ["Amount", formatRupees(payment.amount)],
       ["Insurer", payment.insurer_code],
-      ["Reference", payment.provider_ref],
+      ["Reference", payment.provider_ref ? make("span", "mono", payment.provider_ref) : null],
       ["Attempts", payment.attempts],
       ["Method", payment.method],
       ["Paid at", payment.paid_at ? formatTime(payment.paid_at, true) : null],
     ]),
-    make("span", "sim-label", "Simulated payment. No money moves."),
+    simLine("Simulated payment. No money moves."),
   );
 }
 
@@ -838,32 +1162,32 @@ function drawPolicy(data) {
   const link = panel.docLinks.get((data.renewal || {}).v2_renewal_id);
   let doc;
   if (link) {
-    doc = make("a", "", `${policy.policy_number}.pdf`);
+    doc = make("a", "mono", `${policy.policy_number}.pdf`);
     doc.href = link;
     doc.target = "_blank";
     doc.rel = "noopener noreferrer";
   } else {
-    doc = make("span", "muted", `${policy.policy_number}.pdf (the signed link is in the owner's chat)`);
+    doc = make("span", "muted mono", `${policy.policy_number}.pdf (the signed link is in the owner's chat)`);
   }
   return section(
     "Policy",
     facts([
-      ["Policy number", policy.policy_number],
+      ["Policy number", make("span", "mono", policy.policy_number)],
       ["Insurer", info.insurer_name ? insurerBadge(info.insurer_name) : null],
       ["Period", info.start_date ? `${formatTime(info.start_date)} to ${formatTime(info.end_date)}` : null],
       ["Premium with GST", info.premium ? formatRupees(info.premium.total) : null],
       ["Issued at", formatTime(policy.issued_at, true)],
       ["Document", doc],
     ]),
-    make("span", "sim-label", "Issuance: simulated (stand-in for v2.0)"),
+    simLine("Issuance: simulated (stand-in for v2.0)"),
   );
 }
 
 function drawAudit(rows) {
-  const table = make("table", "table audit-mini");
+  const table = make("table", "table");
   const head = make("tr");
   for (const label of ["Time", "Actor", "Action", "Detail"]) {
-    head.append(make("th", "", label));
+    head.append(header(label));
   }
   const thead = make("thead");
   thead.append(head);
@@ -879,7 +1203,7 @@ function drawAudit(rows) {
     tbody.append(tr);
   }
   table.append(thead, tbody);
-  const wrap = make("div", "table-wrap audit-wrap");
+  const wrap = make("div", "table-wrap audit-mini-wrap");
   wrap.append(table);
-  return section(`Audit entries (${rows.length}, newest first)`, wrap);
+  return section("Audit", wrap);
 }

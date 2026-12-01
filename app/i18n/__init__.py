@@ -38,7 +38,6 @@ ENGLISH_EXTRA: dict[str, str] = {
     "tpl.ends_in": "The insurance policy on your {vehicle} ends on {date}, in {days} days.",
     "tpl.ends_tomorrow": "The insurance policy on your {vehicle} ends tomorrow at midnight, on {date}.",
     "tpl.ends_today": "The insurance policy on your {vehicle} ends today at midnight, on {date}.",
-    "tpl.expires": "Your policy expires on {date}; cover ends on that date.",
     "tpl.bought_through": "You bought this policy through {dealer}.",
     "tpl.followup_body": "After the end date the car is not insured. The buttons below show your policy details, or you can ask to be reminded later.",
     "tpl.ncb_grace": "No Claim Bonus is kept only if the policy is renewed within {grace} days of expiry.",
