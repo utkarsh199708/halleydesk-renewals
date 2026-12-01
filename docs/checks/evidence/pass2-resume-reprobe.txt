@@ -1,0 +1,4 @@
+incident: 200 True
+remind Nikhil while paused: False Sending is paused by a stop condition: a data incident was reported. Nothing goes out until a reviewer resumes sending.
+resume: 200
+remind Nikhil after the reviewed resume: True renewal_followup

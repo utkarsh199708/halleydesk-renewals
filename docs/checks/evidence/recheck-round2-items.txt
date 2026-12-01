@@ -1,0 +1,19 @@
+R2-1 question  1:  0.13 s  status 200  replies 2
+R2-1 question  2:  0.10 s  status 200  replies 1
+R2-1 question  3:  0.14 s  status 200  replies 1
+R2-1 question  4:  0.31 s  status 200  replies 1
+R2-1 question  5:  0.90 s  status 200  replies 2
+R2-1 question  6:  0.62 s  status 200  replies 1
+R2-1 question  7:  0.79 s  status 200  replies 1
+R2-1 question  8:  0.99 s  status 200  replies 1
+R2-1 question  9:  2.87 s  status 200  replies 2
+R2-1 question 10:  1.56 s  status 200  replies 1
+R2-1 question 11:  1.86 s  status 200  replies 1
+R2-1 question 12:  2.24 s  status 200  replies 1
+R2-1 tap help_me_choose:  2.64 s status 200
+R2-1 question 13: 2.87 s; /healthz during it: 2.82 s
+R2-2 summary card names POSP: True
+R2-2 policy message template: payment_received_policy_issued | names POSP: False
+R2-2 policy message text: Payment of ₹14,948 received. Reference DEMO-PAY-B5E9F3. (Demo: simulated payment.) / Your policy is issued. SBI General, policy number DEMO-SBI_GENERAL-2026-000101, valid 30 Dec 2026 to 29 Dec 2027. The policy document is attached. / (Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.) / Renewed through Demo Motors Dwarka (sample dealer). Reply here any time if you need help.
+R2-4: ["Removing the bank's name after a loan is closed is a change to the policy itself (an endorsement), which is outside this renewal chat. I've asked a person from Demo Motors Insurance Broking to help wi", "I've asked a member of the Demo Motors Insurance Broking team to help. They work 9:30 am to 6:30 pm, Monday to Saturday, and will message or call you on this number. I'll stay quiet until they hand ba"]
+R2-6: first tap -> ['No problem. What would you like to do?'] | then 'sold' -> ["Thank you for telling me. I have closed this renewal and won't send more reminders about this car."] | state closed sold

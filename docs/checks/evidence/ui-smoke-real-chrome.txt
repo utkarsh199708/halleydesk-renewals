@@ -1,0 +1,7 @@
+static   /: ok
+static   /phone: ok
+static   /console: ok
+browser  /: ok
+browser  /phone: ok
+browser  /console: ok
+UI smoke check passed.

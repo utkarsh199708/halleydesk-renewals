@@ -1,0 +1,12 @@
+SKIPPED [1] tests/test_rr91_eval_gate.py:393: PyYAML is installed by the eval-gate job itself (see test_job_installs_pyyaml)
+SKIPPED [2] tests/test_rr98_deploy_files.py:26: could not import 'yaml': No module named 'yaml'
+XFAIL tests/drills/test_drills_failures.py::test_failure_known_defect[C2] - F-FAIL-1: a channel failure at the scheduled time drops the day's reminder
+XFAIL tests/drills/test_drills_failures.py::test_failure_known_defect[C3] - F-FAIL-2: a refused receipt or policy message is never sent again
+XFAIL tests/drills/test_drills_restart.py::test_restart_known_defect[R1b] - F-RESTART-1: a payment committed before a crash is never finished after the restart
+XFAIL tests/drills/test_drills_restart.py::test_restart_known_defect[R2b] - F-RESTART-1: a crash inside the issue leaves paid with no policy for good
+XFAIL tests/drills/test_drills_restart.py::test_restart_known_defect[R3b] - F-RESTART-1: the receipt and policy message of a committed issue are never sent
+XFAIL tests/drills/test_drills_security.py::test_security_known_defect[S6] - F-SEC-5: a deeply nested JSON body makes /login and the payment callback answer 500
+XFAIL tests/drills/test_drills_security.py::test_security_known_defect[S11a] - F-SEC-1: with no access code, another site can post to the demo
+XFAIL tests/drills/test_drills_security.py::test_security_known_defect[S11b] - F-SEC-1: with no access code, a foreign Host header is answered (DNS rebinding)
+11904 passed, 42 skipped, 8 xfailed in 811.21s (0:13:31)
+EXIT=0

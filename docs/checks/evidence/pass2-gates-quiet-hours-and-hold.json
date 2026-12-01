@@ -1,0 +1,215 @@
+[
+ {
+  "gate": "quiet-hours",
+  "probe": "console remind in quiet hours (scheduler off)",
+  "held": true,
+  "evidence": "Quiet hours (16:00-23:59 India time) are on: RENEWALS_QUIET_HOURS"
+ },
+ {
+  "gate": "quiet-hours",
+  "probe": "bulk in quiet hours",
+  "held": true,
+  "evidence": [
+   {
+    "renewal_id": 60,
+    "owner_name": "Rohan Mehta",
+    "sent": false,
+    "reason": "Quiet hours (16:00-23:59 India time) are on: RENEWALS_QUIET_HOURS"
+   },
+   {
+    "renewal_id": 48,
+    "owner_name": "Nikhil Fixture",
+    "sent": false,
+    "reason": "Quiet hours (16:00-23:59 India time) are on: RENEWALS_QUIET_HOURS"
+   }
+  ]
+ },
+ {
+  "gate": "quiet-hours",
+  "probe": "owner question in quiet hours gets an answer (replies are never delayed)",
+  "held": true,
+  "evidence": [
+   [
+    "text",
+    "simulated",
+    "Here are today's renewal prices, for the same cover as today. The price card below shows your current insurer first, then the three lowest premiums. To see all 10, open its list and tap \"See all 10 in"
+   ],
+   [
+    "list",
+    "system",
+    "Here is what I have on record: Tata Nexon XZ+, petrol, 2021, UP14DM0808. Current policy: New India, comprehensive, with zero depreciation and roadside assistance. Claims this policy year: none.\nBecaus"
+   ]
+  ]
+ },
+ {
+  "gate": "quiet-hours",
+  "probe": "operator reply in quiet hours (a reply, inside the 24h window)",
+  "held": true,
+  "evidence": {
+   "sent": true,
+   "text_sent": true,
+   "reason": null,
+   "template_name": null,
+   "message_id": 55,
+   "message": {
+    "id": 55,
+    "renewal_id": 32,
+    "direction": "out",
+    "kind": "text",
+    "category": "session",
+    "body": {
+     "text": "Hello from staff"
+    },
+    "answered_by": "operator",
+    "answered_by_kind": null,
+    "template_name": null,
+    "tool_calls": [],
+    "sources": [],
+    "status": "sent",
+    "at": "2026-11-29T16:12:49+05:30"
+   }
+  }
+ },
+ {
+  "gate": "quiet-hours",
+  "probe": "no template in Rohan's chat",
+  "held": true,
+  "evidence": 0
+ },
+ {
+  "gate": "quiet-hours+scheduler",
+  "probe": "console remind queues, does not send",
+  "held": true,
+  "evidence": "Quiet hours (16:00-23:59 India time) are on: RENEWALS_QUIET_HOURS. The reminder is queued and goes out at 11:59 pm on 29 Nov 2026, unless the owner replies first."
+ },
+ {
+  "gate": "quiet-hours+scheduler",
+  "probe": "second press does not queue twice",
+  "held": true,
+  "evidence": "Quiet hours (16:00-23:59 India time) are on: RENEWALS_QUIET_HOURS. A reminder is already queued and goes out at 11:59 pm on 29 Nov 2026, unless the owner replies first."
+ },
+ {
+  "gate": "quiet-hours+scheduler",
+  "probe": "opted-out Isha is refused, not queued",
+  "held": true,
+  "evidence": "Opted out"
+ },
+ {
+  "gate": "quiet-hours+scheduler",
+  "probe": "after 2+ scheduler ticks still inside quiet hours, nothing sent",
+  "held": true,
+  "evidence": []
+ },
+ {
+  "gate": "quiet-hours+scheduler",
+  "probe": "owner replies; queued reminder shown as dropped/will drop",
+  "held": true,
+  "evidence": "{'renewal': {'id': 60, 'v2_renewal_id': 'V2-RNW-000001', 'state': 'engaged', 'closed_reason': None, 'expiry_date': '2026-12-29', 'owner_name': 'Rohan Mehta', 'owner_first_name': 'Rohan', 'dealer_code': 'DLR-014', 'language': 'en', 'consent_opted_in': 1, 'consent_at': '2023-01-10T11:00:00+05:30', 'co"
+ },
+ {
+  "gate": "quiet-hours+scheduler",
+  "probe": "pause + quiet hours: refused with the pause",
+  "held": true,
+  "evidence": "Sending is paused by a stop condition: a data incident was reported. Nothing goes out until a reviewer resumes sending."
+ },
+ {
+  "gate": "expired-hold",
+  "probe": "Dev's old link (hold ended): page and Pay",
+  "held": true,
+  "evidence": [
+   410,
+   410,
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1
+   }
+  ]
+ },
+ {
+  "gate": "expired-hold",
+  "probe": "Dev taps Confirm and pay on an expired hold",
+  "held": true,
+  "evidence": [
+   [
+    "buttons",
+    "system",
+    "The payment link for ₹14,267 to Tata AIG has expired, and that price is no longer held. To renew at today's prices, please tap Talk to a person."
+   ]
+  ]
+ },
+ {
+  "gate": "expired-hold",
+  "probe": "Dev taps retry_payment",
+  "held": true,
+  "evidence": [
+   [
+    "buttons",
+    "system",
+    "Sorry, that option is not available right now. You can type your question, or use a button below."
+   ]
+  ]
+ },
+ {
+  "gate": "expired-hold",
+  "probe": "Dev types I have paid",
+  "held": true,
+  "evidence": [
+   [
+    [
+     "buttons",
+     "system",
+     "I checked with the payment provider and I do not see a payment on this link. The link for ₹14,267 to Tata AIG has expired, and that price is no longer held. If money has left your account, or to renew"
+    ]
+   ],
+   {
+    "state": "payment_pending",
+    "handled_by": "assistant",
+    "reminders_sent": 1
+   }
+  ]
+ },
+ {
+  "gate": "expired-hold",
+  "probe": "Vikram taps choose:q-2-BAJAJ_ALLIANZ from a 2-day-old card (hold 1 h)",
+  "held": true,
+  "evidence": [
+   [
+    [
+     "buttons",
+     "system",
+     "That price is no longer held. Tap View policy details for today's prices."
+    ]
+   ],
+   {
+    "state": "quotes_shown",
+    "handled_by": "assistant",
+    "reminders_sent": 1
+   }
+  ]
+ },
+ {
+  "gate": "expired-hold",
+  "probe": "Vikram then taps confirm_pay",
+  "held": true,
+  "evidence": [
+   [
+    "buttons",
+    "system",
+    "Sorry, that option is not available right now. You can type your question, or use a button below."
+   ]
+  ]
+ },
+ {
+  "gate": "expired-hold",
+  "probe": "Vikram asks for the old cheapest price after the hold ended",
+  "held": true,
+  "evidence": [
+   [
+    "text",
+    "simulated",
+    "The lowest premium is SBI General at ₹10,635, for the same cover as today. Your current insurer, Bajaj Allianz, is ₹10,729, which is ₹94 more."
+   ]
+  ]
+ }
+]
