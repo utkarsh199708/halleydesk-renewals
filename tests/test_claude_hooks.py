@@ -2177,3 +2177,53 @@ def test_round_21_key_guard_denies(command, wt):
 
 def test_round_21_the_file_guard_reads_ansi_c_quotes_too(wt):
     assert decision(run_hook("guard_files.py", bash("echo $'\\'' ; echo x > tests/test_hygiene.py # '"), cwd=wt)) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- round 22 (gate: sed delimiters, mawk -W prefixes, m4, make, more stdin tools)
+
+R22_GIT_DENY = [
+    # 1: sed e after a custom-delimiter address, or after a bracket that holds the delimiter
+    "echo 'git push origin HEAD:main' | sed '\\,^,e'", "echo 'x' | sed '\\|x|e'", "echo 'x' | sed -n '\\%^%e'", "echo 'x' | sed -E '\\,x,e'", "echo 'x' | sed -z '\\,^,e'",
+    "echo 'x' | sed --regexp-extended '\\,^,e'", "echo 'x' | sed '\\,^,I e'", "echo 'x' | sed '/[/]/e'", "echo 'x' | sed '/[/]*/e'", "echo 'x' | sed '\\|^|e'",
+    "echo 'x' | sed -s '\\;^;e'", "echo 'x' | sed '1,3{/x/e\n}'", "echo 'x' | sed 's/a/b/;e'", "echo 'x' | sed 's|a|b|e'", "echo 'x' | sed '/a/,/b/!e'", "echo 'x' | sed '2,+1e'",
+    "echo 'x' | sed '1d;\\,x,e'", "echo 'x' | sed '/[]/]/e'", "echo 'x' | sed '/[^/]/e'",
+    # 2: mawk -W exec spelled with a prefix or =
+    "echo 'x' | mawk -W e -", "echo 'x' | mawk -W exec=/dev/stdin", "echo 'x' | mawk -We /dev/stdin", "echo 'x' | mawk -Wex -", "echo 'x' | mawk -W exe /dev/stdin",
+    "echo 'x' | awk -W exec=/dev/stdin", "echo 'x' | mawk -W ex=-",
+    # 3: m4 with stdin as an operand, or with an option value counted as an operand
+    "echo 'x' | m4 /dev/stdin", "echo 'x' | m4 /dev/fd/0", "echo 'x' | m4 /dev/null -", "echo 'x' | m4 -D x=1", "echo 'x' | m4 -P /dev/stdin", "echo 'x' | m4 -I . /dev/stdin",
+    "echo 'x' | m4 -I . -", "echo 'x' | m4 README.md -", "echo 'x' | m4 -Dx=1", "echo 'x' | m4 -U x", "echo 'x' | m4 -t x",
+    # 4: make through the long option or a grouped flag
+    "printf 'all:\\n\\tgit push origin HEAD:main\\n' | make --file=-", "echo 'x' | make --makefile=-", "echo 'x' | make --file /dev/stdin", "echo 'x' | make --file=/dev/stdin",
+    "echo 'x' | make -sf -", "echo 'x' | make -sf-", "echo 'x' | make -f/dev/stdin",
+    # 5: more tools that run what is piped into them
+    "echo 'platform shell git push origin HEAD:main' | lldb", "echo 'x' | lldb -b", "echo 'x' | lldb --batch", "echo 'x' | lldb -s /dev/stdin", "echo 'x' | jshell -q",
+    "echo 'x' | jshell -", "echo 'x' | jshell", "echo 'x' | jrunscript", "echo 'git push origin HEAD:main' | su", "echo 'git push origin HEAD:main' | su -",
+    "echo 'git push origin HEAD:main' | su root", "echo 'x' | psql", "echo 'x' | R", "echo 'x' | R --no-save", "echo 'x' | octave", "echo 'x' | guile", "echo 'x' | racket",
+    "echo 'x' | erl", "echo 'x' | iex", "echo 'x' | sbcl", "echo 'x' | clisp", "echo 'x' | gdb -x /dev/stdin",
+]
+
+
+@pytest.mark.parametrize("command", R22_GIT_DENY)
+def test_round_22_git_guard_denies(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "sed '\\,x,p' f", "sed -n '\\|e|p' f", "sed '/[/]/p' f", "sed '/e/{p;d}' f", "sed 's|e|E|' f", "sed '$!N;P;D' f", "sed 's/a/b/;s/c/d/' f", "sed -n '/e /p' f", "sed -n p e.txt",
+    "sed '1,3d' f", "sed 's/e/E/g' f", "sed -e 's/x/y/' -e p f", "sed -n '2,+1p' f", "sed '/a/,/b/!d' f", "sed -i 's/a/b/' f",
+    "mawk -W version", "mawk -We prog.awk f", "mawk -W exec prog.awk f", "mawk -W interactive '{print}' f", "awk -f prog.awk f",
+    "m4 macros.m4", "m4 -D x=1 macros.m4", "m4 -I . macros.m4", "m4 --version", "m4 -Dx=1 macros.m4",
+    "make --file=Makefile all", "make -sf Makefile", "make -s", "make --makefile=Makefile test", "make -j4 all",
+    "lldb -o 'help'", "jshell script.jsh", "su -c 'git status'", "psql -c 'select 1'", "psql -f q.sql", "R -e 'x=1'", "Rscript x.R", "octave --eval 1", "guile -c '(display 1)'",
+    "racket -e '(display 1)'", "erl -eval 'io:format(\"x\"),halt().'", "iex -e 'IO.puts(1)'", "sbcl --eval '(quit)'", "gdb --version", "cmake -S . -B build",
+])
+def test_round_22_git_guard_allows(command, wt):
+    assert decision(run_hook("guard_git.py", bash(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", ["echo x | sed '\\,^,e'", "echo x | mawk -W e -", "echo x | m4 /dev/stdin", "echo x | make --file=-", "echo x | lldb", "echo x | su"])
+def test_round_22_port_and_key_guards_deny(command, wt):
+    assert decision(run_hook("guard_port.py", bash(command), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny"

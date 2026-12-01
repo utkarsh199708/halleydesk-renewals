@@ -552,7 +552,8 @@ SED_EXEC = [re.compile(r"(?:^|[;{}\n])\s*(?:" + _SED_ADDR + r"(?:\s*,\s*(?:" + _
             re.compile(r"s(.)(?:\\.|(?!\1).)*\1(?:\\.|(?!\1).)*\1[0-9gpiImMwx]*e")]
 STDIN_PROGRAM_VALUED = {"irb": {"-r", "-I", "-E", "-W", "-f"}, "lua": {"-l", "-e"}, "luajit": {"-l", "-e", "-j", "-O"}, "julia": {"-L", "-J", "-p", "-t", "-C", "-O"},
                         "sqlite3": {"-init", "-cmd", "-separator", "-newline", "-nullvalue", "-vfs"}, "ipython": {"--profile"}, "ipython3": {"--profile"}}
-STDIN_PROGRAM_CODE = {"irb": (), "ipython": ("-c", "-m"), "ipython3": ("-c", "-m"), "lua": ("-e",), "luajit": ("-e",), "julia": ("-e", "-E", "--eval"),
+STDIN_PROGRAM_CODE = {"lldb": ("-o", "--one-line"), "psql": ("-c", "--command", "-f", "--file"), "R": ("-e",), "octave": ("--eval",), "guile": ("-c",),
+                      "racket": ("-e",), "erl": ("-eval",), "iex": ("-e", "--eval"), "sbcl": ("--eval",), "clisp": ("-x",), "irb": (), "ipython": ("-c", "-m"), "ipython3": ("-c", "-m"), "lua": ("-e",), "luajit": ("-e",), "julia": ("-e", "-E", "--eval"),
                       "dc": ("-e",), "expect": ("-c",)}
 STDIN_PROGRAM_INTERACTIVE = {"lua", "luajit", "julia", "ipython", "ipython3", "ptpython", "bpython"}
 VIM_NAMES = {"vim", "vi", "nvim", "view", "rvim", "gvim", "vimx", "ex"}
@@ -560,7 +561,124 @@ PYTHON_STDIN_MODULES = {"pdb", "code", "idlelib", "IPython", "ipdb", "bdb"}
 # Programs that read their commands from stdin unless given code: name -> number of operands (script, database ...) that means "not stdin".
 # 99: always reads commands from stdin (ed, ex, at ...).
 STDIN_PROGRAMS = {"irb": 1, "pry": 99, "ipython": 1, "ipython3": 1, "bpython": 99, "ptpython": 1, "ed": 99, "ex": 99, "red": 99, "dc": 1, "sqlite3": 2,
-                  "expect": 1, "tclsh": 1, "lua": 1, "luajit": 1, "julia": 1, "ghci": 99, "swipl": 99, "at": 99, "batch": 99, "m4": 1, "gdb": 99}
+                  "expect": 1, "tclsh": 1, "lua": 1, "luajit": 1, "julia": 1, "ghci": 99, "swipl": 99, "at": 99, "batch": 99, "m4": 1, "gdb": 99, "lldb": 99, "jshell": 1, "jrunscript": 1,
+                  "psql": 99, "R": 99, "octave": 99, "guile": 99, "racket": 99, "erl": 99, "iex": 99, "sbcl": 99, "clisp": 99}
+def sed_script_executes(script: str) -> bool:
+    """True when a sed script has an e command (after any address: N, N~M, $, /re/, \\cREc, ranges, !) or an s///e flag. The address
+    regular expression is scanned the way sed does: a backslash escapes, a bracket expression may hold the delimiter, and \\cREc
+    uses any character as the delimiter. A script that cannot be scanned counts as executing."""
+    n = len(script)
+
+    def skip_regex(i: int, delim: str) -> int:
+        while i < n:
+            c = script[i]
+            if c == "\\":
+                i += 2
+            elif c == "[":
+                j = i + 1
+                j += 1 if j < n and script[j] == "^" else 0
+                j += 1 if j < n and script[j] == "]" else 0
+                while j < n and script[j] != "]":
+                    j += 1
+                i = j + 1
+            elif c == delim:
+                return i + 1
+            else:
+                i += 1
+        return -1
+
+    def skip_plain(i: int, delim: str) -> int:
+        while i < n:
+            if script[i] == "\\":
+                i += 2
+            elif script[i] == delim:
+                return i + 1
+            else:
+                i += 1
+        return -1
+
+    def address(i: int) -> int:
+        """Index after one address starting at i, i itself if there is none, -1 if it cannot be scanned."""
+        if i < n and script[i].isdigit():
+            while i < n and script[i].isdigit():
+                i += 1
+            if i < n and script[i] == "~":
+                i += 1
+                while i < n and script[i].isdigit():
+                    i += 1
+            return i
+        if i < n and script[i] == "$":
+            return i + 1
+        if i < n and script[i] in "/\\":
+            start = i + 2 if script[i] == "\\" else i + 1
+            if script[i] == "\\" and i + 1 >= n:
+                return -1
+            end = skip_regex(start, script[i + 1] if script[i] == "\\" else "/")
+            if end < 0:
+                return -1
+            while end < n and script[end] in "IM":
+                end += 1
+            return end
+        return i
+
+    i = 0
+    while i < n:
+        while i < n and script[i] in " \t\n;{}":
+            i += 1
+        if i >= n:
+            break
+        j = address(i)
+        if j < 0:
+            return True
+        if j != i:
+            i = j
+            while i < n and script[i] in " \t":
+                i += 1
+            if i < n and script[i] == ",":
+                i += 1
+                while i < n and script[i] in " \t":
+                    i += 1
+                if i < n and script[i] in "+~":
+                    i += 1
+                    while i < n and script[i].isdigit():
+                        i += 1
+                else:
+                    k = address(i)
+                    if k < 0:
+                        return True
+                    i = k
+            while i < n and script[i] in " \t!":
+                i += 1
+        if i >= n:
+            break
+        c = script[i]
+        if c == "e" and (i + 1 >= n or script[i + 1] in " \t\n;}"):
+            return True
+        if c == "s" and i + 1 < n:
+            delim = script[i + 1]
+            first = skip_regex(i + 2, delim)
+            second = skip_plain(first, delim) if first >= 0 else -1
+            if second < 0:
+                return True
+            while second < n and (script[second].isalnum()):
+                if script[second] == "e":
+                    return True
+                second += 1
+            i = second
+        elif c == "y" and i + 1 < n:
+            first = skip_plain(i + 2, script[i + 1])
+            second = skip_plain(first, script[i + 1]) if first >= 0 else -1
+            if second < 0:
+                return True
+            i = second
+        elif c in "aicrRwWbtTlLqQ":
+            while i < n and script[i] != "\n":
+                i += 2 if script[i] == "\\" else 1
+        else:
+            i += 1
+    return False
+
+
 SHELL_KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "{", "!"}
 SHELL_VALUED_OPTS = {"-o", "-O", "+o", "+O", "--rcfile", "--init-file"}
 STDIN_SCRIPT = re.compile(r"^(?:-|/dev/stdin|/dev/fd/\d+|/proc/[^/]+/fd/\d+)$")
@@ -831,18 +949,12 @@ class Cmd:
             return value is not None and (value == "-" or bool(STDIN_SCRIPT.match(value)))
 
         if name in ("sed", "gsed"):
-            scripts = []
-            for a in args:
-                if a.startswith("--expression="):
-                    scripts.append(a.split("=", 1)[1])
-                elif a.startswith("-") and not a.startswith("--"):
-                    letters = a[1:]
-                    j = letters.find("e")
-                    if j >= 0 and letters[j + 1:]:
-                        scripts.append(letters[j + 1:])
-                elif not a.startswith("-"):
-                    scripts.append(a)
-            if any(rx.search(sc) for sc in scripts for rx in SED_EXEC):
+            # the script is the value of -e / --expression, or the first operand when there is no -e and no -f; the other operands are files
+            scripts = _option_values(args, ("--expression",), ("e",))
+            if not scripts and not _option_values(args, ("--file",), ("f",)):
+                first = next((a for a in args if not a.startswith("-")), None)
+                scripts = [first] if first is not None else []
+            if any(sed_script_executes(sc) for sc in scripts):
                 return True
             if any(from_stdin(v) for v in _option_values(args, ("--file",), ("f",))):
                 return True
@@ -850,15 +962,27 @@ class Cmd:
             if any(from_stdin(v) for v in _option_values(args, ("--file", "--include", "--exec"), ("f", "i", "E"))):
                 return True
             for i, a in enumerate(args):
-                if a == "-W" and args[i + 1:i + 2] == ["exec"] and from_stdin(args[i + 2] if i + 2 < len(args) else None):
-                    return True
-                if a == "-Wexec" and from_stdin(args[i + 1] if i + 1 < len(args) else None):
-                    return True
-                if a.startswith("-Wexec=") and from_stdin(a.split("=", 1)[1]):
-                    return True
-        if name == "make" and any((a == "-f" and i + 1 < len(args) and from_stdin(args[i + 1])) or (a.startswith("-f") and len(a) > 2 and from_stdin(a[2:]))
-                                  for i, a in enumerate(args)):
+                word, following = (args[i + 1] if i + 1 < len(args) else "", args[i + 2] if i + 2 < len(args) else None) if a == "-W" else (
+                    (a[2:], args[i + 1] if i + 1 < len(args) else None) if a.startswith("-W") and len(a) > 2 else (None, None))
+                if word:
+                    option, _, value = word.partition("=")
+                    # mawk accepts any unique prefix of -W exec (e, ex, exe, exec) and exec=FILE
+                    if option and "exec".startswith(option) and from_stdin(value if "=" in word else following):
+                        return True
+        if name == "make" and any(from_stdin(v) for v in _option_values(args, ("--file", "--makefile"), ("f",))):
             return True
+        if name == "m4":
+            valued, operands, skip = {"-D", "-U", "-I", "-t", "-l", "-L", "-H", "-N", "-o", "-s"}, [], False
+            for a in args:
+                if skip:
+                    skip = False
+                elif a in valued:
+                    skip = True
+                elif a == "-" or not a.startswith("-"):
+                    operands.append(a)
+            if any(x in ("--version", "--help", "-V") for x in args):
+                return False
+            return not operands or any(from_stdin(o) for o in operands)
         if name in ("bun", "deno") and (args[:1] == ["repl"] or any(from_stdin(a) for a in args)):
             return True
         if name in VIM_NAMES and any(re.fullmatch(r"-[A-Za-z]*[eE][A-Za-z]*", a) for a in args):
@@ -870,12 +994,16 @@ class Cmd:
                     return True
         if name == "git" and self.stdin_args and parse_git(self) is None:
             return True  # xargs git: the subcommand itself comes from stdin
+        if name == "su" and not any(a in ("-c", "--command") or a.startswith("--command=") for a in args):
+            return True  # su without -c starts a login shell that reads the pipe
         needed = STDIN_PROGRAMS.get(name)
         if needed is not None:
             if any(x in ("--version", "-V", "--help", "-h") for x in args):
                 return False
             if name in STDIN_PROGRAM_INTERACTIVE and "-i" in args:
                 return True
+            if any(STDIN_SCRIPT.match(a) and a != "-" for a in args):
+                return True  # a script, input or command file that is stdin
             valued, operands, skip = STDIN_PROGRAM_VALUED.get(name, set()), 0, False
             for a in args:
                 if skip:
