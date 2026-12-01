@@ -92,12 +92,19 @@ def _readable(text: str) -> bool:
     return bool(squeezed) and squeezed not in PLACEHOLDERS
 
 
-def _scalar_text(value: Any) -> str | None:
-    """A field value as text when it is a string or a whole number; None for anything else (a list, a bool, an object)."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, (str, int)):
-        return str(value)
+def _scalar_text(value: Any, *, allow_number: bool = True) -> str | None:
+    """A field value as text when it is a string, or a whole number if ``allow_number``; else None.
+
+    A list, a bool, an object, a float and an integer too large to print (Python's digit limit)
+    are None. The id may be a number (read as text); the name never is.
+    """
+    if isinstance(value, str):
+        return value
+    if allow_number and isinstance(value, int) and not isinstance(value, bool):
+        try:
+            return str(value)
+        except ValueError:
+            return None
     return None
 
 
@@ -118,13 +125,14 @@ def is_empty_block(block: Any) -> bool:
 def clean_person(block: Any) -> dict[str, str] | None:
     """``{person_id, name, role}`` with a readable id and name and the role POSP or BQP, else None.
 
-    The id and name must be strings (a non-string value is never str()-coerced into an id or
-    name), readable after invisible characters are dropped, and within their length caps.
+    The name must be a string; the id may also be a whole number, which is read as text. Nothing
+    else (a bool, a float, a list, an object) is ever str()-coerced into an id or name. Both must
+    be readable after invisible characters are dropped, and within their length caps.
     """
     data = _as_mapping(block)
     if not data:
         return None
-    raw = {key: _scalar_text(data.get(key)) for key in FIELDS}
+    raw = {key: _scalar_text(data.get(key), allow_number=key == "person_id") for key in FIELDS}
     if raw["person_id"] is None or raw["name"] is None:
         return None
     # An oversized id or name is refused on the raw text, before it is normalized, printed or written back.
