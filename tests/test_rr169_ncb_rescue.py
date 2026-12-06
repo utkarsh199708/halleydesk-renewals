@@ -59,9 +59,9 @@ def _kabir_record(**vehicle_overrides):
         "vehicle": vehicle,
         "customer": {
             "customer_id": "V2-CUS-000003",
-            "full_name": "Kabir Sample",
+            "full_name": "Kabir Sampath",
             "mobile_e164": "+910000000103",
-            "email": "kabir.sample@example.com",
+            "email": "kabir.sampath@example.com",
             "preferred_language": "en",
             "whatsapp_opt_in": True,
             "opt_in_at": "2021-11-14T11:00:00+05:30",
@@ -127,7 +127,7 @@ def test_demo_customer_has_twelve_days_until_ncb_loss_and_rupee_stake():
 def test_lapsed_template_states_countdown_and_stake(make_renewal):
     record = _kabir_record()
     renewal = make_renewal(
-        owner_name="Kabir Sample",
+        owner_name="Kabir Sampath",
         owner_first_name="Kabir",
         expiry_date=record["policy"]["expiry_date"],
         record=record,
@@ -310,7 +310,7 @@ def test_rescue_path_allows_prices_while_ncb_keepable(conn, make_renewal):
 
     record = _kabir_record()
     renewal = make_renewal(
-        owner_name="Kabir Sample",
+        owner_name="Kabir Sampath",
         owner_first_name="Kabir",
         expiry_date=record["policy"]["expiry_date"],
         record=record,
@@ -333,7 +333,7 @@ async def test_break_in_link_offered_when_preissue_checks_on(conn, make_renewal,
     record = _kabir_record()
     assert preissue.check_break_in(record).ok is False
     renewal = make_renewal(
-        owner_name="Kabir Sample",
+        owner_name="Kabir Sampath",
         owner_first_name="Kabir",
         expiry_date=record["policy"]["expiry_date"],
         record=record,
@@ -352,7 +352,7 @@ async def test_break_in_link_offered_when_preissue_checks_on(conn, make_renewal,
 def test_issue_records_recovered_outcome(conn, make_renewal):
     record = _kabir_record()
     renewal = make_renewal(
-        owner_name="Kabir Sample",
+        owner_name="Kabir Sampath",
         owner_first_name="Kabir",
         expiry_date=record["policy"]["expiry_date"],
         record=record,
@@ -369,7 +369,7 @@ def test_issue_records_recovered_outcome(conn, make_renewal):
 def test_console_detail_exposes_ncb_rescue(client, make_renewal):
     record = _kabir_record()
     renewal = make_renewal(
-        owner_name="Kabir Sample",
+        owner_name="Kabir Sampath",
         owner_first_name="Kabir",
         expiry_date=record["policy"]["expiry_date"],
         record=record,
@@ -389,7 +389,7 @@ def test_seeded_kabir_matches_demo_moment(conn):
     from app import seed
 
     seed.reset()
-    row = conn.execute("SELECT * FROM renewals WHERE owner_name = ?", ("Kabir Sample",)).fetchone()
+    row = conn.execute("SELECT * FROM renewals WHERE owner_name = ?", ("Kabir Sampath",)).fetchone()
     assert row is not None
     record = db.from_json(row["record"], {})
     view = ncb_rescue.facts(record, state=row["state"])
@@ -408,7 +408,7 @@ def test_seeded_kabir_matches_demo_moment(conn):
 def test_reminder_preview_for_lapsed_includes_countdown(make_renewal):
     record = _kabir_record()
     renewal = make_renewal(
-        owner_name="Kabir Sample",
+        owner_name="Kabir Sampath",
         owner_first_name="Kabir",
         expiry_date=record["policy"]["expiry_date"],
         record=record,
