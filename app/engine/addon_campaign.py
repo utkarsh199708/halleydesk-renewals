@@ -161,7 +161,10 @@ def vehicle_class_for(record: Mapping[str, Any]) -> str:
             return "two_wheeler"
         if price > TWO_WHEELER_EV_PRICE_MAX:
             return "private_car"
-        if looks_two_wheeler:
+        # Missing/zero price: zero-cc electrics without a car token are two-wheelers.
+        # Passenger EVs in this feed usually carry a high ex_showroom_price or a car token
+        # (nexon, hatch, …); defaulting them to private_car misprices plain EV scooters.
+        if not looks_car:
             return "two_wheeler"
     return "private_car"
 

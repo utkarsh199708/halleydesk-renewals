@@ -267,6 +267,26 @@ def test_cover_kind_uses_vehicle_class(conn, make_renewal) -> None:
         )
         == "two_wheeler"
     )
+    assert (
+        addon_campaign.vehicle_class_for(
+            {"vehicle": {"make": "Hero", "model": "Vida V1", "fuel": "electric", "cubic_capacity": 0}}
+        )
+        == "two_wheeler"
+    )
+    # Unknown zero-cc EV with no price and no car token → two_wheeler (not occupant/car).
+    assert (
+        addon_campaign.vehicle_class_for(
+            {"vehicle": {"make": "Unknown", "model": "X1", "fuel": "electric", "cubic_capacity": 0}}
+        )
+        == "two_wheeler"
+    )
+    # Passenger EV still classifies as car via token even when price is missing.
+    assert (
+        addon_campaign.vehicle_class_for(
+            {"vehicle": {"make": "Tata", "model": "Nexon EV", "fuel": "electric", "cubic_capacity": 0}}
+        )
+        == "private_car"
+    )
     # Ambiguous English make words must not force pillion on a car.
     assert (
         addon_campaign.vehicle_class_for(
