@@ -296,12 +296,14 @@ def test_console_detail_route_still_loads_renewal(client, make_renewal, monkeypa
     assert "subject to the insurer" in "\n".join(body["connected_car"]["lines"]).lower()
 
 
-def test_hindi_reminder_keeps_connected_car_lines(conn, make_renewal, monkeypatch) -> None:
+@pytest.mark.parametrize("language", ["hi", "mr"])
+def test_localised_reminder_keeps_connected_car_lines(conn, make_renewal, monkeypatch, language: str) -> None:
+    """RR-178: utility hi/mr rebuild must keep connected_car_lines (not only English/marketing)."""
     monkeypatch.setenv(connected_car.FLAG_ENV, "1")
     monkeypatch.setattr(templates.clock, "today", lambda: TODAY)
     monkeypatch.setattr(connected_car.clock, "today", lambda: TODAY)
     row = make_renewal(
-        language="hi",
+        language=language,
         record={"_demo": {"connected_car": {
             "oem": "Demo OEM connected programme (sample)",
             "programme_id": "demo-oem-payd-phyd-2026",
