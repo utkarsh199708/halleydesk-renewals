@@ -8,7 +8,7 @@ Cross-repo contract for the four-layer add-on campaign on WhatsApp. Renewals own
 
 | Acceptance | Where |
 |---|---|
-| Campaign targets existing third-party-only customers of the issuing insurer | `app/engine/addon_campaign.py` `list_targets` / `eligible` |
+| Campaign targets existing third-party-only customers of the issuing insurer | `app/engine/addon_campaign.py` `list_targets` / `eligible`; demo TP rows via `import_demo_targets` on the console targets/send APIs (not in the 60-row feed) |
 | YES reply creates a Section II endorsement case with date and time | `handle_yes_no_text` / `section_ii:yes` → `prepare_accept` then `deliver_section_ii` outside the inbound write lock → `complete_accept` / `persist_section_ii` |
 | Halley does not invent or set the premium | `app/data/section_ii_premiums.json` only; refused if missing |
 | Sends do not go live until WhatsApp is out of mock mode | `whatsapp_in_mock_mode()`; default channel is simulator; Cloud loopback counts as mock |

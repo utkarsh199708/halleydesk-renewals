@@ -35,6 +35,9 @@ class SendBody(BaseModel):
 def targets(insurer_code: str | None = None) -> JSONResponse:
     conn = db.connect()
     try:
+        with db.transaction(conn):
+            # Demo TP-only rows live outside the 60-renewal feed; import once when the panel opens.
+            seeded = addon_campaign.import_demo_targets(conn)
         rows = addon_campaign.list_targets(conn, insurer_code=insurer_code or None)
     finally:
         conn.close()
@@ -44,6 +47,7 @@ def targets(insurer_code: str | None = None) -> JSONResponse:
             "insurer_code": insurer_code,
             "count": len(rows),
             "targets": rows,
+            "demo_targets_added": seeded,
         },
         headers=NO_STORE,
     )
@@ -54,6 +58,7 @@ def send(body: SendBody) -> JSONResponse:
     conn = db.connect()
     try:
         with db.transaction(conn):
+            addon_campaign.import_demo_targets(conn)
             result = addon_campaign.send_campaign(
                 conn,
                 insurer_code=body.insurer_code,
