@@ -58,18 +58,19 @@ _TWO_WHEELER_TOKENS = (
     "two wheeler",
     "2 wheeler",
 )
+# Unambiguous EV two-wheeler OEM makes (match against make only).
 _TWO_WHEELER_EV_MAKES = (
     "ola",
     "ather",
-    "chetak",
-    "vida",
-    "iqube",
     "okaya",
     "revolt",
     "ultraviolette",
-    "simple",
-    "matter",
-    "pure",
+)
+# Product names that appear as model (or make+model), not as a generic English word.
+_TWO_WHEELER_EV_MODELS = (
+    "chetak",
+    "iqube",
+    "vida",
 )
 _PRIVATE_CAR_TOKENS = (
     "hatch",
@@ -139,18 +140,29 @@ def vehicle_class_for(record: Mapping[str, Any]) -> str:
     cc = int(vehicle.get("cubic_capacity") or 0)
     price = int(vehicle.get("ex_showroom_price") or 0)
 
-    if _has_word_token(label, _TWO_WHEELER_TOKENS) or _has_word_token(make, _TWO_WHEELER_EV_MAKES):
+    looks_two_wheeler = (
+        _has_word_token(label, _TWO_WHEELER_TOKENS)
+        or _has_word_token(make, _TWO_WHEELER_EV_MAKES)
+        or _has_word_token(label, _TWO_WHEELER_EV_MODELS)
+    )
+    looks_car = _has_word_token(label, _PRIVATE_CAR_TOKENS)
+
+    if looks_two_wheeler and not looks_car:
         return "two_wheeler"
-    if _has_word_token(label, _PRIVATE_CAR_TOKENS):
+    if looks_car and not looks_two_wheeler:
         return "private_car"
     if 0 < cc <= TWO_WHEELER_CC_MAX:
         return "two_wheeler"
-    # Electric two-wheelers (Ola / Ather / …) often store cubic_capacity 0.
+    if cc > TWO_WHEELER_CC_MAX:
+        return "private_car"
+    # Electric two-wheelers often store cubic_capacity 0 (and sometimes omit price).
     if fuel == "electric" and cc == 0:
         if 0 < price <= TWO_WHEELER_EV_PRICE_MAX:
             return "two_wheeler"
         if price > TWO_WHEELER_EV_PRICE_MAX:
             return "private_car"
+        if looks_two_wheeler:
+            return "two_wheeler"
     return "private_car"
 
 

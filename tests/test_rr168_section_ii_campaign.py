@@ -254,6 +254,26 @@ def test_cover_kind_uses_vehicle_class(conn, make_renewal) -> None:
     assert addon_campaign.cover_kind_for(json.loads(big_bike["record"])) == "pillion"
     assert addon_campaign.cover_kind_for(json.loads(ola["record"])) == "pillion"
     assert addon_campaign.cover_kind_for(json.loads(ather["record"])) == "pillion"
+    # Model product names (not only make) classify EV scooters even with no price.
+    assert (
+        addon_campaign.vehicle_class_for(
+            {"vehicle": {"make": "Bajaj", "model": "Chetak", "fuel": "electric", "cubic_capacity": 0}}
+        )
+        == "two_wheeler"
+    )
+    assert (
+        addon_campaign.vehicle_class_for(
+            {"vehicle": {"make": "TVS", "model": "iQube", "fuel": "Electric", "cubic_capacity": 0}}
+        )
+        == "two_wheeler"
+    )
+    # Ambiguous English make words must not force pillion on a car.
+    assert (
+        addon_campaign.vehicle_class_for(
+            {"vehicle": {"make": "Simple", "model": "City Hatch", "cubic_capacity": 1199}}
+        )
+        == "private_car"
+    )
     # Unanchored "car" / "bike" must not flip unrelated names.
     assert addon_campaign.vehicle_class_for({"vehicle": {"make": "Macaron", "model": "Tour", "cubic_capacity": 1199}}) == "private_car"
     assert addon_campaign.vehicle_class_for({"vehicle": {"make": "Sample", "model": "Bikeway Sedan", "cubic_capacity": 1199}}) == "private_car"
