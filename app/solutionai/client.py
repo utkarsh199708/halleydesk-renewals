@@ -232,8 +232,19 @@ def _store_case(
     )
 
 
-def _existing(conn: sqlite3.Connection, key: str) -> SectionIIEndorsementResult | None:
-    """Lookup by idempotency_key across the full inbox (not a recent-N window)."""
+def existing_section_ii(
+    conn: sqlite3.Connection, request: SectionIIEndorsementRequest | str
+) -> SectionIIEndorsementResult | None:
+    """Lookup by idempotency_key across the full inbox (not a recent-N window).
+
+    Pass a request or the raw key. Call this before ``deliver_section_ii`` so a
+    repeated YES does not POST again when the local case already exists.
+    """
+    key = (
+        request
+        if isinstance(request, str)
+        else str(request.payload()["idempotency_key"])
+    )
     candidate = conn.execute(
         "SELECT case_id, effective_at, transport, premium_inr, endorsement_type, payload "
         "FROM solutionai_cases WHERE json_extract(payload, '$.idempotency_key') = ? "
@@ -252,10 +263,15 @@ def _existing(conn: sqlite3.Connection, key: str) -> SectionIIEndorsementResult 
     )
 
 
+def _existing(conn: sqlite3.Connection, key: str) -> SectionIIEndorsementResult | None:
+    return existing_section_ii(conn, key)
+
+
 def deliver_section_ii(request: SectionIIEndorsementRequest) -> SectionIIEndorsementResult:
     """Mint or fetch the case from SolutionAI without touching the caller's DB transaction.
 
     Safe to call while no write transaction is open. Persisting is ``persist_section_ii``.
+    Callers should prefer ``existing_section_ii`` first when a connection is available.
     """
     payload = request.payload()
     if uses_http():

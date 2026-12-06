@@ -273,6 +273,13 @@ def test_cover_kind_uses_vehicle_class(conn, make_renewal) -> None:
         )
         == "two_wheeler"
     )
+    # OEM make token in the model field still classifies as two-wheeler.
+    assert (
+        addon_campaign.vehicle_class_for(
+            {"vehicle": {"make": "EV Co", "model": "Ola S1 Air", "fuel": "electric", "cubic_capacity": 0}}
+        )
+        == "two_wheeler"
+    )
     # Unknown zero-cc EV with no price and no car token → two_wheeler (not occupant/car).
     assert (
         addon_campaign.vehicle_class_for(
@@ -341,6 +348,31 @@ def test_idempotency_lookup_is_not_capped_at_fifty(conn, make_renewal) -> None:
         )
         sai.create_section_ii_endorsement(conn, filler)
     again = sai.create_section_ii_endorsement(conn, request)
+    assert again.duplicate is True
+    assert again.case_id == first.case_id
+
+
+def test_resolve_pending_skips_http_when_local_case_exists(conn, make_renewal, monkeypatch) -> None:
+    """Repeated YES must not POST again once the local inbox already has the idempotency key."""
+    from app.solutionai import client as sai
+
+    renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-SKIP-HTTP")
+    with db.transaction(conn):
+        assert addon_campaign.send_offer(conn, renewal["id"])["sent"] is True
+    pending = addon_campaign.prepare_accept(conn, renewal["id"], via="text", text="YES")
+    assert pending is not None
+    first = sai.create_section_ii_endorsement(conn, pending.request)
+
+    calls: list[str] = []
+
+    def boom(request):  # noqa: ANN001
+        calls.append("http")
+        raise AssertionError("deliver_section_ii must not run when a local case exists")
+
+    monkeypatch.setattr(addon_campaign, "deliver_section_ii", boom)
+    monkeypatch.setattr(sai, "deliver_section_ii", boom)
+    again = addon_campaign.resolve_pending_accept_delivery(conn, pending)
+    assert calls == []
     assert again.duplicate is True
     assert again.case_id == first.case_id
 

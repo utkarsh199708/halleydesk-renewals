@@ -838,7 +838,9 @@ async def handle_inbound(
             # RR-168: SolutionAI delivery runs outside the inbound write lock (PRD 11.4).
             pending_sii = section_ii.take_pending_accept()
             if pending_sii is not None:
-                result = section_ii.deliver_section_ii(pending_sii.request)
+                # Prefer a prior local case; HTTP/mock delivery runs only when needed,
+                # still outside the inbound write lock (PRD 11.4).
+                result = section_ii.resolve_pending_accept_delivery(conn, pending_sii)
                 with db.transaction(conn):
                     section_ii.complete_accept(conn, pending_sii, result)
             if turn is not None:

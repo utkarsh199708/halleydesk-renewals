@@ -28,6 +28,7 @@ from app.solutionai import (
     SectionIIEndorsementRequest,
     SectionIIEndorsementResult,
     deliver_section_ii,
+    existing_section_ii,
     persist_section_ii,
     whatsapp_in_mock_mode,
 )
@@ -142,7 +143,8 @@ def vehicle_class_for(record: Mapping[str, Any]) -> str:
 
     looks_two_wheeler = (
         _has_word_token(label, _TWO_WHEELER_TOKENS)
-        or _has_word_token(make, _TWO_WHEELER_EV_MAKES)
+        # OEM makes may land in make or model depending on the feed.
+        or _has_word_token(label, _TWO_WHEELER_EV_MAKES)
         or _has_word_token(label, _TWO_WHEELER_EV_MODELS)
     )
     looks_car = _has_word_token(label, _PRIVATE_CAR_TOKENS)
@@ -632,9 +634,23 @@ def complete_accept(
     )
 
 
+def resolve_pending_accept_delivery(
+    conn: sqlite3.Connection, pending: PendingSectionIIAccept
+) -> SectionIIEndorsementResult:
+    """Return a prior local case when present; otherwise deliver outside the caller's write lock.
+
+    Call this after the inbound ``BEGIN IMMEDIATE`` commits so HTTP never holds that lock.
+    Prefer ``existing_section_ii`` so a repeated YES does not POST again.
+    """
+    prior = existing_section_ii(conn, pending.request)
+    if prior is not None:
+        return prior
+    return deliver_section_ii(pending.request)
+
+
 def finish_pending_accept(conn: sqlite3.Connection, pending: PendingSectionIIAccept) -> None:
     """Deliver to SolutionAI (no caller lock required) then persist under ``conn``'s transaction."""
-    result = deliver_section_ii(pending.request)
+    result = resolve_pending_accept_delivery(conn, pending)
     complete_accept(conn, pending, result)
 
 
