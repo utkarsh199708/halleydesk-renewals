@@ -1,0 +1,173 @@
+{
+  "_about": "RR-168 demo seed: existing third-party-only customers used by the Section II WhatsApp campaign. Not part of the v2.0 contract. Dates rebase from _demo.expires_in_days like the main feed.",
+  "items": [
+    {
+      "renewal_id": "V2-RNW-SII-0001",
+      "policy": {
+        "policy_number": "DEMO-TATA_AIG-2025-880101",
+        "insurer_code": "TATA_AIG",
+        "cover_type": "third_party",
+        "start_date": "2025-12-26",
+        "expiry_date": "2026-12-25",
+        "idv": 0,
+        "premium_total": 6941,
+        "ncb_percent": 0,
+        "addons": [],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": null
+      },
+      "vehicle": {
+        "registration_number": "XX00AB0001",
+        "make": "Sample Motors",
+        "model": "Sample Hatch",
+        "variant": "Base",
+        "fuel": "Petrol",
+        "cubic_capacity": 1197,
+        "manufacture_year": 2021,
+        "registration_date": "2021-06-18",
+        "rto_code": "XX00",
+        "ex_showroom_price": 650000
+      },
+      "customer": {
+        "customer_id": "V2-CUS-SII-0001",
+        "full_name": "Sample Owner 61",
+        "mobile_e164": "+910000000161",
+        "email": "sample.owner.61@example.com",
+        "preferred_language": "en",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2021-06-18T12:00:00+05:30",
+        "opt_in_source": "dealer sale form (sample)"
+      },
+      "dealer": {
+        "dealer_code": "DLR-014",
+        "dealer_name": "Demo Motors Dwarka (sample dealer)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": ["TATA_AIG", "HDFC_ERGO", "ICICI_LOMBARD"]
+      },
+      "kyc": {"status": "on_record"},
+      "_demo": {
+        "expires_in_days": 180,
+        "scenario": "section_ii_tp_car",
+        "state_at_reset": "due",
+        "window_at_reset": "never",
+        "flags": ["section_ii_campaign"],
+        "closed_reason": null,
+        "story": "Third-party-only sample hatch with Tata AIG. Section II occupant campaign demo (RR-168)."
+      }
+    },
+    {
+      "renewal_id": "V2-RNW-SII-0002",
+      "policy": {
+        "policy_number": "DEMO-HDFC_ERGO-2025-880202",
+        "insurer_code": "HDFC_ERGO",
+        "cover_type": "third_party",
+        "start_date": "2025-12-26",
+        "expiry_date": "2026-12-25",
+        "idv": 0,
+        "premium_total": 7120,
+        "ncb_percent": 0,
+        "addons": [],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": null
+      },
+      "vehicle": {
+        "registration_number": "XX00AB0002",
+        "make": "Sample Motors",
+        "model": "Sample Scooter",
+        "variant": "Base",
+        "fuel": "Petrol",
+        "cubic_capacity": 110,
+        "manufacture_year": 2023,
+        "registration_date": "2023-03-04",
+        "rto_code": "XX00",
+        "ex_showroom_price": 78000
+      },
+      "customer": {
+        "customer_id": "V2-CUS-SII-0002",
+        "full_name": "Sample Owner 62",
+        "mobile_e164": "+910000000162",
+        "email": "sample.owner.62@example.com",
+        "preferred_language": "en",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2023-03-04T10:30:00+05:30",
+        "opt_in_source": "dealer sale form (sample)"
+      },
+      "dealer": {
+        "dealer_code": "DLR-014",
+        "dealer_name": "Demo Motors Dwarka (sample dealer)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": ["HDFC_ERGO", "BAJAJ_ALLIANZ", "TATA_AIG"]
+      },
+      "kyc": {"status": "on_record"},
+      "_demo": {
+        "expires_in_days": 150,
+        "scenario": "section_ii_tp_two_wheeler",
+        "state_at_reset": "due",
+        "window_at_reset": "never",
+        "flags": ["section_ii_campaign"],
+        "closed_reason": null,
+        "story": "Third-party-only sample scooter with HDFC ERGO. Section II pillion campaign demo (RR-168)."
+      }
+    },
+    {
+      "renewal_id": "V2-RNW-SII-0003",
+      "policy": {
+        "policy_number": "DEMO-ICICI_LOMBARD-2025-880303",
+        "insurer_code": "ICICI_LOMBARD",
+        "cover_type": "third_party",
+        "start_date": "2025-12-26",
+        "expiry_date": "2026-12-25",
+        "idv": 0,
+        "premium_total": 7055,
+        "ncb_percent": 0,
+        "addons": [],
+        "claims_in_term": 0,
+        "last_claim_month": null,
+        "financier": null
+      },
+      "vehicle": {
+        "registration_number": "XX00AB0003",
+        "make": "Sample Motors",
+        "model": "Sample Hatch",
+        "variant": "Sport",
+        "fuel": "Petrol",
+        "cubic_capacity": 1197,
+        "manufacture_year": 2020,
+        "registration_date": "2020-09-12",
+        "rto_code": "XX00",
+        "ex_showroom_price": 780000
+      },
+      "customer": {
+        "customer_id": "V2-CUS-SII-0003",
+        "full_name": "Sample Owner 63",
+        "mobile_e164": "+910000000163",
+        "email": "sample.owner.63@example.com",
+        "preferred_language": "en",
+        "whatsapp_opt_in": true,
+        "opt_in_at": "2020-09-12T15:00:00+05:30",
+        "opt_in_source": "dealer sale form (sample)"
+      },
+      "dealer": {
+        "dealer_code": "DLR-021",
+        "dealer_name": "Demo Motors South (sample dealer)",
+        "city": "Sample City",
+        "brand_tier": "passenger",
+        "workshop_cashless_insurers": ["ICICI_LOMBARD", "HDFC_ERGO", "TATA_AIG"]
+      },
+      "kyc": {"status": "on_record"},
+      "_demo": {
+        "expires_in_days": 120,
+        "scenario": "section_ii_tp_car",
+        "state_at_reset": "due",
+        "window_at_reset": "never",
+        "flags": ["section_ii_campaign"],
+        "closed_reason": null,
+        "story": "Third-party-only sample hatch with ICICI Lombard. Section II occupant campaign demo (RR-168)."
+      }
+    }
+  ]
+}

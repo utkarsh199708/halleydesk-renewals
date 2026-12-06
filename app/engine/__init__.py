@@ -15,6 +15,7 @@ import logging
 from app.engine import handlers  # noqa: F401  (registers the taps of the main journey)
 
 _MORE = "app.engine.handlers_more"
+_CAMPAIGN = "app.engine.addon_campaign"
 
 if importlib.util.find_spec(_MORE) is not None:
     try:
@@ -22,4 +23,12 @@ if importlib.util.find_spec(_MORE) is not None:
     except Exception:
         logging.getLogger("renewals.engine").exception(
             "The extra tap handlers in app/engine/handlers_more.py could not be loaded. The main journey still works."
+        )
+
+if importlib.util.find_spec(_CAMPAIGN) is not None:
+    try:
+        importlib.import_module(_CAMPAIGN)  # RR-168: Section II Yes/No taps
+    except Exception:
+        logging.getLogger("renewals.engine").exception(
+            "The Section II campaign handlers in app/engine/addon_campaign.py could not be loaded."
         )

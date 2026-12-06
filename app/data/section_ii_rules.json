@@ -1,0 +1,20 @@
+{
+  "_about": "RR-168 configurable mid-term Section II rules. Wording is from secondary summaries of IRDAI/CIR/MOT/10/2026 (TaxByKK, Business Standard, Times of India). Do NOT treat these as live compliance rules until the official circular PDF and annexure are confirmed (see docs/contracts/solutionai-section-ii.md).",
+  "circular_ref": "IRDAI/CIR/MOT/10/2026",
+  "effective_from": "2026-12-15",
+  "confirmed_against_official_pdf": false,
+  "rules": {
+    "mid_term_add_allowed": true,
+    "same_issuing_insurer_only": true,
+    "eligible_cover_types": ["third_party"],
+    "effective_from": "endorsement_datetime",
+    "owner_pa_company_owned_refused": true,
+    "owner_pa_one_vehicle_only": true,
+    "notes": [
+      "Existing third-party customers may add Section II mid-term only through the insurer that issued the cover.",
+      "Endorsement is effective from the date and time recorded when the YES reply creates the case.",
+      "Owner personal accident cannot be given where a company or firm owns the vehicle (secondary summary — confirm).",
+      "An owner with several vehicles needs owner PA on one only (secondary summary — confirm)."
+    ]
+  }
+}

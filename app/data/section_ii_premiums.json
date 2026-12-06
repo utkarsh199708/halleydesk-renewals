@@ -1,0 +1,27 @@
+{
+  "_about": "RR-168: Section II (occupant / pillion) premiums supplied by each issuing insurer. Halley never invents or prices these figures — every send and every SolutionAI case copies the insurer amount verbatim. Amounts are whole rupees including GST as the insurer quotes them for the demo. Replace with the insurer's live schedule before go-live. PENDING confirmation against each insurer wording and IRDAI/CIR/MOT/10/2026.",
+  "cover_kinds": {
+    "occupant": {
+      "label": "Occupant personal accident (Section II)",
+      "short_label": "occupant cover",
+      "vehicle_classes": ["private_car"]
+    },
+    "pillion": {
+      "label": "Pillion personal accident (Section II)",
+      "short_label": "pillion cover",
+      "vehicle_classes": ["two_wheeler"]
+    }
+  },
+  "by_insurer": {
+    "BAJAJ_ALLIANZ": {"occupant": 750, "pillion": 350},
+    "HDFC_ERGO": {"occupant": 799, "pillion": 375},
+    "ICICI_LOMBARD": {"occupant": 820, "pillion": 390},
+    "TATA_AIG": {"occupant": 775, "pillion": 360},
+    "SBI_GENERAL": {"occupant": 740, "pillion": 340},
+    "DIGIT_GENERAL": {"occupant": 760, "pillion": 355},
+    "ROYAL_SUNDARAM": {"occupant": 785, "pillion": 370},
+    "CHOLA_MS": {"occupant": 745, "pillion": 345},
+    "NEW_INDIA": {"occupant": 720, "pillion": 330},
+    "IFFCO_TOKIO": {"occupant": 730, "pillion": 335}
+  }
+}

@@ -340,6 +340,9 @@ async def _drive(cast: _Cast, scenario: str, renewal_id: int) -> None:
     """The scripted journey of one scenario of PRD section 13."""
     if scenario in ("hero_english", "no_consent"):
         return  # Rohan and Leela: nothing is sent
+    # RR-168: Section II campaign targets stay at due with no scripted conversation.
+    if scenario.startswith("section_ii_"):
+        return
     if scenario == "hero_hinglish":
         cast.reminders(renewal_id, 3)
     elif scenario == "lapsed":
@@ -441,6 +444,8 @@ def _build_inner(*, empty_first: bool) -> dict[str, Any]:
                 if empty_first:
                     _empty(conn)
                 import_due(conn)
+                # RR-168 Section II demo targets are not part of the 60-row feed; the
+                # campaign console API imports them on demand (keeps cast/background counts stable).
             background = _build_background(conn, reset_at)
             cast = _build_cast(conn, reset_at)
         finally:

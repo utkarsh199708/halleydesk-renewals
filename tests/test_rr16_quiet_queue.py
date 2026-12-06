@@ -99,7 +99,8 @@ def waiting(conn, make_renewal, quiet_nights, late_schedule) -> dict:
 
 
 def test_the_queue_is_one_new_table(conn) -> None:
-    assert "reminder_queue" in db.TABLES and len(db.TABLES) == 10  # RR-75 added the tenth
+    assert "reminder_queue" in db.TABLES
+    assert len(db.TABLES) == 12  # RR-75 grievances; RR-168 addon_campaign_offers + solutionai_cases
     columns = {item["name"] for item in conn.execute("PRAGMA table_info(reminder_queue)")}
     assert {"id", "renewal_id", "step", "status", "queued_by", "queued_at", "release_at", "done_at", "outcome",
             "message_id"} <= columns

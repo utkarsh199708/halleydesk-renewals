@@ -178,8 +178,9 @@ def test_clock_keeps_the_india_date_near_midnight():
 # --------------------------------------------------------------------------
 
 # Eight tables in the first build; RR-16 added the ninth, the queue for reminders held by quiet hours; RR-75 the tenth, grievances.
+# RR-168 added addon_campaign_offers and solutionai_cases for the Section II WhatsApp campaign.
 NINE_TABLES = {"renewals", "messages", "quote_sets", "payments", "policies", "audit_log", "v2_outbox", "settings",
-               "reminder_queue", "grievances"}
+               "reminder_queue", "grievances", "addon_campaign_offers", "solutionai_cases"}
 
 
 def _unique_columns(conn, table: str) -> set[str]:
@@ -1136,6 +1137,8 @@ def test_env_example_has_names_and_no_values():
         "RENEWALS_ACCESS_CODE", "RENEWALS_QUIET_HOURS", "RENEWALS_REMINDER_CAP", "RENEWALS_NCB_GRACE_DAYS",
         "RENEWALS_QUOTE_VALID_HOURS", "RENEWALS_SHOW_SERVICE_FACTS", "RENEWALS_BASELINE_TAT", "RENEWALS_TENANT_ID",
         "RENEWALS_CONNECTED_CAR_SCORE", "RENEWALS_OEM_DATA_AGREEMENT",
+        "RENEWALS_SOLUTIONAI_BASE_URL", "RENEWALS_SOLUTIONAI_TOKEN", "RENEWALS_SOLUTIONAI_TIMEOUT_SECONDS",
+        "RENEWALS_CHANNEL",
     }
 
 

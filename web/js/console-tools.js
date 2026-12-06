@@ -5,7 +5,7 @@
 // It does not poll. The console poller (console.js) owns the summary and book endpoints and
 // re-publishes each refresh as a "console:data" event; this module renders the money tiles and
 // the bulk table from that data, so every endpoint is fetched once.
-import { postJSON } from "/js/api.js";
+import { getJSON, postJSON } from "/js/api.js";
 
 const BOOK_SORTS = [
   ["owner_name", "Owner"], ["dealer_code", "Dealer"], ["expiry_date", "Expiry"],
@@ -239,11 +239,129 @@ function onData(event) {
   updateCsvLinks();
 }
 
+// ---- RR-168 Section II add-on campaign -------------------------------------------------
+
+async function loadSectionIi() {
+  const panel = document.getElementById("section-ii-campaign");
+  if (!panel) return;
+  const insurer = (document.getElementById("section-ii-insurer") || {}).value || "";
+  const query = insurer ? ("?insurer_code=" + encodeURIComponent(insurer)) : "";
+  let targets;
+  let inbox;
+  try {
+    [targets, inbox] = await Promise.all([
+      getJSON("/api/console/section-ii/targets" + query),
+      getJSON("/api/console/section-ii/inbox"),
+    ]);
+  } catch (error) {
+    const out = document.getElementById("section-ii-result");
+    if (out) out.replaceChildren(el("p", "Could not load Section II campaign: " + (error && error.message ? error.message : "error")));
+    return;
+  }
+  const mode = document.getElementById("section-ii-mode");
+  if (mode) mode.textContent = targets.whatsapp_mock_mode ? "WhatsApp mock mode (sends stay simulated)" : "WhatsApp live channel";
+  const count = document.getElementById("section-ii-count");
+  if (count) {
+    const ready = (targets.targets || []).filter((row) => row.can_send).length;
+    count.textContent = `${ready} ready of ${targets.count} third-party-only`;
+  }
+  const select = document.getElementById("section-ii-insurer");
+  if (select && select.options.length <= 1) {
+    const codes = [...new Set((targets.targets || []).map((row) => row.insurer_code).filter(Boolean))].sort();
+    for (const code of codes) {
+      const option = document.createElement("option");
+      option.value = code;
+      const name = (targets.targets || []).find((row) => row.insurer_code === code);
+      option.textContent = name ? name.insurer_name : code;
+      select.append(option);
+    }
+  }
+  const body = document.getElementById("section-ii-targets");
+  if (body) {
+    body.replaceChildren();
+    for (const row of targets.targets || []) {
+      const tr = document.createElement("tr");
+      tr.append(
+        el("td", row.owner_name || ""),
+        el("td", row.insurer_name || row.insurer_code || ""),
+        el("td", row.cover_label || row.cover_kind || ""),
+        el("td", rupees(row.premium_inr)),
+        el("td", row.can_send ? "Ready" : (row.blocked_reason || "Blocked")),
+      );
+      body.append(tr);
+    }
+    if (!(targets.targets || []).length) {
+      const tr = document.createElement("tr");
+      const td = el("td", "No third-party-only customers for this insurer.");
+      td.colSpan = 5;
+      tr.append(td);
+      body.append(tr);
+    }
+  }
+  const inboxBody = document.getElementById("section-ii-inbox");
+  if (inboxBody) {
+    inboxBody.replaceChildren();
+    for (const row of inbox.cases || []) {
+      const tr = document.createElement("tr");
+      tr.append(
+        el("td", row.case_id || ""),
+        el("td", row.customer_name || ("Renewal " + row.renewal_id)),
+        el("td", row.insurer_code || ""),
+        el("td", rupees(row.premium_inr)),
+        el("td", row.effective_at || row.created_at || ""),
+      );
+      inboxBody.append(tr);
+    }
+    if (!(inbox.cases || []).length) {
+      const tr = document.createElement("tr");
+      const td = el("td", "No Section II endorsements yet. Reply YES on the phone after sending an offer.");
+      td.colSpan = 5;
+      tr.append(td);
+      inboxBody.append(tr);
+    }
+  }
+}
+
+async function sendSectionIi() {
+  const send = document.getElementById("section-ii-send");
+  const out = document.getElementById("section-ii-result");
+  const insurer = (document.getElementById("section-ii-insurer") || {}).value || "";
+  if (!window.confirm("Send Section II offers to eligible third-party-only customers" + (insurer ? (" of " + insurer) : "") + "? Premium comes from the insurer schedule; WhatsApp stays in mock mode until configured live.")) return;
+  send.disabled = true;
+  let result;
+  try {
+    result = await postJSON("/api/console/section-ii/send", {
+      insurer_code: insurer || null,
+      limit: 25,
+    });
+  } catch (error) {
+    out.replaceChildren(el("p", "Could not send: " + (error && error.message ? error.message : "error")));
+    send.disabled = false;
+    return;
+  }
+  out.replaceChildren(el("p", `Sent ${result.sent} of ${result.attempted}. WhatsApp mock mode: ${result.whatsapp_mock_mode ? "yes" : "no"}.`));
+  const list = el("ul", null, "bulk-list");
+  for (const row of result.results || []) {
+    list.append(el("li", `Renewal ${row.renewal_id}: ${row.sent ? ("sent, premium Rs " + Number(row.premium_inr || 0).toLocaleString("en-IN")) : ("refused: " + (row.reason || ""))}`));
+  }
+  out.append(list);
+  send.disabled = false;
+  await loadSectionIi();
+  await refreshBook().catch(() => {});
+}
+
 export function init() {
   if (!document.getElementById("bulk-tools")) return;
   document.getElementById("bulk-send").addEventListener("click", sendBulk);
   window.addEventListener("console:data", onData);
   updateCsvLinks();
+  const sectionSend = document.getElementById("section-ii-send");
+  if (sectionSend) {
+    sectionSend.addEventListener("click", sendSectionIi);
+    document.getElementById("section-ii-refresh").addEventListener("click", () => loadSectionIi());
+    document.getElementById("section-ii-insurer").addEventListener("change", () => loadSectionIi());
+    loadSectionIi().catch(() => {});
+  }
 }
 
 init();

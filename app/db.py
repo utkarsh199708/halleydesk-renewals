@@ -1,4 +1,4 @@
-"""SQLite access: one file, ten tables, written-down locking rules (PRD 11.4 and 12).
+"""SQLite access: one file, product tables, written-down locking rules (PRD 11.4 and 12).
 
 The rules every task follows:
 
@@ -44,8 +44,10 @@ TABLES = (
     "settings",
     "reminder_queue",
     "grievances",
+    "addon_campaign_offers",
+    "solutionai_cases",
 )
-"""The ten tables, parents first. Empty them in reverse order to respect foreign keys."""
+"""The product tables, parents first. Empty them in reverse order to respect foreign keys."""
 
 STATES = (
     "due",
@@ -211,6 +213,41 @@ CREATE TABLE IF NOT EXISTS grievances (
 );
 CREATE INDEX IF NOT EXISTS idx_grievance_status ON grievances (status, due_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_grievance_one_open ON grievances (renewal_id) WHERE status = 'open';
+
+CREATE TABLE IF NOT EXISTS addon_campaign_offers (
+    id                        INTEGER PRIMARY KEY,
+    renewal_id                INTEGER NOT NULL REFERENCES renewals (id),
+    insurer_code              TEXT    NOT NULL,
+    cover_kind                TEXT    NOT NULL CHECK (cover_kind IN ('occupant', 'pillion')),
+    premium_inr               INTEGER NOT NULL CHECK (premium_inr > 0),
+    premium_source            TEXT    NOT NULL,
+    status                    TEXT    NOT NULL DEFAULT 'offered'
+                              CHECK (status IN ('offered', 'accepted', 'declined')),
+    offered_at                TEXT    NOT NULL,
+    responded_at              TEXT,
+    endorsement_case_id       TEXT,
+    endorsement_effective_at  TEXT,
+    message_id                INTEGER REFERENCES messages (id)
+);
+CREATE INDEX IF NOT EXISTS idx_addon_offers_renewal ON addon_campaign_offers (renewal_id, id);
+CREATE INDEX IF NOT EXISTS idx_addon_offers_status ON addon_campaign_offers (status, id);
+
+CREATE TABLE IF NOT EXISTS solutionai_cases (
+    id                 INTEGER PRIMARY KEY,
+    case_id            TEXT    NOT NULL UNIQUE,
+    renewal_id         INTEGER REFERENCES renewals (id),
+    endorsement_type   TEXT    NOT NULL,
+    insurer_code       TEXT    NOT NULL,
+    cover_kind         TEXT    NOT NULL,
+    premium_inr        INTEGER NOT NULL CHECK (premium_inr > 0),
+    premium_source     TEXT    NOT NULL,
+    effective_at       TEXT    NOT NULL,
+    payload            TEXT    NOT NULL,
+    created_at         TEXT    NOT NULL,
+    transport          TEXT    NOT NULL CHECK (transport IN ('mock', 'http'))
+);
+CREATE INDEX IF NOT EXISTS idx_solutionai_cases_created ON solutionai_cases (created_at, id);
+CREATE INDEX IF NOT EXISTS idx_solutionai_cases_renewal ON solutionai_cases (renewal_id, id);
 """
 
 
@@ -268,7 +305,7 @@ def _tenant_application_id(tenant_id: str) -> int:
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
-    """Create the ten tables and their indexes. Safe to call again: it only adds what is missing."""
+    """Create the product tables and their indexes. Safe to call again: it only adds what is missing."""
     if conn.in_transaction:
         for statement in SCHEMA.split(";"):
             if statement.strip():

@@ -19,6 +19,7 @@ Fixed line on every reminder: `Reply STOP at any time to stop these messages.`
 | `person_followup` | UTILITY | one wording |
 | `payment_received_no_policy` | UTILITY | one wording |
 | `payment_received_hold_ended` | UTILITY | one wording |
+| `section_ii_offer` | UTILITY | one wording |
 
 ## `renewal_first`
 
@@ -242,7 +243,7 @@ Owner-facing wording (default style), one block for each branch:
 - Meta category (intended): UTILITY
 - Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
 - Sent when: The policy is issued (the demo flow attaches the PDF)
-- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); insurer name; policy number; policy period start; policy period end; policy document link; document file name
+- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); insurer name; Section II insurer display name; policy number; policy period start; policy period end; policy document link; document file name
 - Language: English only in the template. Hinglish is not used in templates.
 
 Owner-facing wording (default style), one block for each branch:
@@ -270,7 +271,7 @@ Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
 - Meta category (intended): UTILITY
 - Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
 - Sent when: The payment is confirmed and the policy is issued in the same minute (RR-96)
-- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); amount; payment reference; insurer name; policy number; policy period start; policy period end; policy document link; document file name
+- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); amount; payment reference; insurer name; Section II insurer display name; policy number; policy period start; policy period end; policy document link; document file name
 - Language: English only in the template. Hinglish is not used in templates.
 
 Owner-facing wording (default style), one block for each branch:
@@ -344,3 +345,33 @@ Owner-facing wording (default style), one block for each branch:
 **Case: payment confirmed after the hold**
 
 > Payment of ₹15,260 received. Reference DEMO-PAY-000000. The price hold had ended before the payment was confirmed, so no policy has been issued. A member of the Demo Motors Insurance Broking team will contact you about the payment. (Demo: simulated payment.)
+
+## `section_ii_offer`
+
+- Meta category (intended): UTILITY
+- Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
+- Sent when: RR-168 Section II add-on campaign: mid-term occupant/pillion offer to a third-party-only customer
+- Variables: first name; vehicle make; vehicle model; registration number (masked); Section II insurer display name; Section II cover label; Section II insurer premium
+- Language: English only in the template. Hinglish is not used in templates.
+
+Owner-facing wording (default style), one block for each branch:
+
+**Case: occupant cover with insurer premium**
+
+> Hi Rohan, this is Ria.
+> Your Tata Nexon (DL3C••1234) is on third-party cover with Tata AIG today.
+> You can add occupant cover (Section II) mid-term for ₹775 (premium set by your insurer; Halley does not price this).
+> Reply YES to add it from the time of your reply, or tap Not now.
+> Reply STOP at any time to stop these messages.
+
+Buttons: **Yes, add cover** (`section_ii:yes`) · **Not now** (`section_ii:no`)
+
+**Case: pillion cover with insurer premium**
+
+> Hi Rohan, this is Ria.
+> Your Tata Nexon (DL3C••1234) is on third-party cover with HDFC ERGO today.
+> You can add pillion cover (Section II) mid-term for ₹360 (premium set by your insurer; Halley does not price this).
+> Reply YES to add it from the time of your reply, or tap Not now.
+> Reply STOP at any time to stop these messages.
+
+Buttons: **Yes, add cover** (`section_ii:yes`) · **Not now** (`section_ii:no`)

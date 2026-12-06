@@ -35,6 +35,7 @@ TEMPLATE_NAMES = (
     "person_followup",
     "payment_received_no_policy",
     "payment_received_hold_ended",
+    "section_ii_offer",
 )
 
 REMINDER_BUTTONS = (
@@ -66,6 +67,8 @@ TEMPLATE_META: dict[str, dict[str, Any]] = {
         ("person_followup", "utility"),
         ("payment_received_no_policy", "utility"),
         ("payment_received_hold_ended", "utility"),
+        # RR-168: mid-term Section II offer. Written as utility; Meta assigns the live category on submit.
+        ("section_ii_offer", "utility"),
     )
 }
 """Reminders are written as utility notices. With RENEWALS_REMINDER_STYLE=marketing they are
@@ -447,6 +450,34 @@ def _person_followup(facts: _Facts, **params: Any) -> OutboundMessage:
     return _message("person_followup", text)
 
 
+def _section_ii_offer(facts: _Facts, **params: Any) -> OutboundMessage:
+    """RR-168 preview helper. Live campaign sends use ``addon_campaign.build_offer_message``."""
+    from app.models import Button
+
+    insurer = str(params.get("insurer_name") or _panel().get(facts.insurer_code) or facts.insurer_code)
+    cover = str(params.get("cover_label") or "occupant cover")
+    premium = params.get("premium_inr")
+    amount = rupees(int(premium)) if premium is not None else "₹{insurer figure}"
+    text = "\n".join(
+        [
+            f"Hi {facts.first_name}, this is Ria.",
+            f"Your {facts.vehicle_masked} is on third-party cover with {insurer} today.",
+            f"You can add {cover} (Section II) mid-term for {amount} "
+            "(premium set by your insurer; Halley does not price this).",
+            "Reply YES to add it from the time of your reply, or tap Not now.",
+            STOP_LINE,
+        ]
+    )
+    return _message(
+        "section_ii_offer",
+        text,
+        buttons=[
+            Button(id="section_ii:yes", title="Yes, add cover"),
+            Button(id="section_ii:no", title="Not now"),
+        ],
+    )
+
+
 _MARKETING_REGISTRY: dict[str, Callable[..., OutboundMessage]] = {
     "renewal_first": _renewal_first_marketing,
     "renewal_followup": _renewal_followup_marketing,
@@ -466,6 +497,7 @@ _REGISTRY: dict[str, Callable[..., OutboundMessage]] = {
     "person_followup": _person_followup,
     "payment_received_no_policy": _payment_received_no_policy,
     "payment_received_hold_ended": _payment_received_hold_ended,
+    "section_ii_offer": _section_ii_offer,
 }
 
 
