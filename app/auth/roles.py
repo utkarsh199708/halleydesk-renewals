@@ -57,6 +57,10 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/auth/tenant-settings", "viewer"),
     ("GET", "/api/console/pilot-weekly", "viewer"),
     ("GET", "/api/review/counts", "viewer"),
+    # RR-168 Section II campaign: reads for viewers; send is operator (same class as bulk remind).
+    ("GET", "/api/console/section-ii/targets", "viewer"),
+    ("GET", "/api/console/section-ii/inbox", "viewer"),
+    ("GET", "/api/console/section-ii/rules", "viewer"),
     # Operator: work the book.
     ("POST", "/api/console/baseline", "operator"),
     ("POST", "/api/console/grievances/{grievance_id}", "operator"),
@@ -65,6 +69,7 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/console/conversations/{renewal_id}/release", "operator"),
     ("POST", "/api/console/conversations/{renewal_id}/reply", "operator"),
     ("POST", "/api/console/reminders/bulk", "operator"),
+    ("POST", "/api/console/section-ii/send", "operator"),
     ("POST", "/api/console/pause/incident", "operator"),
     ("POST", "/api/console/pause/check", "operator"),
     ("POST", "/api/sim/conversations/{renewal_id}/inbound", "operator"),

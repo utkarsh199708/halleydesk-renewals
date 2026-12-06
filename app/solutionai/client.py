@@ -12,6 +12,7 @@ callers can run ``deliver_section_ii`` outside a ``BEGIN IMMEDIATE`` transaction
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -162,6 +163,46 @@ def _timeout() -> float:
     return value if value > 0 else DEFAULT_TIMEOUT_SECONDS
 
 
+def _is_loopback_host(host: str | None) -> bool:
+    if not host:
+        return False
+    if host.lower() in LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def check_solutionai_base_url(url: str) -> str:
+    """Require HTTPS except on loopback (same rule as WhatsApp Cloud). Returns the trimmed base."""
+    base = (url or "").strip().rstrip("/")
+    if not base:
+        raise RuntimeError(f"{BASE_URL_ENV} is empty.")
+    parts = urlsplit(base)
+    scheme = (parts.scheme or "").lower()
+    host = parts.hostname
+    if not host:
+        raise RuntimeError(f"{BASE_URL_ENV} must include a host.")
+    if not (scheme == "https" or (scheme == "http" and _is_loopback_host(host))):
+        raise RuntimeError(
+            f"{BASE_URL_ENV} must be an https address (plain http only on this machine)."
+        )
+    return base
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so a bearer token and PII never follow an unchecked Location."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, D401
+        return None
+
+
+def _http_opener() -> urllib.request.OpenerDirector:
+    """No proxy, no redirects — matches the v2 outbound client controls."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
 def _store_case(
     conn: sqlite3.Connection,
     *,
@@ -218,7 +259,7 @@ def deliver_section_ii(request: SectionIIEndorsementRequest) -> SectionIIEndorse
     """
     payload = request.payload()
     if uses_http():
-        base = (os.environ.get(BASE_URL_ENV) or "").strip().rstrip("/")
+        base = check_solutionai_base_url(os.environ.get(BASE_URL_ENV) or "")
         token = (os.environ.get(TOKEN_ENV) or "").strip()
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
@@ -232,7 +273,7 @@ def deliver_section_ii(request: SectionIIEndorsementRequest) -> SectionIIEndorse
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=_timeout()) as response:
+            with _http_opener().open(req, timeout=_timeout()) as response:
                 raw = response.read()
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", errors="replace")[:500]

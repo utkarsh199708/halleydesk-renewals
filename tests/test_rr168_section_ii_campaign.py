@@ -330,23 +330,24 @@ def test_http_delivery_is_callable_without_db_lock(monkeypatch) -> None:
 
     calls: list[str] = []
 
-    def fake_urlopen(req, timeout=0):  # noqa: ANN001
-        calls.append("http")
+    class FakeOpener:
+        def open(self, req, timeout=0):  # noqa: ANN001
+            calls.append("http")
 
-        class Resp:
-            def read(self) -> bytes:
-                return b'{"case_id":"END-REMOTE-1","effective_at":"2026-11-25T10:05:00+05:30"}'
+            class Resp:
+                def read(self) -> bytes:
+                    return b'{"case_id":"END-REMOTE-1","effective_at":"2026-11-25T10:05:00+05:30"}'
 
-            def __enter__(self):
-                return self
+                def __enter__(self):
+                    return self
 
-            def __exit__(self, *args):
-                return False
+                def __exit__(self, *args):
+                    return False
 
-        return Resp()
+            return Resp()
 
     monkeypatch.setenv("RENEWALS_SOLUTIONAI_BASE_URL", "http://127.0.0.1:9")
-    monkeypatch.setattr(sai.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(sai, "_http_opener", lambda: FakeOpener())
     request = sai.SectionIIEndorsementRequest(
         renewal_id=1,
         v2_renewal_id="V2-RNW-SII-HTTP",
@@ -368,3 +369,12 @@ def test_http_delivery_is_callable_without_db_lock(monkeypatch) -> None:
     assert calls == ["http"]
     assert result.case_id == "END-REMOTE-1"
     assert result.transport == "http"
+
+
+def test_solutionai_base_url_requires_https_except_loopback() -> None:
+    from app.solutionai import client as sai
+
+    assert sai.check_solutionai_base_url("https://solutionai.example/api") == "https://solutionai.example/api"
+    assert sai.check_solutionai_base_url("http://127.0.0.1:4650") == "http://127.0.0.1:4650"
+    with pytest.raises(RuntimeError, match="https"):
+        sai.check_solutionai_base_url("http://solutionai.example")
