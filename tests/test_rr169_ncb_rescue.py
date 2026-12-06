@@ -255,6 +255,54 @@ def test_last_week_reminder_params_match_cloud_countdown(make_renewal, renewal_r
     assert spec.fill(values) == message.text
 
 
+def test_zero_stake_defaults_to_grace_cloud_match(make_renewal, renewal_record, monkeypatch):
+    """Keepable NCB with no positive stake falls back to grace wording so Cloud can still send."""
+    from app.channel import whatsapp_cloud as wc
+
+    today = clock.today()
+    record = renewal_record(policy={"expiry_date": (today + timedelta(days=7)).isoformat(), "ncb_percent": 35})
+    renewal = make_renewal(
+        expiry_date=record["policy"]["expiry_date"],
+        record=record,
+        state="due",
+        reminders_sent=2,
+    )
+    monkeypatch.setattr(ncb_rescue, "rupee_stake", lambda *a, **k: 0)
+    params = ncb_rescue.reminder_params(record)
+    assert params["ncb_rupees_at_stake"] == 0
+    assert "days_left_for_bonus" not in params
+    message = render("renewal_last_week", renewal, days_left=7, **params)
+    assert "within 90 days of expiry" in message.text
+    assert "on your renewal quote" not in message.text
+    spec, values = wc.match_template(message)
+    assert spec.name == "renewal_last_week"
+    assert spec.fill(values) == message.text
+
+
+def test_zero_stake_explicit_countdown_matches_no_stake_cloud(make_renewal, renewal_record, monkeypatch):
+    """Explicit countdown with zero stake uses the no-stake Cloud variant."""
+    from app.channel import whatsapp_cloud as wc
+
+    today = clock.today()
+    record = renewal_record(policy={"expiry_date": (today + timedelta(days=7)).isoformat(), "ncb_percent": 35})
+    renewal = make_renewal(
+        expiry_date=record["policy"]["expiry_date"],
+        record=record,
+        state="due",
+        reminders_sent=2,
+    )
+    monkeypatch.setattr(ncb_rescue, "rupee_stake", lambda *a, **k: 0)
+    params = ncb_rescue.reminder_params(record, countdown=True)
+    assert params["ncb_rupees_at_stake"] == 0
+    assert params["days_left_for_bonus"] > 0
+    message = render("renewal_last_week", renewal, days_left=7, **params)
+    assert "left to keep your 35% No Claim Bonus" in message.text
+    assert "on your renewal quote" not in message.text
+    spec, values = wc.match_template(message)
+    assert spec.name == "renewal_last_week_countdown_no_stake"
+    assert spec.fill(values) == message.text
+
+
 def test_rescue_path_allows_prices_while_ncb_keepable(conn, make_renewal):
     """RR-169: within the NCB window, a lapsed owner is not handed off (payment path stays open)."""
     from app.engine import handlers

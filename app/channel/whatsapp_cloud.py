@@ -472,6 +472,16 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
              ("days left for bonus", "12 days"), ("No Claim Bonus percent", "35%"),
              ("rupee value at stake", "₹3,500")), _ENDS, _REMINDER_BUTTONS,
         ),
+        # RR-169: countdown when the current-insurer quote has no positive discount yet.
+        CloudTemplate(
+            "renewal_last_week_countdown_no_stake", "renewal_last_week",
+            "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.",
+                       "You have {{5}} left to keep your {{6}} No Claim Bonus.",
+                       _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS,
+             ("days left for bonus", "12 days"), ("No Claim Bonus percent", "35%")),
+            _ENDS, _REMINDER_BUTTONS,
+        ),
     ),
     "renewal_lapsed": (
         CloudTemplate(
@@ -494,6 +504,18 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
             (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_DATE,
              ("days left for bonus", "12 days"), ("No Claim Bonus percent", "35%"),
              ("rupee value at stake", "₹3,500"), _P_DATE), {}, _REMINDER_BUTTONS,
+        ),
+        # RR-169: countdown without a positive rupee stake on the current-insurer quote.
+        CloudTemplate(
+            "renewal_lapsed_countdown_no_stake", "renewal_lapsed",
+            "\n".join([_HELLO, "The insurance policy on your {{3}} ended on {{4}}, so the car is not insured now.",
+                       "Third-party cover is required by law to drive.",
+                       "You have {{5}} left to keep your {{6}} No Claim Bonus. "
+                       "Your policy expired on {{7}}.",
+                       "The buttons below show your policy details.", _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_DATE,
+             ("days left for bonus", "12 days"), ("No Claim Bonus percent", "35%"),
+             _P_DATE), {}, _REMINDER_BUTTONS,
         ),
         CloudTemplate(
             "renewal_lapsed_no_ncb", "renewal_lapsed",

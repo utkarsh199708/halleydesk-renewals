@@ -253,10 +253,12 @@ def reminder_params(
 ) -> dict[str, Any]:
     """Parameters the lapsed / last-week templates need for the NCB line.
 
-    ``countdown`` defaults to True whenever the bonus can still be kept so Cloud templates
-    match the days-left + rupee-stake wording (RR-169). Callers can pass ``countdown=False``
-    to keep the grace-period sentence. RR-142: when the bonus is already gone, ``ncb_percent``
-    is forced to 0 so copy never claims it is kept.
+    ``countdown`` defaults to True when the bonus can still be kept *and* the owner's own
+    quote has a positive rupee stake. The Cloud countdown templates always include the
+    ``(about … on your renewal quote)`` clause, so a zero-stake countdown would be refused.
+    Keepable-but-zero-stake falls back to the grace-period sentence. Callers can pass
+    ``countdown=True/False`` to override. RR-142: when the bonus is already gone,
+    ``ncb_percent`` is forced to 0 so copy never claims it is kept.
     """
     view = facts(record, today=today)
     keepable = bool(
@@ -267,15 +269,14 @@ def reminder_params(
             and as_record(record).policy.claims_in_term == 0
         )
     )
-    # Default on when the bonus is still keepable so last-week and lapsed both carry
-    # days_left_for_bonus (Cloud countdown template) instead of grafting stake onto the
-    # grace sentence, which matches no approved template.
-    use_countdown = keepable if countdown is None else countdown
+    stake = int(view["ncb_rupees_at_stake"])
+    # Countdown Cloud templates require the rupee clause; only default on when stake > 0.
+    use_countdown = (keepable and stake > 0) if countdown is None else countdown
     params: dict[str, Any] = {
         "grace_days": view["grace_days"],
         "vehicle_class": view["vehicle_class"],
         "ncb_loss_date": view["ncb_loss_date"],
-        "ncb_rupees_at_stake": view["ncb_rupees_at_stake"],
+        "ncb_rupees_at_stake": stake,
     }
     if keepable:
         params["ncb_percent"] = view["ncb_percent"]
