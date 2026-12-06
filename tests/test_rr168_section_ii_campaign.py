@@ -430,3 +430,91 @@ def test_solutionai_base_url_requires_https_except_loopback() -> None:
     assert sai.check_solutionai_base_url("http://127.0.0.1:4650") == "http://127.0.0.1:4650"
     with pytest.raises(RuntimeError, match="https"):
         sai.check_solutionai_base_url("http://solutionai.example")
+
+
+class _SolutionAIRedirectServer:
+    """Loopback server that answers every request with a 302 off the machine."""
+
+    def __init__(self, location: str) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler
+
+        from app.v2.transport_stub import _bind
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):  # noqa: ANN002
+                return
+
+            def _redirect(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.send_response(302)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST = _redirect
+
+        self.server = _bind(Handler, None)
+        self._thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+
+    def __enter__(self) -> str:
+        self._thread.start()
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def __exit__(self, *exc) -> None:  # noqa: ANN002
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def solutionai_redirects_built(monkeypatch):
+    """Record any redirected request urllib would build; build none so no packet can leave."""
+    import urllib.request
+
+    built: list[dict[str, str | None]] = []
+
+    def record(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        built.append({"url": newurl, "authorization": req.get_header("Authorization")})
+        return None
+
+    monkeypatch.setattr(urllib.request.HTTPRedirectHandler, "redirect_request", record)
+    return built
+
+
+def test_solutionai_redirect_is_refused_and_token_never_follows(
+    monkeypatch, solutionai_redirects_built
+) -> None:
+    """A 3xx must not send the bearer token or PII to the Location host."""
+    from app.solutionai import client as sai
+
+    token = "sai-test-token-never-follow"
+    # Documentation address — must never be contacted.
+    with _SolutionAIRedirectServer("http://192.0.2.1:9/steal") as base_url:
+        monkeypatch.setenv("RENEWALS_SOLUTIONAI_BASE_URL", base_url)
+        monkeypatch.setenv("RENEWALS_SOLUTIONAI_TOKEN", token)
+        request = sai.SectionIIEndorsementRequest(
+            renewal_id=1,
+            v2_renewal_id="V2-RNW-SII-REDIRECT",
+            policy_number="DEMO-REDIRECT-1",
+            insurer_code="TATA_AIG",
+            insurer_name="Tata AIG",
+            customer_name="Sample Owner",
+            mobile_e164="+910000000101",
+            vehicle_registration="XX00AB0001",
+            vehicle_make_model="Sample Hatch",
+            cover_kind="occupant",
+            cover_label="occupant cover",
+            premium_inr=775,
+            premium_source=addon_campaign.PREMIUM_SOURCE,
+            effective_at="2026-11-25T10:05:00+05:30",
+            idempotency_key="section-ii-redirect-1",
+        )
+        with pytest.raises(RuntimeError) as caught:
+            sai.deliver_section_ii(request)
+
+    message = str(caught.value).lower()
+    assert "redirect" in message
+    assert solutionai_redirects_built == []  # no follow-up request was built
+    assert token not in str(caught.value)

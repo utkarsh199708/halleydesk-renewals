@@ -292,8 +292,16 @@ def deliver_section_ii(request: SectionIIEndorsementRequest) -> SectionIIEndorse
             with _http_opener().open(req, timeout=_timeout()) as response:
                 raw = response.read()
         except urllib.error.HTTPError as error:
+            status = error.code
+            # Opener already refuses to follow; call out 3xx so callers never treat a
+            # redirect as a normal intake refusal, and so the token/PII stay on this host.
+            if 300 <= status < 400:
+                raise RuntimeError(
+                    f"SolutionAI answered Section II intake with a redirect (HTTP {status}). "
+                    "Redirects are not followed, so nothing was sent to another address."
+                ) from None
             detail = error.read().decode("utf-8", errors="replace")[:500]
-            raise RuntimeError(f"SolutionAI refused Section II intake ({error.code}): {detail}") from error
+            raise RuntimeError(f"SolutionAI refused Section II intake ({status}): {detail}") from error
         except urllib.error.URLError as error:
             raise RuntimeError(f"SolutionAI was unreachable: {error.reason}") from error
         try:

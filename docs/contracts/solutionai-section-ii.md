@@ -67,7 +67,7 @@ Idempotent on `command_id` / `idempotency_key`. Premium must be treated as insur
 
 | Variable | Meaning |
 |---|---|
-| `RENEWALS_SOLUTIONAI_BASE_URL` | When set, POST the payload to `{base}/api/v1/intake/whatsapp-section-ii`. Must be `https` (plain `http` only on loopback). Client uses a no-proxy, no-redirect opener. Unset keeps the mock inbox. |
+| `RENEWALS_SOLUTIONAI_BASE_URL` | When set, POST the payload to `{base}/api/v1/intake/whatsapp-section-ii`. Must be `https` (plain `http` only on loopback). Client uses a no-proxy, no-redirect opener and refuses any 3xx so the bearer token and PII never follow a `Location`. Unset keeps the mock inbox. |
 | `RENEWALS_SOLUTIONAI_TOKEN` | Optional bearer token. |
 | `RENEWALS_SOLUTIONAI_TIMEOUT_SECONDS` | Default 10. |
 | `RENEWALS_CHANNEL` | `simulator` (default, mock) or `whatsapp_cloud`. |
