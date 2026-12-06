@@ -166,6 +166,7 @@ def test_registry_has_the_templates() -> None:
         "payment_received_policy_issued",  # RR-96: the receipt and the policy in one message
         "payment_received_no_policy",  # RR-104
         "payment_received_hold_ended",  # RR-105
+        "section_ii_offer",  # RR-168 Section II mid-term add-on campaign
     }
     with pytest.raises(UnknownTemplate):
         render("not_a_template", {})

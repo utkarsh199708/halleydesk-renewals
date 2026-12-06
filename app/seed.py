@@ -441,6 +441,9 @@ def _build_inner(*, empty_first: bool) -> dict[str, Any]:
                 if empty_first:
                     _empty(conn)
                 import_due(conn)
+                from app.engine.addon_campaign import import_demo_targets  # RR-168 TP-only campaign targets
+
+                import_demo_targets(conn)
             background = _build_background(conn, reset_at)
             cast = _build_cast(conn, reset_at)
         finally:
@@ -506,6 +509,9 @@ def _build_synthetic_tenant(*, empty_first: bool) -> dict[str, Any]:
             if empty_first:
                 _empty(conn)
             imported = import_due(conn)
+            from app.engine.addon_campaign import import_demo_targets  # RR-168 TP-only campaign targets
+
+            imported += import_demo_targets(conn)
             total = int(conn.execute("SELECT COUNT(*) FROM renewals").fetchone()[0])
             audit.record(conn, None, "system", "demo_reset", {"renewals": total, "cast": 0, "background": total})
         return {"renewals": total, "cast": 0, "background": total, "imported": imported, "reset_at": clock.iso()}

@@ -524,6 +524,28 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
                       "Reply here to continue.",
                       (_P_NAME, _P_PARTNER, ("vehicle", "Sample Car"))),
     ),
+    # RR-168: Section II mid-term add-on offer. Premium is always an insurer parameter, never invented here.
+    "section_ii_offer": (
+        CloudTemplate(
+            "section_ii_offer", "section_ii_offer",
+            "\n".join([
+                "Hi {{1}}, this is Ria.",
+                "Your {{2}} is on third-party cover with {{3}} today.",
+                "You can add {{4}} (Section II) mid-term for {{5}} "
+                "(premium set by your insurer; Halley does not price this).",
+                "Reply YES to add it from the time of your reply, or tap Not now.",
+                _STOP,
+            ]),
+            (
+                _P_NAME,
+                _P_VEHICLE,
+                ("insurer name", "Sample Insurer"),
+                ("section II cover label", "occupant cover"),
+                ("insurer premium", "₹799"),
+            ),
+            quick_replies=(("section_ii:yes", "Yes, add cover"), ("section_ii:no", "Not now")),
+        ),
+    ),
 }
 """Our template name to its Cloud templates (two where the wording has a variant). The wording is the
 utility wording of app/channel/templates.py without its demo-only lines; the marketing wording

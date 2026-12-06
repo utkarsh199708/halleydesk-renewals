@@ -637,11 +637,28 @@ def _before_the_assistant(
         offer_opt_out_confirm(conn, renewal_id, again=True)  # a typed "yes" neither opts out nor closes the question
         return inbound_id, None
 
+    # RR-168: an open Section II campaign offer — typed YES creates the SolutionAI endorsement
+    # with the endorsement date and time (insurer premium only; Halley does not price).
+    # Runs before the person-holding gate so a YES still lands the endorsement.
+    if inbound.kind == "text":
+        from app.engine import addon_campaign
+
+        if addon_campaign.handle_yes_no_text(conn, renewal_id, text):
+            return inbound_id, None
+
     # While a person holds the conversation the assistant is not called (rule R-8). Typed text is
     # stored for the person to read. A tap gets one fixed line, so a button never looks dead; the
     # journey waits until the person hands back, because the handoff may be about the record itself.
     if renewal["handled_by"] == "operator":
         if inbound.is_tap:
+            # Section II Yes/No taps still act (registered handlers) while a person holds the chat.
+            from app.engine import addon_campaign as _sii
+
+            if inbound.id in (_sii.YES_TAP, _sii.NO_TAP):
+                handler = registry.dispatch(inbound.id)
+                if handler is not None:
+                    handler(conn, renewal_id, str(inbound.id))
+                    return inbound_id, None
             outbound.send(conn, renewal_id, cards.with_a_person(lang))
         return inbound_id, None
 
