@@ -48,9 +48,9 @@ PLUS91_IN_TEXT = re.compile(r"\+\s?91[\d\s-]{8,}\d")
 INDIAN_MOBILE_SHAPE = re.compile(r"(?<!\d)[6-9]\d{9}(?!\d)")
 
 DAY = 1440
-CAST = [("Rohan Mehta", "DL3CAB1234"), ("Ananya Deshpande", "MH12AB1234"), ("Kabir Sample", None), ("Arjun Demo", None),
-        ("Meera Example", None), ("Dev Placeholder", None), ("Isha Specimen", None), ("Nikhil Fixture", None),
-        ("Vikram Mock", None), ("Leela Synthetic", None), ("Om Template", None), ("Farah Testcase", None)]
+CAST = [("Rohan Mehta", "DL3CAB1234"), ("Ananya Deshpande", "MH12AB1234"), ("Kabir Sampath", None), ("Arjun Desai", None),
+        ("Meera Iyer", None), ("Dev Prakash", None), ("Isha Sengupta", None), ("Nikhil Fernandes", None),
+        ("Vikram Malhotra", None), ("Leela Srinivasan", None), ("Om Tripathi", None), ("Farah Qureshi", None)]
 STATES = {"due", "reminded", "engaged", "quotes_shown", "insurer_chosen", "payment_pending", "paid", "issued", "closed"}
 
 
@@ -550,18 +550,18 @@ def test_the_cast_matches_prd_section_13():
     assert rohan["vehicle"]["model"] == "Nexon" and rohan["dealer"]["dealer_code"] == "DLR-014"
     assert ananya["vehicle"]["model"] == "Harrier" and ananya["policy"]["claims_in_term"] == 1
     assert ananya["policy"]["ncb_percent"] == 20 and ananya["policy"]["financier"]
-    assert by_name["Kabir Sample"]["_demo"]["expires_in_days"] == -12
-    assert by_name["Arjun Demo"]["vehicle"]["model"] == "Defender" and by_name["Arjun Demo"]["_demo"]["window_at_reset"] == "open"
-    assert by_name["Meera Example"]["vehicle"]["model"] == "Range Rover Evoque"
-    leela = by_name["Leela Synthetic"]["customer"]
+    assert by_name["Kabir Sampath"]["_demo"]["expires_in_days"] == -12
+    assert by_name["Arjun Desai"]["vehicle"]["model"] == "Defender" and by_name["Arjun Desai"]["_demo"]["window_at_reset"] == "open"
+    assert by_name["Meera Iyer"]["vehicle"]["model"] == "Range Rover Evoque"
+    leela = by_name["Leela Srinivasan"]["customer"]
     assert leela["whatsapp_opt_in"] is False and leela["opt_in_at"] is None
-    assert [i["customer"]["full_name"] for i in feed()["items"] if not i["customer"]["whatsapp_opt_in"]] == ["Leela Synthetic"]
+    assert [i["customer"]["full_name"] for i in feed()["items"] if not i["customer"]["whatsapp_opt_in"]] == ["Leela Srinivasan"]
     fail_first = [i["customer"]["full_name"] for i in feed()["items"] if i["_demo"]["scenario"] == "fail_first_payment"]
-    assert fail_first == ["Dev Placeholder"]
-    assert by_name["Dev Placeholder"]["_demo"]["window_at_reset"] == "closed"
-    assert by_name["Om Template"]["policy"]["cover_type"] == "own_damage"
-    assert by_name["Farah Testcase"]["_demo"]["closed_reason"] == "sold"
-    assert "opted_out" in by_name["Isha Specimen"]["_demo"]["flags"]
+    assert fail_first == ["Dev Prakash"]
+    assert by_name["Dev Prakash"]["_demo"]["window_at_reset"] == "closed"
+    assert by_name["Om Tripathi"]["policy"]["cover_type"] == "own_damage"
+    assert by_name["Farah Qureshi"]["_demo"]["closed_reason"] == "sold"
+    assert "opted_out" in by_name["Isha Sengupta"]["_demo"]["flags"]
 
 
 def test_the_generator_is_deterministic(tmp_path):

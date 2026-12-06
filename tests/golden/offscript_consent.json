@@ -294,8 +294,8 @@
   },
   {
    "id": "start-after-demo-opt-out",
-   "title": "Isha Specimen opted out before the demo: START restores the messages and the assistant answers again",
-   "owner": "Isha Specimen",
+   "title": "Isha Sengupta opted out before the demo: START restores the messages and the assistant answers again",
+   "owner": "Isha Sengupta",
    "tags": [
     "start",
     "opt_out"
@@ -350,7 +350,7 @@
   {
    "id": "stop-on-a-closed-renewal",
    "title": "STOP still works when the renewal is closed",
-   "owner": "Farah Testcase",
+   "owner": "Farah Qureshi",
    "tags": [
     "stop",
     "closed"

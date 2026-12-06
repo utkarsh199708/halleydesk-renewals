@@ -10,6 +10,12 @@
 </head>
 <body class="split-page">
 <div id="banner" class="demo-banner" role="note">Demo. Sample data. No real messages, payments or policies.</div>
+<div id="boot-loading" class="boot-loading" role="status" aria-live="polite">
+  <div class="boot-loading-card">
+    <div class="boot-loading-title">Opening the demo</div>
+    <p class="boot-loading-text">Loading the owner's phone and the operations console. Sample data is already on the server.</p>
+  </div>
+</div>
 
 <!-- Pane marks: static inline SVG, nothing fetched and no icon font. -->
 <svg class="icon-sprite" aria-hidden="true" focusable="false" width="0" height="0">
@@ -47,15 +53,56 @@
     <iframe id="console-frame" src="/console" title="Operations console"></iframe>
   </section>
 </main>
+<style>
+  .boot-loading {
+    position: fixed;
+    inset: var(--banner-height, 28px) 0 0;
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--bg, #0b1220) 88%, transparent);
+    backdrop-filter: blur(2px);
+  }
+  .boot-loading[hidden] { display: none; }
+  .boot-loading-card {
+    width: min(420px, calc(100% - 32px));
+    padding: 20px 22px;
+    border: 1px solid var(--line, #243044);
+    border-radius: 10px;
+    background: var(--surface-1, #121a2b);
+    color: var(--ink, #e8eef8);
+    text-align: left;
+  }
+  .boot-loading-title {
+    margin: 0 0 6px;
+    font: 600 16px/1.3 ui-sans-serif, system-ui, sans-serif;
+  }
+  .boot-loading-text {
+    margin: 0;
+    color: var(--ink-soft, #9aa8bd);
+    font: 400 13px/1.45 ui-sans-serif, system-ui, sans-serif;
+  }
+</style>
 <script type="module">
 import { markReady } from "/js/api.js";
 
-// Ready once the page and both frames have loaded.
-if (document.readyState === "complete") {
-  markReady();
-} else {
-  window.addEventListener("load", () => markReady());
+function hideBoot() {
+  const boot = document.getElementById("boot-loading");
+  if (boot) boot.hidden = true;
 }
+
+// Ready once the page and both frames have loaded; never leave a blank first paint (RR-191).
+function ready() {
+  hideBoot();
+  markReady();
+}
+if (document.readyState === "complete") {
+  ready();
+} else {
+  window.addEventListener("load", () => ready());
+}
+// If a frame is slow after idle, keep the loading card visible but still clear it by 5s.
+setTimeout(hideBoot, 5000);
 </script>
 </body>
 </html>

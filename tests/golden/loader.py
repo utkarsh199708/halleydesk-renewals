@@ -16,8 +16,8 @@ PARTNER = "Demo Motors Insurance Broking"
 
 # The named cast of the demo feed (PRD section 13) that cases may use as ``owner``. Any other owner needs a ``persona``:
 # an invented name laid over one of these seeds (the renewal, the policy and the prices stay the seed's).
-ALLOWED_OWNERS = ("Rohan Mehta", "Ananya Deshpande", "Kabir Sample", "Arjun Demo", "Meera Example", "Dev Placeholder",
-                  "Isha Specimen", "Nikhil Fixture", "Vikram Mock", "Leela Synthetic", "Om Template", "Farah Testcase")
+ALLOWED_OWNERS = ("Rohan Mehta", "Ananya Deshpande", "Kabir Sampath", "Arjun Desai", "Meera Iyer", "Dev Prakash",
+                  "Isha Sengupta", "Nikhil Fernandes", "Vikram Malhotra", "Leela Srinivasan", "Om Tripathi", "Farah Qureshi")
 
 # Every beat of docs/demo-script.md (its time column). tests/test_golden_set.py checks this list against the document.
 DEMO_STEPS = ("0:00", "0:45", "1:30", "2:00", "3:00", "4:30", "5:15", "6:00", "6:30", "7:30", "8:30", "9:15", "10:00", "10:45")

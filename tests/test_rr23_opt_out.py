@@ -795,19 +795,19 @@ def test_the_audit_trail_names_the_new_actions_and_stays_append_only() -> None:
 
 
 def test_isha_is_opted_out_on_a_fresh_reset_and_her_reminder_reads_refused_opted_out(conn, client) -> None:
-    """docs/demo-script.md, 8:30: find Isha Specimen, press Send reminder, "Refused: Opted out"."""
+    """docs/demo-script.md, 8:30: find Isha Sengupta, press Send reminder, "Refused: Opted out"."""
     seed.reset()
-    isha = dict(conn.execute("SELECT * FROM renewals WHERE owner_name = 'Isha Specimen'").fetchone())
+    isha = dict(conn.execute("SELECT * FROM renewals WHERE owner_name = 'Isha Sengupta'").fetchone())
     assert isha["opted_out_at"] and isha["opt_out_text"] == "STOP"
     answer = client.post(f"/api/console/renewals/{isha['id']}/remind").json()
     assert answer["sent"] is False and answer["reason"] == "Opted out"
     script = (ROOT / "docs" / "demo-script.md").read_text(encoding="utf-8")
-    assert 'find Isha Specimen in the book and press **Send reminder**: under the button it reads "Refused: Opted out"' in script
+    assert 'find Isha Sengupta in the book and press **Send reminder**: under the button it reads "Refused: Opted out"' in script
     # START is something she types later; a reset puts her back.
     client.post(f"/api/sim/conversations/{isha['id']}/inbound", json={"kind": "text", "text": "START"})
     assert conn.execute("SELECT opted_out_at FROM renewals WHERE id = ?", (isha["id"],)).fetchone()[0] is None
     seed.reset()
-    again = dict(conn.execute("SELECT * FROM renewals WHERE owner_name = 'Isha Specimen'").fetchone())
+    again = dict(conn.execute("SELECT * FROM renewals WHERE owner_name = 'Isha Sengupta'").fetchone())
     assert again["opted_out_at"] and again["consent_source"] != conversation.OPT_IN_SOURCE
 
 

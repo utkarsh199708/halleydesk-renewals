@@ -82,10 +82,21 @@ def _require_renewal(conn: Any, renewal_id: int) -> Any:
 
 @router.get("/conversations")
 def conversations() -> list[dict[str, Any]]:
-    """Every conversation for the owner switcher: the named cast first, then the sample history rows."""
+    """Every conversation for the owner switcher: the named cast first, then the sample history rows.
+
+    Each row includes ``message_count`` so the phone can open on a conversation that already
+    has content (RR-191: no empty primary screen on first open).
+    """
     conn = db.connect()
     try:
-        rows = conn.execute("SELECT * FROM renewals ORDER BY is_sample_history, id").fetchall()
+        rows = conn.execute(
+            """
+            SELECT r.*,
+                   (SELECT COUNT(*) FROM messages m WHERE m.renewal_id = r.id) AS message_count
+            FROM renewals r
+            ORDER BY r.is_sample_history, r.id
+            """
+        ).fetchall()
     finally:
         conn.close()
     now = clock.now()
@@ -104,6 +115,7 @@ def conversations() -> list[dict[str, Any]]:
                 "state": row["state"],
                 "window_open": window is not None and window > now,
                 "is_sample_history": bool(row["is_sample_history"]),
+                "message_count": int(row["message_count"] or 0),
             }
         )
     return result

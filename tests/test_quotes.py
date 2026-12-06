@@ -40,7 +40,7 @@ def ananya(renewal_record):
 
 @pytest.fixture
 def defender(renewal_record):
-    """Arjun Demo: Land Rover Defender 2024, insured value above two insurers' limit."""
+    """Arjun Desai: Land Rover Defender 2024, insured value above two insurers' limit."""
     return renewal_record(
         renewal_id="V2-RNW-000004",
         policy={"insurer_code": "ICICI_LOMBARD", "idv": 11475000, "ncb_percent": 20,

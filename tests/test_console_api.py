@@ -133,7 +133,7 @@ def test_the_book_has_sixty_rows_with_masked_mobiles_and_contactability(client, 
     body = client.get("/api/console/renewals").json()
     assert body["source"] == "v2.0 adapter (mock file)" and body["count"] == 60 == len(body["rows"])
     rows = {row["owner_name"]: row for row in body["rows"]}
-    assert rows["Leela Synthetic"]["contactable"] is False and rows["Leela Synthetic"]["reason"] == "No consent, not contacted"
+    assert rows["Leela Srinivasan"]["contactable"] is False and rows["Leela Srinivasan"]["reason"] == "No consent, not contacted"
     assert rows["Rohan Mehta"]["contactable"] is True and rows["Rohan Mehta"]["reason"] is None
     assert rows["Rohan Mehta"]["state"] == "due" and rows["Rohan Mehta"]["registration"] == "DL3CAB1234"
     assert rows["Rohan Mehta"]["days_left"] == 30 and rows["Rohan Mehta"]["consent"]["opted_in"] is True
@@ -167,7 +167,7 @@ def test_remind_sends_for_rohan_and_refuses_the_opted_out(client, conn, book) ->
     rows = {row["id"]: row for row in client.get("/api/console/renewals").json()["rows"]}
     assert rows[rohan(book)]["state"] == "reminded" and rows[rohan(book)]["reminders_sent"] == 1
 
-    leela = book["Leela Synthetic"]
+    leela = book["Leela Srinivasan"]
     refused = client.post(f"/api/console/renewals/{leela}/remind")
     assert refused.status_code == 200
     assert refused.json()["sent"] is False and refused.json()["reason"] == "No consent, not contacted"
@@ -204,7 +204,7 @@ async def test_the_live_block_follows_the_journey(client, conn, book) -> None:
     assert live["issued"] is False and live["reminder_to_policy_seconds"] is None
     assert live["now"] == clock.iso()
 
-    client.post(f"/api/console/renewals/{book['Leela Synthetic']}/remind")  # refused: changes nothing
+    client.post(f"/api/console/renewals/{book['Leela Srinivasan']}/remind")  # refused: changes nothing
     assert client.get("/api/console/summary").json()["live"]["renewal_id"] == renewal_id
 
     clock.advance(minutes=1)

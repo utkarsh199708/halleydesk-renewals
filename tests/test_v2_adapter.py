@@ -83,7 +83,7 @@ def test_fetch_refuses_a_bad_cursor():
 def test_import_creates_sixty_and_is_repeatable(conn):
     assert import_due(conn) == 60
     assert conn.execute("SELECT COUNT(*) FROM renewals WHERE state = 'due'").fetchone()[0] == 60
-    leela = conn.execute("SELECT * FROM renewals WHERE owner_name = 'Leela Synthetic'").fetchone()
+    leela = conn.execute("SELECT * FROM renewals WHERE owner_name = 'Leela Srinivasan'").fetchone()
     assert leela["consent_opted_in"] == 0
     assert leela["consent_at"] is None
     rohan = conn.execute("SELECT * FROM renewals WHERE owner_name = 'Rohan Mehta'").fetchone()

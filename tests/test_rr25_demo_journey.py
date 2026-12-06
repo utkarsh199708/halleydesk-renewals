@@ -84,7 +84,7 @@ def test_the_reset_demo_book_holds_no_stop_condition(phone: Phone, conn: Any) ->
 
 def test_the_whole_demo_journey_triggers_no_stop_condition(phone: Phone, conn: Any, client: Any) -> None:
     ids = phone.ids()
-    rohan, isha = ids["Rohan Mehta"], ids["Isha Specimen"]
+    rohan, isha = ids["Rohan Mehta"], ids["Isha Sengupta"]
     link = to_payment_link(phone, rohan)
     for question in QUESTIONS:
         replies = [m for m in phone.say(rohan, question) if m["direction"] == "out" and m["kind"] == "text"]

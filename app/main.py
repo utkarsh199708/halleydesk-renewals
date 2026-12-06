@@ -46,7 +46,7 @@ _PLACEHOLDER = """<!doctype html>
 <div class="demo-banner" role="note">{banner}</div>
 <main class="placeholder">
 <h1>{title}</h1>
-<p>This screen is not built yet. The rest of the demo is running.</p>
+<p>This page is temporarily unavailable. The rest of the demo is running on sample data.</p>
 </main>
 <script type="module">
 import {{ markReady }} from "/js/api.js";

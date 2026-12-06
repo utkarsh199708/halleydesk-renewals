@@ -76,16 +76,48 @@ def modes() -> dict[str, str]:
     }
 
 
+def _demo_ready() -> dict[str, Any]:
+    """Whether the renewal book is seeded enough to show a buyer (RR-191)."""
+    try:
+        from app import db
+
+        conn = db.connect()
+        try:
+            renewals = int(conn.execute("SELECT COUNT(*) FROM renewals").fetchone()[0])
+            messages = int(conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0])
+            needs_person = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM renewals WHERE handled_by = 'operator' AND state NOT IN ('issued', 'closed')"
+                ).fetchone()[0]
+            )
+        finally:
+            conn.close()
+    except Exception:
+        return {"seeded": False, "renewals": 0, "messages": 0, "needs_person": 0}
+    return {
+        "seeded": renewals > 0 and messages > 0,
+        "renewals": renewals,
+        "messages": messages,
+        "needs_person": needs_person,
+    }
+
+
 # Cloud Run's front end answers /healthz itself (a Google 404), so the same body
 # is also served at /api/healthz, which reaches the app there.
 @router.api_route("/api/healthz", methods=["GET", "HEAD"])
 @router.api_route("/healthz", methods=["GET", "HEAD"])
 def healthz(request: Request) -> dict[str, Any]:
-    """Status and the six modes. Open without an access code."""
+    """Status and the six modes. Open without an access code.
+
+    Also reports ``demo`` seeding counts so warm-up pings and the pre-call check can
+    prove the book is buyer-safe (RR-191) without an access cookie.
+    """
     status = assistant_status()
     problems = list(getattr(request.app.state, "problems", []))
+    demo = _demo_ready()
     body: dict[str, Any] = {
         "status": "ok",
+        "ready": bool(demo.get("seeded")) and not problems,
         "modes": {**modes(), "assistant": assistant_mode_text(status)},
         "assistant": {
             "mode": status["mode"],
@@ -95,6 +127,7 @@ def healthz(request: Request) -> dict[str, Any]:
             "fallbacks": status["fallbacks"],
         },
         "partner": get_settings().partner_name,
+        "demo": demo,
     }
     if problems:
         body["problems"] = problems

@@ -34,6 +34,18 @@ def check(url: str, timeout: float) -> tuple[bool, str]:
     return True, "status ok"
 
 
+def _candidates(url: str) -> list[str]:
+    """Prefer /api/healthz on Cloud Run, where /healthz is answered by Google's front end."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return [url]
+    path = parts.path or ""
+    if path.rstrip("/").endswith("healthz"):
+        return [url]
+    base = f"{parts.scheme}://{parts.netloc}"
+    return [base + "/api/healthz", base + "/healthz", url]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("url")
@@ -42,9 +54,15 @@ def main(argv: list[str] | None = None) -> int:
     if urllib.parse.urlsplit(args.url).scheme not in ("http", "https"):
         print("FAIL: the URL must start with http:// or https://", file=sys.stderr)
         return 2
-    ok, reason = check(args.url, args.timeout)
-    print(("OK: " if ok else "FAIL: ") + reason)
-    return 0 if ok else 1
+    last = "unreachable"
+    for candidate in _candidates(args.url):
+        ok, reason = check(candidate, args.timeout)
+        if ok:
+            print(f"OK: {reason} ({candidate})")
+            return 0
+        last = f"{candidate}: {reason}"
+    print("FAIL: " + last)
+    return 1
 
 
 if __name__ == "__main__":

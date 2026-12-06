@@ -43,27 +43,36 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedire
 
 
 def probe(base_url: str, timeout: float = 10.0) -> tuple[bool, dict[str, float]]:
+    # Prefer /api/healthz: on Cloud Run, /healthz is answered by Google's front end (RR-191).
     started = time.monotonic()
     body: dict = {}
     code = 0
-    try:
-        with _OPENER.open(base_url.rstrip("/") + "/healthz", timeout=timeout) as resp:
-            code = resp.status
-            body = json.loads(resp.read().decode("utf-8") or "{}")
-    except urllib.error.HTTPError as error:
-        code = error.code
-    except (urllib.error.URLError, OSError, ValueError):
-        code = 0
+    for path in ("/api/healthz", "/healthz"):
+        try:
+            with _OPENER.open(base_url.rstrip("/") + path, timeout=timeout) as resp:
+                code = resp.status
+                body = json.loads(resp.read().decode("utf-8") or "{}")
+                if code == 200:
+                    break
+        except urllib.error.HTTPError as error:
+            code = error.code
+        except (urllib.error.URLError, OSError, ValueError):
+            code = 0
     latency = time.monotonic() - started
     problems = body.get("problems") or []
     healthy = code == 200 and body.get("status") == "ok" and not problems
+    if healthy and "ready" in body and not body.get("ready"):
+        healthy = False
     assistant = body.get("assistant") or {}
+    demo = body.get("demo") or {}
     metrics = {
         "renewals_probe_up": 1.0 if healthy else 0.0,
         "renewals_probe_latency_seconds": round(latency, 3),
         "renewals_health_problems": float(len(problems)),
         "renewals_assistant_replies": float(assistant.get("replies") or 0),
         "renewals_assistant_fallbacks": float(assistant.get("fallbacks") or 0),
+        "renewals_demo_renewals": float(demo.get("renewals") or 0),
+        "renewals_demo_messages": float(demo.get("messages") or 0),
     }
     return healthy, metrics
 

@@ -24,7 +24,7 @@ Lead characters in the demo:
 
 - **Rohan Mehta**, Tata Nexon, DL3CAB1234, Delhi. Policy ends in 30 days. No claim. Writes English. The main path.
 - **Ananya Deshpande**, Tata Harrier, MH12AB1234, Pune. One claim this year. Writes Hinglish. The questions path.
-- Supporting cast (suggested, obviously synthetic): **Kabir Sample** (Tata Punch, policy lapsed 12 days ago), **Arjun Demo** (Land Rover Defender, high value, asks for a call), **Meera Example** (Range Rover Evoque, already renewed elsewhere), **Farah Testcase** (sold the car), **Dev Placeholder** (payment fails, then succeeds).
+- Supporting cast (suggested, obviously synthetic): **Kabir Sampath** (Tata Punch, policy lapsed 12 days ago), **Arjun Desai** (Land Rover Defender, high value, asks for a call), **Meera Iyer** (Range Rover Evoque, already renewed elsewhere), **Farah Qureshi** (sold the car), **Dev Prakash** (payment fails, then succeeds).
 
 Phones follow a fake pattern (+91 90000 00001 onwards), emails are on example.com, policy numbers start with DEMO.
 
@@ -261,7 +261,7 @@ What happens: the assistant says so, pauses, and the conversation appears in the
 
 The person replies in the same thread; their messages are marked as from a person. They can hand back to the assistant. The assistant never claims to be a person.
 
-## 11. The lapsed-policy case (Kabir Sample, 12 days after expiry)
+## 11. The lapsed-policy case (Kabir Sampath, 12 days after expiry)
 
 > Hi Kabir, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance on your Tata Punch (UP14••7777) ended on 13 Nov 2026, 12 days ago. Right now the car is not insured. Third-party cover is required by law to drive on the road.
@@ -332,7 +332,7 @@ Priority: **P0** needed for the demo call, **P1** should have, **P2** if time al
 | J-18 | A claim the owner mentions but the record does not show never changes the price; it triggers a handoff. | State and premium unchanged after "I had a claim"; handoff created. | P1 |
 | J-19 | Payment failed, pending and expired-quote cases behave as in section 12. | One scripted owner per case; expected messages and statuses appear. | P1 |
 | J-20 | "Already renewed", "Not my car" and "Sold the car" stop reminders and write a status to the v2.0 mock without showing policy details to a wrong person. | Three tests; "Not my car" reply contains no policy data. | P1 |
-| J-21 | The lapsed journey states that the car is uninsured, the days left to keep the bonus (from code), a non-backdated start date, and a simulated inspection step. | Kabir Sample's walkthrough completes; the start date is the issue date. | P1 |
+| J-21 | The lapsed journey states that the car is uninsured, the days left to keep the bonus (from code), a non-backdated start date, and a simulated inspection step. | Kabir Sampath's walkthrough completes; the start date is the issue date. | P1 |
 | J-22 | Quiet hours queue business-started messages to 9 am; replies to the owner are not delayed. | Clock-controlled test. | P1 |
 | J-23 | The simulator enforces 3 buttons, 10 list rows and the body length limit. | A message over a limit fails a test rather than rendering. | P1 |
 | J-24 | Without an API key the full journey runs on the simulated assistant, labelled as such on every reply. | Test suite passes with no key; label visible. | P0 |

@@ -9,7 +9,7 @@ reminder as the operator, read it on the phone API, tap "View policy details", a
 questions in free text, choose an insurer, confirm, type "I have paid" (nothing may be issued),
 open the pay page, pay, check the receipt, the policy message and the PDF, check the six marks
 on the console summary and print the time from reminder to policy. Last, it checks that a
-reminder to Isha Specimen, who replied STOP, is refused.
+reminder to Isha Sengupta, who replied STOP, is refused.
 
 Every step prints its time. The first step that fails is named and the exit code is 1.
 Exit code 0 means every step passed. Everything the demo holds is synthetic.
@@ -34,7 +34,7 @@ from typing import Any
 
 DEFAULT_URL = "http://127.0.0.1:4300"
 ROHAN_REGISTRATION = "DL3CAB1234"
-ISHA_NAME = "Isha Specimen"
+ISHA_NAME = "Isha Sengupta"
 QUESTIONS = ["why is SBI General cheaper, what do I lose?", "which one should I take?"]
 CHOSEN_INSURER = "SBI General"
 RESET_SECONDS = 120  # building sixty renewals takes a few seconds
@@ -329,7 +329,7 @@ class Journey:
         return [
             ("Reset the demo", self.step_reset),
             ("Health check and assistant mode", self.step_health),
-            ("Find Rohan Mehta and Isha Specimen in the book", self.step_find_owners),
+            ("Find Rohan Mehta and Isha Sengupta in the book", self.step_find_owners),
             ("Send the reminder to Rohan as the operator", self.step_remind),
             ("Read the reminder on the phone", self.step_phone_reminder),
             ("Tap 'View policy details'", self.step_see_options),

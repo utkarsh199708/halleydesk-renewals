@@ -65,8 +65,10 @@
     </div>
 
     <section id="chat" class="chat" aria-label="Conversation" aria-live="polite" aria-relevant="additions" tabindex="-1">
-      <div class="empty" id="chat-empty" hidden>
-        <p class="empty-text">No messages yet. The first reminder is sent from the operations console.</p>
+      <!-- Visible on first paint so a slow load never shows a blank chat (RR-191). JS replaces this. -->
+      <div class="empty" id="chat-empty">
+        <div class="empty-title">Loading conversation</div>
+        <p class="empty-text">Sample messages appear here in a moment. If this owner has none yet, send the first reminder from the operations console.</p>
       </div>
     </section>
 

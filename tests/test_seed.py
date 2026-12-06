@@ -24,18 +24,18 @@ FUNNEL = ("reminder_sent", "owner_replied", "quotes_shown", "insurer_chosen", "p
 CAST = {
     "Rohan Mehta": ("due", "never"),
     "Ananya Deshpande": ("reminded", "never"),
-    "Kabir Sample": ("reminded", "never"),
-    "Arjun Demo": ("quotes_shown", "open"),
-    "Meera Example": ("issued", "closed"),
-    "Dev Placeholder": ("payment_pending", "closed"),
-    "Isha Specimen": ("engaged", "closed"),
-    "Nikhil Fixture": ("reminded", "never"),
-    "Vikram Mock": ("quotes_shown", "closed"),
-    "Leela Synthetic": ("due", "never"),
-    "Om Template": ("issued", "closed"),
-    "Farah Testcase": ("closed", "closed"),
+    "Kabir Sampath": ("reminded", "never"),
+    "Arjun Desai": ("quotes_shown", "open"),
+    "Meera Iyer": ("issued", "closed"),
+    "Dev Prakash": ("payment_pending", "closed"),
+    "Isha Sengupta": ("engaged", "closed"),
+    "Nikhil Fernandes": ("reminded", "never"),
+    "Vikram Malhotra": ("quotes_shown", "closed"),
+    "Leela Srinivasan": ("due", "never"),
+    "Om Tripathi": ("issued", "closed"),
+    "Farah Qureshi": ("closed", "closed"),
 }
-REMINDERS = {"Rohan Mehta": 0, "Ananya Deshpande": 3, "Kabir Sample": 5, "Leela Synthetic": 0}
+REMINDERS = {"Rohan Mehta": 0, "Ananya Deshpande": 3, "Kabir Sampath": 5, "Leela Srinivasan": 0}
 
 MOBILE = re.compile(r"^\+9100000001\d{2}$")
 EMAIL = re.compile(r"^[a-z0-9._+-]+@example\.com$")
@@ -97,7 +97,7 @@ def test_sixty_renewals_and_the_cast_states_and_windows(conn, seeded) -> None:
             assert expires == reset_at - timedelta(hours=2), name
     for name, count in REMINDERS.items():
         assert renewals[name]["reminders_sent"] == count, name
-    assert renewals["Farah Testcase"]["closed_reason"] == "sold"
+    assert renewals["Farah Qureshi"]["closed_reason"] == "sold"
 
 
 def test_the_named_cast_facts(conn, seeded) -> None:
@@ -106,21 +106,21 @@ def test_the_named_cast_facts(conn, seeded) -> None:
     assert rohan["state"] == "due" and rohan["reminders_sent"] == 0 and rohan["last_reminder_at"] is None
     assert json.loads(rohan["record"])["vehicle"]["registration_number"] == "DL3CAB1234"
 
-    isha = renewals["Isha Specimen"]
+    isha = renewals["Isha Sengupta"]
     assert isha["opted_out_at"] and isha["opt_out_text"] == "STOP"
-    leela = renewals["Leela Synthetic"]
+    leela = renewals["Leela Srinivasan"]
     assert not leela["consent_opted_in"] and leela["state"] == "due"
     assert conn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ?", (leela["id"],)).fetchone()[0] == 0
 
-    arjun = renewals["Arjun Demo"]
+    arjun = renewals["Arjun Desai"]
     assert arjun["handled_by"] == "operator" and arjun["handoff_reason"]
     assert clock.parse(arjun["handoff_at"]) == clock.now() - timedelta(hours=3)
 
-    kabir = renewals["Kabir Sample"]
+    kabir = renewals["Kabir Sampath"]
     assert [m["template_name"] for m in conn.execute(
         "SELECT template_name FROM messages WHERE renewal_id = ? ORDER BY id", (kabir["id"],))][-1] == "renewal_lapsed"
 
-    dev = renewals["Dev Placeholder"]
+    dev = renewals["Dev Prakash"]
     payment = dict(conn.execute("SELECT * FROM payments WHERE renewal_id = ?", (dev["id"],)).fetchone())
     assert payment["status"] == "pending" and dev["scenario"] == "fail_first_payment"
     link = [dict(m) for m in conn.execute(
@@ -129,12 +129,12 @@ def test_the_named_cast_facts(conn, seeded) -> None:
     url = json.loads(link[0]["body"])["link_url"]
     assert security.verify_row_token(urlparse(url).path.rsplit("/", 1)[-1], payment["created_at"])["payment_id"] == payment["id"]
 
-    for name in ("Meera Example", "Om Template"):
+    for name in ("Meera Iyer", "Om Tripathi"):
         row = renewals[name]
         policy = conn.execute("SELECT * FROM policies WHERE renewal_id = ?", (row["id"],)).fetchone()
         assert policy is not None
         assert row["chosen_quote_id"].endswith("-" + json.loads(row["record"])["policy"]["insurer_code"])
-    om = json.loads(renewals["Om Template"]["record"])
+    om = json.loads(renewals["Om Tripathi"]["record"])
     assert om["policy"]["cover_type"] == "own_damage"
 
 

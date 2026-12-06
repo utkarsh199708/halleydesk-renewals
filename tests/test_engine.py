@@ -1242,7 +1242,7 @@ async def test_a_tap_on_an_expired_price_changes_nothing(conn, journey) -> None:
     assert [button["id"] for button in reply["body"]["buttons"]] == ["see_options"]
     assert changed(before, row(conn, renewal["id"])) <= {"window_expires_at"} and count(conn, "payments") == 0
 
-    chosen = await journey("insurer_chosen", customer={"full_name": "Meera Example", "customer_id": "V2-CUS-000005"})
+    chosen = await journey("insurer_chosen", customer={"full_name": "Meera Iyer", "customer_id": "V2-CUS-000005"})
     clock.advance(days=8)
     before = row(conn, chosen["id"])
     (reply,) = await handle_inbound(chosen["id"], tap("confirm_pay"), assistant=StubAssistant())
