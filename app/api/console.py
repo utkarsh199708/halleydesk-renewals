@@ -446,13 +446,18 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
         renewal["mobile"] = book_row["mobile"]
         from app.quotes import ncb_rescue
 
-        ncb_view = ncb_rescue.facts(record, state=row["state"])
-        # Prefer a stored audit outcome when the rescue has already ended.
-        for entry in audit.list(conn, renewal_id, action=ncb_rescue.AUDIT_ACTION, newest_first=True):
-            stored = (entry.get("detail") or {}).get("outcome")
-            if stored in (ncb_rescue.OUTCOME_RENEWED, ncb_rescue.OUTCOME_RECOVERED, ncb_rescue.OUTCOME_LAPSED):
-                ncb_view = {**ncb_view, "outcome": stored, "outcome_recorded_at": entry.get("at")}
-                break
+        ncb_view = None
+        try:
+            ncb_view = ncb_rescue.facts(record, state=row["state"])
+            # Prefer a stored audit outcome when the rescue has already ended.
+            for entry in audit.list(conn, renewal_id, action=ncb_rescue.AUDIT_ACTION, newest_first=True):
+                stored = (entry.get("detail") or {}).get("outcome")
+                if stored in (ncb_rescue.OUTCOME_RENEWED, ncb_rescue.OUTCOME_RECOVERED, ncb_rescue.OUTCOME_LAPSED):
+                    ncb_view = {**ncb_view, "outcome": stored, "outcome_recorded_at": entry.get("at")}
+                    break
+        except Exception:
+            # Incomplete / synthetic records (tenancy stubs) must not break the detail page.
+            ncb_view = None
         return _scrub(
             {
                 "renewal": renewal,

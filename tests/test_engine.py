@@ -951,8 +951,9 @@ async def test_the_person_taps_raise_a_handoff(conn, journey, tap_id, reason) ->
     assert after["handled_by"] == "operator" and reason in after["handoff_reason"] and after["state"] == "quotes_shown"
 
 
-async def test_a_lapsed_renewal_that_taps_see_options_gets_a_person_and_no_prices(conn, make_renewal, renewal_record) -> None:
-    expiry = clock.today() - timedelta(days=12)
+async def test_a_lapsed_renewal_past_ncb_window_gets_a_person_and_no_prices(conn, make_renewal, renewal_record) -> None:
+    """Past the NCB grace window, a lapsed tap still hands off (RR-169 keeps rescue only while keepable)."""
+    expiry = clock.today() - timedelta(days=100)  # past the default 90-day car window
     record = renewal_record(policy={"expiry_date": expiry.isoformat(), "start_date": (expiry - timedelta(days=364)).isoformat()})
     renewal = make_renewal(policy=record["policy"])
     assert send_reminder(renewal["id"], "operator").template_name == "renewal_lapsed"

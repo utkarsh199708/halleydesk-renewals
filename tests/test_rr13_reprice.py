@@ -327,13 +327,14 @@ async def test_the_assistant_asking_for_the_card_after_the_hold_gets_the_same_ru
     assert row(conn, renewal["id"])["state"] == "quotes_shown"
 
 
-async def test_a_policy_that_lapsed_during_the_hold_gets_a_person_not_a_price(conn, journey) -> None:
+async def test_a_policy_that_lapsed_during_the_hold_gets_rescue_prices_while_ncb_keepable(conn, journey) -> None:
+    """RR-169: if the policy lapses during the hold but NCB is still keepable, re-price (do not hand off)."""
     expiry = (clock.today() + timedelta(days=5)).isoformat()
     renewal = await journey("quotes_shown", policy={"expiry_date": expiry})
     to_hold_end(conn, renewal["id"])
     await handle_inbound(renewal["id"], tap("see_options"), assistant=StubAssistant())
-    assert count(conn, "quote_sets") == 1
-    assert row(conn, renewal["id"])["handled_by"] == "operator"
+    assert count(conn, "quote_sets") == 2  # new set from reprice
+    assert row(conn, renewal["id"])["handled_by"] != "operator"
 
 
 def test_the_ended_hold_is_read_from_the_last_card(conn, make_renewal) -> None:
