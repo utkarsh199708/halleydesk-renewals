@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import db
+from app.api.console import _scrub, mask_mobile
 from app.engine import addon_campaign
 from app.solutionai import list_inbox, whatsapp_in_mock_mode
 
@@ -31,6 +32,13 @@ class SendBody(BaseModel):
     limit: int = Field(default=25, ge=1, le=25)
 
 
+def _public_target(row: dict[str, Any]) -> dict[str, Any]:
+    """Viewer-safe target row: mask mobiles like the rest of the console book."""
+    public = dict(row)
+    public["mobile"] = mask_mobile(public.get("mobile"))
+    return public
+
+
 @router.get("/targets")
 def targets(insurer_code: str | None = None) -> JSONResponse:
     conn = db.connect()
@@ -38,7 +46,7 @@ def targets(insurer_code: str | None = None) -> JSONResponse:
         with db.transaction(conn):
             # Demo TP-only rows live outside the 60-renewal feed; import once when the panel opens.
             seeded = addon_campaign.import_demo_targets(conn)
-        rows = addon_campaign.list_targets(conn, insurer_code=insurer_code or None)
+        rows = [_public_target(row) for row in addon_campaign.list_targets(conn, insurer_code=insurer_code or None)]
     finally:
         conn.close()
     return JSONResponse(
@@ -75,7 +83,7 @@ def send(body: SendBody) -> JSONResponse:
 def inbox(limit: int = 50) -> JSONResponse:
     conn = db.connect()
     try:
-        rows = list_inbox(conn, limit=limit)
+        rows = _scrub(list_inbox(conn, limit=limit))
     finally:
         conn.close()
     return JSONResponse(

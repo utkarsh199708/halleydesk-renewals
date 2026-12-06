@@ -184,6 +184,10 @@ def variables_of(name: str, style: str, cases: list[tuple[str, dict]]) -> list[s
         ("amount", dict(params={"amount": 99999})),
         ("payment reference", dict(params={"provider_ref": "PROBE-REF"})),
         ("insurer name", dict(params={"insurer": "Probe Insurer"})),
+        # RR-168 Section II offer params (distinct from the transactional insurer/amount keys).
+        ("Section II insurer display name", dict(params={"insurer_name": "Probe Section II Insurer"})),
+        ("Section II cover label", dict(params={"cover_label": "Probe cover label"})),
+        ("Section II insurer premium", dict(params={"premium_inr": 4242})),
         ("policy number", dict(params={"policy_number": "PROBE-NUMBER"})),
         ("policy period start", dict(params={"period_start": date(2030, 1, 1)})),
         ("policy period end", dict(params={"period_end": date(2031, 1, 1)})),

@@ -120,10 +120,14 @@ async def test_yes_tap_also_creates_case(conn, make_renewal) -> None:
 
 
 def test_console_targets_and_send_api(conn, make_renewal, client) -> None:
+    from app.api.console import mask_mobile
+
     renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-API")
     listed = client.get("/api/console/section-ii/targets?insurer_code=TATA_AIG").json()
     assert listed["whatsapp_mock_mode"] is True
-    assert any(row["renewal_id"] == renewal["id"] for row in listed["targets"])
+    row = next(item for item in listed["targets"] if item["renewal_id"] == renewal["id"])
+    assert row["mobile"] == mask_mobile(renewal["mobile"])
+    assert renewal["mobile"] not in json.dumps(listed)
 
     result = client.post(
         "/api/console/section-ii/send",
