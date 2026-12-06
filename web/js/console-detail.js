@@ -744,6 +744,7 @@ function draw() {
     drawConversation(data),
     drawNextReminder(data),
     drawConsent(data.consent || {}),
+    drawConnectedCar(data.connected_car || {}),
     drawQuotes(data.quotes),
     drawPayment(data.payment),
     drawPolicy(data),
@@ -1084,6 +1085,36 @@ function drawConsent(consent) {
       ["Opt-out words", consent.opt_out_text],
     ]),
   );
+}
+
+/** RR-178: imported OEM driving score and the programme own-damage benefit (subject to the insurer). */
+function drawConnectedCar(view) {
+  if (!view || !view.enabled) {
+    return section("Connected-car score", make("p", "muted", "Feature off (RENEWALS_CONNECTED_CAR_SCORE)."));
+  }
+  const score = view.score;
+  if (!score) {
+    return section("Connected-car score", make("p", "muted", "No imported OEM driving score on this renewal."));
+  }
+  const benefit = view.benefit || {};
+  const rows = [
+    ["Driving score", String(score.value)],
+    ["OEM / programme", score.oem || score.programme_id || null],
+    ["Score as of", score.as_of || null],
+    ["Import source", score.mock_import ? "Mocked OEM import (demo)" : score.source],
+    ["OEM data agreement", view.oem_agreement_in_place ? "In place" : "Not set — do not demo as live"],
+    [
+      "Eligible OD benefit",
+      benefit.eligible
+        ? `${benefit.range_label} (${benefit.subject_to_insurer_label || "Subject to the insurer"})`
+        : benefit.range_label || "None under programme terms",
+    ],
+  ];
+  const children = [facts(rows)];
+  for (const line of view.lines || []) {
+    children.push(make("p", "muted", line));
+  }
+  return section("Connected-car score", ...children);
 }
 
 function drawQuotes(quotes) {

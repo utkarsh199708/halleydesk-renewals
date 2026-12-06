@@ -1,0 +1,29 @@
+{
+  "_about": "RR-178: configurable OEM / insurer connected-car programme terms for the own-damage benefit shown at renewal. Ranges here are programme configuration, not Halley inventions. The demo ceiling (15% of own-damage premium for scores of 70 or above, within a 90-day renewal window) follows the November 2026 Hyundai Bluelink press summary as reported publicly; it is a reported programme ceiling, not a Halley result, and must be replaced by the signed OEM / insurer schedule before any live sale. Live use also requires an OEM data agreement (RENEWALS_OEM_DATA_AGREEMENT).",
+  "programme_id": "demo-oem-payd-phyd-2026",
+  "programme_name": "Demo OEM connected-car own-damage benefit (sample programme terms)",
+  "benefit_basis": "own_damage_premium",
+  "renewal_window_days": 90,
+  "score_min": 0,
+  "score_max": 100,
+  "bands": [
+    {
+      "min_score": 70,
+      "max_score": 100,
+      "eligible": true,
+      "od_discount_pct_min": null,
+      "od_discount_pct_max": 15,
+      "label": "up to 15% of own-damage premium"
+    },
+    {
+      "min_score": 0,
+      "max_score": 69,
+      "eligible": false,
+      "od_discount_pct_min": null,
+      "od_discount_pct_max": null,
+      "label": "no own-damage benefit under these programme terms"
+    }
+  ],
+  "subject_to_insurer_label": "Subject to the insurer",
+  "source_note": "Sample terms for gated demo scaffolding only."
+}

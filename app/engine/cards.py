@@ -641,6 +641,15 @@ def prices_card(
     ncb = _ncb_line(facts, quote_set, lang)
     if ncb:
         paragraphs.append(ncb)
+    # RR-178: imported OEM driving score and eligible own-damage benefit (programme terms; subject to insurer).
+    try:
+        from app.policy import connected_car
+
+        viewed = connected_car.view_for(facts.record.model_dump(mode="python", by_alias=True))
+        if viewed is not None:
+            paragraphs.extend(viewed.lines)
+    except Exception:
+        pass
     paragraphs.append(_cover_phrase(facts, quote_set, lang))
     paragraphs += _price_rows(facts, quote_set, shown, lang)
     if note:

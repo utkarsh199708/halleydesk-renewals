@@ -519,6 +519,15 @@ def prices_card(
             claims=claims,
         )
     )
+    # RR-178: imported OEM driving score and eligible own-damage benefit (programme terms; subject to insurer).
+    try:
+        from app.policy import connected_car
+
+        viewed = connected_car.view_for(facts.record.model_dump(mode="python", by_alias=True))
+        if viewed is not None:
+            intro.extend(viewed.lines)
+    except Exception:
+        pass
 
     panel = len(quote_set.quotes) + len(quote_set.unanswered)
     pay = [_text("head.pay"), cards._cover_phrase(facts, quote_set, lang), *cards._price_rows(facts, quote_set, shown, lang)]

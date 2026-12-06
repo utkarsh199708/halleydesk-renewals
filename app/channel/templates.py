@@ -201,18 +201,29 @@ def _ends_phrase(facts: _Facts, days_left: int) -> str:
 # --------------------------------------------------------------------------
 
 
+def _connected_car_lines(renewal_row: Mapping[str, Any]) -> list[str]:
+    """RR-178: optional OEM driving-score lines when RENEWALS_CONNECTED_CAR_SCORE is on."""
+    try:
+        from app.policy import connected_car
+
+        viewed = connected_car.view_for(_record(renewal_row))
+    except Exception:
+        return []
+    return list(viewed.lines) if viewed is not None else []
+
+
 def _renewal_first_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
     days_left = int(params.get("days_left", facts.days_left))
-    text = "\n".join(
-        [
-            _intro(facts, "this is Ria"),
-            f"The insurance on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            f"I can show you renewal prices from {len(_panel())} insurers and help you compare. "
-            "It takes about 5 minutes.",
-            f"You bought this policy through {facts.dealer_name}.",
-            STOP_LINE,
-        ]
-    )
+    lines = [
+        _intro(facts, "this is Ria"),
+        f"The insurance on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+        f"I can show you renewal prices from {len(_panel())} insurers and help you compare. "
+        "It takes about 5 minutes.",
+        f"You bought this policy through {facts.dealer_name}.",
+    ]
+    lines.extend(params.get("connected_car_lines") or [])
+    lines.append(STOP_LINE)
+    text = "\n".join(lines)
     return _reminder("renewal_first", text, marketing=True)
 
 
@@ -273,15 +284,14 @@ def _renewal_lapsed_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
 
 def _renewal_first(facts: _Facts, **params: Any) -> OutboundMessage:
     days_left = int(params.get("days_left", facts.days_left))
-    text = "\n".join(
-        [
-            _intro(facts, "this is Ria"),
-            f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            f"You bought this policy through {facts.dealer_name}.",
-            STOP_LINE,
-        ]
-    )
-    return _reminder("renewal_first", text)
+    lines = [
+        _intro(facts, "this is Ria"),
+        f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+        f"You bought this policy through {facts.dealer_name}.",
+    ]
+    lines.extend(params.get("connected_car_lines") or [])
+    lines.append(STOP_LINE)
+    return _reminder("renewal_first", "\n".join(lines))
 
 
 def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
@@ -479,6 +489,9 @@ def render(name: str, renewal_row: Mapping[str, Any], **params: Any) -> Outbound
     if name in _MARKETING_REGISTRY and get_settings().reminder_style == "marketing":
         builder = _MARKETING_REGISTRY[name]
     facts = _Facts(renewal_row)
+    # RR-178: append the imported OEM score / OD benefit on the first reminder when the flag is on.
+    if name == "renewal_first" and "connected_car_lines" not in params:
+        params = {**params, "connected_car_lines": _connected_car_lines(renewal_row)}
     message = builder(facts, **params)
     # RR-74: Hindi/Marathi body when the owner picked one; English (no language chosen) is returned untouched.
     try:

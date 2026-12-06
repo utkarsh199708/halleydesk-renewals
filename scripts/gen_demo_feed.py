@@ -144,10 +144,14 @@ def build_item(n: int, *, name: str, email: str, language: str, opt_in: bool, ve
 
 
 def cast_demo(expires_in_days: int, scenario: str, state: str, window: str, story: str, *, flags: list[str] | None = None,
-              closed_reason: str | None = None) -> dict:
+              closed_reason: str | None = None, connected_car: dict | None = None) -> dict:
     """The _demo block of a cast member: the seeder drives the real engine to reach `state`."""
-    return {"expires_in_days": expires_in_days, "scenario": scenario, "state_at_reset": state, "window_at_reset": window,
-            "flags": flags or [], "closed_reason": closed_reason, "story": story}
+    block = {"expires_in_days": expires_in_days, "scenario": scenario, "state_at_reset": state, "window_at_reset": window,
+             "flags": flags or [], "closed_reason": closed_reason, "story": story}
+    if connected_car is not None:
+        # RR-178: mock-only OEM driving score. Read only when RENEWALS_CONNECTED_CAR_SCORE is on.
+        block["connected_car"] = connected_car
+    return block
 
 
 # --------------------------------------------------------------------------------------------------------------------- the cast
@@ -160,7 +164,15 @@ def cast() -> list[dict]:
              cover="comprehensive", ncb=25, addons=["zero_dep", "roadside_assistance"], claims=0, last_claim_month=None,
              financier=None, kyc="on_record",
              demo=cast_demo(30, "hero_english", "due", "never",
-                            "Ends in 30 days, no reminder sent, no claim, bonus 25% to 35%. Live main path in English.")),
+                            "Ends in 30 days, no reminder sent, no claim, bonus 25% to 35%. Live main path in English. "
+                            "RR-178 demo: mocked OEM driving score 82 for the connected-car own-damage benefit.",
+                            connected_car={
+                                "oem": "Demo OEM connected programme (sample)",
+                                "programme_id": "demo-oem-payd-phyd-2026",
+                                "driving_score": 82,
+                                "score_as_of_days_ago": 3,
+                                "source": "mock_oem_import",
+                            })),
         dict(name="Ananya Deshpande", email="ananya.deshpande@example.com", language="hi", opt_in=True, vehicle="harrier",
              year=2021, registration=date(2021, 12, 1), plate="MH12AB1234", rto="MH12", dealer="DLR-027",
              insurer="ICICI_LOMBARD", cover="comprehensive", ncb=20, addons=["zero_dep", "roadside_assistance"], claims=1,
