@@ -50,6 +50,7 @@ TRIGGER = {
     "person_followup": "A person replies from the console and the 24-hour window is closed",
     "payment_received_no_policy": "The payment provider confirms a payment for a renewal that was closed first (RR-104)",
     "payment_received_hold_ended": "The payment provider confirms a payment after its price hold ended (RR-105)",
+    "section_ii_offer": "RR-168 Section II add-on campaign: mid-term occupant/pillion offer to a third-party-only customer",
 }
 REASONING = {
     "utility": "Written as a factual notice about the owner's existing policy or transaction: no prices, offers, "
@@ -89,6 +90,16 @@ def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
             ("payment confirmed after closing", {"amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF})],
         "payment_received_hold_ended": [
             ("payment confirmed after the hold", {"amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF})],
+        "section_ii_offer": [
+            (
+                "occupant cover with insurer premium",
+                {"cover_label": "occupant cover", "premium_inr": 775, "insurer_name": "Tata AIG"},
+            ),
+            (
+                "pillion cover with insurer premium",
+                {"cover_label": "pillion cover", "premium_inr": 360, "insurer_name": "HDFC ERGO"},
+            ),
+        ],
     }
 
 

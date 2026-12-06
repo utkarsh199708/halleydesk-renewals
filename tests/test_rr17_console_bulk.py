@@ -285,10 +285,12 @@ def test_tools_share_the_console_poll_and_fold_into_the_dealers_panel() -> None:
     tools = (web / "js" / "console-tools.js").read_text(encoding="utf-8")
     console_js = (web / "js" / "console.js").read_text(encoding="utf-8")
     # Nit 2: console-tools no longer runs its own 5 s poll of /summary, /renewals, /dealers.
+    # RR-168 Section II panel uses getJSON for targets/inbox only (CSV links still mention renewals.csv).
     assert "setInterval" not in tools
-    assert "getJSON" not in tools  # no independent GETs: it only POSTs the bulk reminders
     assert "/api/console/summary" not in tools
     assert "/api/console/dealers" not in tools
+    assert 'getJSON("/api/console/renewals' not in tools
+    assert "/api/console/section-ii/targets" in tools and "/api/console/section-ii/inbox" in tools
     assert "console:data" in tools and "console:refresh" in tools
     # Nit 1: the poller fetches the summary and the book with the picked dealer, so the money tiles
     # and the bulk table follow the filter, and a dealer change asks for a fresh draw.
