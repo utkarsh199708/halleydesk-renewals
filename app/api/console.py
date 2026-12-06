@@ -393,7 +393,6 @@ def _with_answered_by(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**row, "answered_by": audit.AnsweredBy.event(row["actor"], row["action"], row["detail"])} for row in rows]
 
 
-@router.get("/renewals/{renewal_id}")
 def _connected_car_view(record: dict[str, Any]) -> dict[str, Any]:
     """RR-178: imported OEM driving score and programme OD benefit for the detail drawer."""
     from app.policy import connected_car
@@ -401,6 +400,7 @@ def _connected_car_view(record: dict[str, Any]) -> dict[str, Any]:
     return connected_car.case_view(record)
 
 
+@router.get("/renewals/{renewal_id}")
 def detail(renewal_id: RenewalId) -> dict[str, Any]:
     """One renewal: record, timeline, conversation, quotes, payment, policy, audit and the next reminder."""
     conn = db.connect()

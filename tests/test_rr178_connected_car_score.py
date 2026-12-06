@@ -276,3 +276,42 @@ def test_seeded_rohan_carries_mock_score_82() -> None:
     feed = json.loads((Path(__file__).resolve().parents[1] / "app" / "data" / "v2_renewals_due.json").read_text())
     rohan = next(item for item in feed["items"] if item["customer"]["full_name"] == "Rohan Mehta")
     assert rohan["_demo"]["connected_car"]["driving_score"] == 82
+
+
+def test_console_detail_route_still_loads_renewal(client, make_renewal, monkeypatch) -> None:
+    """Regression: the GET detail decorator must stay on detail, not on the RR-178 helper."""
+    monkeypatch.setenv(connected_car.FLAG_ENV, "1")
+    row = make_renewal(record={"connected_car": {
+        "oem": "Demo OEM connected programme (sample)",
+        "programme_id": "demo-oem-payd-phyd-2026",
+        "driving_score": 82,
+        "score_as_of": (TODAY - timedelta(days=3)).isoformat(),
+        "source": "oem_feed",
+    }})
+    response = client.get(f"/api/console/renewals/{row['id']}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["renewal"]["id"] == row["id"]
+    assert body["connected_car"]["score"]["value"] == 82
+    assert "subject to the insurer" in "\n".join(body["connected_car"]["lines"]).lower()
+
+
+def test_hindi_reminder_keeps_connected_car_lines(conn, make_renewal, monkeypatch) -> None:
+    monkeypatch.setenv(connected_car.FLAG_ENV, "1")
+    monkeypatch.setattr(templates.clock, "today", lambda: TODAY)
+    monkeypatch.setattr(connected_car.clock, "today", lambda: TODAY)
+    row = make_renewal(
+        language="hi",
+        record={"_demo": {"connected_car": {
+            "oem": "Demo OEM connected programme (sample)",
+            "programme_id": "demo-oem-payd-phyd-2026",
+            "driving_score": 82,
+            "score_as_of_days_ago": 3,
+            "source": "mock_oem_import",
+        }}},
+    )
+    stored = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (row["id"],)).fetchone())
+    message = templates.render("renewal_first", stored)
+    assert "82" in message.text
+    assert "own-damage" in message.text
+    assert "subject to the insurer" in message.text.lower()

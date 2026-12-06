@@ -30,8 +30,10 @@ def _body(name: str, facts: Any, lang: str, english: OutboundMessage, params: di
     date = format_date(facts.expiry)
     stop = t("tpl.stop", lang)
     if name == "renewal_first":
+        # RR-178: keep imported OEM score / OD benefit lines (English programme wording) before STOP.
+        extra = [line for line in (params.get("connected_car_lines") or []) if isinstance(line, str) and line.strip()]
         return [intro("tpl.name_first"), _ends(facts, lang, days_left),
-                t("tpl.bought_through", lang, dealer=facts.dealer_name), stop]
+                t("tpl.bought_through", lang, dealer=facts.dealer_name), *extra, stop]
     if name == "renewal_followup":
         return [intro("tpl.name_again"), _ends(facts, lang, days_left), t("tpl.followup_body", lang), stop]
     if name == "renewal_last_week":
