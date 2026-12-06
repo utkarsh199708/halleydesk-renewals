@@ -156,3 +156,119 @@ def test_cloud_template_matches_offer_wording(conn, make_renewal) -> None:
     spec, values = match_template(message)
     assert spec.source == "section_ii_offer"
     assert any("775" in value or "₹" in value for value in values)
+
+
+def test_clear_yes_only_not_broad_go_ahead() -> None:
+    assert addon_campaign.is_clear_section_ii_yes("YES")
+    assert addon_campaign.is_clear_section_ii_yes("haan")
+    assert not addon_campaign.is_clear_section_ii_yes("pay")
+    assert not addon_campaign.is_clear_section_ii_yes("confirm")
+    assert not addon_campaign.is_clear_section_ii_yes("sure")
+    assert not addon_campaign.is_clear_section_ii_yes("send me the payment link")
+    assert not addon_campaign.is_clear_section_ii_yes("ji")
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_go_ahead_does_not_create_endorsement(conn, make_renewal) -> None:
+    renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-AMBIG")
+    with db.transaction(conn):
+        assert addon_campaign.send_offer(conn, renewal["id"])["sent"] is True
+    clock.advance(minutes=1)
+    await handle_inbound(renewal["id"], InboundMessage(kind="text", text="confirm and pay"))
+    assert list_inbox(conn) == []
+    offer = conn.execute(
+        "SELECT status FROM addon_campaign_offers WHERE renewal_id = ?", (renewal["id"],)
+    ).fetchone()
+    assert offer["status"] == "offered"
+
+
+@pytest.mark.asyncio
+async def test_decline_does_not_promise_open_offer(conn, make_renewal) -> None:
+    renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-NO")
+    with db.transaction(conn):
+        assert addon_campaign.send_offer(conn, renewal["id"])["sent"] is True
+    clock.advance(minutes=1)
+    messages = await handle_inbound(renewal["id"], InboundMessage(kind="text", text="no"))
+    texts = " ".join(str(m.get("body", {}).get("text") or "") for m in messages).lower()
+    assert "fresh offer" in texts or "ask for a person" in texts
+    assert "while this offer is open" not in texts
+    clock.advance(minutes=1)
+    await handle_inbound(renewal["id"], InboundMessage(kind="text", text="YES"))
+    assert list_inbox(conn) == []
+
+
+@pytest.mark.asyncio
+async def test_accept_refused_when_renewal_closed(conn, make_renewal) -> None:
+    renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-CLOSED")
+    with db.transaction(conn):
+        assert addon_campaign.send_offer(conn, renewal["id"])["sent"] is True
+        conn.execute("UPDATE renewals SET state = 'closed', closed_reason = 'sold' WHERE id = ?", (renewal["id"],))
+    clock.advance(minutes=1)
+    await handle_inbound(renewal["id"], InboundMessage(kind="text", text="YES"))
+    assert list_inbox(conn) == []
+    offer = conn.execute(
+        "SELECT status FROM addon_campaign_offers WHERE renewal_id = ?", (renewal["id"],)
+    ).fetchone()
+    assert offer["status"] == "offered"
+
+
+def test_cover_kind_uses_vehicle_class(conn, make_renewal) -> None:
+    scooter = _tp_renewal(
+        make_renewal,
+        renewal_id="V2-RNW-SII-SCOOT",
+        vehicle={"cubic_capacity": 110, "make": "Sample Motors", "model": "Sample Scooter"},
+    )
+    car = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-CAR")
+    big_bike = _tp_renewal(
+        make_renewal,
+        renewal_id="V2-RNW-SII-BIKE",
+        vehicle={"cubic_capacity": 900, "make": "Sample Motors", "model": "Sample Motorcycle"},
+    )
+    assert addon_campaign.cover_kind_for(json.loads(scooter["record"])) == "pillion"
+    assert addon_campaign.cover_kind_for(json.loads(car["record"])) == "occupant"
+    assert addon_campaign.cover_kind_for(json.loads(big_bike["record"])) == "pillion"
+
+
+def test_http_delivery_is_callable_without_db_lock(monkeypatch) -> None:
+    from app.solutionai import client as sai
+
+    calls: list[str] = []
+
+    def fake_urlopen(req, timeout=0):  # noqa: ANN001
+        calls.append("http")
+
+        class Resp:
+            def read(self) -> bytes:
+                return b'{"case_id":"END-REMOTE-1","effective_at":"2026-11-25T10:05:00+05:30"}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        return Resp()
+
+    monkeypatch.setenv("RENEWALS_SOLUTIONAI_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setattr(sai.urllib.request, "urlopen", fake_urlopen)
+    request = sai.SectionIIEndorsementRequest(
+        renewal_id=1,
+        v2_renewal_id="V2-RNW-SII-HTTP",
+        policy_number="DEMO-1",
+        insurer_code="TATA_AIG",
+        insurer_name="Tata AIG",
+        customer_name="Sample Owner",
+        mobile_e164="+910000000101",
+        vehicle_registration="XX00AB0001",
+        vehicle_make_model="Sample Hatch",
+        cover_kind="occupant",
+        cover_label="occupant cover",
+        premium_inr=775,
+        premium_source=addon_campaign.PREMIUM_SOURCE,
+        effective_at="2026-11-25T10:05:00+05:30",
+        idempotency_key="section-ii-http-1",
+    )
+    result = sai.deliver_section_ii(request)
+    assert calls == ["http"]
+    assert result.case_id == "END-REMOTE-1"
+    assert result.transport == "http"

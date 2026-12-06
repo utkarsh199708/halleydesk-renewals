@@ -4,6 +4,10 @@ Halley never prices the cover: ``premium_inr`` must come from the insurer schedu
 in ``app/data/section_ii_premiums.json``. The mock stores cases in
 ``solutionai_cases`` so the console inbox can show the endorsement with its
 timestamp. A configured HTTP base posts the same payload to SolutionAI.
+
+Network I/O for the HTTP client is intentionally separated from SQLite writes so
+callers can run ``deliver_section_ii`` outside a ``BEGIN IMMEDIATE`` transaction
+(PRD 11.4: no long work while a write lock is held).
 """
 
 from __future__ import annotations
@@ -11,11 +15,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 import sqlite3
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
-from typing import Any, Mapping, Protocol
+from typing import Any, Mapping
 from urllib.parse import urlsplit
 
 from app import audit, clock, db
@@ -126,10 +131,7 @@ class SectionIIEndorsementResult:
     premium_inr: int
     endorsement_type: str = ENDORSEMENT_TYPE_SECTION_II
     duplicate: bool = False
-
-
-class SolutionAIClient(Protocol):
-    def create_section_ii(self, conn: sqlite3.Connection, request: SectionIIEndorsementRequest) -> SectionIIEndorsementResult: ...
+    response: Mapping[str, Any] | None = None
 
 
 def whatsapp_in_mock_mode() -> bool:
@@ -145,6 +147,10 @@ def whatsapp_in_mock_mode() -> bool:
         return True
     host = (urlsplit(base).hostname or "").lower()
     return host in LOOPBACK_HOSTS
+
+
+def uses_http() -> bool:
+    return bool((os.environ.get(BASE_URL_ENV) or "").strip())
 
 
 def _timeout() -> float:
@@ -186,92 +192,32 @@ def _store_case(
 
 
 def _existing(conn: sqlite3.Connection, key: str) -> SectionIIEndorsementResult | None:
-    row = conn.execute(
-        "SELECT case_id, effective_at, transport, premium_inr, endorsement_type "
-        "FROM solutionai_cases WHERE json_extract(payload, '$.idempotency_key') = ? "
-        "ORDER BY id DESC LIMIT 1",
-        (key,),
-    ).fetchone()
-    if row is None:
-        # SQLite without json_extract path on older builds: scan recent rows.
-        rows = conn.execute(
-            "SELECT case_id, effective_at, transport, premium_inr, endorsement_type, payload "
-            "FROM solutionai_cases ORDER BY id DESC LIMIT 50"
-        ).fetchall()
-        for candidate in rows:
-            body = db.from_json(candidate["payload"], {})
-            if body.get("idempotency_key") == key:
-                return SectionIIEndorsementResult(
-                    case_id=candidate["case_id"],
-                    effective_at=candidate["effective_at"],
-                    transport=candidate["transport"],
-                    premium_inr=int(candidate["premium_inr"]),
-                    endorsement_type=candidate["endorsement_type"],
-                    duplicate=True,
-                )
-        return None
-    return SectionIIEndorsementResult(
-        case_id=row["case_id"],
-        effective_at=row["effective_at"],
-        transport=row["transport"],
-        premium_inr=int(row["premium_inr"]),
-        endorsement_type=row["endorsement_type"],
-        duplicate=True,
-    )
+    rows = conn.execute(
+        "SELECT case_id, effective_at, transport, premium_inr, endorsement_type, payload "
+        "FROM solutionai_cases ORDER BY id DESC LIMIT 50"
+    ).fetchall()
+    for candidate in rows:
+        body = db.from_json(candidate["payload"], {})
+        if body.get("idempotency_key") == key:
+            return SectionIIEndorsementResult(
+                case_id=candidate["case_id"],
+                effective_at=candidate["effective_at"],
+                transport=candidate["transport"],
+                premium_inr=int(candidate["premium_inr"]),
+                endorsement_type=candidate["endorsement_type"],
+                duplicate=True,
+            )
+    return None
 
 
-class MockSolutionAIClient:
-    """In-process SolutionAI stand-in: cases land in ``solutionai_cases`` (console inbox)."""
+def deliver_section_ii(request: SectionIIEndorsementRequest) -> SectionIIEndorsementResult:
+    """Mint or fetch the case from SolutionAI without touching the caller's DB transaction.
 
-    def create_section_ii(
-        self, conn: sqlite3.Connection, request: SectionIIEndorsementRequest
-    ) -> SectionIIEndorsementResult:
-        payload = request.payload()
-        key = str(payload["idempotency_key"])
-        prior = _existing(conn, key)
-        if prior is not None:
-            return prior
-        serial = conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM solutionai_cases").fetchone()[0]
-        case_id = f"END-SII-{int(serial):06d}"
-        _store_case(conn, case_id=case_id, request=request, transport="mock", payload=payload)
-        audit.record(
-            conn,
-            request.renewal_id,
-            "system",
-            "solutionai_section_ii_created",
-            {
-                "case_id": case_id,
-                "effective_at": request.effective_at,
-                "premium_inr": request.premium_inr,
-                "premium_source": request.premium_source,
-                "insurer_code": request.insurer_code,
-                "cover_kind": request.cover_kind,
-                "transport": "mock",
-                "whatsapp_mock_mode": whatsapp_in_mock_mode(),
-            },
-        )
-        return SectionIIEndorsementResult(
-            case_id=case_id,
-            effective_at=request.effective_at,
-            transport="mock",
-            premium_inr=request.premium_inr,
-        )
-
-
-class HttpSolutionAIClient:
-    """POST the Section II intake contract to a configured SolutionAI base URL."""
-
-    def create_section_ii(
-        self, conn: sqlite3.Connection, request: SectionIIEndorsementRequest
-    ) -> SectionIIEndorsementResult:
-        payload = request.payload()
-        key = str(payload["idempotency_key"])
-        prior = _existing(conn, key)
-        if prior is not None:
-            return prior
+    Safe to call while no write transaction is open. Persisting is ``persist_section_ii``.
+    """
+    payload = request.payload()
+    if uses_http():
         base = (os.environ.get(BASE_URL_ENV) or "").strip().rstrip("/")
-        if not base:
-            raise RuntimeError(f"{BASE_URL_ENV} is required for the HTTP SolutionAI client.")
         token = (os.environ.get(TOKEN_ENV) or "").strip()
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
@@ -299,46 +245,65 @@ class HttpSolutionAIClient:
         case_id = str(answer.get("case_id") or answer.get("endorsement_id") or "").strip()
         if not case_id:
             raise RuntimeError("SolutionAI answer had no case_id.")
-        effective = str(answer.get("effective_at") or request.effective_at)
-        stored = {**payload, "solutionai_response": answer}
-        _store_case(conn, case_id=case_id, request=request, transport="http", payload=stored)
-        audit.record(
-            conn,
-            request.renewal_id,
-            "system",
-            "solutionai_section_ii_created",
-            {
-                "case_id": case_id,
-                "effective_at": effective,
-                "premium_inr": request.premium_inr,
-                "premium_source": request.premium_source,
-                "insurer_code": request.insurer_code,
-                "cover_kind": request.cover_kind,
-                "transport": "http",
-                "whatsapp_mock_mode": whatsapp_in_mock_mode(),
-            },
-        )
         return SectionIIEndorsementResult(
             case_id=case_id,
-            effective_at=effective,
+            effective_at=str(answer.get("effective_at") or request.effective_at),
             transport="http",
             premium_inr=request.premium_inr,
             duplicate=bool(answer.get("duplicate")),
+            response=answer,
         )
+    # Mock: allocate an id without the caller's write lock (no DB write yet).
+    case_id = f"END-SII-{secrets.token_hex(3).upper()}"
+    return SectionIIEndorsementResult(
+        case_id=case_id,
+        effective_at=request.effective_at,
+        transport="mock",
+        premium_inr=request.premium_inr,
+    )
 
 
-def get_client() -> SolutionAIClient:
-    """Mock unless ``RENEWALS_SOLUTIONAI_BASE_URL`` is set."""
-    if (os.environ.get(BASE_URL_ENV) or "").strip():
-        return HttpSolutionAIClient()
-    return MockSolutionAIClient()
+def persist_section_ii(
+    conn: sqlite3.Connection, request: SectionIIEndorsementRequest, result: SectionIIEndorsementResult
+) -> SectionIIEndorsementResult:
+    """Store the delivered case in the local inbox. Idempotent on ``idempotency_key``."""
+    payload = request.payload()
+    key = str(payload["idempotency_key"])
+    prior = _existing(conn, key)
+    if prior is not None:
+        return prior
+    stored = dict(payload)
+    if result.response:
+        stored["solutionai_response"] = dict(result.response)
+    _store_case(conn, case_id=result.case_id, request=request, transport=result.transport, payload=stored)
+    audit.record(
+        conn,
+        request.renewal_id,
+        "system",
+        "solutionai_section_ii_created",
+        {
+            "case_id": result.case_id,
+            "effective_at": result.effective_at,
+            "premium_inr": request.premium_inr,
+            "premium_source": request.premium_source,
+            "insurer_code": request.insurer_code,
+            "cover_kind": request.cover_kind,
+            "transport": result.transport,
+            "whatsapp_mock_mode": whatsapp_in_mock_mode(),
+        },
+    )
+    return result
 
 
 def create_section_ii_endorsement(
     conn: sqlite3.Connection, request: SectionIIEndorsementRequest
 ) -> SectionIIEndorsementResult:
-    """Create the endorsement case through the active SolutionAI client."""
-    return get_client().create_section_ii(conn, request)
+    """Convenience for tests: deliver then persist. Prefer the split path in production."""
+    prior = _existing(conn, str(request.payload()["idempotency_key"]))
+    if prior is not None:
+        return prior
+    result = deliver_section_ii(request)
+    return persist_section_ii(conn, request, result)
 
 
 def list_inbox(conn: sqlite3.Connection, *, limit: int = 50) -> list[dict[str, Any]]:

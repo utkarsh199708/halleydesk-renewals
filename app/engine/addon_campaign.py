@@ -12,9 +12,12 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Mapping
 
 from app import audit, clock, db
+from app.channel.templates import STOP_LINE, format_date, mask_registration, rupees
 from app.config import ROOT
 from app.engine import send as outbound
 from app.engine.registry import on_tap
@@ -22,10 +25,11 @@ from app.models import Button, MessageMeta, OutboundMessage, SendOutcome
 from app.quotes import catalog
 from app.solutionai import (
     SectionIIEndorsementRequest,
-    create_section_ii_endorsement,
+    SectionIIEndorsementResult,
+    deliver_section_ii,
+    persist_section_ii,
     whatsapp_in_mock_mode,
 )
-from app.channel.templates import STOP_LINE, format_date, mask_registration, rupees
 
 log = logging.getLogger("renewals.engine.addon_campaign")
 
@@ -65,13 +69,38 @@ def _record(renewal: Mapping[str, Any]) -> dict[str, Any]:
     return json.loads(raw) if isinstance(raw, (str, bytes)) else dict(raw)
 
 
-def cover_kind_for(record: Mapping[str, Any]) -> str:
-    """Occupant for cars; pillion for small two-wheelers in the demo."""
+def vehicle_class_for(record: Mapping[str, Any]) -> str:
+    """Map a vehicle to the schedule's vehicle class (private_car | two_wheeler)."""
     vehicle = record.get("vehicle") or {}
+    fuel = str(vehicle.get("fuel") or "").strip().lower()
+    model = f"{vehicle.get('make', '')} {vehicle.get('model', '')}".lower()
     cc = int(vehicle.get("cubic_capacity") or 0)
+    two_wheeler_tokens = ("scooter", "activa", "bike", "motorcycle", "two wheeler", "2w")
+    if any(token in model for token in two_wheeler_tokens):
+        return "two_wheeler"
+    # Electric two-wheelers often carry cubic_capacity 0; small ICE two-wheelers stay under the cc max.
+    if fuel == "electric" and (cc == 0 or cc <= TWO_WHEELER_CC_MAX):
+        # Prefer private_car when the model looks like a passenger EV (sample hatch / car).
+        car_tokens = ("hatch", "sedan", "suv", "nexon", "car", "ev car")
+        if any(token in model for token in car_tokens):
+            return "private_car"
+        if cc == 0 and not any(token in model for token in ("scooter", "bike", "activa", "motorcycle")):
+            # Demo passenger EVs (cubic_capacity 0) default to private_car.
+            return "private_car"
     if 0 < cc <= TWO_WHEELER_CC_MAX:
-        return COVER_PILLION
-    return COVER_OCCUPANT
+        return "two_wheeler"
+    return "private_car"
+
+
+def cover_kind_for(record: Mapping[str, Any]) -> str:
+    """Pick occupant vs pillion from the schedule's vehicle_classes, not a bare cc cutoff."""
+    vehicle_class = vehicle_class_for(record)
+    kinds = load_premiums().get("cover_kinds") or {}
+    for kind, meta in kinds.items():
+        classes = (meta or {}).get("vehicle_classes") or []
+        if vehicle_class in classes:
+            return str(kind)
+    return COVER_PILLION if vehicle_class == "two_wheeler" else COVER_OCCUPANT
 
 
 def insurer_premium(insurer_code: str, cover_kind: str) -> int:
@@ -151,6 +180,25 @@ def eligible(
         insurer_premium(code, cover_kind_for(record))
     except CampaignError as error:
         return False, str(error)
+    return True, "ok"
+
+
+def can_accept_offer(conn: sqlite3.Connection, renewal: Mapping[str, Any]) -> tuple[bool, str]:
+    """Eligibility to complete an open offer (offer already open is required, not a block)."""
+    rules = (load_rules().get("rules") or {})
+    if not rules.get("mid_term_add_allowed", True):
+        return False, "Mid-term Section II add-on is disabled in the configurable rules."
+    if renewal.get("opted_out_at"):
+        return False, "Opted out"
+    if not renewal.get("consent_opted_in"):
+        return False, "No consent, not contacted"
+    if renewal.get("state") in ("paid", "issued", "closed"):
+        return False, f"State {renewal['state']} is not campaign-eligible"
+    record = _record(renewal)
+    if not is_third_party_only(record):
+        return False, "Not third-party-only"
+    if open_offer_for(renewal["id"], conn) is None:
+        return False, "No open Section II offer"
     return True, "ok"
 
 
@@ -354,24 +402,70 @@ def send_campaign(
     }
 
 
-def _accept(
+@dataclass(frozen=True)
+class PendingSectionIIAccept:
+    """Prepared YES acceptance; SolutionAI delivery happens outside the inbound write lock."""
+
+    offer_id: int
+    renewal_id: int
+    request: SectionIIEndorsementRequest
+    via: str
+    text: str | None = None
+
+
+_pending_accept: ContextVar[PendingSectionIIAccept | None] = ContextVar(
+    "section_ii_pending_accept", default=None
+)
+
+
+def take_pending_accept() -> PendingSectionIIAccept | None:
+    pending = _pending_accept.get()
+    _pending_accept.set(None)
+    return pending
+
+
+def _clear_pending() -> None:
+    _pending_accept.set(None)
+
+
+def prepare_accept(
     conn: sqlite3.Connection, renewal_id: int, *, via: str, text: str | None = None
-) -> bool:
-    """Create the SolutionAI Section II case from an open offer. Returns True when handled."""
+) -> PendingSectionIIAccept | None:
+    """Validate and stage a YES. Does not call SolutionAI and does not mutate the offer yet."""
     offer = conn.execute(
         "SELECT * FROM addon_campaign_offers WHERE renewal_id = ? AND status = ? ORDER BY id DESC LIMIT 1",
         (renewal_id, OFFERED),
     ).fetchone()
     if offer is None:
-        return False
+        return None
     offer = dict(offer)
     renewal = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone())
+    ok, reason = can_accept_offer(conn, renewal)
+    if not ok:
+        audit.record(
+            conn,
+            renewal_id,
+            "owner",
+            "section_ii_campaign_accept_refused",
+            {"offer_id": offer["id"], "reason": reason, "via": via, "text": (text or "")[:200]},
+        )
+        outbound.send(
+            conn,
+            renewal_id,
+            OutboundMessage(
+                kind="text",
+                category="session",
+                text=f"Section II could not be added right now ({reason}). Ask for a person if you still want the cover.",
+                meta=MessageMeta(answered_by="system"),
+            ),
+            detail={"campaign": "section_ii", "accept_refused": reason},
+        )
+        return None
     record = _record(renewal)
     policy = record["policy"]
     vehicle = record["vehicle"]
     customer = record.get("customer") or {}
     effective_at = clock.iso()
-    # Never re-price: reuse the insurer figure stored on the offer at send time.
     premium = int(offer["premium_inr"])
     if premium <= 0 or offer.get("premium_source") != PREMIUM_SOURCE:
         raise CampaignError("Offer premium is missing or was not taken from the insurer schedule.")
@@ -393,51 +487,87 @@ def _accept(
         idempotency_key=f"section-ii-{renewal['v2_renewal_id']}-{offer['id']}",
         command_id=f"section-ii-{renewal['v2_renewal_id']}-{offer['id']}",
     )
-    result = create_section_ii_endorsement(conn, request)
+    return PendingSectionIIAccept(
+        offer_id=int(offer["id"]),
+        renewal_id=renewal_id,
+        request=request,
+        via=via,
+        text=text,
+    )
+
+
+def complete_accept(
+    conn: sqlite3.Connection, pending: PendingSectionIIAccept, result: SectionIIEndorsementResult
+) -> None:
+    """Persist the SolutionAI case and close the offer after delivery outside the write lock."""
+    persist_section_ii(conn, pending.request, result)
     conn.execute(
         "UPDATE addon_campaign_offers SET status = ?, responded_at = ?, "
-        "endorsement_case_id = ?, endorsement_effective_at = ? WHERE id = ?",
-        (ACCEPTED, effective_at, result.case_id, result.effective_at, offer["id"]),
+        "endorsement_case_id = ?, endorsement_effective_at = ? WHERE id = ? AND status = ?",
+        (
+            ACCEPTED,
+            pending.request.effective_at,
+            result.case_id,
+            result.effective_at,
+            pending.offer_id,
+            OFFERED,
+        ),
     )
-    short = short_cover_label(str(offer["cover_kind"]))
+    short = short_cover_label(pending.request.cover_kind)
     confirm = OutboundMessage(
         kind="text",
         category="session",
         text=(
-            f"Thanks — {short} (Section II) is requested with {request.insurer_name} "
-            f"from {format_date(clock.today())} at {effective_at[11:19]} IST. "
-            f"Premium {rupees(premium)} (insurer figure). "
+            f"Thanks — {short} (Section II) is requested with {pending.request.insurer_name} "
+            f"from {format_date(clock.today())} at {pending.request.effective_at[11:19]} IST. "
+            f"Premium {rupees(pending.request.premium_inr)} (insurer figure). "
             f"Endorsement case {result.case_id} is in the SolutionAI inbox."
         ),
         meta=MessageMeta(answered_by="system"),
     )
     outbound.send(
         conn,
-        renewal_id,
+        pending.renewal_id,
         confirm,
         detail={
             "campaign": "section_ii",
             "case_id": result.case_id,
             "effective_at": result.effective_at,
-            "premium_inr": premium,
+            "premium_inr": pending.request.premium_inr,
         },
     )
     audit.record(
         conn,
-        renewal_id,
+        pending.renewal_id,
         "owner",
         "section_ii_campaign_accepted",
         {
-            "offer_id": offer["id"],
-            "via": via,
-            "text": (text or "")[:200],
+            "offer_id": pending.offer_id,
+            "via": pending.via,
+            "text": (pending.text or "")[:200],
             "case_id": result.case_id,
             "effective_at": result.effective_at,
-            "premium_inr": premium,
-            "premium_source": offer["premium_source"],
+            "premium_inr": pending.request.premium_inr,
+            "premium_source": pending.request.premium_source,
             "transport": result.transport,
         },
     )
+
+
+def finish_pending_accept(conn: sqlite3.Connection, pending: PendingSectionIIAccept) -> None:
+    """Deliver to SolutionAI (no caller lock required) then persist under ``conn``'s transaction."""
+    result = deliver_section_ii(pending.request)
+    complete_accept(conn, pending, result)
+
+
+def _accept(
+    conn: sqlite3.Connection, renewal_id: int, *, via: str, text: str | None = None
+) -> bool:
+    """Stage a YES acceptance for completion after the inbound write transaction commits."""
+    pending = prepare_accept(conn, renewal_id, via=via, text=text)
+    if pending is None:
+        return False
+    _pending_accept.set(pending)
     return True
 
 
@@ -459,7 +589,10 @@ def _decline(conn: sqlite3.Connection, renewal_id: int, *, via: str, text: str |
         OutboundMessage(
             kind="text",
             category="session",
-            text="No problem — Section II was not added. Reply YES later if you change your mind while this offer is open, or ask for a person.",
+            text=(
+                "No problem — Section II was not added. "
+                "If you change your mind, ask for a person or wait for a fresh offer."
+            ),
             meta=MessageMeta(answered_by="system"),
         ),
         detail={"campaign": "section_ii", "declined": True},
@@ -474,34 +607,70 @@ def _decline(conn: sqlite3.Connection, renewal_id: int, *, via: str, text: str |
     return True
 
 
+def is_clear_section_ii_yes(text: str | None) -> bool:
+    """Strict YES for the campaign only — not the broad renewal go-ahead matcher."""
+    plain = " ".join((text or "").strip().lower().split())
+    return plain in {
+        "yes",
+        "y",
+        "yeah",
+        "yep",
+        "yup",
+        "haan",
+        "haaji",
+        "haa",
+        "ji haan",
+        "yes please",
+        "yes pls",
+        "yes add",
+        "yes add cover",
+        "yes, add cover",
+    }
+
+
+def is_clear_section_ii_no(text: str | None) -> bool:
+    plain = " ".join((text or "").strip().lower().split())
+    return plain in {
+        "no",
+        "n",
+        "nope",
+        "nah",
+        "not now",
+        "no thanks",
+        "no thank you",
+        "later",
+        "no please",
+    }
+
+
 def handle_yes_no_text(conn: sqlite3.Connection, renewal_id: int, text: str) -> bool:
-    """YES / NO against an open Section II offer. Returns True when the campaign handled the turn."""
+    """Clear YES / NO against an open Section II offer. Returns True when the campaign handled the turn."""
     if open_offer_for(renewal_id, conn) is None:
         return False
-    from app.ai.simulated import go_ahead
-
-    said = go_ahead(text)
-    if said == "yes":
-        return _accept(conn, renewal_id, via="text", text=text)
-    plain = " ".join((text or "").strip().lower().split())
-    if plain in {"no", "nope", "nah", "n", "not now", "no thanks", "no thank you", "later"}:
-        return _decline(conn, renewal_id, via="text", text=text)
+    if is_clear_section_ii_yes(text):
+        _accept(conn, renewal_id, via="text", text=text)
+        return True
+    if is_clear_section_ii_no(text):
+        _decline(conn, renewal_id, via="text", text=text)
+        return True
     return False
 
 
 @on_tap(YES_TAP)
 def tap_yes(conn: sqlite3.Connection, renewal_id: int, tap_id: str) -> None:
     if not _accept(conn, renewal_id, via="tap", text=tap_id):
-        outbound.send(
-            conn,
-            renewal_id,
-            OutboundMessage(
-                kind="text",
-                category="session",
-                text="There is no open Section II offer on this chat right now.",
-                meta=MessageMeta(answered_by="system"),
-            ),
-        )
+        # prepare_accept already sent a refusal when eligibility failed; only the missing-offer case is silent.
+        if open_offer_for(renewal_id, conn) is None and not has_accepted(renewal_id, conn):
+            outbound.send(
+                conn,
+                renewal_id,
+                OutboundMessage(
+                    kind="text",
+                    category="session",
+                    text="There is no open Section II offer on this chat right now.",
+                    meta=MessageMeta(answered_by="system"),
+                ),
+            )
 
 
 @on_tap(NO_TAP)

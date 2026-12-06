@@ -830,8 +830,17 @@ async def handle_inbound(
     async with _lock_for(renewal_id):
         conn = db.connect()
         try:
+            from app.engine import addon_campaign as section_ii
+
+            section_ii._clear_pending()
             with db.transaction(conn):
                 inbound_id, turn = _before_the_assistant(conn, renewal_id, inbound)
+            # RR-168: SolutionAI delivery runs outside the inbound write lock (PRD 11.4).
+            pending_sii = section_ii.take_pending_accept()
+            if pending_sii is not None:
+                result = section_ii.deliver_section_ii(pending_sii.request)
+                with db.transaction(conn):
+                    section_ii.complete_accept(conn, pending_sii, result)
             if turn is not None:
                 # No transaction is open across this await (PRD 11.4).
                 ctx = TurnContext(

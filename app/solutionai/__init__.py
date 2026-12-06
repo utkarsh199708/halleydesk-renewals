@@ -13,8 +13,10 @@ from app.solutionai.client import (
     SectionIIEndorsementRequest,
     SectionIIEndorsementResult,
     create_section_ii_endorsement,
-    get_client,
+    deliver_section_ii,
     list_inbox,
+    persist_section_ii,
+    uses_http,
     whatsapp_in_mock_mode,
 )
 
@@ -23,7 +25,9 @@ __all__ = [
     "SectionIIEndorsementRequest",
     "SectionIIEndorsementResult",
     "create_section_ii_endorsement",
-    "get_client",
+    "deliver_section_ii",
     "list_inbox",
+    "persist_section_ii",
+    "uses_http",
     "whatsapp_in_mock_mode",
 ]
