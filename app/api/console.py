@@ -444,6 +444,15 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
         book_row = _book_row(row)
         renewal = {key: row[key] for key in row.keys() if key not in ("record", "llm_history", "llm_history_key", "mobile")}
         renewal["mobile"] = book_row["mobile"]
+        from app.quotes import ncb_rescue
+
+        ncb_view = ncb_rescue.facts(record, state=row["state"])
+        # Prefer a stored audit outcome when the rescue has already ended.
+        for entry in audit.list(conn, renewal_id, action=ncb_rescue.AUDIT_ACTION, newest_first=True):
+            stored = (entry.get("detail") or {}).get("outcome")
+            if stored in (ncb_rescue.OUTCOME_RENEWED, ncb_rescue.OUTCOME_RECOVERED, ncb_rescue.OUTCOME_LAPSED):
+                ncb_view = {**ncb_view, "outcome": stored, "outcome_recorded_at": entry.get("at")}
+                break
         return _scrub(
             {
                 "renewal": renewal,
@@ -460,6 +469,7 @@ def detail(renewal_id: RenewalId) -> dict[str, Any]:
                 "queued": queued,
                 "relationship_manager": rm_route.case_view(record),  # RR-80
                 "connected_car": _connected_car_view(record),  # RR-178
+                "ncb_rescue": ncb_view,  # RR-169
                 "taken_over": bool(row["handoff_at"]) and metrics._taken_over(conn, renewal_id, row["handoff_at"]),
                 "contactable": book_row["contactable"],
                 "reason": book_row["reason"],

@@ -915,6 +915,7 @@ def _announce_issue(
     """
 
     from app.engine import self_service  # RR-85: next year's renewal, data only, never raises
+    from app.quotes import ncb_rescue, rules as quote_rules
 
     _guarded(conn, renewal_id, "next renewal", lambda: self_service.record_next_renewal(conn, renewal_id, policy))
 
@@ -928,11 +929,19 @@ def _announce_issue(
         )
         outbound.send(conn, renewal_id, message, detail={"policy_number": policy["policy_number"]})
 
+    def rescue_outcome() -> None:
+        # RR-169: track renewed vs recovered (issued after lapse while NCB still keepable).
+        renewal = _require(conn, renewal_id)
+        record = db.from_json(renewal["record"], {})
+        was_lapsed = quote_rules.is_lapsed(record)
+        ncb_rescue.record_issue_outcome(conn, renewal_id, record, was_lapsed=was_lapsed)
+
     paid_detail = {"payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"]}
     issued_detail = {"policy_number": policy["policy_number"], "insurer_code": policy["insurer_code"]}
     if not held:
         _send_receipt(conn, renewal_id, payment)
     _guarded(conn, renewal_id, "policy_issued", policy_message)
+    _guarded(conn, renewal_id, "ncb rescue outcome", rescue_outcome)
     if not held:
         _guarded(conn, renewal_id, "status paid", lambda: outbound.push_status(conn, renewal_id, "paid", paid_detail))
     _guarded(conn, renewal_id, "status issued", lambda: outbound.push_status(conn, renewal_id, "issued", issued_detail))

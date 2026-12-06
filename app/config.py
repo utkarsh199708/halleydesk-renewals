@@ -100,6 +100,8 @@ class Settings:
     quiet_hours: str
     reminder_cap: int
     ncb_grace_days: int
+    ncb_grace_days_car: int
+    ncb_grace_days_two_wheeler: int
     quote_valid_hours: int
     show_service_facts: bool
     baseline_tat: str | None
@@ -283,6 +285,26 @@ def get_settings() -> Settings:
 
     public = _text("RENEWALS_PUBLIC_BASE_URL")
 
+    # RR-169: car / two-wheeler NCB windows. File defaults, then per-class env, then the
+    # legacy RENEWALS_NCB_GRACE_DAYS for cars only. Numbers are unconfirmed against IRDAI.
+    # Read the JSON here (not via app.quotes.ncb_rescue) so settings stay free of that import cycle.
+    windows = {"car": 90, "two_wheeler": 120}
+    try:
+        import json as _json
+
+        raw = _json.loads((ROOT / "app" / "data" / "ncb_windows.json").read_text(encoding="utf-8")).get("windows") or {}
+        for key in windows:
+            try:
+                windows[key] = max(0, int(raw.get(key, windows[key])))
+            except (TypeError, ValueError):
+                pass
+    except (OSError, ValueError, TypeError):
+        pass
+    car_grace = _int("RENEWALS_NCB_GRACE_DAYS_CAR", windows["car"])
+    if _text("RENEWALS_NCB_GRACE_DAYS") is not None:
+        car_grace = _int("RENEWALS_NCB_GRACE_DAYS", car_grace)
+    two_wheeler_grace = _int("RENEWALS_NCB_GRACE_DAYS_TWO_WHEELER", windows["two_wheeler"])
+
     return Settings(
         has_api_key=_text("ANTHROPIC_API_KEY") is not None,
         llm=llm,
@@ -309,7 +331,9 @@ def get_settings() -> Settings:
         access_code=_text("RENEWALS_ACCESS_CODE"),
         quiet_hours=quiet,
         reminder_cap=_int("RENEWALS_REMINDER_CAP", 5),
-        ncb_grace_days=_int("RENEWALS_NCB_GRACE_DAYS", 90),
+        ncb_grace_days=car_grace,  # backward compatible alias of the car window
+        ncb_grace_days_car=car_grace,
+        ncb_grace_days_two_wheeler=two_wheeler_grace,
         quote_valid_hours=_int("RENEWALS_QUOTE_VALID_HOURS", 168, minimum=1),
         show_service_facts=_bool("RENEWALS_SHOW_SERVICE_FACTS", True),
         baseline_tat=_text("RENEWALS_BASELINE_TAT"),

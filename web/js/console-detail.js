@@ -741,6 +741,7 @@ function draw() {
   const scroll = els.body.scrollTop;
   els.content.replaceChildren(
     drawTimeline(data.timeline || []),
+    drawNcbRescue(data.ncb_rescue),
     drawConversation(data),
     drawNextReminder(data),
     drawConsent(data.consent || {}),
@@ -1025,6 +1026,51 @@ function messageView(message) {
     view.append(box);
   });
   return view;
+}
+
+/** RR-169: days until NCB is lost and the rupee value at stake from the owner's quote. */
+function drawNcbRescue(view) {
+  if (!view) {
+    return section("No Claim Bonus rescue", make("p", "muted", "No NCB rescue data."));
+  }
+  const outcomeLabels = {
+    renewed: "Renewed (before expiry)",
+    recovered: "Recovered (renewed after lapse)",
+    lapsed: "Lapsed (NCB window ended)",
+    at_risk: "At risk (NCB still keepable)",
+    none: "None",
+  };
+  const days = view.days_until_ncb_loss;
+  const daysLabel =
+    days === null || days === undefined
+      ? null
+      : days < 0
+        ? `Lost ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} ago`
+        : days === 0
+          ? "Lost today if not renewed"
+          : `${days} day${days === 1 ? "" : "s"} left`;
+  const stake =
+    view.ncb_rupees_at_stake || view.ncb_rupees_at_stake === 0
+      ? `₹${Number(view.ncb_rupees_at_stake).toLocaleString("en-IN")}`
+      : null;
+  const note = view.windows_confirmed_against_irdai
+    ? null
+    : "Grace windows are configurable placeholders; confirm against IRDAI text before production.";
+  const children = [
+    facts([
+      ["Days until NCB lost", daysLabel],
+      ["Rupee value at stake", stake],
+      ["NCB on policy", view.ncb_percent != null ? `${view.ncb_percent}%` : null],
+      ["NCB loss date", view.ncb_loss_date],
+      ["Vehicle class", view.vehicle_class],
+      ["Grace window", view.grace_days != null ? `${view.grace_days} days` : null],
+      ["Outcome", outcomeLabels[view.outcome] || view.outcome],
+    ]),
+  ];
+  if (note) {
+    children.push(make("p", "panel-note", note));
+  }
+  return section("No Claim Bonus rescue", ...children);
 }
 
 function drawNextReminder(data) {

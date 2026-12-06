@@ -226,7 +226,9 @@ def test_renewal_lapsed_states_the_facts(make_renewal) -> None:
     assert "Third-party cover is required by law to drive." in text
     assert "No Claim Bonus is kept only if the policy is renewed within 90 days of expiry" in text
     assert f"your policy expired on {format_date(expiry)}" in text
-    assert "No Claim Bonus" not in render("renewal_lapsed", renewal, ncb_percent=0).text
+    lost = render("renewal_lapsed", renewal, ncb_percent=0, ncb_already_lost=True).text
+    assert "is kept" not in lost
+    assert "No Claim Bonus window for this policy has ended" in lost
 
 
 def test_payment_received(make_renewal) -> None:

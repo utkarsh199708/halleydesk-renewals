@@ -185,6 +185,7 @@ class Vehicle(_Open):
     registration_date: date
     rto_code: str
     ex_showroom_price: int | None = None  # used by the demo rate card only
+    vehicle_class: Literal["car", "two_wheeler"] | None = None  # RR-169: picks the NCB grace window
 
 
 class Customer(_Open):

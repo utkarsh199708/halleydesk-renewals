@@ -72,7 +72,8 @@ BRANCH_SENTENCES = (
     "If you renew within 90 days of the end date",
     "If you renew today",
     "in the next 87 days",
-    "No Claim Bonus is kept only if the policy is renewed within 90 days of expiry; your policy expired on",
+    # RR-169 utility countdown (replaces the old semicolon grace line on the lapsed path).
+    "You have 87 days left to keep your 25% No Claim Bonus",
 )
 
 
@@ -99,8 +100,9 @@ def test_lapsed_sample_days_follow_the_engine(pack):
 def test_variables_are_found_from_the_code(pack):
     grace = pack._grace()
     default = pack.variables_of("renewal_lapsed", "utility", pack._cases(grace)["renewal_lapsed"])
-    assert any("only decides whether" in v for v in default)
-    assert not any(v == "No Claim Bonus percent (printed)" for v in default)
+    # RR-169: the countdown prints the percent and the days left.
+    assert "No Claim Bonus percent (printed)" in default
+    assert "days left to keep the bonus" in default
     marketing = pack.variables_of("renewal_first", "marketing", pack._marketing_cases(grace)["renewal_first"])
     assert "number of insurers on the panel" in marketing
     lapsed_m = pack.variables_of("renewal_lapsed", "marketing", pack._marketing_cases(grace)["renewal_lapsed"])

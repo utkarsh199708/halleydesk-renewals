@@ -183,9 +183,21 @@ async def test_flag_off_the_messages_are_byte_identical_with_and_without_the_che
     assert strip(plain_sent) == strip(marked_sent)
 
 
-async def test_flag_off_a_lapsed_policy_gets_the_unchanged_lapsed_handoff(conn: Any, make_renewal: Any) -> None:
+async def test_flag_off_a_lapsed_policy_with_ncb_still_keepable_offers_rescue_prices(
+    conn: Any, make_renewal: Any
+) -> None:
+    """RR-169: while the No Claim Bonus can still be kept, a lapsed owner gets prices (and can pay),
+    not an automatic person handoff. Beyond the NCB window the lapsed handoff still applies."""
     expiry = clock.today() - timedelta(days=checks_data.BREAK_IN_THRESHOLD_DAYS + 10)
-    renewal_id = make_renewal(policy={"expiry_date": expiry.isoformat()})["id"]
+    renewal_id = make_renewal(policy={"expiry_date": expiry.isoformat(), "ncb_percent": 25})["id"]
+    send_reminder(renewal_id, "operator")
+    sent = await handle_inbound(renewal_id, tap("see_options"), assistant=StubAssistant())
+    assert row(conn, renewal_id)["handled_by"] != "operator"
+    assert any(m["kind"] == "list" for m in sent)  # prices card
+
+async def test_flag_off_past_ncb_window_still_hands_off(conn: Any, make_renewal: Any) -> None:
+    expiry = clock.today() - timedelta(days=100)  # past the default 90-day car window
+    renewal_id = make_renewal(policy={"expiry_date": expiry.isoformat(), "ncb_percent": 25})["id"]
     send_reminder(renewal_id, "operator")
     sent = await handle_inbound(renewal_id, tap("see_options"), assistant=StubAssistant())
     assert row(conn, renewal_id)["handoff_reason"] == handlers.REASON_LAPSED
@@ -340,28 +352,32 @@ async def test_flag_on_a_lapse_beyond_the_threshold_gets_the_self_inspection_lin
     assert not any(m["kind"] == "list" for m in out_messages(conn, renewal_id))  # no prices for a lapsed policy
 
 
-async def test_flag_on_a_lapse_within_the_threshold_keeps_the_standard_lapsed_handoff(
+async def test_flag_on_a_lapse_within_the_threshold_offers_rescue_prices(
     conn: Any, make_renewal: Any, flag_on: None
 ) -> None:
+    """RR-169: within the break-in threshold and NCB window, prices (then pay) are offered."""
     expiry = clock.today() - timedelta(days=max(1, checks_data.BREAK_IN_THRESHOLD_DAYS))
-    renewal_id = make_renewal(policy={"expiry_date": expiry.isoformat()})["id"]
+    renewal_id = make_renewal(policy={"expiry_date": expiry.isoformat(), "ncb_percent": 25})["id"]
     send_reminder(renewal_id, "operator")
     sent = await handle_inbound(renewal_id, tap("see_options"), assistant=StubAssistant())
-    assert row(conn, renewal_id)["handoff_reason"] == handlers.REASON_LAPSED
-    assert not any(m["kind"] == "link_button" for m in sent)
+    assert row(conn, renewal_id)["handled_by"] != "operator"
+    assert any(m["kind"] == "list" for m in sent)
+    assert not any(m["kind"] == "link_button" and "self-inspection" in (m["body"].get("link_url") or "") for m in sent)
 
 
-async def test_flag_on_an_approved_inspection_still_goes_to_a_person_for_a_lapsed_policy(
+async def test_flag_on_an_approved_inspection_offers_rescue_prices_while_ncb_keepable(
     conn: Any, make_renewal: Any, flag_on: None
 ) -> None:
-    """The checks never loosen a rule: a lapsed policy still gets a person, never a price."""
+    """RR-169: once break-in is cleared and NCB is still keepable, prices are offered (rescue / one-tap pay)."""
     expiry = clock.today() - timedelta(days=checks_data.BREAK_IN_THRESHOLD_DAYS + 3)
     block = dict(good_block(), inspection={"status": "approved"})
-    renewal_id = make_renewal(policy={"expiry_date": expiry.isoformat()}, record={"preissue": block})["id"]
+    renewal_id = make_renewal(
+        policy={"expiry_date": expiry.isoformat(), "ncb_percent": 25}, record={"preissue": block}
+    )["id"]
     send_reminder(renewal_id, "operator")
-    await handle_inbound(renewal_id, tap("see_options"), assistant=StubAssistant())
-    assert row(conn, renewal_id)["handled_by"] == "operator"
-    assert not any(m["kind"] in ("list", "link_button") for m in out_messages(conn, renewal_id))
+    sent = await handle_inbound(renewal_id, tap("see_options"), assistant=StubAssistant())
+    assert row(conn, renewal_id)["handled_by"] != "operator"
+    assert any(m["kind"] == "list" for m in sent)
 
 
 # ------------------------------------------------------------------ no ID numbers, ever

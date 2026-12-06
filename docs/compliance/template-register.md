@@ -96,7 +96,7 @@ Buttons: **See renewal options** (`see_options`) · **Remind me later** (`remind
 - Meta category (intended): UTILITY
 - Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
 - Sent when: Steps 3 and 4, 7 days and 1 day before
-- Variables: first name; vehicle make; vehicle model; registration number (masked); policy end date; partner name (setting); No Claim Bonus grace days (setting); days left
+- Variables: first name; vehicle make; vehicle model; registration number (masked); policy end date; partner name (setting); No Claim Bonus grace days (setting); days left; days left to keep the bonus; grace days; No Claim Bonus percent (only decides whether the No Claim Bonus line appears; the number is not printed)
 - Language: English only in the template. Hinglish is not used in templates.
 
 Owner-facing wording (default style), one block for each branch:
@@ -128,13 +128,14 @@ Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind
 
 Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
 
-Marketing variant (intended category MARKETING; not the default). Variables of this variant: first name; vehicle make; vehicle model; registration number (masked); policy end date; partner name (setting); No Claim Bonus grace days (setting); days left.
+Marketing variant (intended category MARKETING; not the default). Variables of this variant: first name; vehicle make; vehicle model; registration number (masked); policy end date; partner name (setting); No Claim Bonus grace days (setting); days left; days left to keep the bonus; grace days; No Claim Bonus percent (printed).
 
 **Case: 7 days before**
 
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 7 days.
-> If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid, and the No Claim Bonus is kept only if the policy is renewed within 90 days.
+> If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid.
+> If you renew within 90 days of the end date, your 25% No Claim Bonus is kept.
 > Reply STOP at any time to stop these messages.
 
 Buttons: **See renewal options** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
@@ -143,7 +144,8 @@ Buttons: **See renewal options** (`see_options`) · **Remind me later** (`remind
 
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance on your Tata Nexon (DL3C••1234) ends tomorrow at midnight, on 25 Dec 2026.
-> If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid, and the No Claim Bonus is kept only if the policy is renewed within 90 days.
+> If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid.
+> If you renew within 90 days of the end date, your 25% No Claim Bonus is kept.
 > Reply STOP at any time to stop these messages.
 
 Buttons: **See renewal options** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
@@ -153,7 +155,7 @@ Buttons: **See renewal options** (`see_options`) · **Remind me later** (`remind
 - Meta category (intended): UTILITY
 - Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
 - Sent when: Step 5, 3 days after the end date
-- Variables: first name; vehicle make; vehicle model; registration number (masked); policy end date; partner name (setting); No Claim Bonus grace days (setting); grace days; No Claim Bonus percent (only decides whether the No Claim Bonus line appears; the number is not printed)
+- Variables: first name; vehicle make; vehicle model; registration number (masked); policy end date; partner name (setting); days left to keep the bonus; No Claim Bonus percent (printed)
 - Language: English only in the template. Hinglish is not used in templates.
 
 Owner-facing wording (default style), one block for each branch:
@@ -163,7 +165,7 @@ Owner-facing wording (default style), one block for each branch:
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance policy on your Tata Nexon (DL3C••1234) ended on 25 Dec 2026, so the car is not insured now.
 > Third-party cover is required by law to drive.
-> No Claim Bonus is kept only if the policy is renewed within 90 days of expiry; your policy expired on 25 Dec 2026.
+> You have 87 days left to keep your 25% No Claim Bonus. Your policy expired on 25 Dec 2026.
 > The buttons below show your policy details.
 > Reply STOP at any time to stop these messages.
 
@@ -219,6 +221,7 @@ Buttons: **See renewal options** (`see_options`) · **Remind me later** (`remind
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance on your Tata Nexon (DL3C••1234) ended on 25 Dec 2026, so the car is not insured now.
 > Third-party cover is required by law to drive.
+> The No Claim Bonus window for this policy has ended.
 > I can help you with the next step.
 > Reply STOP at any time to stop these messages.
 

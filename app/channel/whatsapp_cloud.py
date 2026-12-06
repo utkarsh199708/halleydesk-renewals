@@ -456,6 +456,22 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
                        "No Claim Bonus is kept only if the policy is renewed within {{5}} of expiry.", _STOP]),
             (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS, _P_GRACE), _ENDS, _REMINDER_BUTTONS,
         ),
+        # RR-142: owner whose bonus is already gone — no keep-NCB line.
+        CloudTemplate(
+            "renewal_last_week_no_ncb", "renewal_last_week",
+            "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.", _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS), _ENDS, _REMINDER_BUTTONS,
+        ),
+        # RR-169: countdown + rupee stake (lapsed rescue path can reuse last_week wording in tests).
+        CloudTemplate(
+            "renewal_last_week_countdown", "renewal_last_week",
+            "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.",
+                       "You have {{5}} left to keep your {{6}} No Claim Bonus (about {{7}} on your renewal quote).",
+                       _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS,
+             ("days left for bonus", "12 days"), ("No Claim Bonus percent", "35%"),
+             ("rupee value at stake", "₹3,500")), _ENDS, _REMINDER_BUTTONS,
+        ),
     ),
     "renewal_lapsed": (
         CloudTemplate(
@@ -467,12 +483,33 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
                        "The buttons below show your policy details.", _STOP]),
             (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_DATE, _P_GRACE, _P_DATE), {}, _REMINDER_BUTTONS,
         ),
+        # RR-169: days-left countdown and rupee stake from the owner's quote.
+        CloudTemplate(
+            "renewal_lapsed_countdown", "renewal_lapsed",
+            "\n".join([_HELLO, "The insurance policy on your {{3}} ended on {{4}}, so the car is not insured now.",
+                       "Third-party cover is required by law to drive.",
+                       "You have {{5}} left to keep your {{6}} No Claim Bonus (about {{7}} on your renewal quote). "
+                       "Your policy expired on {{8}}.",
+                       "The buttons below show your policy details.", _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_DATE,
+             ("days left for bonus", "12 days"), ("No Claim Bonus percent", "35%"),
+             ("rupee value at stake", "₹3,500"), _P_DATE), {}, _REMINDER_BUTTONS,
+        ),
         CloudTemplate(
             "renewal_lapsed_no_ncb", "renewal_lapsed",
             "\n".join([_HELLO, "The insurance policy on your {{3}} ended on {{4}}, so the car is not insured now.",
                        "Third-party cover is required by law to drive.",
                        "The buttons below show your policy details.", _STOP]),
             (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_DATE), {}, _REMINDER_BUTTONS,
+        ),
+        # RR-142 / RR-169: bonus window already ended.
+        CloudTemplate(
+            "renewal_lapsed_ncb_lost", "renewal_lapsed",
+            "\n".join([_HELLO, "The insurance policy on your {{3}} ended on {{4}}, so the car is not insured now.",
+                       "Third-party cover is required by law to drive.",
+                       "The No Claim Bonus window for this policy has ended; your policy expired on {{5}}.",
+                       "The buttons below show your policy details.", _STOP]),
+            (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_DATE, _P_DATE), {}, _REMINDER_BUTTONS,
         ),
     ),
     "payment_received": (

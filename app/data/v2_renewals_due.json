@@ -178,9 +178,9 @@
         "policy_number": "DEMO-BAJAJ_ALLIANZ-2025-100303",
         "insurer_code": "BAJAJ_ALLIANZ",
         "cover_type": "comprehensive",
-        "start_date": "2025-11-14",
-        "expiry_date": "2026-11-13",
-        "idv": 450000,
+        "start_date": "2025-09-09",
+        "expiry_date": "2026-09-08",
+        "idv": 540000,
         "ncb_percent": 35,
         "addons": [
           "roadside_assistance"
@@ -228,15 +228,16 @@
         "status": "on_record"
       },
       "_demo": {
-        "expires_in_days": -12,
+        "expires_in_days": -78,
         "scenario": "lapsed",
         "state_at_reset": "reminded",
         "window_at_reset": "never",
         "flags": [
-          "lapsed"
+          "lapsed",
+          "ncb_rescue"
         ],
         "closed_reason": null,
-        "story": "Lapsed 12 days ago, all five reminders sent.",
+        "story": "Lapsed; 12 days left to keep the 35% No Claim Bonus (RR-169 rescue countdown).",
         "preissue": {
           "kyc": {
             "status": "verified",
