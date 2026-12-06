@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -43,7 +44,46 @@ NO_TAP = "section_ii:no"
 COVER_OCCUPANT = "occupant"
 COVER_PILLION = "pillion"
 TWO_WHEELER_CC_MAX = 350  # scooters / bikes in the demo feed; configurable later
+# EV two-wheelers often store cubic_capacity 0; passenger EVs sit well above this demo threshold.
+TWO_WHEELER_EV_PRICE_MAX = 300_000
 PREMIUM_SOURCE = "insurer_schedule:section_ii_premiums.json"
+
+# Word-boundary tokens only (avoid flipping "Macaron" via "car" or similar).
+_TWO_WHEELER_TOKENS = (
+    "scooter",
+    "activa",
+    "motorcycle",
+    "motorbike",
+    "bike",
+    "two wheeler",
+    "2 wheeler",
+)
+_TWO_WHEELER_EV_MAKES = (
+    "ola",
+    "ather",
+    "chetak",
+    "vida",
+    "iqube",
+    "okaya",
+    "revolt",
+    "ultraviolette",
+    "simple",
+    "matter",
+    "pure",
+)
+_PRIVATE_CAR_TOKENS = (
+    "hatch",
+    "hatchback",
+    "sedan",
+    "suv",
+    "muv",
+    "mpv",
+    "nexon",
+    "tiago",
+    "punch",
+    "altroz",
+    "car",
+)
 
 OFFERED = "offered"
 ACCEPTED = "accepted"
@@ -69,26 +109,48 @@ def _record(renewal: Mapping[str, Any]) -> dict[str, Any]:
     return json.loads(raw) if isinstance(raw, (str, bytes)) else dict(raw)
 
 
+def _has_word_token(haystack: str, tokens: tuple[str, ...]) -> bool:
+    """True when a whole word/phrase appears (not an unanchored substring)."""
+    text = " ".join((haystack or "").lower().split())
+    for token in tokens:
+        needle = " ".join(token.lower().split())
+        if " " in needle:
+            if needle in text:
+                return True
+            continue
+        if re.search(rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])", text):
+            return True
+    return False
+
+
 def vehicle_class_for(record: Mapping[str, Any]) -> str:
     """Map a vehicle to the schedule's vehicle class (private_car | two_wheeler)."""
     vehicle = record.get("vehicle") or {}
-    fuel = str(vehicle.get("fuel") or "").strip().lower()
-    model = f"{vehicle.get('make', '')} {vehicle.get('model', '')}".lower()
-    cc = int(vehicle.get("cubic_capacity") or 0)
-    two_wheeler_tokens = ("scooter", "activa", "bike", "motorcycle", "two wheeler", "2w")
-    if any(token in model for token in two_wheeler_tokens):
+    explicit = str(vehicle.get("vehicle_class") or vehicle.get("category") or "").strip().lower()
+    if explicit in {"two_wheeler", "2w", "scooter", "motorcycle", "bike", "pillion"}:
         return "two_wheeler"
-    # Electric two-wheelers often carry cubic_capacity 0; small ICE two-wheelers stay under the cc max.
-    if fuel == "electric" and (cc == 0 or cc <= TWO_WHEELER_CC_MAX):
-        # Prefer private_car when the model looks like a passenger EV (sample hatch / car).
-        car_tokens = ("hatch", "sedan", "suv", "nexon", "car", "ev car")
-        if any(token in model for token in car_tokens):
-            return "private_car"
-        if cc == 0 and not any(token in model for token in ("scooter", "bike", "activa", "motorcycle")):
-            # Demo passenger EVs (cubic_capacity 0) default to private_car.
-            return "private_car"
+    if explicit in {"private_car", "car", "four_wheeler", "4w", "occupant"}:
+        return "private_car"
+
+    fuel = str(vehicle.get("fuel") or "").strip().lower()
+    make = str(vehicle.get("make") or "")
+    model = str(vehicle.get("model") or "")
+    label = f"{make} {model} {vehicle.get('variant') or ''}"
+    cc = int(vehicle.get("cubic_capacity") or 0)
+    price = int(vehicle.get("ex_showroom_price") or 0)
+
+    if _has_word_token(label, _TWO_WHEELER_TOKENS) or _has_word_token(make, _TWO_WHEELER_EV_MAKES):
+        return "two_wheeler"
+    if _has_word_token(label, _PRIVATE_CAR_TOKENS):
+        return "private_car"
     if 0 < cc <= TWO_WHEELER_CC_MAX:
         return "two_wheeler"
+    # Electric two-wheelers (Ola / Ather / …) often store cubic_capacity 0.
+    if fuel == "electric" and cc == 0:
+        if 0 < price <= TWO_WHEELER_EV_PRICE_MAX:
+            return "two_wheeler"
+        if price > TWO_WHEELER_EV_PRICE_MAX:
+            return "private_car"
     return "private_car"
 
 
@@ -500,15 +562,15 @@ def complete_accept(
     conn: sqlite3.Connection, pending: PendingSectionIIAccept, result: SectionIIEndorsementResult
 ) -> None:
     """Persist the SolutionAI case and close the offer after delivery outside the write lock."""
-    persist_section_ii(conn, pending.request, result)
+    stored = persist_section_ii(conn, pending.request, result)
     conn.execute(
         "UPDATE addon_campaign_offers SET status = ?, responded_at = ?, "
         "endorsement_case_id = ?, endorsement_effective_at = ? WHERE id = ? AND status = ?",
         (
             ACCEPTED,
             pending.request.effective_at,
-            result.case_id,
-            result.effective_at,
+            stored.case_id,
+            stored.effective_at,
             pending.offer_id,
             OFFERED,
         ),
@@ -521,7 +583,7 @@ def complete_accept(
             f"Thanks — {short} (Section II) is requested with {pending.request.insurer_name} "
             f"from {format_date(clock.today())} at {pending.request.effective_at[11:19]} IST. "
             f"Premium {rupees(pending.request.premium_inr)} (insurer figure). "
-            f"Endorsement case {result.case_id} is in the SolutionAI inbox."
+            f"Endorsement case {stored.case_id} is in the SolutionAI inbox."
         ),
         meta=MessageMeta(answered_by="system"),
     )
@@ -531,8 +593,8 @@ def complete_accept(
         confirm,
         detail={
             "campaign": "section_ii",
-            "case_id": result.case_id,
-            "effective_at": result.effective_at,
+            "case_id": stored.case_id,
+            "effective_at": stored.effective_at,
             "premium_inr": pending.request.premium_inr,
         },
     )
@@ -545,11 +607,12 @@ def complete_accept(
             "offer_id": pending.offer_id,
             "via": pending.via,
             "text": (pending.text or "")[:200],
-            "case_id": result.case_id,
-            "effective_at": result.effective_at,
+            "case_id": stored.case_id,
+            "effective_at": stored.effective_at,
             "premium_inr": pending.request.premium_inr,
             "premium_source": pending.request.premium_source,
-            "transport": result.transport,
+            "transport": stored.transport,
+            "duplicate": stored.duplicate,
         },
     )
 
@@ -612,12 +675,13 @@ def is_clear_section_ii_yes(text: str | None) -> bool:
     plain = " ".join((text or "").strip().lower().split())
     return plain in {
         "yes",
-        "y",
         "yeah",
         "yep",
         "yup",
         "haan",
-        "haaji",
+        "haanji",
+        "hanji",
+        "haaji",  # common misspelling of haanji
         "haa",
         "ji haan",
         "yes please",

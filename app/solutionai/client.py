@@ -192,22 +192,23 @@ def _store_case(
 
 
 def _existing(conn: sqlite3.Connection, key: str) -> SectionIIEndorsementResult | None:
-    rows = conn.execute(
+    """Lookup by idempotency_key across the full inbox (not a recent-N window)."""
+    candidate = conn.execute(
         "SELECT case_id, effective_at, transport, premium_inr, endorsement_type, payload "
-        "FROM solutionai_cases ORDER BY id DESC LIMIT 50"
-    ).fetchall()
-    for candidate in rows:
-        body = db.from_json(candidate["payload"], {})
-        if body.get("idempotency_key") == key:
-            return SectionIIEndorsementResult(
-                case_id=candidate["case_id"],
-                effective_at=candidate["effective_at"],
-                transport=candidate["transport"],
-                premium_inr=int(candidate["premium_inr"]),
-                endorsement_type=candidate["endorsement_type"],
-                duplicate=True,
-            )
-    return None
+        "FROM solutionai_cases WHERE json_extract(payload, '$.idempotency_key') = ? "
+        "ORDER BY id DESC LIMIT 1",
+        (key,),
+    ).fetchone()
+    if candidate is None:
+        return None
+    return SectionIIEndorsementResult(
+        case_id=candidate["case_id"],
+        effective_at=candidate["effective_at"],
+        transport=candidate["transport"],
+        premium_inr=int(candidate["premium_inr"]),
+        endorsement_type=candidate["endorsement_type"],
+        duplicate=True,
+    )
 
 
 def deliver_section_ii(request: SectionIIEndorsementRequest) -> SectionIIEndorsementResult:

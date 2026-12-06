@@ -161,6 +161,9 @@ def test_cloud_template_matches_offer_wording(conn, make_renewal) -> None:
 def test_clear_yes_only_not_broad_go_ahead() -> None:
     assert addon_campaign.is_clear_section_ii_yes("YES")
     assert addon_campaign.is_clear_section_ii_yes("haan")
+    assert addon_campaign.is_clear_section_ii_yes("haanji")
+    assert addon_campaign.is_clear_section_ii_yes("hanji")
+    assert not addon_campaign.is_clear_section_ii_yes("y")  # too short for a binding endorsement
     assert not addon_campaign.is_clear_section_ii_yes("pay")
     assert not addon_campaign.is_clear_section_ii_yes("confirm")
     assert not addon_campaign.is_clear_section_ii_yes("sure")
@@ -224,9 +227,82 @@ def test_cover_kind_uses_vehicle_class(conn, make_renewal) -> None:
         renewal_id="V2-RNW-SII-BIKE",
         vehicle={"cubic_capacity": 900, "make": "Sample Motors", "model": "Sample Motorcycle"},
     )
+    ola = _tp_renewal(
+        make_renewal,
+        renewal_id="V2-RNW-SII-OLA",
+        vehicle={
+            "cubic_capacity": 0,
+            "fuel": "Electric",
+            "make": "Ola",
+            "model": "S1 Pro",
+            "ex_showroom_price": 140000,
+        },
+    )
+    ather = _tp_renewal(
+        make_renewal,
+        renewal_id="V2-RNW-SII-ATHER",
+        vehicle={
+            "cubic_capacity": 0,
+            "fuel": "electric",
+            "make": "Ather",
+            "model": "450X",
+            "ex_showroom_price": 150000,
+        },
+    )
     assert addon_campaign.cover_kind_for(json.loads(scooter["record"])) == "pillion"
     assert addon_campaign.cover_kind_for(json.loads(car["record"])) == "occupant"
     assert addon_campaign.cover_kind_for(json.loads(big_bike["record"])) == "pillion"
+    assert addon_campaign.cover_kind_for(json.loads(ola["record"])) == "pillion"
+    assert addon_campaign.cover_kind_for(json.loads(ather["record"])) == "pillion"
+    # Unanchored "car" / "bike" must not flip unrelated names.
+    assert addon_campaign.vehicle_class_for({"vehicle": {"make": "Macaron", "model": "Tour", "cubic_capacity": 1199}}) == "private_car"
+    assert addon_campaign.vehicle_class_for({"vehicle": {"make": "Sample", "model": "Bikeway Sedan", "cubic_capacity": 1199}}) == "private_car"
+
+
+def test_idempotency_lookup_is_not_capped_at_fifty(conn, make_renewal) -> None:
+    from app.solutionai import client as sai
+
+    renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-IDEM")
+    request = sai.SectionIIEndorsementRequest(
+        renewal_id=renewal["id"],
+        v2_renewal_id=renewal["v2_renewal_id"],
+        policy_number="DEMO-1",
+        insurer_code="TATA_AIG",
+        insurer_name="Tata AIG",
+        customer_name="Sample Owner",
+        mobile_e164="+910000000101",
+        vehicle_registration="XX00AB0001",
+        vehicle_make_model="Sample Hatch",
+        cover_kind="occupant",
+        cover_label="occupant cover",
+        premium_inr=775,
+        premium_source=addon_campaign.PREMIUM_SOURCE,
+        effective_at="2026-11-25T10:05:00+05:30",
+        idempotency_key="section-ii-old-key",
+    )
+    first = sai.create_section_ii_endorsement(conn, request)
+    for i in range(55):
+        filler = sai.SectionIIEndorsementRequest(
+            renewal_id=renewal["id"],
+            v2_renewal_id=f"V2-RNW-SII-FILL-{i}",
+            policy_number=f"DEMO-FILL-{i}",
+            insurer_code="TATA_AIG",
+            insurer_name="Tata AIG",
+            customer_name="Sample Owner",
+            mobile_e164="+910000000101",
+            vehicle_registration="XX00AB0001",
+            vehicle_make_model="Sample Hatch",
+            cover_kind="occupant",
+            cover_label="occupant cover",
+            premium_inr=775,
+            premium_source=addon_campaign.PREMIUM_SOURCE,
+            effective_at="2026-11-25T10:05:00+05:30",
+            idempotency_key=f"section-ii-fill-{i}",
+        )
+        sai.create_section_ii_endorsement(conn, filler)
+    again = sai.create_section_ii_endorsement(conn, request)
+    assert again.duplicate is True
+    assert again.case_id == first.case_id
 
 
 def test_http_delivery_is_callable_without_db_lock(monkeypatch) -> None:
