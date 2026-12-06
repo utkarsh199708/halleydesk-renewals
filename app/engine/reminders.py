@@ -195,7 +195,10 @@ def _template_for(renewal_row: Mapping[str, Any], step: Mapping[str, Any]) -> tu
 
     A lapsed policy always gets the lapsed template. A policy that is still running never
     does, whatever the step says: it gets the template of the latest earlier step.
+    RR-169: NCB countdown and rupee stake come from ``ncb_rescue.reminder_params``.
     """
+    from app.quotes import ncb_rescue
+
     record = db.from_json(renewal_row["record"], {})
     if not rules.is_lapsed(record):
         name = str(step["template"])
@@ -205,15 +208,11 @@ def _template_for(renewal_row: Mapping[str, Any], step: Mapping[str, Any]) -> tu
                 if int(item["step"]) < int(step["step"]) and item["template"] != LAPSED_TEMPLATE
             ]
             name = earlier[-1] if earlier else NOT_LAPSED_FALLBACK
-        return name, {}
-    # The bonus line is printed only while the bonus can still be kept (worked out in code, FR-6).
-    params: dict[str, Any] = {}
-    if rules.renewal_ncb(record) == 0:
-        params["ncb_percent"] = 0
-    else:
-        grace = get_settings().ncb_grace_days
-        params["days_left_for_bonus"] = max(grace - rules.days_since_expiry(record), 0)
-    return LAPSED_TEMPLATE, params
+        # RR-142 / RR-169: last-week and follow-up get NCB params so copy never claims a lost bonus.
+        params = ncb_rescue.reminder_params(record) if name in ("renewal_last_week", "renewal_followup") else {}
+        return name, params
+    # The bonus line is printed only while the bonus can still be kept (worked out in code, FR-6 / RR-169).
+    return LAPSED_TEMPLATE, ncb_rescue.reminder_params(record)
 
 
 def preview(renewal_row: Mapping[str, Any]) -> dict[str, Any] | None:

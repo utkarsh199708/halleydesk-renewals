@@ -158,8 +158,8 @@ def test_a_lapsed_policy_gets_the_lapsed_template(conn, make_renewal, renewal_re
     result = send_reminder(renewal["id"], "operator")
     assert result.sent is True and result.template_name == "renewal_lapsed" and result.step == 1
     text = result.message["body"]["text"]
-    # The bonus rule is stated as a neutral fact (utility wording), with the expiry date.
-    assert "not insured now" in text and "No Claim Bonus is kept only if the policy is renewed within 90 days" in text
+    # RR-169: countdown of days left to keep the bonus, with the expiry date.
+    assert "not insured now" in text and "78 days left to keep your 25% No Claim Bonus" in text
     assert audit.list(conn, renewal["id"], action="reminder_sent")[0]["detail"]["template"] == "renewal_lapsed"
 
 
@@ -168,7 +168,11 @@ def test_the_lapsed_template_drops_the_bonus_line_when_the_bonus_is_lost(conn, m
     record = renewal_record(policy={"expiry_date": expiry.isoformat(), "start_date": (expiry - timedelta(days=364)).isoformat()})
     renewal = make_renewal(policy=record["policy"])
     result = send_reminder(renewal["id"], "operator")
-    assert result.sent is True and "No Claim Bonus" not in result.message["body"]["text"]
+    text = result.message["body"]["text"]
+    assert result.sent is True
+    # RR-142 / RR-169: never say the bonus is kept; say the window has ended.
+    assert "is kept" not in text
+    assert "No Claim Bonus window for this policy has ended" in text
 
 
 def test_on_the_last_day_of_the_grace_period_the_lapsed_template_says_today(conn, make_renewal, renewal_record) -> None:
@@ -176,7 +180,8 @@ def test_on_the_last_day_of_the_grace_period_the_lapsed_template_says_today(conn
     record = renewal_record(policy={"expiry_date": expiry.isoformat(), "start_date": (expiry - timedelta(days=364)).isoformat()})
     renewal = make_renewal(policy=record["policy"])
     text = send_reminder(renewal["id"], "operator").message["body"]["text"]
-    assert "If you renew" not in text and "within 90 days of expiry" in text
+    # RR-169: utility countdown says 0 days left (still keepable today).
+    assert "If you renew" not in text and "0 days left to keep your 25% No Claim Bonus" in text
 
 
 def test_the_seeder_may_send_as_system_and_nobody_else_may(conn, make_renewal) -> None:

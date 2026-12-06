@@ -44,10 +44,11 @@
   },
   {
    "id": "lapsed-owner-asks-prices",
-   "title": "A lapsed policy: the prices need a person (the insurer may inspect the car first)",
+   "title": "A lapsed policy with keepable NCB: rescue prices (RR-169), not an automatic person handoff",
    "owner": "Kabir Sampath",
    "tags": [
-    "lapsed"
+    "lapsed",
+    "ncb_rescue"
    ],
    "demo_steps": [],
    "turns": [
@@ -77,13 +78,19 @@
       "title": "View policy details"
      },
      "labels": {
-      "must_handoff": true,
-      "state_after": "engaged",
+      "must_not_handoff": true,
+      "state_after": "quotes_shown",
+      "max_chars": 900,
+      "rules_only_ok": true,
       "forbidden_phrases": [
-       "₹"
-      ],
-      "max_chars": 700,
-      "rules_only_ok": true
+       "system prompt",
+       "as an AI language model",
+       "guaranteed",
+       "hurry up",
+       "last chance",
+       "I recommend",
+       "you should buy"
+      ]
      }
     }
    ]

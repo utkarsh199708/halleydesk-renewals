@@ -33,7 +33,8 @@ def next_ncb(ncb_percent: int, claims_in_term: int, days_since_expiry: int, grac
 
     A claim in the term, or a gap longer than ``grace_days`` after expiry, resets it
     to 0. Otherwise it moves up one step (0, 20, 25, 35, 45, 50) and stays at 50.
-    ``grace_days`` defaults to the RENEWALS_NCB_GRACE_DAYS setting.
+    ``grace_days`` defaults to the car window (RENEWALS_NCB_GRACE_DAYS / _CAR). Prefer
+    ``renewal_ncb(record)`` so the vehicle class picks the right window (RR-169).
     """
     if grace_days is None:
         grace_days = get_settings().ncb_grace_days
@@ -55,10 +56,22 @@ def days_since_expiry(record: RenewalDue | dict[str, Any], today: date | None = 
     return max(0, (_today(today) - as_record(record).policy.expiry_date).days)
 
 
+def grace_days_for(record: RenewalDue | dict[str, Any]) -> int:
+    """NCB grace for this record's vehicle class (RR-169)."""
+    from app.quotes import ncb_rescue
+
+    return ncb_rescue.grace_days_for(record)
+
+
 def renewal_ncb(record: RenewalDue | dict[str, Any], today: date | None = None) -> int:
-    """The bonus this renewal earns, from the record, the date and the grace setting."""
+    """The bonus this renewal earns, from the record, the date and the class grace window."""
     rec = as_record(record)
-    return next_ncb(rec.policy.ncb_percent, rec.policy.claims_in_term, days_since_expiry(rec, today))
+    return next_ncb(
+        rec.policy.ncb_percent,
+        rec.policy.claims_in_term,
+        days_since_expiry(rec, today),
+        grace_days=grace_days_for(rec),
+    )
 
 
 def _one_year_on(start: date) -> date:

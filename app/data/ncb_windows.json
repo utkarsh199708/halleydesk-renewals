@@ -1,0 +1,8 @@
+{
+  "_about": "RR-169: days after policy expiry during which the No Claim Bonus can still be kept, by vehicle class. Defaults are from secondary press sources (often quoted as about 90 days for cars and 120 for two-wheelers). They are NOT confirmed against IRDAI text: treat them as configurable placeholders until compliance confirms. Override with RENEWALS_NCB_GRACE_DAYS_CAR / RENEWALS_NCB_GRACE_DAYS_TWO_WHEELER, or RENEWALS_NCB_GRACE_DAYS for cars only (backward compatible).",
+  "confirmed_against_irdai": false,
+  "windows": {
+    "car": 90,
+    "two_wheeler": 120
+  }
+}

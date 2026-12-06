@@ -550,7 +550,9 @@ def test_the_cast_matches_prd_section_13():
     assert rohan["vehicle"]["model"] == "Nexon" and rohan["dealer"]["dealer_code"] == "DLR-014"
     assert ananya["vehicle"]["model"] == "Harrier" and ananya["policy"]["claims_in_term"] == 1
     assert ananya["policy"]["ncb_percent"] == 20 and ananya["policy"]["financier"]
-    assert by_name["Kabir Sampath"]["_demo"]["expires_in_days"] == -12
+    # RR-169: Kabir is 78 days past expiry → 12 days left in the default 90-day car NCB window.
+    assert by_name["Kabir Sampath"]["_demo"]["expires_in_days"] == -78
+    assert "ncb_rescue" in by_name["Kabir Sampath"]["_demo"]["flags"]
     assert by_name["Arjun Desai"]["vehicle"]["model"] == "Defender" and by_name["Arjun Desai"]["_demo"]["window_at_reset"] == "open"
     assert by_name["Meera Iyer"]["vehicle"]["model"] == "Range Rover Evoque"
     leela = by_name["Leela Srinivasan"]["customer"]

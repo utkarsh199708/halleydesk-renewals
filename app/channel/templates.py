@@ -243,37 +243,68 @@ def _renewal_followup_marketing(facts: _Facts, **params: Any) -> OutboundMessage
     return _reminder("renewal_followup", text, marketing=True)
 
 
+def _ncb_countdown_line(facts: _Facts, params: Mapping[str, Any], *, marketing: bool) -> str | None:
+    """RR-169 / RR-142: countdown and rupee stake when the bonus can still be kept; nothing when it is already lost.
+
+    The rupee stake is only appended on the countdown path (``days_left_for_bonus`` set). Grafting
+    it onto the grace-period sentence matches no WhatsApp Cloud template and the send is refused.
+    """
+    ncb = int(params.get("ncb_percent", facts.ncb_percent))
+    if ncb <= 0 or params.get("ncb_already_lost"):
+        return None
+    days_left = params.get("days_left_for_bonus")
+    stake = params.get("ncb_rupees_at_stake")
+    if days_left is not None:
+        left = int(days_left)
+        if left < 0:
+            return None
+        stake_bit = f" (about {rupees(int(stake))} on your renewal quote)" if stake not in (None, 0) else ""
+        if marketing:
+            when = f"in the next {_plural(left, 'day')}" if left > 0 else "today"
+            return f"If you renew {when}, your {ncb}% No Claim Bonus is kept{stake_bit}."
+        return f"You have {_plural(left, 'day')} left to keep your {ncb}% No Claim Bonus{stake_bit}."
+    # Grace-period wording only — no stake clause (must match the approved Cloud template).
+    grace = int(params.get("grace_days", get_settings().ncb_grace_days))
+    if marketing:
+        return f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept."
+    return f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry."
+
+
 def _renewal_last_week_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
     days_left = int(params.get("days_left", facts.days_left))
-    grace = get_settings().ncb_grace_days
-    text = "\n".join(
-        [
-            _intro(facts, "this is Ria"),
-            f"The insurance on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            "If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid, "
-            f"and the No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')}.",
-            STOP_LINE,
-        ]
-    )
-    return _reminder("renewal_last_week", text, marketing=True)
+    lines = [
+        _intro(facts, "this is Ria"),
+        f"The insurance on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+        "If a policy lapses, the car is not insured. A claim for damage after the end date would not be paid.",
+    ]
+    # RR-142: do not say the bonus is kept when the owner has none (claim / already lost).
+    ncb_line = _ncb_countdown_line(facts, params, marketing=True)
+    if ncb_line:
+        lines.append(ncb_line)
+    elif int(params.get("ncb_percent", facts.ncb_percent)) <= 0:
+        pass
+    else:
+        grace = int(params.get("grace_days", get_settings().ncb_grace_days))
+        lines.append(
+            f"The No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')}."
+        )
+    lines.append(STOP_LINE)
+    return _reminder("renewal_last_week", "\n".join(lines), marketing=True)
 
 
 def _renewal_lapsed_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
-    grace = int(params.get("grace_days", get_settings().ncb_grace_days))
-    ncb = int(params.get("ncb_percent", facts.ncb_percent))
     lines = [
         _intro(facts, "this is Ria"),
         f"The insurance on your {facts.vehicle_masked} ended on {format_date(facts.expiry)}, "
         "so the car is not insured now.",
         "Third-party cover is required by law to drive.",
     ]
-    days_left = params.get("days_left_for_bonus")
-    if ncb > 0 and days_left is not None:
-        # The days still left, worked out in code by the caller (FR-6).
-        when = f"in the next {_plural(int(days_left), 'day')}" if int(days_left) > 0 else "today"
-        lines.append(f"If you renew {when}, your {ncb}% No Claim Bonus is kept.")
-    elif ncb > 0:
-        lines.append(f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept.")
+    ncb_line = _ncb_countdown_line(facts, params, marketing=True)
+    if ncb_line:
+        lines.append(ncb_line)
+    elif params.get("ncb_already_lost") or int(params.get("ncb_percent", facts.ncb_percent)) <= 0:
+        if facts.ncb_percent > 0 or params.get("ncb_already_lost"):
+            lines.append("The No Claim Bonus window for this policy has ended.")
     lines.append("I can help you with the next step.")
     lines.append(STOP_LINE)
     return _reminder("renewal_lapsed", "\n".join(lines), marketing=True)
@@ -313,29 +344,40 @@ def _renewal_followup(facts: _Facts, **params: Any) -> OutboundMessage:
 
 def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
     days_left = int(params.get("days_left", facts.days_left))
-    grace = get_settings().ncb_grace_days
-    text = "\n".join(
-        [
-            _intro(facts, "this is Ria"),
-            f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
-            f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry.",
-            STOP_LINE,
-        ]
-    )
-    return _reminder("renewal_last_week", text)
+    lines = [
+        _intro(facts, "this is Ria"),
+        f"The insurance policy on your {facts.vehicle_masked} {_ends_phrase(facts, days_left)}.",
+    ]
+    # RR-169 countdown when params carry days/stake; RR-142: skip when the bonus is already gone.
+    ncb_line = _ncb_countdown_line(facts, params, marketing=False)
+    if ncb_line:
+        lines.append(ncb_line)
+    elif int(params.get("ncb_percent", facts.ncb_percent)) > 0 and not params.get("ncb_already_lost"):
+        grace = int(params.get("grace_days", get_settings().ncb_grace_days))
+        lines.append(
+            f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry."
+        )
+    lines.append(STOP_LINE)
+    return _reminder("renewal_last_week", "\n".join(lines))
 
 
 def _renewal_lapsed(facts: _Facts, **params: Any) -> OutboundMessage:
-    grace = int(params.get("grace_days", get_settings().ncb_grace_days))
-    ncb = int(params.get("ncb_percent", facts.ncb_percent))
     lines = [
         _intro(facts, "this is Ria"),
         f"The insurance policy on your {facts.vehicle_masked} ended on {format_date(facts.expiry)}, "
         "so the car is not insured now.",
         "Third-party cover is required by law to drive.",
     ]
-    if ncb > 0:
-        # A neutral statement of the rule, not a promise tied to acting now (utility, not marketing).
+    ncb_line = _ncb_countdown_line(facts, params, marketing=False)
+    if ncb_line and params.get("days_left_for_bonus") is not None:
+        # RR-169 countdown + stake; still name the expiry for the record.
+        lines.append(f"{ncb_line} Your policy expired on {format_date(facts.expiry)}.")
+    elif params.get("ncb_already_lost"):
+        lines.append(
+            f"The No Claim Bonus window for this policy has ended; your policy expired on {format_date(facts.expiry)}."
+        )
+    elif int(params.get("ncb_percent", facts.ncb_percent)) > 0:
+        grace = int(params.get("grace_days", get_settings().ncb_grace_days))
         lines.append(
             f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry; "
             f"your policy expired on {format_date(facts.expiry)}."

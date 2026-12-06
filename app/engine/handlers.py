@@ -149,11 +149,24 @@ def _link_has_run_out(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool
 
 
 def _hand_off_if_lapsed(conn: sqlite3.Connection, renewal: dict[str, Any]) -> bool:
-    """A lapsed policy gets a person, never a price (PRD 4.9). True when the policy is lapsed."""
-    if not rules.is_lapsed(db.from_json(renewal["record"], {})):
+    """A lapsed policy normally gets a person, never a price (PRD 4.9).
+
+    RR-169 rescue: while the No Claim Bonus can still be kept, offer the break-in
+    self-inspection link when needed (RR-73), otherwise allow prices and the payment
+    link so the owner can renew. Past the NCB window, hand off as before.
+    """
+    from app.quotes import ncb_rescue
+
+    record = db.from_json(renewal["record"], {})
+    if not rules.is_lapsed(record):
         return False
     lang = cards.language_of(renewal)
-    if preissue.lapsed_handoff(conn, renewal, lang):  # RR-73: beyond the break-in threshold, the self-inspection link
+    if ncb_rescue.still_keepable(record):
+        # Break-in self-inspection first when the lapse is past the threshold.
+        if preissue.lapsed_handoff(conn, renewal, lang):
+            return True
+        return False  # rescue path: prices and one-tap pay link are allowed
+    if preissue.lapsed_handoff(conn, renewal, lang):
         return True
     conversation.raise_handoff(conn, renewal["id"], REASON_LAPSED, message=cards.lapsed_handoff(renewal, lang))
     return True

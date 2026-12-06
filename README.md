@@ -133,7 +133,9 @@ All settings are environment variables. None is needed to run the demo on your o
 | `RENEWALS_ACCESS_CODE` | unset | Required when not bound to the local machine. |
 | `RENEWALS_QUIET_HOURS` | `off` | For example `21:00-09:00`. The refusal message names this setting. |
 | `RENEWALS_REMINDER_CAP` | `5` | Most reminders per renewal. |
-| `RENEWALS_NCB_GRACE_DAYS` | `90` | Days after expiry in which the No Claim Bonus is kept. |
+| `RENEWALS_NCB_GRACE_DAYS` | `90` | Days after expiry in which the No Claim Bonus is kept (car window; alias of `RENEWALS_NCB_GRACE_DAYS_CAR`). |
+| `RENEWALS_NCB_GRACE_DAYS_CAR` | `90` | RR-169: car NCB grace window. Configurable placeholder; confirm against IRDAI text. |
+| `RENEWALS_NCB_GRACE_DAYS_TWO_WHEELER` | `120` | RR-169: two-wheeler NCB grace window. Configurable placeholder; confirm against IRDAI text. |
 | `RENEWALS_QUOTE_VALID_HOURS` | `168` | Price hold (7 days); also the life of the pay link. |
 | `RENEWALS_SHOW_SERVICE_FACTS` | `true` | Claims-paid share and garage counts in comparisons. |
 | `RENEWALS_BASELINE_TAT` | unset | Starting text of the "Your process today" tile, for example `6 days`. It can also be typed in on the console. |

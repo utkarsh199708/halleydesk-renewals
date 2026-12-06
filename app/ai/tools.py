@@ -476,12 +476,19 @@ class ToolBox:
                 "claims_in_term": rec.policy.claims_in_term,
             }
         elif key == "lapse":
+            from app.quotes import ncb_rescue
+
             today = clock.today()
+            view = ncb_rescue.facts(rec, today=today)
             result["your_figure"] = {
                 "policy_end_date": rec.policy.expiry_date.isoformat(),
                 "days_left": (rec.policy.expiry_date - today).days,
                 "lapsed": rules.is_lapsed(rec, today),
-                "bonus_kept_if_renewed_within_days_of_the_end_date": get_settings().ncb_grace_days,
+                "bonus_kept_if_renewed_within_days_of_the_end_date": view["grace_days"],
+                "days_until_ncb_loss": view["days_until_ncb_loss"],
+                "ncb_rupees_at_stake": view["ncb_rupees_at_stake"],
+                "vehicle_class": view["vehicle_class"],
+                "ncb_loss_date": view["ncb_loss_date"],
             }
         return result
 

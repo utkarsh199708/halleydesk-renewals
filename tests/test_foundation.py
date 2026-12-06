@@ -71,6 +71,8 @@ def test_settings_defaults(monkeypatch):
     assert settings.quiet_hours == "off" and settings.quiet_hours_window is None
     assert settings.reminder_cap == 5
     assert settings.ncb_grace_days == 90
+    assert settings.ncb_grace_days_car == 90
+    assert settings.ncb_grace_days_two_wheeler == 120
     assert settings.quote_valid_hours == 168
     assert settings.show_service_facts is True
     assert settings.baseline_tat is None
@@ -1135,6 +1137,7 @@ def test_env_example_has_names_and_no_values():
         "ANTHROPIC_API_KEY", "RENEWALS_LLM", "RENEWALS_LLM_MODEL", "RENEWALS_LLM_EFFORT", "RENEWALS_PARTNER_NAME",
         "RENEWALS_BIND_HOST", "RENEWALS_PORT", "RENEWALS_PUBLIC_BASE_URL", "RENEWALS_DB_PATH", "RENEWALS_SECRET",
         "RENEWALS_ACCESS_CODE", "RENEWALS_QUIET_HOURS", "RENEWALS_REMINDER_CAP", "RENEWALS_NCB_GRACE_DAYS",
+        "RENEWALS_NCB_GRACE_DAYS_CAR", "RENEWALS_NCB_GRACE_DAYS_TWO_WHEELER",
         "RENEWALS_QUOTE_VALID_HOURS", "RENEWALS_SHOW_SERVICE_FACTS", "RENEWALS_BASELINE_TAT", "RENEWALS_TENANT_ID",
         "RENEWALS_CONNECTED_CAR_SCORE", "RENEWALS_OEM_DATA_AGREEMENT",
         "RENEWALS_SOLUTIONAI_BASE_URL", "RENEWALS_SOLUTIONAI_TOKEN", "RENEWALS_SOLUTIONAI_TIMEOUT_SECONDS",

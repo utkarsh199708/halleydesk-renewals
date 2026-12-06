@@ -411,6 +411,33 @@ def _check_states(conn: Any) -> None:
             log.warning("Seeding: %s is in state %s, the feed says %s.", row["owner_name"], row["state"], wanted)
 
 
+def _refresh_ncb_rescue_messages(conn: Any) -> None:
+    """RR-169: rewrite the last lapsed reminder for ncb_rescue cast members with today's countdown.
+
+    Historical reminders were sent on the schedule day (a few days after expiry). The demo moment
+    is "open this customer today: N days left and the rupee stake", so the chat the founder opens
+    must show today's numbers, not the day-of-send ones.
+    """
+    from app.channel import templates
+    from app.quotes import ncb_rescue
+
+    for row in conn.execute("SELECT * FROM renewals WHERE is_sample_history = 0"):
+        record = db.from_json(row["record"], {})
+        flags = (record.get("_demo") or {}).get("flags") or []
+        if "ncb_rescue" not in flags:
+            continue
+        last = conn.execute(
+            "SELECT id FROM messages WHERE renewal_id = ? AND direction = 'out' AND template_name = 'renewal_lapsed' "
+            "ORDER BY id DESC LIMIT 1",
+            (row["id"],),
+        ).fetchone()
+        if last is None:
+            continue
+        message = templates.render("renewal_lapsed", dict(row), **ncb_rescue.reminder_params(record))
+        body = {"text": message.text, "buttons": [{"id": b.id, "title": b.title} for b in message.buttons]}
+        conn.execute("UPDATE messages SET body = ? WHERE id = ?", (db.to_json(body), last["id"]))
+
+
 # --------------------------------------------------------------------------
 # Entry points
 # --------------------------------------------------------------------------
@@ -453,6 +480,8 @@ def _build_inner(*, empty_first: bool) -> dict[str, Any]:
                 clock.set_fixed(held)
             else:
                 clock.reset()
+        with db.transaction(conn):
+            _refresh_ncb_rescue_messages(conn)  # RR-169: after the clock is back, so the countdown is today's
         _check_states(conn)
         try:
             ai.reset_status()  # the seeding turns are not live replies
