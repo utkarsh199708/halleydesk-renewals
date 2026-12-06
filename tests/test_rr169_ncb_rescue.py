@@ -167,6 +167,94 @@ def test_outcomes_renewed_recovered_lapsed(renewal_record):
     assert ncb_rescue.classify_outcome(lost, state="reminded") == "lapsed"
 
 
+def test_on_time_issued_is_renewed_not_recovered_after_expiry(renewal_record):
+    """Without was_lapsed_at_issue, do not infer recovered just because expiry is in the past."""
+    today = clock.today()
+    on_time = renewal_record(policy={"expiry_date": (today - timedelta(days=20)).isoformat(), "ncb_percent": 25})
+    assert ncb_rescue.classify_outcome(on_time, state="issued") == "renewed"
+    assert ncb_rescue.classify_outcome(on_time, state="paid") == "renewed"
+
+
+def test_issue_after_ncb_window_is_renewed_not_recovered(conn, make_renewal, renewal_record):
+    """A late issue after the grace window does not count as an NCB recovery."""
+    today = clock.today()
+    record = renewal_record(policy={"expiry_date": (today - timedelta(days=100)).isoformat(), "ncb_percent": 25})
+    assert ncb_rescue.still_keepable(record) is False
+    renewal = make_renewal(
+        expiry_date=record["policy"]["expiry_date"],
+        record=record,
+        state="payment_pending",
+        reminders_sent=5,
+    )
+    with db.transaction(conn):
+        outcome = ncb_rescue.record_issue_outcome(conn, renewal["id"], record, was_lapsed=True)
+    assert outcome == "renewed"
+    assert ncb_rescue.classify_outcome(record, state="issued", was_lapsed_at_issue=True) == "renewed"
+
+
+def test_rupee_stake_uses_current_insurer_only(renewal_record):
+    """Missing / non-positive current-insurer discount must not fall back to another insurer."""
+    from app.models import PremiumBreakdown, Quote, QuoteSet
+
+    today = clock.today()
+    record = renewal_record(policy={"expiry_date": (today + timedelta(days=10)).isoformat(), "ncb_percent": 25})
+    quotes = QuoteSet(
+        cover_type="comprehensive",
+        idv=500000,
+        ncb_percent=25,
+        quotes=[
+            Quote(
+                insurer_code="OTHER",
+                insurer_name="Other",
+                cover_type="comprehensive",
+                idv=500000,
+                ncb_percent=25,
+                premium=PremiumBreakdown(
+                    own_damage=10000, ncb_discount=9999, addons=0, third_party=2000, gst=0
+                ),
+                is_current_insurer=False,
+            ),
+            Quote(
+                insurer_code=record["policy"]["insurer_code"],
+                insurer_name="Current",
+                cover_type="comprehensive",
+                idv=500000,
+                ncb_percent=25,
+                premium=PremiumBreakdown(
+                    own_damage=10000, ncb_discount=0, addons=0, third_party=2000, gst=0
+                ),
+                is_current_insurer=True,
+            ),
+        ],
+    )
+    assert ncb_rescue.rupee_stake(record, quotes) == 0
+
+
+def test_last_week_reminder_params_match_cloud_countdown(make_renewal, renewal_record):
+    """In-force last-week with keepable NCB must carry days_left_for_bonus so Cloud can match."""
+    from app.channel import whatsapp_cloud as wc
+
+    today = clock.today()
+    record = renewal_record(policy={"expiry_date": (today + timedelta(days=7)).isoformat(), "ncb_percent": 35})
+    renewal = make_renewal(
+        expiry_date=record["policy"]["expiry_date"],
+        record=record,
+        state="due",
+        reminders_sent=2,
+    )
+    params = ncb_rescue.reminder_params(record)
+    assert "days_left_for_bonus" in params
+    assert params["ncb_rupees_at_stake"] > 0
+    message = render("renewal_last_week", renewal, days_left=7, **params)
+    assert "left to keep your 35% No Claim Bonus" in message.text
+    assert "on your renewal quote" in message.text
+    # Grace sentence must not carry a grafted stake clause.
+    assert "within 90 days of expiry (about" not in message.text
+    spec, values = wc.match_template(message)
+    assert spec.name == "renewal_last_week_countdown"
+    assert spec.fill(values) == message.text
+
+
 def test_rescue_path_allows_prices_while_ncb_keepable(conn, make_renewal):
     """RR-169: within the NCB window, a lapsed owner is not handed off (payment path stays open)."""
     from app.engine import handlers

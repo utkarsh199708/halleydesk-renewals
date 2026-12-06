@@ -244,25 +244,30 @@ def _renewal_followup_marketing(facts: _Facts, **params: Any) -> OutboundMessage
 
 
 def _ncb_countdown_line(facts: _Facts, params: Mapping[str, Any], *, marketing: bool) -> str | None:
-    """RR-169 / RR-142: countdown and rupee stake when the bonus can still be kept; nothing when it is already lost."""
+    """RR-169 / RR-142: countdown and rupee stake when the bonus can still be kept; nothing when it is already lost.
+
+    The rupee stake is only appended on the countdown path (``days_left_for_bonus`` set). Grafting
+    it onto the grace-period sentence matches no WhatsApp Cloud template and the send is refused.
+    """
     ncb = int(params.get("ncb_percent", facts.ncb_percent))
     if ncb <= 0 or params.get("ncb_already_lost"):
         return None
     days_left = params.get("days_left_for_bonus")
     stake = params.get("ncb_rupees_at_stake")
-    stake_bit = f" (about {rupees(int(stake))} on your renewal quote)" if stake not in (None, 0) else ""
     if days_left is not None:
         left = int(days_left)
         if left < 0:
             return None
+        stake_bit = f" (about {rupees(int(stake))} on your renewal quote)" if stake not in (None, 0) else ""
         if marketing:
             when = f"in the next {_plural(left, 'day')}" if left > 0 else "today"
             return f"If you renew {when}, your {ncb}% No Claim Bonus is kept{stake_bit}."
         return f"You have {_plural(left, 'day')} left to keep your {ncb}% No Claim Bonus{stake_bit}."
+    # Grace-period wording only — no stake clause (must match the approved Cloud template).
     grace = int(params.get("grace_days", get_settings().ncb_grace_days))
     if marketing:
-        return f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept{stake_bit}."
-    return f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry{stake_bit}."
+        return f"If you renew within {_plural(grace, 'day')} of the end date, your {ncb}% No Claim Bonus is kept."
+    return f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry."
 
 
 def _renewal_last_week_marketing(facts: _Facts, **params: Any) -> OutboundMessage:

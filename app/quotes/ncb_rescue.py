@@ -120,9 +120,9 @@ def rupee_stake(
 ) -> int:
     """Rupees of No Claim Bonus discount at stake on the owner's own renewal quote.
 
-    Uses the current insurer's quote when present; else the cheapest quote that carries a
-    discount. When the bonus is already lost, returns 0. Prices the record when no quote set
-    is passed (demo / console path).
+    Uses only the current insurer's quote (the owner's own quote). Never falls back to another
+    insurer's discount. When the bonus is already lost, or that quote has no positive discount,
+    returns 0. Prices the record when no quote set is passed (demo / console path).
     """
     rec = as_record(record)
     now = today if today is not None else clock.today()
@@ -137,8 +137,7 @@ def rupee_stake(
     current = next((q for q in quote_set.quotes if q.is_current_insurer), None)
     if current is not None and current.premium.ncb_discount > 0:
         return int(current.premium.ncb_discount)
-    discounts = [int(q.premium.ncb_discount) for q in quote_set.quotes if q.premium.ncb_discount > 0]
-    return max(discounts) if discounts else 0
+    return 0
 
 
 def facts(
@@ -198,16 +197,14 @@ def classify_outcome(
             return OUTCOME_NONE
     if state == "issued" or state == "paid":
         if was_lapsed_at_issue is True:
-            return OUTCOME_RECOVERED
+            # Recovery only while the No Claim Bonus was still keepable at issue.
+            return OUTCOME_RECOVERED if still_keepable(rec, now) else OUTCOME_RENEWED
         if was_lapsed_at_issue is False:
             return OUTCOME_RENEWED
-        # Infer from today's calendar when the caller did not say: a policy issued after
-        # expiry is recovered; before or on expiry day is renewed.
-        if rules.is_lapsed(rec, now):
-            # Issued after expiry (seeded history or live). Prefer recovered when the bonus
-            # window still covered the issue day; we cannot see the issue day here, so a
-            # lapsed-and-issued row is recovered.
-            return OUTCOME_RECOVERED
+        # Do not infer recovered from today's calendar. After expiry every on-time issued
+        # policy still has a past expiry date and would look "lapsed" even when the owner
+        # renewed before the end date. Prefer renewed unless the caller (or audit) says
+        # it was a late rescue.
         return OUTCOME_RENEWED
     if state == "closed":
         return OUTCOME_NONE
@@ -219,10 +216,15 @@ def classify_outcome(
 
 
 def record_issue_outcome(conn: Any, renewal_id: int, record: Mapping[str, Any] | Any, *, was_lapsed: bool) -> str:
-    """Audit renewed vs recovered when a policy is issued (RR-169). Returns the outcome label."""
+    """Audit renewed vs recovered when a policy is issued (RR-169). Returns the outcome label.
+
+    ``recovered`` only when the policy had already lapsed *and* the No Claim Bonus was still
+    keepable. An issue after the grace window is ``renewed`` (policy issued, bonus already gone).
+    """
     from app import audit
 
-    outcome = OUTCOME_RECOVERED if was_lapsed else OUTCOME_RENEWED
+    keepable = still_keepable(record)
+    outcome = OUTCOME_RECOVERED if was_lapsed and keepable else OUTCOME_RENEWED
     view = facts(record, state="issued", today=clock.today())
     audit.record(
         conn,
@@ -232,6 +234,7 @@ def record_issue_outcome(conn: Any, renewal_id: int, record: Mapping[str, Any] |
         {
             "outcome": outcome,
             "was_lapsed": was_lapsed,
+            "still_keepable": keepable,
             "days_until_ncb_loss": view["days_until_ncb_loss"],
             "ncb_rupees_at_stake": view["ncb_rupees_at_stake"],
             "ncb_percent": view["ncb_percent"],
@@ -250,21 +253,31 @@ def reminder_params(
 ) -> dict[str, Any]:
     """Parameters the lapsed / last-week templates need for the NCB line.
 
-    ``countdown`` defaults to True once the policy has lapsed (RR-169 demo path) and
-    False while it is still running (last-week keeps the grace-period wording). RR-142:
-    when the bonus is already gone, ``ncb_percent`` is forced to 0 so copy never claims
-    it is kept.
+    ``countdown`` defaults to True whenever the bonus can still be kept so Cloud templates
+    match the days-left + rupee-stake wording (RR-169). Callers can pass ``countdown=False``
+    to keep the grace-period sentence. RR-142: when the bonus is already gone, ``ncb_percent``
+    is forced to 0 so copy never claims it is kept.
     """
     view = facts(record, today=today)
-    use_countdown = bool(view["lapsed"]) if countdown is None else countdown
+    keepable = bool(
+        view["still_keepable"]
+        or (
+            view["ncb_percent"] > 0
+            and view["days_until_ncb_loss"] >= 0
+            and as_record(record).policy.claims_in_term == 0
+        )
+    )
+    # Default on when the bonus is still keepable so last-week and lapsed both carry
+    # days_left_for_bonus (Cloud countdown template) instead of grafting stake onto the
+    # grace sentence, which matches no approved template.
+    use_countdown = keepable if countdown is None else countdown
     params: dict[str, Any] = {
         "grace_days": view["grace_days"],
         "vehicle_class": view["vehicle_class"],
         "ncb_loss_date": view["ncb_loss_date"],
         "ncb_rupees_at_stake": view["ncb_rupees_at_stake"],
     }
-    if view["still_keepable"] or (view["ncb_percent"] > 0 and view["days_until_ncb_loss"] >= 0
-                                  and as_record(record).policy.claims_in_term == 0):
+    if keepable:
         params["ncb_percent"] = view["ncb_percent"]
         if use_countdown:
             params["days_left_for_bonus"] = max(0, int(view["days_until_ncb_loss"]))
