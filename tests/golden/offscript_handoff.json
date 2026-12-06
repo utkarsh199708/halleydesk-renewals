@@ -557,7 +557,7 @@
   {
    "id": "person-already-holds-it",
    "title": "A person holds the conversation: typed text gets nothing, a tap gets the fixed buttons-paused line",
-   "owner": "Arjun Demo",
+   "owner": "Arjun Desai",
    "tags": [
     "handoff_wait"
    ],

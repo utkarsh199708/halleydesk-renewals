@@ -1,0 +1,29 @@
+name: warmup
+
+# Optional warm-up ping so the Cloud Run demo stays responsive for buyers (RR-191).
+# Needs repository variables DEMO_BASE_URL and (when the gate is on) secret
+# RENEWALS_ACCESS_CODE is not required: /api/healthz is open.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: warmup-ping
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    if: ${{ vars.DEMO_BASE_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Warm-up ping
+        env:
+          DEMO_BASE_URL: ${{ vars.DEMO_BASE_URL }}
+        run: python scripts/warmup_ping.py "$DEMO_BASE_URL" --timeout 5 --max-seconds 5

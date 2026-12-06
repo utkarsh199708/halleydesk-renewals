@@ -4,7 +4,7 @@ FR-13, FR-33, FR-34, FR-41, FR-47, FR-57).
 Every step goes through the FastAPI test client the way the demo script of PRD section 14 does it:
 reset the demo, send Rohan Mehta's reminder from the console, tap and type on his phone, pay on the
 simulated page, then read the receipt, the policy, the PDF, the write-back, the funnel and the
-turnaround times. Ananya Deshpande, Dev Placeholder and Arjun Demo follow. The rule-based assistant
+turnaround times. Ananya Deshpande, Dev Prakash and Arjun Desai follow. The rule-based assistant
 answers (no key), the clock is fixed and moved by hand, and nothing reaches the network.
 
 The database is read directly only to count rows (one policy, one paid payment); every action is an
@@ -372,12 +372,12 @@ def test_ananya_deshpande_gets_hinglish_then_a_person(demo: Demo) -> None:
 
 
 # --------------------------------------------------------------------------
-# Dev Placeholder: the first payment fails, the second succeeds, the window is closed (FR-13, FR-61)
+# Dev Prakash: the first payment fails, the second succeeds, the window is closed (FR-13, FR-61)
 # --------------------------------------------------------------------------
 
 
 def test_dev_placeholder_fails_then_pays_with_the_window_closed(demo: Demo, conn: Any) -> None:
-    dev = demo.ids()["Dev Placeholder"]
+    dev = demo.ids()["Dev Prakash"]
     assert demo.state(dev) == "payment_pending"
     assert demo.conversation(dev)["window_open"] is False
 
@@ -411,12 +411,12 @@ def test_dev_placeholder_fails_then_pays_with_the_window_closed(demo: Demo, conn
 
 
 # --------------------------------------------------------------------------
-# Arjun Demo: a person's reply from the console goes through (window open)
+# Arjun Desai: a person's reply from the console goes through (window open)
 # --------------------------------------------------------------------------
 
 
 def test_arjun_demo_gets_a_reply_from_the_console(demo: Demo) -> None:
-    arjun = demo.ids()["Arjun Demo"]
+    arjun = demo.ids()["Arjun Desai"]
     assert demo.conversation(arjun)["window_open"] is True
     assert arjun in {row["renewal_id"] for row in demo.summary()["needs_person"]}
 

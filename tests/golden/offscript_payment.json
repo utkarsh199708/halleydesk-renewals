@@ -300,7 +300,7 @@
   {
    "id": "failed-payment-then-paid-claim",
    "title": "The first payment fails; typing payment failed and I have paid change nothing",
-   "owner": "Dev Placeholder",
+   "owner": "Dev Prakash",
    "tags": [
     "paid_before_payment",
     "payment_failed"

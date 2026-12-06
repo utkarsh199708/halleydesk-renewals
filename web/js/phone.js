@@ -20,7 +20,9 @@ const FULL_CHECK_EVERY = 10;     // every tenth poll also re-reads the whole cha
 const MAX_TEXT = 2000;           // characters, the same cap as the server (FR-56)
 const COUNT_FROM = 1800;         // show the character count from here
 const COUNT_WARN = 1900;         // amber count from here
-const LEAD_OWNERS = ["Rohan Mehta", "Ananya Deshpande"];  // the demo script's two leads, listed first
+// Ananya first: her chat is already seeded, so a forwarded link never opens on an empty phone
+// (RR-191). The founder switches to Rohan Mehta before sending his reminder in the live script.
+const LEAD_OWNERS = ["Ananya Deshpande", "Rohan Mehta"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const SHEET_CLOSE_MS = 160;      // the sheet's leave animation in base.css (--dur-2)
 
@@ -231,25 +233,58 @@ function idFromHash() {
   return match ? Number(match[1]) : null;
 }
 
+function defaultConversationId(list) {
+  // Prefer a lead with messages already, then any cast with messages, then the first lead.
+  const cast = list.filter((item) => !item.is_sample_history);
+  const withMessages = (items) => items.find((item) => (item.message_count || 0) > 0);
+  const leadHit = withMessages(LEAD_OWNERS.map((name) => cast.find((item) => item.owner_name === name)).filter(Boolean));
+  if (leadHit) {
+    return leadHit.id;
+  }
+  const anyHit = withMessages(cast) || withMessages(list);
+  if (anyHit) {
+    return anyHit.id;
+  }
+  return list.length ? list[0].id : null;
+}
+
 async function loadConversations() {
   const list = await getJSON("/api/sim/conversations");
   state.conversations = ordered(Array.isArray(list) ? list : []);
   const ids = state.conversations.map((item) => item.id);
   const wanted = [state.current && state.current.id, idFromHash()].find((id) => id && ids.includes(id));
-  const selected = wanted || (ids.length ? ids[0] : null);
+  const selected = wanted || defaultConversationId(state.conversations);
   fillSwitcher(state.conversations, selected);
   return selected;
 }
 
 // ---- switching conversations ------------------------------------------------
 
+function setEmptyState(kind) {
+  // kind: "loading" | "none" — keep first paint and empty chats intentional (RR-191).
+  const title = el.empty.querySelector(".empty-title");
+  const text = el.empty.querySelector(".empty-text");
+  if (kind === "loading") {
+    if (title) title.textContent = "Loading conversation";
+    if (text) {
+      text.textContent = "Sample messages appear here in a moment. If this owner has none yet, send the first reminder from the operations console.";
+    }
+  } else {
+    if (title) title.textContent = "No messages yet";
+    if (text) {
+      text.textContent = "The first reminder is sent from the operations console.";
+    }
+  }
+}
+
 function resetChat() {
   closeSheet(false);
   state.pending = [];
   hideTyping();
   setPaused(false);
+  setEmptyState("loading");
   el.chat.replaceChildren(el.empty);
-  el.empty.hidden = true;
+  el.empty.hidden = false;
   el.chat.scrollTop = 0;
 }
 
@@ -502,6 +537,7 @@ async function fetchNew(full) {
   }
   render(conv, list);
   if (!conv.ids.size) {
+    setEmptyState("none");
     el.empty.hidden = false;
   }
   clearNotice("poll");
@@ -516,7 +552,12 @@ async function reloadAfterReset() {
     if (conv === state.current) {
       state.resetMark = headers.get(RESET_HEADER) || state.resetMark;
       render(conv, Array.isArray(messages) ? messages : []);
-      el.empty.hidden = conv.ids.size > 0;
+      if (conv.ids.size > 0) {
+        el.empty.hidden = true;
+      } else {
+        setEmptyState("none");
+        el.empty.hidden = false;
+      }
     }
   }
 }

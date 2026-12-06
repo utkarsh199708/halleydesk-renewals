@@ -174,6 +174,12 @@ On Linux or macOS use `.venv/bin/python` in place of `.venv/Scripts/python`. The
 With the demo running (and reset afterwards, see below):
 
 ```
+python scripts/pre_call_check.py
+```
+
+Buyer-safe gate (RR-191): health under five seconds with the sample book seeded, the access-code page is a single step, `/`, `/phone` and `/console` load with no placeholder copy, the renewal book and phone chats are non-empty, and Needs a person has a seeded handoff. Then it runs the journey check. Use `--skip-journey` for the readiness checks only. On Cloud Run, prefer `python scripts/warmup_ping.py https://YOUR_ADDRESS` from a scheduler to keep the instance warm.
+
+```
 python scripts/demo_check.py
 ```
 

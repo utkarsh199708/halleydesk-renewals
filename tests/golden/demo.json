@@ -313,8 +313,8 @@
   },
   {
    "id": "demo-no-consent-owner",
-   "title": "Leela Synthetic: the row that says no consent; a reply from the owner herself is still answered",
-   "owner": "Leela Synthetic",
+   "title": "Leela Srinivasan: the row that says no consent; a reply from the owner herself is still answered",
+   "owner": "Leela Srinivasan",
    "tags": [
     "demo"
    ],
@@ -347,8 +347,8 @@
   },
   {
    "id": "demo-top-of-funnel",
-   "title": "Nikhil Fixture: one reminder, no reply yet; he now asks for the prices",
-   "owner": "Nikhil Fixture",
+   "title": "Nikhil Fernandes: one reminder, no reply yet; he now asks for the prices",
+   "owner": "Nikhil Fernandes",
    "tags": [
     "demo"
    ],
@@ -535,8 +535,8 @@
   },
   {
    "id": "demo-opt-out-is-real",
-   "title": "Isha Specimen replied STOP before the demo: nothing comes back to her but the stopped notice",
-   "owner": "Isha Specimen",
+   "title": "Isha Sengupta replied STOP before the demo: nothing comes back to her but the stopped notice",
+   "owner": "Isha Sengupta",
    "tags": [
     "demo",
     "opt_out"
@@ -595,8 +595,8 @@
   },
   {
    "id": "demo-mid-funnel-prices",
-   "title": "Vikram Mock: quotes viewed two days ago; he opens the prices again",
-   "owner": "Vikram Mock",
+   "title": "Vikram Malhotra: quotes viewed two days ago; he opens the prices again",
+   "owner": "Vikram Malhotra",
    "tags": [
     "demo"
    ],
@@ -623,8 +623,8 @@
   },
   {
    "id": "demo-closed-is-not-a-failure",
-   "title": "Farah Testcase: the renewal is closed (car sold); typed text gets the one fixed line",
-   "owner": "Farah Testcase",
+   "title": "Farah Qureshi: the renewal is closed (car sold); typed text gets the one fixed line",
+   "owner": "Farah Qureshi",
    "tags": [
     "demo",
     "closed"

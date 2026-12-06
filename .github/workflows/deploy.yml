@@ -43,11 +43,15 @@ jobs:
 
       - name: Build and deploy
         run: |
+          # min-instances 1 keeps one container up. --no-cpu-throttling keeps CPU on that
+          # idle instance so the first click after a quiet stretch is not a cold start
+          # (RR-191). --cpu-boost speeds container start after a deploy or restart.
           gcloud run deploy "$SERVICE" \
             --project "$PROJECT_ID" --region "$REGION" --source . \
             --service-account "$RUNTIME_SA" \
             --allow-unauthenticated \
             --min-instances 1 --max-instances 1 --cpu 1 --memory 512Mi \
+            --no-cpu-throttling --cpu-boost \
             --set-secrets ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,RENEWALS_SECRET=RENEWALS_SECRET:latest,RENEWALS_ACCESS_CODE=RENEWALS_ACCESS_CODE:latest,RENEWALS_WA_ACCESS_TOKEN=WHATSAPP_ACCESS_TOKEN:latest,RENEWALS_WA_APP_SECRET=WHATSAPP_APP_SECRET:latest,RENEWALS_WA_VERIFY_TOKEN=WHATSAPP_VERIFY_TOKEN:latest,RENEWALS_WA_PHONE_NUMBER_ID=WHATSAPP_PHONE_NUMBER_ID:latest \
             --quiet
 
