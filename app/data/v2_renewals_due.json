@@ -67,7 +67,14 @@
         "window_at_reset": "never",
         "flags": [],
         "closed_reason": null,
-        "story": "Ends in 30 days, no reminder sent, no claim, bonus 25% to 35%. Live main path in English.",
+        "story": "Ends in 30 days, no reminder sent, no claim, bonus 25% to 35%. Live main path in English. RR-178 demo: mocked OEM driving score 82 for the connected-car own-damage benefit.",
+        "connected_car": {
+          "oem": "Demo OEM connected programme (sample)",
+          "programme_id": "demo-oem-payd-phyd-2026",
+          "driving_score": 82,
+          "score_as_of_days_ago": 3,
+          "source": "mock_oem_import"
+        },
         "preissue": {
           "kyc": {
             "status": "verified",
