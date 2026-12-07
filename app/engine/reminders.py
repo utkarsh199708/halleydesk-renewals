@@ -26,7 +26,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Mapping
 
-from app import audit, clock, db
+from app import audit, clock, db, hd_events
 from app.channel import templates
 from app.config import ROOT, get_settings
 from app.engine import rm_route
@@ -134,6 +134,9 @@ def blocked(renewal_row: Mapping[str, Any], now: datetime | None = None) -> str 
         return NO_CONSENT
     if renewal_row["opted_out_at"]:
         return OPTED_OUT
+    held_out = hd_events.holdout_reason(renewal_row)  # X-10: None while HD_EVENTS is off
+    if held_out is not None:
+        return held_out
 
     held, held_reason = rm_route.can_send_automated(renewal_row)  # RR-80: after consent and opt-out
     if not held:
@@ -248,6 +251,9 @@ def deliver(
         raise ValueError("A reminder is sent by 'operator' (the console) or 'system' (the scheduler, the seeder).")
     renewal_id = int(renewal["id"])
     now = clock.to_ist(now) if now is not None else clock.now()
+    held_out = hd_events.holdout_reason(renewal, conn)  # X-10: the stored group, read in this transaction
+    if held_out is not None:
+        return _refused(conn, renewal_id, actor, held_out, step)
     name, params = _template_for(renewal, step)
     message = templates.render(name, renewal, **params)
     outcome = outbound.send(conn, renewal_id, message)
@@ -268,6 +274,7 @@ def deliver(
     else:
         audit.record(conn, renewal_id, actor, "reminder_sent", audited)
     outbound.push_status(conn, renewal_id, "reminded", detail)
+    hd_events.on_reminder_sent(conn, renewal, now)  # X-10: the first reminder is reported as the contact
     return SendResult(
         sent=True, message_id=outcome.message_id, step=number, template_name=name,
         message=outbound.get_message(conn, outcome.message_id),

@@ -1,0 +1,270 @@
+# Outcome events (X-10, RR-155)
+
+Ria Renewals can tell the Halley Desk collector what happened to each renewal, so the dashboard can
+work out how many renewals were saved. This is **off by default**. With it off the product behaves
+exactly as before: nothing is built, stored or sent, no table is created and no network call is made.
+
+This page says what is sent, when, and where each field comes from. The last section lists what was
+**not** checked.
+
+* Contract: version 1.0 of the Halley Desk outcome events (`schema_version` `"1.0"`).
+* Code: `app/hd_events/` (`settings.py`, `contract.py`, `outbox.py`, `sender.py`, and the hooks in
+  `__init__.py`).
+* Tests: `tests/test_x10_outcome_events.py`, with a stand-in collector inside the test process.
+
+## Settings
+
+All are environment variables. They are read only when `HD_EVENTS` is `on`.
+
+| Setting | Meaning |
+|---|---|
+| `HD_EVENTS` | `off` (the default, also when unset) or `on`. Any other value stops the start-up. |
+| `HD_EVENTS_URL` | The collector's base address. Events go to `{HD_EVENTS_URL}/v1/events`. Must be `https`; plain `http` is accepted only for this machine (`localhost`, `127.0.0.1`). No user name, query or fragment. |
+| `HD_EVENTS_KEY` | The credential sent as `Authorization: Bearer ...`. At least 32 characters. |
+| `HD_EVENTS_HASH_SECRET_<TENANT>` | The hash secret of one tenant, at least 32 characters. The name is the tenant id in capitals with every other character as `_`: `HD_EVENTS_HASH_SECRET_DEMO_MOTORS` for `demo-motors`. |
+| `RENEWALS_HOLDOUT_PERCENT` | Optional, a whole number from 0 to 100, default 0. The share of newly imported policies placed in the hold-out group (see below). Used only while `HD_EVENTS` is `on`. |
+
+With `HD_EVENTS=on` the product refuses to start when a setting is missing or wrong. The message names
+the setting and never prints a value. A tenant whose hash secret is **not set** does not stop the
+start-up: that tenant sends nothing, and this is logged once. A hash secret that is set but shorter
+than 32 characters does stop it.
+
+The credential is read through one small function, `app.hd_events.settings.credential()`, so it can
+later be a token from the identity service without touching the sender.
+
+No value for any of these belongs in the repository. `.env.example` lists the names only.
+
+### Which tenant
+
+The tenant of an event comes from the record, never from a browser header. Each tenant's SQLite file
+is bound to its tenant when it is created; the event's tenant is read from the file the record is in.
+(With `RENEWALS_DATABASE_URL` set there is one book, and the tenant is the deployment's own.)
+
+The Halley Desk tenant id is the product's tenant id unless the tenant's entry in
+`app/data/tenants.json` has `hd_tenant_id`. The sample tenant `demo` has `"hd_tenant_id":
+"demo-motors"`.
+
+## The envelope
+
+Every event has these fields and no others:
+
+| Field | Where it comes from |
+|---|---|
+| `event_id` | UUID version 5 over a fixed namespace (`contract.NAMESPACE`) and the text `<tenant_id>|<event_name>|<record id>`. The record id is given for each event below. The same fact always gets the same id. |
+| `event_name` | One of the names below. |
+| `schema_version` | `"1.0"` |
+| `tenant_id` | See "Which tenant". |
+| `product` | `"renewals"` |
+| `occurred_at` | When the fact became true, in India time with its offset, for example `2026-11-03T10:00:00+05:30`. Given for each event below. |
+| `data` | The fields of the event. A field with no value is left out. |
+
+### Keys
+
+No personal data is sent: no names, phone numbers, emails, registrations, raw policy numbers, message
+text or comments. A policy and a case are named only by a keyed hash:
+`HMAC-SHA256(tenant's hash secret, value)` as 64 lower-case hex characters, where the value is the
+identifier as text, trimmed, in capitals, with spaces and hyphens removed.
+
+* `policy_key`: the identifier is the policy number of the policy that is up for renewal
+  (`policy.policy_number` in the imported record). Ria Voice makes the same key from the same number.
+* `case_key`: the identifier is `renewals:<platform renewal reference>`. This product has one
+  follow-up case per renewal.
+
+## The events
+
+### `renewal.assigned`
+
+Sent when a due policy is imported and placed in a group, before any contact
+(`app/v2/importer.py`, right after the new row is written).
+
+| Field | Where it comes from |
+|---|---|
+| `policy_key` | See "Keys". |
+| `end_date` | The policy's expiry date from the feed (`renewals.expiry_date`). |
+| `group` | `ria` or `holdout`: see "The hold-out group". |
+| `assignment_rule_version` | The code of the rule that placed it: `key-mod100.v1:h<percent>`, or `sample-book.v1` for the demo's sample book. |
+
+Record id: the platform renewal reference. `occurred_at`: the time of the import.
+
+### `renewal.contacted`
+
+Sent when the first reminder goes out (`app/engine/reminders.py`, `deliver`). Later reminders send
+nothing. An owner who writes in before any reminder gets no `renewal.contacted`.
+
+| Field | Where it comes from |
+|---|---|
+| `policy_key` | See "Keys". |
+| `channel` | Always `whatsapp`. |
+
+Record id: the platform renewal reference. `occurred_at`: the time the reminder was sent.
+
+### `renewal.completed`
+
+Sent when the policy is issued (`app/policy/issue.py`, `issue_policy`).
+
+| Field | Where it comes from |
+|---|---|
+| `policy_key` | See "Keys". The key of the policy that was up for renewal, not of the new policy. |
+| `closed_by` | `whatsapp` |
+| `completed_at` | The new policy's `issued_at`. |
+| `basis` | `issued` |
+| `person_involved` | True when a person took the conversation over or wrote to the owner (audit rows `operator_takeover`, `operator_reply`): the same rule as the renewed-policy write-back. |
+| `net_premium_inr`, `total_premium_inr` | The `net` and `total` lines of the issued policy's premium. Left out when zero. |
+| `days_after_end_date` | Whole days from the old policy's end date to the issue date. Left out when the policy was issued before the end date. |
+| `payment_confirmed_by` | `gateway`: a policy is issued only for a payment the payment provider confirmed. |
+
+Record id: the platform renewal reference, so one renewal has one `renewal.completed` id.
+`occurred_at`: the new policy's `issued_at`.
+
+**One renewal counts once.** The product keeps, per renewal, who completed it
+(`hd_renewal_facts.completed_by`); the first one recorded wins.
+
+* If the renewal is known to have been closed on a call, Ria Voice reports it with `closed_by`
+  `voice`. This product stores no `renewal.completed` for it, even if the owner later pays on a link
+  that was still open.
+* If this product learns of a renewal made by the customer's own process, it relays one
+  `renewal.completed` with `closed_by` `customer_process`.
+
+Both arrive through one function, `hd_events.record_outside_renewal`. **Nothing in the product calls
+it yet**, because the v2.0 feed does not say that a policy was renewed outside. It is the entry point
+for that news when a feed carries it. Until then, an owner who taps "I already renewed" produces
+`renewal.closed` with the reason `renewed_elsewhere`, not a completion.
+
+### `renewal.closed`
+
+The journey ended, or left the assistant, without a renewal here.
+
+| Reason | When | Record id | `occurred_at` |
+|---|---|---|---|
+| `opted_out` | The owner opts out (`conversation.opt_out`). | reference, reason and the opt-out time | `opted_out_at` |
+| `handed_to_person` | The conversation goes to a person: the assistant or the owner asks for one (`conversation.raise_handoff`), or a person takes it from the console (`takeover`, or a reply that takes over). | reference, reason and the hand-off time | `handoff_at` |
+| `wrong_person` | The owner taps "not my car" (`conversation.close_renewal`). | reference and reason | the time of the tap |
+| `sold` | The owner says the car is sold. | reference and reason | the time of the tap |
+| `renewed_elsewhere` | The owner says it is renewed already. | reference and reason | the time of the tap |
+
+`data` holds `policy_key` and `reason`. The reason `not_interested` is in the contract but nothing in
+this product produces it.
+
+An opt-out or a hand-off can happen more than once for one renewal (opt out, opt back in, opt out
+again). Each occurrence is its own fact with its own id. Nothing is sent for an opt-out or hand-off
+that happens after the policy is issued or the renewal is closed, or for a renewal known to be
+completed elsewhere.
+
+### `case.finished`
+
+Sent when the renewal reaches one of its two final states.
+
+| Field | Where it comes from |
+|---|---|
+| `case_key` | See "Keys". |
+| `case_type` | `renewal_followup` |
+| `finished_at` | The policy's `issued_at`, or the time the renewal was closed. |
+| `outcome` | `done` when the policy was issued; `closed` when the owner closed the renewal. `rejected` is never sent. |
+| `person_involved` | As for `renewal.completed`. |
+| `corrected` | Always `false`: the product has no step in which a person corrects a finished renewal. |
+| `started_at` | The time of the first reminder (the stored `renewal.contacted`). Left out when there was none. |
+
+Record id: the platform renewal reference. An opt-out or a hand-off does not finish the case: the
+renewal stays open in the product.
+
+### `case.person_action`
+
+Sent when a person acts on the conversation from the console (`conversation.takeover`,
+`conversation.operator_reply`).
+
+| Field | Where it comes from |
+|---|---|
+| `case_key` | See "Keys". |
+| `action` | `takeover` when a person takes the conversation; `manual_message` when a person writes to the owner. The message text is never sent. |
+| `actor_role` | The signed-in console role, mapped: admin to `administrator`, operator to `operations`, reviewer to `compliance`, viewer to `read-only`. With console sign-in off, `operations`. |
+
+Record id: the reference, the action and the time, so each action is its own fact.
+
+### Not sent by this product
+
+* `renewal.reversed`: the product has no cancellation, refund or "recorded in error" step.
+* `case.reopened`: a finished renewal is never reopened here.
+* The actions `correction` and `approval`, the roles `finance` and `dealer`, the basis `paid`.
+
+## The hold-out group
+
+Before this change the product had no real hold-out group (the pilot page shows sample figures only).
+`renewal.assigned` needs one, so this change adds it, **active only while `HD_EVENTS` is `on`**:
+
+* When a policy is imported, take the first 8 hex characters of its `policy_key` as a number, modulo
+  100. Below `RENEWALS_HOLDOUT_PERCENT`, the policy is in the `holdout` group; otherwise `ria`. The
+  default percent is 0, so switching events on stops no reminder.
+* A policy in the hold-out group gets no reminder. The reminder gate (`reminders.blocked`) says so,
+  the console shows the reason, and the send itself (`reminders.deliver`) refuses.
+* The group is stored once, at import, in `hd_renewal_facts`, and does not move when the percent
+  changes later.
+* The demo's sample book is placed with the rule `sample-book.v1`: everyone is in `ria`, because the
+  demo script needs its named cast to be contacted.
+
+Limits to know: an owner in the hold-out group who writes in first is still answered. Policies
+imported while events were off, or for a tenant with no hash secret, have no group and are treated as
+before. Switching `HD_EVENTS` off stops the hold-out being enforced.
+
+## How events are sent
+
+1. **Stored with the fact.** Each event is written to `hd_events_outbox` on the same connection and
+   in the same transaction as the business change it describes. If the change is rolled back, so is
+   the event. A fact whose `event_id` is already stored is not stored again.
+2. **Sent in the background.** While `HD_EVENTS` is `on`, the web app runs a loop
+   (`app/hd_events/sender.py`) that makes a pass every 15 seconds in a worker thread, over each
+   tenant's outbox. Nothing is sent from a request or a conversation, and an event that cannot be
+   built or stored never fails the step it describes: the failure is logged and the step goes on.
+3. **One event per call**, `POST {HD_EVENTS_URL}/v1/events`, JSON, a few seconds' time-out (3 to
+   connect, 5 for each other part), redirects not followed.
+
+| Collector's answer | Outbox row |
+|---|---|
+| 201 accepted, 200 duplicate | `delivered` |
+| 409, 422, 403 | `failed`, kept, never tried again. From a 422 the row keeps the names of the contract fields the answer mentions and nothing else of it. |
+| 401, any 5xx, any other answer, a time-out, no connection | stays `pending`; tried again after 30 seconds, then 60, doubling up to one hour. Seven days after the first try the row is kept and marked `failed`. |
+
+A pass stops at the first event that got no usable answer (no connection, a time-out, a 5xx), so a
+collector that is down is asked once per pass. Events are sent in the order they were stored; after a
+retry a later event can arrive before an earlier one.
+
+The log names the event, its id and the answer code. It never holds an event body, a key or the
+credential.
+
+### Tables
+
+`hd_events_outbox` (one row per event, with its status, attempts and last answer code) and
+`hd_renewal_facts` (per renewal: its group and who completed it). The SQL is in
+`app/hd_events/outbox.py` and, identically, in `migrations/0155_hd_outcome_events.sql`; a test keeps
+the two the same. On SQLite the tables are created the first time an event is written, so a database
+that never had events on has neither. The migration is numbered after the ticket so that it cannot
+meet a migration from another branch.
+
+## What was not checked
+
+* **It has not been run against the real collector.** Every test uses a stand-in collector written
+  for the tests from the contract text. The real collector's answers, limits and field checks may
+  differ in ways the contract text did not show.
+* The event-id namespace and the text it is computed over (`<tenant_id>|<event_name>|<record id>`)
+  were chosen here. The contract fixes only "UUID v5 over a fixed namespace, the event name and the
+  record's own id". If the platform expects a particular namespace, it is one constant
+  (`contract.NAMESPACE`).
+* That `policy_key` matches Ria Voice's for the same policy was checked only against the rule as
+  written, not against Ria Voice's code or data.
+* Not run on PostgreSQL. The SQL avoids SQLite-only forms, but only SQLite was exercised.
+* The background sender runs in the web process only, not in `python -m app.runtime worker`. On a
+  host that stops the process between requests (Cloud Run without always-on CPU) sending waits until
+  the process runs again. This was not tried on a hosted deployment; no hosted setting was changed.
+* `record_outside_renewal` is tested directly, but no feed calls it (see `renewal.completed`).
+* The hold-out rule was checked for the split it makes and for refusing reminders; whether its groups
+  are balanced enough for the dashboard's comparison was not studied.
+* Add-on campaign rows (the Section II campaign writes its own renewal rows) get no
+  `renewal.assigned`.
+
+## Questions for the platform
+
+1. Is the hold-out rule (and keeping the percent in this product's own setting) what the dashboard
+   expects, or should the group come from the platform?
+2. Should `handed_to_person` and `opted_out` be sent once per renewal instead of once per occurrence?
+3. Should a renewal the owner says is "renewed already" be relayed as `renewal.completed` with
+   `customer_process`? Today it is `renewal.closed` with `renewed_elsewhere`, because the product has
+   no confirmation of that renewal.

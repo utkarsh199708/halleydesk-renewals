@@ -84,6 +84,9 @@ def import_due_report(conn: sqlite3.Connection, adapter: PlatformAdapter | None 
             from app.engine import rm_route  # RR-80: a premium owner's manager is notified first
 
             rm_route.notify_first(conn, new_id)
+            from app import hd_events  # X-10: placed in a group and reported; does nothing while HD_EVENTS is off
+
+            hd_events.on_renewal_imported(conn, new_id)
             added += 1
         rejected += page.get("rejected") or []
         extra_fields.update(page.get("extra_fields") or [])
