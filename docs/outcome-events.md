@@ -25,9 +25,18 @@ All are environment variables. They are read only when `HD_EVENTS` is `on`.
 | `RENEWALS_HOLDOUT_PERCENT` | Optional, a whole number from 0 to 100, default 0. The share of newly imported policies placed in the hold-out group (see below). Used only while `HD_EVENTS` is `on`. |
 
 With `HD_EVENTS=on` the product refuses to start when a setting is missing or wrong. The message names
-the setting and never prints a value. A tenant whose hash secret is **not set** does not stop the
-start-up: that tenant sends nothing, and this is logged once. A hash secret that is set but shorter
-than 32 characters does stop it.
+the setting and never prints a value. The hash secret is required for every tenant this deployment
+reports for (`settings.reporting_tenants`):
+
+* a deployment pinned to one tenant (`RENEWALS_TENANT_ID`) or on one database
+  (`RENEWALS_DATABASE_URL`): its own tenant;
+* a deployment that serves every tenant of `app/data/tenants.json`: each tenant whose entry names an
+  `hd_tenant_id` (the sample tenant `demo` does).
+
+A missing secret for one of those stops the start-up. Any other tenant (a sample tenant with no
+`hd_tenant_id` of its own) with no secret does not: it sends nothing, and this is logged once. A
+database file that belongs to no configured tenant sends nothing either. A hash secret that is set but
+shorter than 32 characters always stops the start-up.
 
 The credential is read through one small function, `app.hd_events.settings.credential()`, so it can
 later be a token from the identity service without touching the sender.

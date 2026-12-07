@@ -533,6 +533,51 @@ def test_start_up_is_refused_on_a_missing_or_wrong_setting_and_no_value_is_shown
             create_app(seed_on_start=False)
 
 
+def test_start_up_is_refused_when_a_tenant_this_deployment_serves_has_no_hash_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key, secret = secrets.token_hex(20), secrets.token_hex(20)
+    for name, value in {"HD_EVENTS": "on", "HD_EVENTS_URL": "https://collector.halleydesk.example", "HD_EVENTS_KEY": key}.items():
+        monkeypatch.setenv(name, value)
+
+    # Serving every tenant of the registry: the demo tenant has an hd_tenant_id, so its secret is needed.
+    with pytest.raises(ConfigError) as caught:
+        check_startable()
+    text = str(caught.value)
+    assert "HD_EVENTS_HASH_SECRET_DEMO_MOTORS is not set" in text and key not in text
+    # The sample tenants with no hd_tenant_id of their own are not asked for one; they send only with a secret.
+    monkeypatch.setenv("HD_EVENTS_HASH_SECRET_DEMO_MOTORS", secret)
+    check_startable()
+
+    # Pinned to one tenant: that tenant is the one it serves, so its secret is needed, and only its.
+    monkeypatch.setenv("RENEWALS_TENANT_ID", "cedar-auto")
+    monkeypatch.delenv("HD_EVENTS_HASH_SECRET_DEMO_MOTORS")
+    with pytest.raises(ConfigError) as caught:
+        check_startable()
+    assert "HD_EVENTS_HASH_SECRET_CEDAR_AUTO is not set" in str(caught.value)
+    assert secret not in str(caught.value) and key not in str(caught.value)
+    monkeypatch.setenv("HD_EVENTS_HASH_SECRET_CEDAR_AUTO", secrets.token_hex(20))
+    check_startable()  # the demo tenant is not served here, so its missing secret does not matter
+
+    # Off, nothing is asked for.
+    monkeypatch.delenv("HD_EVENTS_HASH_SECRET_CEDAR_AUTO")
+    monkeypatch.setenv("HD_EVENTS", "off")
+    check_startable()
+
+
+def test_a_database_that_matches_no_configured_tenant_sends_nothing(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    assert stored_names(conn) == ["renewal.assigned"]
+    conn.execute("PRAGMA application_id = 7")  # a file that belongs to no tenant this deployment knows
+    assert hd_events._scope(conn) is None
+    with db.transaction(conn):
+        hd_events.on_policy_issued(conn, renewal_id, {"issued_at": clock.iso(), "premium": {"net": 10000, "total": 11800}})
+        hd_events.on_opted_out(conn, renewal_id)
+    assert stored_names(conn) == ["renewal.assigned"]  # skipped, safely: nothing written, nothing raised
+
+
 def test_plain_http_is_allowed_on_this_machine_only(monkeypatch: pytest.MonkeyPatch) -> None:
     for good in ("http://localhost:8787", "http://127.0.0.1:8787/", "https://collector.halleydesk.example/"):
         monkeypatch.setenv("HD_EVENTS_URL", good)

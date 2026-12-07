@@ -206,10 +206,7 @@ def send_all(client: httpx.Client | None = None) -> dict[str, int]:
     total = {"delivered": 0, "failed": 0, "retry": 0}
     if not settings.enabled():
         return total
-    from app import storage
-
-    one_book = tenancy.pinned_tenant_id() is not None or storage.database_url() is not None
-    tenant_ids = (tenancy.deployment_tenant_id(),) if one_book else tenancy.configured_tenant_ids()
+    tenant_ids, _ = settings.served_tenants()
     for tenant_id in tenant_ids:
         try:
             with tenancy.tenant_scope(tenant_id):

@@ -33,7 +33,8 @@ Rules every function here keeps:
 * It never raises. A failure is logged (the event name, never a value) and the step that called it
   goes on exactly as it would have.
 * The tenant comes from the database the record is in, never from a request header. A tenant with
-  no hash secret writes nothing; that is logged once.
+  no hash secret writes nothing; that is logged once. (The start-up refuses a missing secret for a
+  tenant this deployment reports for: ``settings.reporting_tenants``.)
 * Nothing personal goes into an event: a policy or a case is named only by its keyed hash.
 
 Sending is separate (``app.hd_events.sender``): a background loop reads the outbox.

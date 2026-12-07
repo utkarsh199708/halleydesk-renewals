@@ -7,8 +7,9 @@ The names are the same in every Halley Desk product:
 * ``HD_EVENTS_KEY``  the credential sent as ``Authorization: Bearer``. At least 32 characters.
 * ``HD_EVENTS_HASH_SECRET_<TENANT>``  the secret behind ``policy_key`` and ``case_key`` for one tenant.
   ``<TENANT>`` is the Halley Desk tenant id in upper case with every other character as ``_``
-  (``demo-motors`` gives ``HD_EVENTS_HASH_SECRET_DEMO_MOTORS``). At least 32 characters. A tenant with
-  no secret sends nothing; that is logged once and fails nothing.
+  (``demo-motors`` gives ``HD_EVENTS_HASH_SECRET_DEMO_MOTORS``). At least 32 characters. Needed for
+  every tenant this deployment reports for (``reporting_tenants``): without it the start-up is refused.
+  Any other tenant with no secret sends nothing; that is logged once and fails nothing.
 
 One name is this product's own:
 
@@ -138,6 +139,35 @@ def hd_tenant_id(product_tenant_id: str) -> str | None:
     return value if isinstance(value, str) and TENANT_ID.fullmatch(value) else None
 
 
+def served_tenants() -> tuple[tuple[str, ...], bool]:
+    """The product tenants this deployment serves, and whether it serves one book only.
+
+    One book: a deployment pinned to a tenant (``RENEWALS_TENANT_ID``) or on one database
+    (``RENEWALS_DATABASE_URL``) serves its own tenant. Otherwise every configured tenant can be asked for.
+    """
+    from app import storage, tenancy
+
+    one_book = tenancy.pinned_tenant_id() is not None or storage.database_url() is not None
+    return ((tenancy.deployment_tenant_id(),) if one_book else tenancy.configured_tenant_ids()), one_book
+
+
+def reporting_tenants() -> tuple[str, ...]:
+    """The product tenants whose hash secret must be set while events are on.
+
+    A one-book deployment: its own tenant. A deployment that serves every configured tenant: those whose
+    entry in ``app/data/tenants.json`` names an ``hd_tenant_id``. The sample tenants without one send
+    events only when their secret happens to be set.
+    """
+    from app import tenancy
+
+    served, one_book = served_tenants()
+    registry = tenancy._registry()["tenants"]
+    return tuple(
+        tenant for tenant in served
+        if one_book or (isinstance(registry.get(tenant), dict) and REGISTRY_KEY in registry[tenant])
+    )
+
+
 def check_settings() -> None:
     """Called at start-up. Does nothing while events are off; raises ConfigError on a missing or wrong setting."""
     from app import tenancy
@@ -162,3 +192,14 @@ def check_settings() -> None:
         name = hash_secret_name(tenant)
         if _raw(name) and hash_secret(tenant) is None:  # set but too short: wrong, not merely missing
             raise ConfigError(f"Refusing to start: {name} must be at least {MIN_SECRET_LENGTH} characters.")
+    for product_tenant in reporting_tenants():
+        tenant = hd_tenant_id(product_tenant)
+        if tenant is None:
+            raise ConfigError(
+                f"Refusing to start: the tenant {product_tenant} has no valid {REGISTRY_KEY} in app/data/tenants.json."
+            )
+        if hash_secret(tenant) is None:
+            raise ConfigError(
+                f"Refusing to start: {hash_secret_name(tenant)} is not set. It is needed while {ENV_SWITCH} is on, "
+                f"for the tenant {product_tenant} this deployment serves."
+            )
