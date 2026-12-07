@@ -262,3 +262,16 @@ def test_pilot_routes_need_the_access_code_when_the_demo_is_shared(monkeypatch, 
             assert response.status_code == 401, path
         assert gated.post("/login", data={"code": "test-access-code"}).status_code == 303
         assert gated.get("/api/console/pilot-weekly", params={"week": "2026-11-23"}).status_code == 200
+
+
+def test_every_console_tab_has_a_panel_entry():
+    """Each tab button in console.html must be in console.js's `panels` map. A tab missing from it
+    (the Pilot report tab once was) hides every panel and shows none when clicked."""
+    import re
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[1] / "web"
+    tabs = set(re.findall(r'data-tab="([^"]+)"', (web / "console.html").read_text(encoding="utf-8")))
+    script = (web / "js" / "console.js").read_text(encoding="utf-8")
+    block = re.search(r"panels:\s*\{(.*?)\}", script, re.S).group(1)
+    assert tabs and tabs == set(re.findall(r'"(tab-[^"]+)":', block))
