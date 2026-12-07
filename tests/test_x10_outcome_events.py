@@ -195,7 +195,9 @@ def judge(raw: bytes) -> list[dict[str, str]]:
 
 class Collector:
     """The stand-in collector. ``mode`` is ``ok`` (judge each event), an answer code to give to
-    everything, ``slow`` (wait ``delay`` seconds, then judge) or ``redirect`` (send the caller elsewhere)."""
+    everything, ``slow`` (wait ``delay`` seconds, then judge) or ``redirect`` (send the caller elsewhere).
+    ``during``, when set, is called on the collector's own thread for every call, before it answers:
+    while the product is waiting for that answer."""
 
     def __init__(self) -> None:
         self.credential = secrets.token_hex(24)
@@ -207,6 +209,7 @@ class Collector:
         self.accepted: list[dict[str, Any]] = []
         self.refusals: list[list[dict[str, str]]] = []
         self.followed_redirects = 0
+        self.during: Any = None
         self._stored: dict[str, str] = {}
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
@@ -217,6 +220,8 @@ class Collector:
             self.hits += 1
             self.bodies.append(raw)
             mode = self.mode
+        if self.during is not None:
+            self.during()
         if mode == "slow":
             time.sleep(self.delay)
         if path == "/elsewhere":
@@ -1297,6 +1302,83 @@ def test_the_wait_grows_to_an_hour_and_the_row_is_kept_as_failed_after_seven_day
     events_on.mode = "ok"  # a failed row is not picked up again
     clock.advance(days=1)
     assert sender.send_due() == {"delivered": 0, "failed": 0, "retry": 0} and events_on.accepted == []
+
+
+def _backlog(conn: Any, renewal_record: Any, count: int) -> None:
+    """``count`` imported policies: ``count`` renewal.assigned events waiting in the outbox."""
+    import_records(conn, [renewal_record(renewal_id=f"V2-RNW-{8000 + n:06d}",
+                                         policy={"policy_number": f"DEMO-HDFC_ERGO-2025-{300000 + n:06d}"})
+                          for n in range(count)])
+
+
+def test_a_slow_collector_holds_up_neither_the_scheduler_nor_a_demo_reset(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    from app import seed
+    from app.scheduler.tick import tick
+
+    _backlog(conn, renewal_record, 6)
+    events_on.mode, events_on.delay = "slow", 0.3
+    seen: list[tuple[bool, bool]] = []
+
+    def while_the_sender_waits() -> None:
+        free = seed._lock.acquire(blocking=False)  # what a demo reset would find now
+        if free:
+            seed._lock.release()
+        seen.append((free, tick().skipped))  # a scheduler tick that comes now
+
+    events_on.during = while_the_sender_waits
+    sent = sender.send_all()
+    assert sent["failed"] == 0 and sent["retry"] == 0 and sent["delivered"] >= 6
+    assert outbox.counts(conn)["pending"] == 0 and events_on.refusals == []
+    assert len(seen) == events_on.hits == sent["delivered"]
+    assert [free for free, _ in seen] == [True] * len(seen)  # a reset never waits for the collector
+    assert [skipped for _, skipped in seen] == [False] * len(seen)  # and no tick is skipped
+
+
+def test_an_answer_that_comes_during_a_demo_reset_is_recorded_after_it_at_the_real_time(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    from app import seed
+
+    _backlog(conn, renewal_record, 2)
+    real_now = clock.now()
+    reset_over = threading.Event()
+
+    def a_reset_starts() -> None:
+        if events_on.hits != 1:
+            return
+        assert seed._lock.acquire(timeout=2)  # the sender holds nothing while it waits for this answer
+        clock.set_fixed(real_now - timedelta(days=40))  # what the seeder does while it builds the book
+
+        def end_of_the_reset() -> None:
+            time.sleep(0.5)
+            clock.set_fixed(real_now)
+            seed._lock.release()
+            reset_over.set()
+
+        threading.Thread(target=end_of_the_reset, daemon=True).start()
+
+    events_on.during = a_reset_starts
+    assert sender.send_due() == {"delivered": 2, "failed": 0, "retry": 0}
+    assert reset_over.is_set()
+    first, second = outbox_rows(conn)
+    # The answer was recorded once the reset was over, at the real time, not at the moment the seeder held.
+    assert first["status"] == "delivered" and first["finished_at"] == clock.iso(real_now)
+    assert first["first_attempt_at"] == clock.iso(real_now) and second["finished_at"] == clock.iso(real_now)
+
+
+def test_a_pass_takes_no_row_while_a_demo_reset_holds_the_clock(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    from app import seed
+
+    _backlog(conn, renewal_record, 2)
+    with seed._lock:
+        assert sender.send_all() == {"delivered": 0, "failed": 0, "retry": 0}
+    assert events_on.hits == 0 and outbox.counts(conn)["pending"] == 2
+    assert all(row["attempts"] == 0 for row in outbox_rows(conn))
+    assert sender.send_all()["delivered"] == 2
 
 
 def test_a_missing_credential_at_run_time_stops_the_sending_and_nothing_else(

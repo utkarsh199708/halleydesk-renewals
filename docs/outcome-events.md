@@ -245,6 +245,14 @@ A pass stops at the first event that got no usable answer (no connection, a time
 collector that is down is asked once per pass. Events are sent in the order they were stored; after a
 retry a later event can arrive before an earlier one.
 
+**A slow collector holds nothing else up.** The demo seeder holds the product clock at past moments
+while it builds the book, under a lock that the scheduler's tick and a demo reset also take. The sender
+takes that lock only for its own short database work (taking the next row, recording an answer), so the
+times it writes are real ones, and never while it waits for the collector. While a reset runs, the pass
+stops taking rows; an answer that arrives during a reset is recorded when the reset is over (it waits up
+to 10 seconds; after that the row keeps its two-minute lease and is sent again, and the collector
+answers 200, duplicate).
+
 The log names the event, its id and the answer code. It never holds an event body, a key or the
 credential.
 
