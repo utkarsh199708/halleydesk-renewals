@@ -76,9 +76,17 @@
   <div class="signin-stack">
     <div class="card" id="signin-card">
       <h1>Ria Renewals console</h1>
+      <!--password-start-->
       <p class="muted">Sign in with the username and password your admin gave you.</p>
+      <!--password-end-->
       <!--login-message-->
       <p id="signin-error" class="form-error" role="alert" hidden></p>
+      <!--hd-start-->
+      <p class="signin-actions">
+        <a class="btn btn-primary" id="hd-sign-in" href="/auth/hd/login?return_to=/console">Sign in with Halley Desk</a>
+      </p>
+      <!--hd-end-->
+      <!--password-start-->
       <form id="signin-form" method="post" action="/login">
         <label class="field">
           <span>Username</span>
@@ -91,12 +99,14 @@
         </label>
         <button class="btn btn-primary" type="submit">Sign in</button>
       </form>
+      <!--password-end-->
     </div>
 
     <div class="card" id="account-card" hidden>
       <h1>Signed in</h1>
       <p>You are <strong id="account-name"></strong>, role <strong id="account-role"></strong>,
          tenant <span id="account-tenant" class="mono"></span>.</p>
+      <p class="muted" id="account-hd" hidden>Signed in with Halley Desk. Your role comes from Halley Desk.</p>
       <p class="signin-actions">
         <a class="btn btn-primary" href="/console">Open the console</a>
         <button class="btn" type="button" id="signout-button">Sign out</button>

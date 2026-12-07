@@ -6,3 +6,5 @@ pydantic==2.14.3
 # Claude API client. The key is read only from the ANTHROPIC_API_KEY environment variable.
 anthropic==2.9.0
 httpx==0.28.1
+# X-04: the Halley Desk shared sign-in helper (app/auth/hd_sso.py) checks the identity service's signed tokens.
+PyJWT[crypto]==2.15.1

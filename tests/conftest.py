@@ -41,7 +41,7 @@ _RECORD_SECTIONS = ("renewal_id", "policy", "vehicle", "customer", "dealer", "ky
 def _isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Default settings, no key, and a database file that belongs to this test alone."""
     for name in list(os.environ):
-        if name.startswith("RENEWALS_") or name in ("ANTHROPIC_API_KEY", "PORT"):
+        if name.startswith(("RENEWALS_", "HD_SSO")) or name in ("ANTHROPIC_API_KEY", "PORT"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("RENEWALS_DB_PATH", str(tmp_path / "var" / "renewals.db"))
 

@@ -13,6 +13,8 @@ every request to ``app.auth.gate``, which asks for a signed-in user, checks the 
   that an admin adds users, changes roles, switches users off and on and resets passwords under
   "Users and roles" on the /login page (``/api/auth/users`` and the routes under it).
 * The demo users (``app.auth.demo``) exist and sign in only while ``RENEWALS_AUTH_DEMO_USERS`` is on.
+* The Halley Desk shared sign-in (X-04, ``app.auth.shared``) is a second way in, off unless ``HD_SSO`` is on.
+  See docs/halley-desk-sign-in.md.
 
 Tenants: until the tenant id of RR-82 lands there is one tenant, ``default``.
 """
@@ -37,6 +39,13 @@ AUDIT_ACTIONS = (
     "auth_user_switched_on",    # detail {username, by, tenant_id}
     "auth_password_reset",      # detail {username, by, tenant_id}; the user's open sessions end
     "tenant_settings_changed",  # detail {tenant_id, by, changes: {field: {from, to}}}
+    # X-04, the Halley Desk shared sign-in (app.auth.shared). hd_sub is the person's id there, never a token.
+    "auth_hd_signed_in",        # detail {username, role, tenant_id, halley_desk_tenant, shared_roles, amr}
+    "auth_hd_signed_out",       # detail {username, tenant_id, why}: signed out, back-channel, ended at a check
+    "auth_hd_refused",          # detail {reason, tenant_id, hd_sub}: a dealer, a switched-off account, ...
+    "auth_hd_user_linked",      # detail {username, tenant_id, matched_by: "email", hd_sub}
+    "auth_hd_user_created",     # detail {username, role, tenant_id, hd_sub, by}
+    "auth_user_email_set",      # detail {username, tenant_id, email_set, unlinked, by}; never the address
 )
 """The audit actions this package writes. Never a password, a hash, a session id or a CSRF token."""
 
