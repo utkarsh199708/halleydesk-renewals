@@ -42,6 +42,7 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/auth/hd/callback", OPEN),
     ("POST", "/auth/hd/backchannel-logout", OPEN),
     ("GET", "/auth/hd/logout", OPEN),
+    ("POST", "/auth/hd/logout", OPEN),  # X-07: the top bar's form; the route checks the form's token itself
     # Viewer: read the console.
     ("POST", "/api/auth/logout", "viewer"),
     ("GET", "/api/console/summary", "viewer"),

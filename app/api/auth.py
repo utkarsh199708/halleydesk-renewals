@@ -49,8 +49,9 @@ _FALLBACK_PAGE = (
 )
 
 
-def _login_page(message: str = "", status_code: int = 200) -> HTMLResponse:
-    """The login page, with an optional plain-words message above the form."""
+def _login_page(message: str = "", status_code: int = 200, request: Request | None = None) -> HTMLResponse:
+    """The login page, with an optional plain-words message above the form. For a person signed in with
+    Halley Desk (it is also their account page) it carries the Halley Desk top bar (X-07)."""
     try:
         page = (WEB_DIR / "login.html").read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -64,7 +65,12 @@ def _login_page(message: str = "", status_code: int = 200) -> HTMLResponse:
     page = _keep_block(page, "signin" if auth.enabled() else "code")
     page = _keep_shared_sign_in_blocks(page)
     note = f'<p class="form-error" role="alert">{escape(message)}</p>' if message else ""
-    return HTMLResponse(page.replace(_MESSAGE_SLOT, note), status_code=status_code)
+    page = page.replace(_MESSAGE_SLOT, note)
+    if request is not None:
+        from app.auth import topbar
+
+        page = topbar.page_for(request.scope, page)
+    return HTMLResponse(page, status_code=status_code)
 
 
 _BLOCKS = ("code", "signin")
@@ -122,7 +128,7 @@ def login_page(request: Request) -> Response:
     With console sign-in on, show the sign-in page (its script shows who is signed in, if anyone).
     """
     if auth.enabled():
-        return _login_page()
+        return _login_page(request=request)
     if not get_settings().access_code or security.access_cookie_ok(request.cookies.get(security.ACCESS_COOKIE)):
         return RedirectResponse("/", status_code=303)
     return _login_page()

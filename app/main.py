@@ -15,12 +15,13 @@ from contextlib import asynccontextmanager
 from html import escape
 from typing import Any, AsyncIterator
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, db
 from app.auth import shared as shared_sign_in
+from app.auth import topbar
 from app.config import WEB_DIR, check_startable, get_settings
 from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware, new_link_generation_if_the_book_is_empty
 from app.tenancy import TenantScopeMiddleware, configured_tenant_ids, pinned_tenant_id, tenant_scope
@@ -58,12 +59,15 @@ markReady();
 """
 
 
-def _page(file_name: str, title: str) -> HTMLResponse:
-    """A page from ``web/``, or a plain placeholder while that page does not exist yet."""
+def _page(file_name: str, title: str, request: Request | None = None) -> HTMLResponse:
+    """A page from ``web/``, or a plain placeholder while that page does not exist yet. For a person
+    signed in with Halley Desk it carries the Halley Desk top bar (X-07, ``app/auth/topbar.py``)."""
     path = WEB_DIR / file_name
     if path.is_file():
-        return HTMLResponse(path.read_text(encoding="utf-8"))
-    return HTMLResponse(_PLACEHOLDER.format(title=escape(title), banner=escape(BANNER_TEXT)))
+        page = path.read_text(encoding="utf-8")
+    else:
+        page = _PLACEHOLDER.format(title=escape(title), banner=escape(BANNER_TEXT))
+    return HTMLResponse(page if request is None else topbar.page_for(request.scope, page))
 
 
 def _optional_module(name: str) -> Any | None:
@@ -134,6 +138,7 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     """
     check_startable()
     shared_sign_in.configure_from_env()  # X-04: HD_SSO_*; off by default, and then nothing changes
+    topbar.configure_from_env()  # X-07: HD_HOME_URL*, HD_SSO_TENANT_NAME; read only while HD_SSO is on
     problems: list[str] = []
 
     @asynccontextmanager
@@ -206,17 +211,17 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     app.state.routers = _include_routers(app, problems)
 
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-    def split_page() -> HTMLResponse:
+    def split_page(request: Request) -> HTMLResponse:
         """The owner's phone and the operations console side by side."""
-        return _page("index.html", "Ria Renewals")
+        return _page("index.html", "Ria Renewals", request)
 
     @app.api_route("/phone", methods=["GET", "HEAD"], include_in_schema=False)
-    def phone_page() -> HTMLResponse:
-        return _page("phone.html", "Owner's phone (simulated channel)")
+    def phone_page(request: Request) -> HTMLResponse:
+        return _page("phone.html", "Owner's phone (simulated channel)", request)
 
     @app.api_route("/console", methods=["GET", "HEAD"], include_in_schema=False)
-    def console_page() -> HTMLResponse:
-        return _page("console.html", "Operations console")
+    def console_page(request: Request) -> HTMLResponse:
+        return _page("console.html", "Operations console", request)
 
     @app.api_route("/favicon.ico", methods=["GET", "HEAD"], include_in_schema=False)
     def no_icon() -> Response:

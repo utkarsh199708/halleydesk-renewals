@@ -28,6 +28,7 @@ import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import Request
@@ -420,7 +421,7 @@ def inline_script_hashes(html: bytes) -> list[str]:
     return hashes
 
 
-def content_security_policy(script_hashes: Iterable[str] = ()) -> str:
+def content_security_policy(script_hashes: Iterable[str] = (), form_targets: Iterable[str] = ()) -> str:
     """The content security policy for an HTML page.
 
     Everything loads from this origin only. Scripts run only from our own files,
@@ -428,8 +429,13 @@ def content_security_policy(script_hashes: Iterable[str] = ()) -> str:
     or an event handler added in the browser, for example through message text,
     does not run. A page that builds HTML on the server must still escape
     anything it did not write itself.
+
+    ``form_targets`` are other origins a form on the page may end up at: while the
+    Halley Desk sign-in is on, the identity service's, because the top bar's "Sign
+    out" form is answered with a redirect there (X-07). Otherwise there are none.
     """
     script_src = " ".join(["'self'", *script_hashes])
+    form_action = " ".join(["'self'", *form_targets])
     return "; ".join(
         [
             "default-src 'self'",
@@ -441,9 +447,19 @@ def content_security_policy(script_hashes: Iterable[str] = ()) -> str:
             "frame-ancestors 'self'",
             "object-src 'self'",
             "base-uri 'none'",
-            "form-action 'self'",
+            f"form-action {form_action}",
         ]
     )
+
+
+def sign_in_form_targets() -> list[str]:
+    """The identity service's origin while the Halley Desk sign-in is on (X-07), else nothing."""
+    from app.auth import shared
+
+    if not shared.enabled():
+        return []
+    parts = urlsplit(shared.settings().issuer)
+    return [f"{parts.scheme}://{parts.netloc}"] if parts.scheme and parts.netloc else []
 
 
 def _safe_path(path: str) -> str:
@@ -478,7 +494,7 @@ class SecurityHeadersMiddleware:
             chunks.clear()
             headers = MutableHeaders(raw=held_start["headers"])
             hashes = [] if more_body else inline_script_hashes(body)
-            headers["content-security-policy"] = content_security_policy(hashes)
+            headers["content-security-policy"] = content_security_policy(hashes, sign_in_form_targets())
             start, held_start = held_start, None
             started = True
             await send(start)

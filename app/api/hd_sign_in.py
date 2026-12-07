@@ -1,9 +1,11 @@
-"""The four addresses of the Halley Desk shared sign-in (X-04, Jira RR-149). All 404 while HD_SSO is off.
+"""The addresses of the Halley Desk shared sign-in (X-04, Jira RR-149). All 404 while HD_SSO is off.
 
 * ``GET  /auth/hd/login?return_to=/path``  start: set the state cookie, send the browser to the identity service.
 * ``GET  /auth/hd/callback``               finish: check everything, link the person's row, start the session.
 * ``POST /auth/hd/backchannel-logout``      the identity service says a person signed out: end their sessions.
 * ``GET  /auth/hd/logout``                  sign out here and at the identity service.
+* ``POST /auth/hd/logout``                  the same, from the top bar's "Sign out" form (X-07). The form's
+                                             ``csrf`` field must be the session's form token.
 
 They are open in ``app/auth/roles.py``: the person is not signed in yet, and the back-channel address is
 called by the identity service, not a browser, so it sits outside the sign-in and CSRF checks. Every answer
@@ -16,6 +18,7 @@ was raised, never its text. The product logic is in ``app/auth/shared.py``; the 
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import traceback
 from html import escape
@@ -161,11 +164,44 @@ async def hd_backchannel_logout(request: Request) -> Response:
     return JSONResponse({"ended": ended}, status_code=200, headers=_NO_STORE)
 
 
+_FORM_REFUSED = (
+    "This sign-out did not come from a page of Ria Renewals, or your session here had already ended, so "
+    "nothing was changed."
+)
+
+
+def _form_token(body: bytes) -> str:
+    try:
+        return (parse_qs(body.decode("utf-8")).get("csrf") or [""])[0]
+    except UnicodeDecodeError:
+        return ""
+
+
+@router.post(hd_sso.LOGOUT_PATH)
+async def hd_logout_form(request: Request) -> Response:
+    """Sign out from the top bar's form (X-07). Open in ``app/auth/roles.py`` because the gate's own check
+    of a posted form leans on the Origin header, which this product's ``Referrer-Policy: no-referrer``
+    turns into ``null``; this address checks the form's token against the session's instead. Without a
+    live shared session, or with a wrong token, nothing is ended."""
+    if not shared.enabled():
+        return _not_found()
+    session = shared.session_of(request.scope)
+    token = _form_token(await request.body())
+    if session is None or not token or not hmac.compare_digest(token.encode("utf-8"), session.csrf_token.encode("utf-8")):
+        log.info("A sign-out form was refused: %s", "no shared session" if session is None else "wrong form token")
+        return _page("Signing out of Ria Renewals", _FORM_REFUSED, 403, sign_out=True)
+    return await _sign_out(request)
+
+
 @router.get(hd_sso.LOGOUT_PATH)
 async def hd_logout(request: Request) -> Response:
     """Sign out: end this session here, then at the identity service (every product)."""
     if not shared.enabled():
         return _not_found()
+    return await _sign_out(request)
+
+
+async def _sign_out(request: Request) -> Response:
     id_token = await asyncio.to_thread(
         shared.end_session_for_cookie, request.cookies.get(shared.SESSION_COOKIE), "signed out"
     )

@@ -356,6 +356,7 @@ class SharedSession:
     name: str
     email: str
     expires_at: float
+    products: tuple[str, ...] = ()  # the ``products`` claim as the identity service last gave it (top bar)
 
     def as_auth_session(self) -> Any:
         """The same shape as a password session (``app.auth.service.Session``)."""
@@ -375,7 +376,7 @@ def _hash(token: str) -> str:
 
 def _identity_json(identity: hd_sso.Identity) -> str:
     return db.to_json({"email": identity.email, "name": identity.name, "roles": list(identity.roles),
-                       "amr": list(identity.amr)})
+                       "amr": list(identity.amr), "products": list(identity.products)})
 
 
 def _end(conn: Any, row: Any, why: str | None) -> None:
@@ -492,11 +493,15 @@ def resolve(tenant_id: str, token: str) -> SharedSession | None:
         if now - row["last_seen_at"] >= TOUCH_SECONDS:
             conn.execute("UPDATE hd_sessions SET last_seen_at = ? WHERE session_hash = ?", (now, row["session_hash"]))
         identity = db.from_json(row["identity"], {})
+        products = identity.get("products")
+        if not isinstance(products, list):  # a session stored before the top bar: this product until the next check
+            products = [CLIENT_ID]
         return SharedSession(
             tenant_id=row["tenant_id"], hd_tenant=row["hd_tenant"], username=row["username"],
             user_tenant_id=user["tenant_id"], role=row["role"], csrf_token=row["csrf_token"],
             name=str(identity.get("name") or ""), email=str(identity.get("email") or ""),
             expires_at=float(row["started_at"]) + MAX_SECONDS,
+            products=tuple(str(product) for product in products),
         )
     finally:
         conn.close()
