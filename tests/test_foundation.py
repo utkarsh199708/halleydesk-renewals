@@ -1104,9 +1104,13 @@ def test_requirements_are_pinned():
         for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.startswith("#")
     ]
-    names = {re.split(r"[\[=]", line)[0].lower() for line in lines}
-    assert names == {"fastapi", "uvicorn", "pydantic", "anthropic", "httpx", "pyjwt"}
-    assert all(re.fullmatch(r"[A-Za-z\-]+(\[[a-z,]+\])?==[0-9][0-9a-z.]*", line) for line in lines)
+    # X-04: the one line that is not a plain lower-case name. Nothing else may carry extras or capitals.
+    pyjwt = [line for line in lines if re.fullmatch(r"PyJWT\[crypto\]==[0-9][0-9a-z.]*", line)]
+    assert len(pyjwt) == 1
+    lines = [line for line in lines if line not in pyjwt]
+    names = {line.split("==")[0] for line in lines}
+    assert names == {"fastapi", "uvicorn", "pydantic", "anthropic", "httpx"}
+    assert all(re.fullmatch(r"[a-z\-]+==[0-9][0-9a-z.]*", line) for line in lines)
     assert "anthropic==2.9.0" in lines
     dev = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
     assert "pytest==" in dev and "pytest-asyncio==" in dev

@@ -13,10 +13,12 @@ The code: `app/auth/shared.py` (this product's rules), `app/api/hd_sign_in.py` (
 1. Ask the platform team for the `renewals` client secret of the identity service, and for the tenant
    alias of the tenant this deployment serves (for the demo: `demo-motors`).
 2. Link that alias to this deployment's own tenant in `app/data/tenants.json`, with the
-   `halley_desk_tenant` field. The demo tenant already has it:
+   `hd_tenant_id` key. The demo tenant already has it:
    ```json
-   "demo": { ..., "halley_desk_tenant": "demo-motors" }
+   "demo": { ..., "hd_tenant_id": "demo-motors", ... }
    ```
+   The value is 2 to 63 small letters, digits or hyphens, and does not start with a hyphen. It is the
+   one key that names a tenant's Halley Desk tenant: outcome events (X-10) read the same key.
 3. Give existing users their email addresses (see "Existing users" below), so they keep their own
    user when they first sign in with Halley Desk.
 4. Set the settings below and restart. The app refuses to start, with a message naming the problem, when
@@ -44,6 +46,17 @@ The identity service must know the console's addresses for the `renewals` client
 `<HD_SSO_PUBLIC_URL>/auth/hd/callback`, the address people return to after signing out
 (`<HD_SSO_PUBLIC_URL>/login`), and the back-channel sign-out address
 `<HD_SSO_PUBLIC_URL>/auth/hd/backchannel-logout`.
+
+### The access code
+
+With `HD_SSO=on` the access code (`RENEWALS_ACCESS_CODE`) is not checked. `HD_SSO=on` needs
+`RENEWALS_AUTH=on`, and with the console sign-in on the access gate (`AccessGateMiddleware` in
+`app/security.py`) hands every request to the sign-in gate (`app/auth/gate.py`) and never looks at the
+code or its cookie. That is how `RENEWALS_AUTH=on` already worked before X-04; the Halley Desk sign-in
+does not add the code back. The console is then protected by the sign-in and the roles alone, with or
+without `HD_SSO_ONLY=on`. Do not count on the access code as a second gate in front of the Halley Desk
+sign-in. The app still refuses to start without an access code when other machines can reach it: the
+code must be set, but it opens nothing and is not needed to reach the sign-in.
 
 ## The four addresses
 
@@ -81,14 +94,14 @@ database. The identity service tells the console which tenant a person belongs t
 thing that decides it:
 
 - A person is let in only when their tenant is one this deployment holds: a registry tenant whose
-  `halley_desk_tenant` names it. When the deployment is pinned (`RENEWALS_TENANT_ID`), only the pinned
+  `hd_tenant_id` names it. When the deployment is pinned (`RENEWALS_TENANT_ID`), only the pinned
   tenant is held. Anyone else is refused ("wrong tenant").
 - The session's tenant is the person's tenant. The `X-Tenant-ID` header is ignored on every address
   for a Halley Desk session: the app replaces it with the session's tenant before anything else reads it.
   A session cookie names its tenant and is only looked up in that tenant's own database.
 - `HD_SSO_TENANT` names this deployment's own tenant (the pinned one, otherwise `demo`), as the
   identity service calls it. The app refuses to start when it does not match that tenant's
-  `halley_desk_tenant`. It does not narrow who can sign in on a deployment that is not pinned: to serve
+  `hd_tenant_id`. It does not narrow who can sign in on a deployment that is not pinned: to serve
   one tenant only, pin the deployment.
 - With `RENEWALS_DATABASE_URL` set (one shared PostgreSQL database), the app refuses to start with
   `HD_SSO=on` unless the deployment is pinned, because the tenants would not each have their own database.
@@ -127,6 +140,28 @@ person's first Halley Desk sign-in the console looks in the person's own tenant 
 A user is not linked, and the person sees a page saying why, when it is a demo user, is switched off,
 is already linked to another person, or shares its email address with another user.
 
+### Removing or demoting a person
+
+Removing a person at Halley Desk does not remove their console user. The Halley Desk sign-in never
+changes a user's stored role or password and never switches a user off. When a person is switched off
+at Halley Desk, or loses the `renewals` product or their role there, their Halley Desk session here ends
+(see "Sessions") and they cannot start a new one. What stays behind in `auth_users`:
+
+- A user linked by email (step 2) keeps their console password and their stored role. Unless
+  `HD_SSO_ONLY=on`, that person can still sign in on the password form, with the stored role, after they
+  were removed at Halley Desk. A demotion at Halley Desk lowers the role of their Halley Desk session
+  only: on the password form they still get the stored role.
+- A user made by the Halley Desk sign-in (step 3) has no password, so the password form does not let
+  them in. Its `auth_users.role` is the console role of that person's first Halley Desk sign-in and is
+  not updated when their Halley Desk role changes. The stored role is what the "Users and roles" list
+  shows, and what the user would get on the password form if an admin later gave it a password.
+
+So off-boarding a person takes two steps: remove them at Halley Desk, and switch off their user in the
+console ("Users and roles" on the `/login` page, or `POST /api/auth/users/{name}/active`). A switched-off
+user cannot sign in with a password or with Halley Desk. To demote a person, also change the stored role
+of their user. The other way is to run with `HD_SSO_ONLY=on`: the password form is then off, the only way
+in is Halley Desk, and the role is the Halley Desk role at every check.
+
 Set or change a user's email address with:
 
 ```
@@ -143,8 +178,12 @@ is audited (`auth_user_email_set`) without the address itself.
 
 Migration `0149_auth_users_halley_desk` adds `email` and `hd_sub` to `auth_users` (with a unique index on
 `hd_sub`) and adds the `hd_sessions` table. It is in `migrations/` for `python -m app.storage.migrate`,
-and the app also applies it itself at start-up (`app/auth/store.py`), so it works whichever runs first.
-It is recorded once in `schema_migrations` either way. It only adds; nothing is removed or rewritten.
+and the app also applies it itself (`ensure_schema` in `app/auth/store.py`), so it works whichever runs
+first. The app does not apply it at start-up. It applies it to a tenant's database on the first
+`ensure_schema` call for that database: the first time the console sign-in or the Halley Desk sign-in
+reads or writes users or sessions there. Each tenant has its own database, so a tenant nobody has used
+since the change gets it then, not before. It is recorded once in `schema_migrations` either way. It
+only adds; nothing is removed or rewritten.
 
 ## The helper
 
@@ -171,7 +210,6 @@ the new files from the platform and record their new digests in `tests/test_x04_
 - PostgreSQL: the migration and the session table were run on SQLite only.
 - Several app instances: the check claim (`claimed_until`) keeps two requests from checking the same
   session at once within one database, but was not tested across processes.
-- `HD_SSO_ONLY=on` with the access code: the access code gate is unchanged and still applies in front of
-  the console.
+- A second gate in front of the Halley Desk sign-in: there is none. See "The access code" above.
 - A tenant other than the demo tenant linked in `app/data/tenants.json`: only `demo` is linked. The
   tests link a second tenant for themselves.

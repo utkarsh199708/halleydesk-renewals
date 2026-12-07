@@ -325,13 +325,41 @@ def test_the_token_tenant_is_accepted_only_when_this_deployment_holds_it(fake, t
         ours._identity(_claims(tenant="demo-motors"))
 
 
-def test_the_registry_link_must_be_an_alias_named_once(monkeypatch) -> None:
+def _registry_with(monkeypatch, tenant_id: str, **keys) -> None:
     registry = tenancy._registry()
-    broken = {**registry, "tenants": {**registry["tenants"],
-                                      "cedar-auto": {**registry["tenants"]["cedar-auto"], "halley_desk_tenant": "demo-motors"}}}
-    monkeypatch.setattr(tenancy, "_registry", lambda: broken)
+    changed = {**registry, "tenants": {**registry["tenants"], tenant_id: {**registry["tenants"][tenant_id], **keys}}}
+    monkeypatch.setattr(tenancy, "_registry", lambda: changed)
+
+
+def test_the_registry_link_must_be_an_alias_named_once(monkeypatch) -> None:
+    _registry_with(monkeypatch, "cedar-auto", hd_tenant_id="demo-motors")
     with pytest.raises(ValueError):
         tenancy.halley_desk_tenants()
+
+
+def test_the_registry_names_the_halley_desk_tenant_with_one_key(monkeypatch) -> None:
+    """``hd_tenant_id`` is the one registry key for a tenant's Halley Desk tenant: outcome events (X-10)
+    read the same key, with the same rule for its value. No second key is read."""
+    assert tenancy.HD_TENANT_KEY == "hd_tenant_id"
+    rows = tenancy._registry()["tenants"]
+    assert rows["demo"]["hd_tenant_id"] == "demo-motors"
+    assert not any("halley_desk_tenant" in row for row in rows.values())
+    assert tenancy.halley_desk_tenants() == {"demo-motors": "demo"}
+    _registry_with(monkeypatch, "cedar-auto", halley_desk_tenant="sample-cedar")  # the old key links nothing
+    assert tenancy.halley_desk_tenants() == {"demo-motors": "demo"}
+    _registry_with(monkeypatch, "cedar-auto", hd_tenant_id="sample-cedar")
+    assert tenancy.halley_desk_tenants() == {"demo-motors": "demo", "sample-cedar": "cedar-auto"}
+
+
+@pytest.mark.parametrize("value", ["a", "", "-sample", "Sample-Cedar", "sample_cedar", "s" * 64, 7, ["sample-cedar"]])
+def test_the_registry_link_follows_the_rule_for_a_halley_desk_tenant_id(monkeypatch, value) -> None:
+    """Two to 63 small letters, digits or hyphens, not starting with a hyphen."""
+    _registry_with(monkeypatch, "cedar-auto", hd_tenant_id=value)
+    with pytest.raises(ValueError) as refused:
+        tenancy.halley_desk_tenants()
+    assert "hd_tenant_id" in str(refused.value)
+    _registry_with(monkeypatch, "cedar-auto", hd_tenant_id="s" * 63)
+    assert tenancy.halley_desk_tenants()["s" * 63] == "cedar-auto"
 
 
 # ------------------------------------------------------------------------------------- signing in
@@ -396,6 +424,46 @@ def test_a_callback_without_the_state_cookie_is_refused_and_the_cookie_is_cleare
     assert "/auth/hd/logout" in answer.text and answer.headers["cache-control"] == "no-store"
     assert any(c.startswith("hd_sso_state=") for c in answer.headers.get_list("set-cookie"))
     assert in_tenant("demo", "SELECT * FROM hd_sessions") == []
+
+
+@pytest.mark.parametrize("where", ["finish_sign_in", "the helper"])
+def test_an_unexpected_error_in_the_callback_still_clears_the_state_cookie(hd, monkeypatch, caplog, where) -> None:
+    """An error nobody planned for (a database error while the person's row is linked, say) is answered
+    like a handled refusal: a plain page, ``no-store``, the state cookie deleted, no session. The log
+    names the kind of error and where it was raised, and never the error's own text or a token."""
+    seen: dict = {}
+
+    def broken(*args, **kwargs):
+        tokens = next((a for a in args if isinstance(a, hd_sso.Tokens)), None)
+        if tokens is not None:
+            seen.update(id_token=tokens.id_token, refresh_token=tokens.refresh_token)
+        raise RuntimeError("sample-token-text-that-must-not-be-logged")
+
+    if where == "finish_sign_in":
+        monkeypatch.setattr(shared, "finish_sign_in", broken)
+    else:
+        monkeypatch.setattr(shared.RenewalsClient, "finish", broken)
+    client = TestClient(hd.app, follow_redirects=False, raise_server_exceptions=False)
+    person = hd.fake.add_person(address(), roles=["operations"], products=["renewals"])
+    with caplog.at_level("DEBUG"):
+        client, answer = sign_in(hd, person, client=client)
+    assert answer.status_code == 500
+    assert answer.headers["content-type"].startswith("text/html") and "Back to the sign-in page" in answer.text
+    assert answer.headers["cache-control"] == "no-store"
+    cookies = answer.headers.get_list("set-cookie")
+    assert any(c.startswith(hd_sso.STATE_COOKIE + "=") and "Max-Age=0" in c for c in cookies)
+    assert not any(c.startswith(shared.SESSION_COOKIE + "=") for c in cookies)
+    assert client.cookies.get(hd_sso.STATE_COOKIE) is None  # the browser has dropped it
+    assert me(client)["signed_in"] is False
+    assert in_tenant("demo", "SELECT * FROM hd_sessions") == []
+    logged = " | ".join(record.getMessage() + str(record.exc_info or "") + str(record.exc_text or "")
+                       for record in caplog.records)
+    assert "RuntimeError" in logged and "broken" in logged  # the kind of error, and where
+    assert "sample-token-text-that-must-not-be-logged" not in logged and "sample-token-text" not in answer.text
+    if where == "finish_sign_in":
+        assert seen["id_token"] and seen["refresh_token"]
+    for secret in seen.values():
+        assert secret not in logged and secret not in answer.text
 
 
 @pytest.mark.parametrize("roles", [["dealer"], ["dealer", "operations"]])

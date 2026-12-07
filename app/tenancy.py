@@ -93,23 +93,31 @@ def configured_tenant_ids() -> tuple[str, ...]:
     return tuple(_registry()["tenants"])
 
 
-_HD_TENANT_ALIAS = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+HD_TENANT_KEY = "hd_tenant_id"
+"""Optional key of a tenant in ``app/data/tenants.json``: its Halley Desk tenant id. It is the one key
+for this in the registry: the shared sign-in (X-04) and outcome events (X-10) both read it."""
+
+_HD_TENANT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+"""The rule for a Halley Desk tenant id, the same one outcome events apply to this key."""
 
 
 def halley_desk_tenants() -> dict[str, str]:
-    """The Halley Desk sign-in's tenant alias of each registry tenant that names one (X-04).
+    """The Halley Desk tenant id of each registry tenant that names one (X-04).
 
-    Read from the optional ``halley_desk_tenant`` field of a registry entry; returns alias -> tenant id.
-    A tenant without the field cannot be reached by the shared sign-in. Raises ValueError for a field
-    that is not a tenant alias, or an alias that two tenants name.
+    Read from the optional ``hd_tenant_id`` key of a registry entry; returns Halley Desk tenant id ->
+    tenant id. A tenant without the key cannot be reached by the shared sign-in. Raises ValueError for
+    a value that is not a Halley Desk tenant id, or one that two tenants name.
     """
     found: dict[str, str] = {}
     for tenant_id, row in _registry()["tenants"].items():
-        alias = row.get("halley_desk_tenant")
+        alias = row.get(HD_TENANT_KEY)
         if alias is None:
             continue
-        if not isinstance(alias, str) or not _HD_TENANT_ALIAS.fullmatch(alias) or alias in found:
-            raise ValueError("A halley_desk_tenant in the tenant registry must be a tenant alias, named by one tenant only.")
+        if not isinstance(alias, str) or not _HD_TENANT_ID.fullmatch(alias) or alias in found:
+            raise ValueError(
+                f"An {HD_TENANT_KEY} in the tenant registry must be a Halley Desk tenant id (2 to 63 small "
+                "letters, digits or hyphens, not starting with a hyphen), named by one tenant only."
+            )
         found[alias] = tenant_id
     return found
 
