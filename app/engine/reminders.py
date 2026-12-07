@@ -274,7 +274,7 @@ def deliver(
     else:
         audit.record(conn, renewal_id, actor, "reminder_sent", audited)
     outbound.push_status(conn, renewal_id, "reminded", detail)
-    hd_events.on_reminder_sent(conn, renewal, now)  # X-10: the first reminder is reported as the contact
+    hd_events.on_reminder_sent(conn, renewal, now, actor)  # X-10: the first is the contact; a person's is an action
     return SendResult(
         sent=True, message_id=outcome.message_id, step=number, template_name=name,
         message=outbound.get_message(conn, outcome.message_id),

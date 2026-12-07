@@ -39,6 +39,9 @@ PERSON_ACTIONS = ("takeover", "correction", "approval", "manual_message")
 SHARED_ROLES = ("administrator", "operations", "finance", "compliance", "dealer", "read-only")
 REOPEN_REASONS = ("correction", "complaint", "error_found", "other")
 
+DAYS_AFTER_END_DATE = (-400, 400)
+"""The range the contract allows for ``days_after_end_date``."""
+
 ROLE_FOR = {"admin": "administrator", "operator": "operations", "reviewer": "compliance", "viewer": "read-only"}
 """This product's console roles as the shared roles."""
 
@@ -105,6 +108,11 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _is_day_count(value: Any) -> bool:
+    """A whole number of days inside the contract's range."""
+    return _is_int(value) and DAYS_AFTER_END_DATE[0] <= value <= DAYS_AFTER_END_DATE[1]
+
+
 def _is_rupees(value: Any) -> bool:
     """Zero or more, with at most two decimals."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -140,7 +148,7 @@ FIELDS: dict[str, dict[str, tuple[bool, Callable[[Any], bool]]]] = {
         "person_involved": (True, _is_bool),
         "net_premium_inr": (False, _is_rupees),
         "total_premium_inr": (False, _is_rupees),
-        "days_after_end_date": (False, _is_int),
+        "days_after_end_date": (False, _is_day_count),
         "payment_confirmed_by": (False, _one_of(*PAYMENT_CONFIRMED_BY)),
     },
     "renewal.closed": {

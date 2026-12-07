@@ -19,14 +19,22 @@ A pass stops at the first event that could not reach the collector at all, so a 
 down is asked once per pass, not once per event. Redirects are not followed. The log names the event,
 its id and the answer code: never the event body and never the credential. From a 422 the row keeps
 the names of the contract fields the collector's answer mentions, and nothing else of that answer.
+
+The demo seeder holds the product clock at past moments while it builds the book, under its lock
+(``app.seed._lock``), and the scheduler's tick and a demo reset take the same lock. The sender takes it
+only around its own short database work (taking a row, recording an answer), so the times it writes
+are real ones, and never while it waits for the collector: a slow collector holds up neither a tick
+nor a reset. While a reset runs the pass stops taking rows; an answer that arrives then is recorded
+when the reset is over (``FINISH_WAIT_SECONDS``).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Iterator
 
 import httpx
 
@@ -42,6 +50,11 @@ TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 """A few seconds for each part of a call (connect, send, wait for the answer)."""
 EVENTS_PATH = "/v1/events"
 
+FINISH_WAIT_SECONDS = 10.0
+"""How long the sender waits to record an answer while the demo seeder holds the clock. Past that the
+row keeps its lease (``outbox.LEASE_SECONDS``) and is sent again after it; the collector then answers
+200, duplicate, for an event it had accepted."""
+
 DELIVERED = {201: "accepted", 200: "duplicate, already delivered"}
 REFUSED = {409: "refused: same id, different content", 422: "refused: malformed", 403: "refused: not allowed"}
 _MAX_ANSWER_BYTES = 64 * 1024
@@ -50,6 +63,29 @@ _MAX_ANSWER_BYTES = 64 * 1024
 def new_client(timeout: httpx.Timeout | float | None = None) -> httpx.Client:
     """The HTTP client of one pass: a short time-out, no redirects."""
     return httpx.Client(timeout=TIMEOUT if timeout is None else timeout, follow_redirects=False)
+
+
+def _seeder_lock() -> Any:
+    """The demo seeder's lock (the one the scheduler's tick takes), or None when there is no seeder."""
+    from app.scheduler.tick import _seeder_lock as seeder_lock
+
+    return seeder_lock()
+
+
+@contextlib.contextmanager
+def _clock_steady(lock: Any, wait: float = 0.0) -> Iterator[bool]:
+    """Hold the seeder's lock around one short piece of database work, so that ``clock.now()`` is the
+    real time and not a past moment the seeder holds. Yields False, holding nothing, when the lock is
+    not free within ``wait`` seconds. Never used around a call to the collector."""
+    if lock is None:
+        yield True
+        return
+    got = lock.acquire(timeout=wait) if wait > 0 else lock.acquire(blocking=False)
+    try:
+        yield got
+    finally:
+        if got:
+            lock.release()
 
 
 def _fields_named(answer: httpx.Response) -> list[str]:
@@ -114,7 +150,8 @@ def send_due(client: httpx.Client | None = None, *, limit: int = BATCH) -> dict[
     """Send what is due in the current tenant's outbox. Returns how many rows ended in each state.
 
     Never raises for a collector that is down, slow or refusing. With events off, or with the URL or
-    the credential missing, nothing is read and nothing is sent.
+    the credential missing, nothing is read and nothing is sent. The seeder's lock is held for taking a
+    row and for recording its answer, never while the collector is asked (see the module's notes).
     """
     done = {"delivered": 0, "failed": 0, "retry": 0}
     if not settings.enabled():
@@ -129,6 +166,7 @@ def send_due(client: httpx.Client | None = None, *, limit: int = BATCH) -> dict[
 
     if storage.database_url() is None and not get_settings().db_path.is_file():
         return done  # this tenant has no database yet; never create one just to look
+    seeder = _seeder_lock()
     conn = db.connect()
     own_client = client is None
     client = client or new_client()
@@ -137,12 +175,19 @@ def send_due(client: httpx.Client | None = None, *, limit: int = BATCH) -> dict[
             return done
         last_id = 0
         for _ in range(max(1, int(limit))):
-            row = outbox.claim_next(conn, clock.now(), last_id)
+            with _clock_steady(seeder) as steady:
+                row = outbox.claim_next(conn, clock.now(), last_id) if steady else None
             if row is None:
-                break
+                break  # nothing (more) is due, or a demo reset is running: the next pass goes on
             last_id = int(row["id"])
-            verdict, code, note, reached = _post(client, url, credential, row)
-            status = outbox.finish(conn, row, verdict, code, note, clock.now())
+            verdict, code, note, reached = _post(client, url, credential, row)  # no lock is held here
+            with _clock_steady(seeder, FINISH_WAIT_SECONDS) as steady:
+                status = outbox.finish(conn, row, verdict, code, note, clock.now()) if steady else None
+            if status is None:
+                log.warning("Outcome event %s %s: collector answer %s, not recorded while the demo is rebuilt; "
+                            "it is sent again after its lease.", row["event_name"], row["event_id"],
+                            code if code is not None else "none")
+                break
             done[verdict if status != "failed" else "failed"] += 1
             log.info("Outcome event %s %s: collector answer %s, now %s.",
                      row["event_name"], row["event_id"], code if code is not None else "none", status)
@@ -156,30 +201,20 @@ def send_due(client: httpx.Client | None = None, *, limit: int = BATCH) -> dict[
 
 
 def send_all(client: httpx.Client | None = None) -> dict[str, int]:
-    """One pass over every tenant of this deployment. Skipped while the demo seeder holds the clock."""
+    """One pass over every tenant of this deployment. Takes the seeder's lock only inside ``send_due``,
+    for its database work, so a slow collector never makes the scheduler skip a tick or a demo reset wait."""
     total = {"delivered": 0, "failed": 0, "retry": 0}
     if not settings.enabled():
         return total
-    from app import storage
-    from app.scheduler.tick import _seeder_lock
-
-    lock = _seeder_lock()
-    if lock is not None and not lock.acquire(blocking=False):
-        return total  # the seeder holds the product clock at past moments: wait for the next pass
-    try:
-        one_book = tenancy.pinned_tenant_id() is not None or storage.database_url() is not None
-        tenant_ids = (tenancy.deployment_tenant_id(),) if one_book else tenancy.configured_tenant_ids()
-        for tenant_id in tenant_ids:
-            try:
-                with tenancy.tenant_scope(tenant_id):
-                    for key, value in send_due(client).items():
-                        total[key] += value
-            except Exception as error:  # noqa: BLE001 - one tenant's trouble must not stop the others
-                log.error("Outcome events: the pass for one tenant failed (%s).", type(error).__name__)
-        return total
-    finally:
-        if lock is not None:
-            lock.release()
+    tenant_ids, _ = settings.served_tenants()
+    for tenant_id in tenant_ids:
+        try:
+            with tenancy.tenant_scope(tenant_id):
+                for key, value in send_due(client).items():
+                    total[key] += value
+        except Exception as error:  # noqa: BLE001 - one tenant's trouble must not stop the others
+            log.error("Outcome events: the pass for one tenant failed (%s).", type(error).__name__)
+    return total
 
 
 class Runner:

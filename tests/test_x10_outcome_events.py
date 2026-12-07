@@ -112,7 +112,7 @@ _RULES: dict[str, dict[str, tuple[bool, Any]]] = {
         "policy_key": (True, _key), "closed_by": (True, _among("whatsapp", "voice", "customer_process")),
         "completed_at": (True, _stamp), "basis": (True, _among("issued", "paid")), "person_involved": (True, _flag),
         "net_premium_inr": (False, _rupees), "total_premium_inr": (False, _rupees),
-        "days_after_end_date": (False, _whole),
+        "days_after_end_date": (False, lambda value: _whole(value) and -400 <= value <= 400),
         "payment_confirmed_by": (False, _among("gateway", "insurer", "staff")),
     },
     "renewal.closed": {
@@ -195,7 +195,9 @@ def judge(raw: bytes) -> list[dict[str, str]]:
 
 class Collector:
     """The stand-in collector. ``mode`` is ``ok`` (judge each event), an answer code to give to
-    everything, ``slow`` (wait ``delay`` seconds, then judge) or ``redirect`` (send the caller elsewhere)."""
+    everything, ``slow`` (wait ``delay`` seconds, then judge) or ``redirect`` (send the caller elsewhere).
+    ``during``, when set, is called on the collector's own thread for every call, before it answers:
+    while the product is waiting for that answer."""
 
     def __init__(self) -> None:
         self.credential = secrets.token_hex(24)
@@ -207,6 +209,7 @@ class Collector:
         self.accepted: list[dict[str, Any]] = []
         self.refusals: list[list[dict[str, str]]] = []
         self.followed_redirects = 0
+        self.during: Any = None
         self._stored: dict[str, str] = {}
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
@@ -217,6 +220,8 @@ class Collector:
             self.hits += 1
             self.bodies.append(raw)
             mode = self.mode
+        if self.during is not None:
+            self.during()
         if mode == "slow":
             time.sleep(self.delay)
         if path == "/elsewhere":
@@ -392,9 +397,15 @@ def inbound(client: TestClient, renewal_id: int, **body: Any) -> list[dict[str, 
 
 
 def remind(client: TestClient, renewal_id: int) -> dict[str, Any]:
+    """The next reminder from the console button: a person's action, reported as one."""
     response = client.post(f"/api/console/renewals/{renewal_id}/remind")
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def remind_as_scheduler(renewal_id: int) -> dict[str, Any]:
+    """The next reminder, sent the way the scheduler sends it: no person is involved."""
+    return reminders.send_reminder(renewal_id, "system").model_dump(mode="json")
 
 
 def renew_on_the_phone(client: TestClient, renewal_id: int) -> None:
@@ -520,6 +531,51 @@ def test_start_up_is_refused_on_a_missing_or_wrong_setting_and_no_value_is_shown
 
         with pytest.raises(ConfigError, match="HD_EVENTS_URL"):
             create_app(seed_on_start=False)
+
+
+def test_start_up_is_refused_when_a_tenant_this_deployment_serves_has_no_hash_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key, secret = secrets.token_hex(20), secrets.token_hex(20)
+    for name, value in {"HD_EVENTS": "on", "HD_EVENTS_URL": "https://collector.halleydesk.example", "HD_EVENTS_KEY": key}.items():
+        monkeypatch.setenv(name, value)
+
+    # Serving every tenant of the registry: the demo tenant has an hd_tenant_id, so its secret is needed.
+    with pytest.raises(ConfigError) as caught:
+        check_startable()
+    text = str(caught.value)
+    assert "HD_EVENTS_HASH_SECRET_DEMO_MOTORS is not set" in text and key not in text
+    # The sample tenants with no hd_tenant_id of their own are not asked for one; they send only with a secret.
+    monkeypatch.setenv("HD_EVENTS_HASH_SECRET_DEMO_MOTORS", secret)
+    check_startable()
+
+    # Pinned to one tenant: that tenant is the one it serves, so its secret is needed, and only its.
+    monkeypatch.setenv("RENEWALS_TENANT_ID", "cedar-auto")
+    monkeypatch.delenv("HD_EVENTS_HASH_SECRET_DEMO_MOTORS")
+    with pytest.raises(ConfigError) as caught:
+        check_startable()
+    assert "HD_EVENTS_HASH_SECRET_CEDAR_AUTO is not set" in str(caught.value)
+    assert secret not in str(caught.value) and key not in str(caught.value)
+    monkeypatch.setenv("HD_EVENTS_HASH_SECRET_CEDAR_AUTO", secrets.token_hex(20))
+    check_startable()  # the demo tenant is not served here, so its missing secret does not matter
+
+    # Off, nothing is asked for.
+    monkeypatch.delenv("HD_EVENTS_HASH_SECRET_CEDAR_AUTO")
+    monkeypatch.setenv("HD_EVENTS", "off")
+    check_startable()
+
+
+def test_a_database_that_matches_no_configured_tenant_sends_nothing(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    assert stored_names(conn) == ["renewal.assigned"]
+    conn.execute("PRAGMA application_id = 7")  # a file that belongs to no tenant this deployment knows
+    assert hd_events._scope(conn) is None
+    with db.transaction(conn):
+        hd_events.on_policy_issued(conn, renewal_id, {"issued_at": clock.iso(), "premium": {"net": 10000, "total": 11800}})
+        hd_events.on_opted_out(conn, renewal_id)
+    assert stored_names(conn) == ["renewal.assigned"]  # skipped, safely: nothing written, nothing raised
 
 
 def test_plain_http_is_allowed_on_this_machine_only(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -652,7 +708,7 @@ def test_a_demo_run_produces_the_expected_events_in_order(
     assert rohan["state"] == "due"
 
     t_reminder = clock.now()
-    assert remind(client, rohan["id"])["sent"] is True
+    assert remind_as_scheduler(rohan["id"])["sent"] is True
     clock.advance(seconds=40)
     renew_on_the_phone(client, rohan["id"])
     policy = conn.execute("SELECT * FROM policies WHERE renewal_id = ?", (rohan["id"],)).fetchone()
@@ -726,7 +782,7 @@ def test_the_web_apps_own_loop_sends_the_outbox(
     (renewal_id,) = import_records(conn, [renewal_record()])
     with TestClient(app, follow_redirects=False) as web:
         assert web.app.state.hd_events_sender.running
-        assert remind(web, renewal_id)["sent"] is True
+        assert remind_as_scheduler(renewal_id)["sent"] is True
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and outbox.counts(conn)["delivered"] < 2:
             time.sleep(0.05)
@@ -834,7 +890,7 @@ def test_an_opt_out_gives_renewal_closed_with_the_reason_opted_out(
 ) -> None:
     (renewal_id,) = import_records(conn, [renewal_record()])
     policy_key = keyed(hash_secret, ROHAN_POLICY)
-    remind(client, renewal_id)
+    remind_as_scheduler(renewal_id)
     clock.advance(minutes=5)
     inbound(client, renewal_id, kind="text", text="STOP")
     row = conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
@@ -870,7 +926,7 @@ def test_a_hand_off_gives_renewal_closed_and_the_persons_actions(
     (renewal_id,) = import_records(conn, [renewal_record()])
     policy_key = keyed(hash_secret, ROHAN_POLICY)
     case_key = keyed(hash_secret, f"renewals:{ROHAN_REF}")
-    remind(client, renewal_id)
+    remind_as_scheduler(renewal_id)
     clock.advance(minutes=5)
     inbound(client, renewal_id, kind="text", text="Please call me, I want to talk to a person")
     row = conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
@@ -893,8 +949,10 @@ def test_a_hand_off_gives_renewal_closed_and_the_persons_actions(
     assert message["data"] == {"case_key": case_key, "action": "manual_message", "actor_role": "operations"}
     assert "Calling you now" not in json.dumps(stored_events(conn))  # never the message text
 
-    # Handed back, the owner renews: the renewal is reported once, and it says a person was involved.
+    # Handed back (a person's action too), the owner renews: the renewal is reported once, and it says a
+    # person was involved.
     assert client.post(f"/api/console/conversations/{renewal_id}/release").json()["ok"] is True
+    assert stored_events(conn)[-1]["data"] == {"case_key": case_key, "action": "approval", "actor_role": "operations"}
     clock.advance(minutes=1)
     renew_on_the_phone(client, renewal_id)
     completed = next(e for e in stored_events(conn) if e["event_name"] == "renewal.completed")
@@ -904,7 +962,104 @@ def test_a_hand_off_gives_renewal_closed_and_the_persons_actions(
 
     sent = sender.send_all()
     assert sent["delivered"] == len(outbox_rows(conn)) and events_on.refusals == []
-    assert events_on.names(case_key=case_key) == ["case.person_action", "case.person_action", "case.finished"]
+    assert events_on.names(case_key=case_key) == ["case.person_action"] * 3 + ["case.finished"]
+
+
+def _hand_back_then_renew(client: TestClient, conn: Any, renewal_id: int) -> None:
+    """The assistant hands the conversation to a person; nobody takes it over or writes; a person clicks
+    Release on the console; the owner renews."""
+    with db.transaction(conn):
+        assert conversation.raise_handoff(conn, renewal_id, "The owner asked for a person.", actor="assistant")
+    clock.advance(minutes=2)
+    assert client.post(f"/api/console/conversations/{renewal_id}/release").json()["ok"] is True
+    clock.advance(minutes=1)
+    renew_on_the_phone(client, renewal_id)
+    assert conn.execute("SELECT state FROM renewals WHERE id = ?", (renewal_id,)).fetchone()[0] == "issued"
+
+
+def test_a_person_who_only_hands_the_conversation_back_was_involved(
+    client: TestClient, conn: Any, events_on: Collector, hash_secret: str, renewal_record: Any, no_background_sender: None
+) -> None:
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    case_key = keyed(hash_secret, f"renewals:{ROHAN_REF}")
+    remind_as_scheduler(renewal_id)
+    clock.advance(minutes=5)
+    released_at = clock.now() + timedelta(minutes=2)
+    _hand_back_then_renew(client, conn, renewal_id)
+    actions = [row for row in conn.execute("SELECT actor, action FROM audit_log WHERE renewal_id = ?", (renewal_id,))
+               if row["actor"] == "operator"]
+    assert [row["action"] for row in actions] == ["operator_release"]  # no takeover, no reply: only the hand-back
+
+    events = stored_events(conn)
+    assert [e["event_name"] for e in events] == [
+        "renewal.assigned", "renewal.contacted", "renewal.closed", "case.person_action", "renewal.completed",
+        "case.finished"]
+    action = events[3]
+    assert action["data"] == {"case_key": case_key, "action": "approval", "actor_role": "operations"}
+    assert action["occurred_at"] == clock.iso(released_at)
+    completed, finished = events[4], events[5]
+    assert completed["data"]["person_involved"] is True and finished["data"]["person_involved"] is True
+    assert action["occurred_at"] <= finished["data"]["finished_at"]
+    assert sender.send_all()["delivered"] == len(events) and events_on.refusals == []
+
+
+def test_the_events_person_rule_is_their_own_and_the_write_back_rule_is_unchanged(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    from app.v2 import builders
+
+    assert builders.PERSON_ACTIONS == ("operator_takeover", "operator_reply")  # the renewed-policy write-back
+    first, second, third = import_records(conn, [
+        renewal_record(), renewal_record(renewal_id="V2-RNW-000002", policy={"policy_number": "DEMO-HDFC_ERGO-2025-100102"}),
+        renewal_record(renewal_id="V2-RNW-000003", policy={"policy_number": "DEMO-HDFC_ERGO-2025-100103"})])
+    from app import audit
+
+    with db.transaction(conn):
+        audit.record(conn, first, "system", "reminder_sent", {"step": 1})
+        audit.record(conn, first, "owner", "owner_replied", {"kind": "tap"})
+        audit.record(conn, second, "operator", "grievance_updated", {"grievance_id": 1, "status": "resolved"})
+        audit.record(conn, third, "assistant", "handoff_raised", {"reason": "asked for a person"})
+    assert [hd_events._person_involved(conn, renewal_id) for renewal_id in (first, second, third)] == [False, True, True]
+
+
+def test_a_reminder_a_person_sends_from_the_console_is_a_persons_action(
+    client: TestClient, conn: Any, events_on: Collector, hash_secret: str, renewal_record: Any, no_background_sender: None
+) -> None:
+    first, second, third = import_records(conn, [
+        renewal_record(), renewal_record(renewal_id="V2-RNW-000002", policy={"policy_number": "DEMO-HDFC_ERGO-2025-100102"}),
+        renewal_record(renewal_id="V2-RNW-000003", policy={"policy_number": "DEMO-HDFC_ERGO-2025-100103"})])
+    key_one = keyed(hash_secret, f"renewals:{ROHAN_REF}")
+
+    # One from the button: the contact, and the person's action at the same moment.
+    sent_at = clock.now()
+    assert remind(client, first)["sent"] is True
+    contacted, action = stored_events(conn)[-2:]
+    assert contacted["event_name"] == "renewal.contacted" and contacted["occurred_at"] == clock.iso(sent_at)
+    assert action["event_name"] == "case.person_action" and action["occurred_at"] == clock.iso(sent_at)
+    assert action["data"] == {"case_key": key_one, "action": "manual_message", "actor_role": "operations"}
+
+    # The bulk bar: one action for each renewal it reached.
+    clock.advance(minutes=1)
+    bulk = client.post("/api/console/reminders/bulk", json={"renewal_ids": [second]})
+    assert bulk.status_code == 200 and bulk.json()["sent"] == 1
+    assert stored_events(conn)[-1]["data"] == {
+        "case_key": keyed(hash_secret, "renewals:V2-RNW-000002"), "action": "manual_message", "actor_role": "operations"}
+
+    # A later reminder from the console is an action too (only the first is the contact); the scheduler's is neither.
+    clock.advance(days=8)
+    assert remind(client, first)["sent"] is True
+    assert stored_names(conn)[-1] == "case.person_action"
+    before = len(outbox_rows(conn))
+    assert remind_as_scheduler(third)["sent"] is True
+    assert stored_names(conn)[before:] == ["renewal.contacted"]
+
+    # The owner renews: a person was involved.
+    clock.advance(minutes=5)
+    renew_on_the_phone(client, first)
+    finished = next(e for e in stored_events(conn) if e["event_name"] == "case.finished")
+    assert finished["data"]["case_key"] == key_one and finished["data"]["person_involved"] is True
+    assert sender.send_all()["failed"] == 0 and events_on.refusals == []
+    assert events_on.names(case_key=key_one) == ["case.person_action", "case.person_action", "case.finished"]
 
 
 def test_a_takeover_from_the_console_is_a_hand_off_too_and_carries_the_signed_in_role(
@@ -979,6 +1134,102 @@ def test_a_policy_issued_after_its_end_date_says_how_many_days_after(
     assert sender.send_due()["delivered"] == 3 and events_on.refusals == []
 
 
+def test_days_after_end_date_stays_inside_the_contracts_range(conn: Any, events_on: Collector, renewal_record: Any) -> None:
+    def completed(days: int) -> dict[str, Any]:
+        return contract.build("renewal.completed", TENANT, ROHAN_REF, clock.now(), {
+            "policy_key": "ab" * 32, "closed_by": "whatsapp", "completed_at": clock.iso(), "basis": "issued",
+            "person_involved": False, "days_after_end_date": days})
+
+    assert [contract.problems(completed(days)) for days in (-400, 0, 400)] == [[], [], []]
+    assert contract.problems(completed(401)) == ["data.days_after_end_date"]
+    assert contract.problems(completed(-401)) == ["data.days_after_end_date"]
+
+    # A renewal issued more than 400 days after its end date is still reported, without the count of days:
+    # the collector refuses the count, and works lateness out itself from completed_at and the end date.
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    very_late = clock.now() + timedelta(days=30 + 401)  # the policy ends 30 days from today
+    with db.transaction(conn):
+        hd_events.on_policy_issued(conn, renewal_id, {"issued_at": clock.iso(very_late), "premium": {"net": 10000}})
+    assert stored_names(conn) == ["renewal.assigned", "renewal.completed", "case.finished"]
+    assert "days_after_end_date" not in stored_events(conn)[1]["data"]
+    assert sender.send_due() == {"delivered": 3, "failed": 0, "retry": 0} and events_on.refusals == []
+
+
+# ==========================================================================================================
+# A complaint after the renewal ended
+# ==========================================================================================================
+
+
+COMPLAINT = "This is a fraud, you cheated me, I will go to consumer court"
+
+
+def test_a_complaint_after_the_policy_is_issued_reopens_the_case_and_a_persons_work_on_it_is_reported(
+    client: TestClient, conn: Any, events_on: Collector, hash_secret: str, renewal_record: Any, no_background_sender: None
+) -> None:
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    case_key = keyed(hash_secret, f"renewals:{ROHAN_REF}")
+    remind_as_scheduler(renewal_id)
+    clock.advance(minutes=5)
+    renew_on_the_phone(client, renewal_id)
+    finished = next(e for e in stored_events(conn) if e["event_name"] == "case.finished")
+    assert finished["data"]["person_involved"] is False  # handled with no person: credited, until now
+
+    # A complaint after the policy is issued: a ticket, the conversation with a person, the renewal still issued.
+    clock.advance(days=2)
+    before = len(outbox_rows(conn))
+    inbound(client, renewal_id, kind="text", text=COMPLAINT)
+    row = conn.execute("SELECT state, handled_by FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
+    assert row["state"] == "issued" and row["handled_by"] == "operator"
+    (ticket,) = [dict(t) for t in conn.execute("SELECT * FROM grievances")]
+    assert stored_names(conn)[before:] == ["case.reopened"]  # no renewal.closed: the journey had ended
+    reopened = stored_events(conn)[-1]
+    assert reopened["data"] == {"case_key": case_key, "reason": "complaint"}
+    assert reopened["occurred_at"] == ticket["opened_at"] == clock.iso()
+    assert reopened["event_id"] == contract.event_id(
+        TENANT, "case.reopened", f"{ROHAN_REF}|complaint|grievance:{ticket['id']}|{ticket['opened_at']}")
+
+    # The same fact told again, and a second complaint while the ticket is open: no second reopening.
+    with db.transaction(conn):
+        hd_events.on_grievance_opened(conn, renewal_id, ticket["id"], clock.parse(ticket["opened_at"]))
+    clock.advance(minutes=1)
+    inbound(client, renewal_id, kind="text", text=COMPLAINT)
+    assert stored_names(conn).count("case.reopened") == 1
+
+    # A person resolves the ticket on the console: that person's action, never the note.
+    clock.advance(hours=2)
+    resolved = client.post(f"/api/console/grievances/{ticket['id']}",
+                           json={"status": "resolved", "note": "Called the owner back."})
+    assert resolved.status_code == 200, resolved.text
+    action = stored_events(conn)[-1]
+    assert action["event_name"] == "case.person_action" and action["occurred_at"] == clock.iso()
+    assert action["data"] == {"case_key": case_key, "action": "takeover", "actor_role": "operations"}
+    stored_text = json.dumps(stored_events(conn))
+    assert "Called the owner back" not in stored_text and "cheated" not in stored_text
+
+    # A new complaint after the ticket was resolved is a new ticket, and a new reopening with its own id.
+    clock.advance(days=1)
+    inbound(client, renewal_id, kind="text", text=COMPLAINT)
+    reopenings = [e for e in stored_events(conn) if e["event_name"] == "case.reopened"]
+    assert len(reopenings) == 2 and reopenings[0]["event_id"] != reopenings[1]["event_id"]
+
+    sent = sender.send_all()
+    assert sent["failed"] == 0 and sent["retry"] == 0 and events_on.refusals == []
+    assert events_on.names(case_key=case_key) == ["case.finished", "case.reopened", "case.person_action", "case.reopened"]
+
+
+def test_a_complaint_before_the_renewal_ends_reopens_nothing(
+    client: TestClient, conn: Any, events_on: Collector, hash_secret: str, renewal_record: Any, no_background_sender: None
+) -> None:
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    remind_as_scheduler(renewal_id)
+    clock.advance(minutes=5)
+    inbound(client, renewal_id, kind="text", text=COMPLAINT)
+    assert conn.execute("SELECT COUNT(*) FROM grievances").fetchone()[0] == 1
+    # Still under way: the hand-off is reported as before, and the case cannot finish until a person hands it back.
+    assert stored_names(conn) == ["renewal.assigned", "renewal.contacted", "renewal.closed"]
+    assert stored_events(conn)[-1]["data"]["reason"] == "handed_to_person"
+
+
 # ==========================================================================================================
 # One renewal counts once
 # ==========================================================================================================
@@ -988,7 +1239,7 @@ def test_a_renewal_closed_on_a_call_is_not_reported_a_second_time_from_here(
     client: TestClient, conn: Any, events_on: Collector, hash_secret: str, renewal_record: Any, no_background_sender: None
 ) -> None:
     (renewal_id,) = import_records(conn, [renewal_record()])
-    remind(client, renewal_id)
+    remind_as_scheduler(renewal_id)
     clock.advance(minutes=5)
     with db.transaction(conn):  # Ria Voice closed it on a call, and reports it itself
         assert hd_events.record_outside_renewal(
@@ -1106,7 +1357,7 @@ def test_a_collector_in_trouble_never_fails_or_delays_a_conversation(
     # The conversation: import, reminder, a tap, an opt-out. None of it waits for the collector.
     started = time.monotonic()
     (renewal_id,) = import_records(conn, [renewal_record()])
-    assert remind(client, renewal_id)["sent"] is True
+    assert remind_as_scheduler(renewal_id)["sent"] is True
     clock.advance(seconds=40)
     prices = inbound(client, renewal_id, kind="button", id="see_options", text="View policy details")
     assert any(message["kind"] == "list" for message in prices)
@@ -1194,13 +1445,90 @@ def test_the_wait_grows_to_an_hour_and_the_row_is_kept_as_failed_after_seven_day
     assert sender.send_due() == {"delivered": 0, "failed": 0, "retry": 0} and events_on.accepted == []
 
 
+def _backlog(conn: Any, renewal_record: Any, count: int) -> None:
+    """``count`` imported policies: ``count`` renewal.assigned events waiting in the outbox."""
+    import_records(conn, [renewal_record(renewal_id=f"V2-RNW-{8000 + n:06d}",
+                                         policy={"policy_number": f"DEMO-HDFC_ERGO-2025-{300000 + n:06d}"})
+                          for n in range(count)])
+
+
+def test_a_slow_collector_holds_up_neither_the_scheduler_nor_a_demo_reset(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    from app import seed
+    from app.scheduler.tick import tick
+
+    _backlog(conn, renewal_record, 6)
+    events_on.mode, events_on.delay = "slow", 0.3
+    seen: list[tuple[bool, bool]] = []
+
+    def while_the_sender_waits() -> None:
+        free = seed._lock.acquire(blocking=False)  # what a demo reset would find now
+        if free:
+            seed._lock.release()
+        seen.append((free, tick().skipped))  # a scheduler tick that comes now
+
+    events_on.during = while_the_sender_waits
+    sent = sender.send_all()
+    assert sent["failed"] == 0 and sent["retry"] == 0 and sent["delivered"] >= 6
+    assert outbox.counts(conn)["pending"] == 0 and events_on.refusals == []
+    assert len(seen) == events_on.hits == sent["delivered"]
+    assert [free for free, _ in seen] == [True] * len(seen)  # a reset never waits for the collector
+    assert [skipped for _, skipped in seen] == [False] * len(seen)  # and no tick is skipped
+
+
+def test_an_answer_that_comes_during_a_demo_reset_is_recorded_after_it_at_the_real_time(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    from app import seed
+
+    _backlog(conn, renewal_record, 2)
+    real_now = clock.now()
+    reset_over = threading.Event()
+
+    def a_reset_starts() -> None:
+        if events_on.hits != 1:
+            return
+        assert seed._lock.acquire(timeout=2)  # the sender holds nothing while it waits for this answer
+        clock.set_fixed(real_now - timedelta(days=40))  # what the seeder does while it builds the book
+
+        def end_of_the_reset() -> None:
+            time.sleep(0.5)
+            clock.set_fixed(real_now)
+            seed._lock.release()
+            reset_over.set()
+
+        threading.Thread(target=end_of_the_reset, daemon=True).start()
+
+    events_on.during = a_reset_starts
+    assert sender.send_due() == {"delivered": 2, "failed": 0, "retry": 0}
+    assert reset_over.is_set()
+    first, second = outbox_rows(conn)
+    # The answer was recorded once the reset was over, at the real time, not at the moment the seeder held.
+    assert first["status"] == "delivered" and first["finished_at"] == clock.iso(real_now)
+    assert first["first_attempt_at"] == clock.iso(real_now) and second["finished_at"] == clock.iso(real_now)
+
+
+def test_a_pass_takes_no_row_while_a_demo_reset_holds_the_clock(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    from app import seed
+
+    _backlog(conn, renewal_record, 2)
+    with seed._lock:
+        assert sender.send_all() == {"delivered": 0, "failed": 0, "retry": 0}
+    assert events_on.hits == 0 and outbox.counts(conn)["pending"] == 2
+    assert all(row["attempts"] == 0 for row in outbox_rows(conn))
+    assert sender.send_all()["delivered"] == 2
+
+
 def test_a_missing_credential_at_run_time_stops_the_sending_and_nothing_else(
     client: TestClient, conn: Any, events_on: Collector, renewal_record: Any, monkeypatch: pytest.MonkeyPatch,
     no_background_sender: None, caplog: pytest.LogCaptureFixture,
 ) -> None:
     (renewal_id,) = import_records(conn, [renewal_record()])
     monkeypatch.delenv("HD_EVENTS_KEY")
-    assert remind(client, renewal_id)["sent"] is True
+    assert remind_as_scheduler(renewal_id)["sent"] is True
     assert sender.send_all() == {"delivered": 0, "failed": 0, "retry": 0}
     assert sender.send_all() == {"delivered": 0, "failed": 0, "retry": 0}
     assert events_on.hits == 0 and outbox.counts(conn)["pending"] == 2

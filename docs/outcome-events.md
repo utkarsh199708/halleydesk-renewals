@@ -25,9 +25,18 @@ All are environment variables. They are read only when `HD_EVENTS` is `on`.
 | `RENEWALS_HOLDOUT_PERCENT` | Optional, a whole number from 0 to 100, default 0. The share of newly imported policies placed in the hold-out group (see below). Used only while `HD_EVENTS` is `on`. |
 
 With `HD_EVENTS=on` the product refuses to start when a setting is missing or wrong. The message names
-the setting and never prints a value. A tenant whose hash secret is **not set** does not stop the
-start-up: that tenant sends nothing, and this is logged once. A hash secret that is set but shorter
-than 32 characters does stop it.
+the setting and never prints a value. The hash secret is required for every tenant this deployment
+reports for (`settings.reporting_tenants`):
+
+* a deployment pinned to one tenant (`RENEWALS_TENANT_ID`) or on one database
+  (`RENEWALS_DATABASE_URL`): its own tenant;
+* a deployment that serves every tenant of `app/data/tenants.json`: each tenant whose entry names an
+  `hd_tenant_id` (the sample tenant `demo` does).
+
+A missing secret for one of those stops the start-up. Any other tenant (a sample tenant with no
+`hd_tenant_id` of its own) with no secret does not: it sends nothing, and this is logged once. A
+database file that belongs to no configured tenant sends nothing either. A hash secret that is set but
+shorter than 32 characters always stops the start-up.
 
 The credential is read through one small function, `app.hd_events.settings.credential()`, so it can
 later be a token from the identity service without touching the sender.
@@ -88,8 +97,10 @@ Record id: the platform renewal reference. `occurred_at`: the time of the import
 
 ### `renewal.contacted`
 
-Sent when the first reminder goes out (`app/engine/reminders.py`, `deliver`). Later reminders send
-nothing. An owner who writes in before any reminder gets no `renewal.contacted`.
+Sent when the first reminder goes out (`app/engine/reminders.py`, `deliver`), whoever sends it. Later
+reminders send no `renewal.contacted`. An owner who writes in before any reminder gets no
+`renewal.contacted`. A reminder a person sends from the console is also a `case.person_action` (see
+below).
 
 | Field | Where it comes from |
 |---|---|
@@ -108,9 +119,9 @@ Sent when the policy is issued (`app/policy/issue.py`, `issue_policy`).
 | `closed_by` | `whatsapp` |
 | `completed_at` | The new policy's `issued_at`. |
 | `basis` | `issued` |
-| `person_involved` | True when a person took the conversation over or wrote to the owner (audit rows `operator_takeover`, `operator_reply`): the same rule as the renewed-policy write-back. |
+| `person_involved` | See "Was a person involved". |
 | `net_premium_inr`, `total_premium_inr` | The `net` and `total` lines of the issued policy's premium. Left out when zero. |
-| `days_after_end_date` | Whole days from the old policy's end date to the issue date. Left out when the policy was issued before the end date. |
+| `days_after_end_date` | Whole days from the old policy's end date to the issue date. Left out when the policy was issued before the end date, or more than 400 days after it (the contract's range is -400 to 400). |
 | `payment_confirmed_by` | `gateway`: a policy is issued only for a payment the payment provider confirmed. |
 
 Record id: the platform renewal reference, so one renewal has one `renewal.completed` id.
@@ -146,9 +157,9 @@ The journey ended, or left the assistant, without a renewal here.
 this product produces it.
 
 An opt-out or a hand-off can happen more than once for one renewal (opt out, opt back in, opt out
-again). Each occurrence is its own fact with its own id. Nothing is sent for an opt-out or hand-off
-that happens after the policy is issued or the renewal is closed, or for a renewal known to be
-completed elsewhere.
+again). Each occurrence is its own fact with its own id. No `renewal.closed` is sent for an opt-out
+or hand-off that happens after the policy is issued or the renewal is closed, or for a renewal known to
+be completed elsewhere. (A complaint after the renewal ended does send `case.reopened`: see below.)
 
 ### `case.finished`
 
@@ -160,31 +171,72 @@ Sent when the renewal reaches one of its two final states.
 | `case_type` | `renewal_followup` |
 | `finished_at` | The policy's `issued_at`, or the time the renewal was closed. |
 | `outcome` | `done` when the policy was issued; `closed` when the owner closed the renewal. `rejected` is never sent. |
-| `person_involved` | As for `renewal.completed`. |
-| `corrected` | Always `false`: the product has no step in which a person corrects a finished renewal. |
+| `person_involved` | See "Was a person involved". |
+| `corrected` | Always `false` when it is sent. A complaint after the case finished is reported later, as `case.reopened`. |
 | `started_at` | The time of the first reminder (the stored `renewal.contacted`). Left out when there was none. |
 
 Record id: the platform renewal reference. An opt-out or a hand-off does not finish the case: the
 renewal stays open in the product.
 
+### Was a person involved
+
+`person_involved` in `renewal.completed` and `case.finished` is this product's own rule for events
+(`hd_events._person_involved`). A case reported with no person counts toward hours saved, so the rule
+is strict: it is true when
+
+* any audit row of the renewal was written by a person in the console (actor `operator`): taking the
+  conversation over, writing to the owner, handing the conversation back (`operator_release`), a
+  reminder sent or queued from the console (single or bulk), a refused attempt, a grievance acted on,
+  a pre-issue check cleared; or
+* the conversation was ever handed to a person (`handoff_raised`, whoever asked for one).
+
+A conversation held by a person cannot reach a policy until a person hands it back, so every renewal
+that went to a person is reported with a person. The renewed-policy write-back to the platform
+(`app/v2/builders.py`, `PERSON_ACTIONS`) keeps its own, narrower rule; this change does not touch it.
+
 ### `case.person_action`
 
-Sent when a person acts on the conversation from the console (`conversation.takeover`,
-`conversation.operator_reply`).
+Sent when a person acts on the case from the console.
 
 | Field | Where it comes from |
 |---|---|
 | `case_key` | See "Keys". |
-| `action` | `takeover` when a person takes the conversation; `manual_message` when a person writes to the owner. The message text is never sent. |
-| `actor_role` | The signed-in console role, mapped: admin to `administrator`, operator to `operations`, reviewer to `compliance`, viewer to `read-only`. With console sign-in off, `operations`. |
+| `action` | `takeover` when a person takes the conversation (`conversation.takeover`, or a reply that takes it over); `manual_message` when a person writes to the owner (`conversation.operator_reply`) or sends a reminder from the console (the button or the bulk bar, also when the scheduler releases a reminder a person queued in quiet hours); `approval` when a person hands the conversation back (`conversation.release`): the person lets the journey go on, and a policy paid for while the person held the conversation is issued then. The message text is never sent. |
+| `actor_role` | The signed-in console role, mapped: admin to `administrator`, operator to `operations`, reviewer to `compliance`, viewer to `read-only`. With console sign-in off, or for a queued reminder the scheduler releases, `operations`. |
 
-Record id: the reference, the action and the time, so each action is its own fact.
+A person who resolves, reopens or writes a note on a grievance ticket on the console
+(`POST /api/console/grievances/{id}`, `grievance.update_grievance`) sends `takeover`: the person handles
+the complaint by hand. Nothing says whether the outcome of the renewal was changed, so it is not sent
+as `correction`. The note is never sent.
+
+Record id: the reference, the action and the time (plus the reminder's number for a reminder, or the
+ticket for a grievance), so each action is its own fact. A reminder from the scheduler is no person's
+action and sends none.
+
+### `case.reopened`
+
+Sent when a complaint opens a grievance ticket (`grievance.open_grievance`, RR-75) on a renewal that
+had finished: the policy was issued, or the renewal was closed. The complaint hands the conversation to
+a person and the renewal stays `issued` (or `closed`), so without this event the collector would keep
+the hours credited for a case a person now has to handle.
+
+| Field | Where it comes from |
+|---|---|
+| `case_key` | See "Keys". |
+| `reason` | `complaint`. |
+
+Record id: the reference, `complaint`, the ticket's id and the time it was opened. `occurred_at`: the
+time the ticket was opened. Once per ticket: a second complaint while the ticket is open is noted on
+that ticket and sends nothing; a complaint after the ticket was resolved opens a new ticket and sends a
+new `case.reopened`. A complaint while the renewal is still under way sends no `case.reopened`: the
+hand-off is reported as `renewal.closed` (`handed_to_person`), and the renewal can then finish only
+after a person hands it back, so it is reported with a person. The complaint text is never sent.
 
 ### Not sent by this product
 
 * `renewal.reversed`: the product has no cancellation, refund or "recorded in error" step.
-* `case.reopened`: a finished renewal is never reopened here.
-* The actions `correction` and `approval`, the roles `finance` and `dealer`, the basis `paid`.
+* `case.reopened` with a reason other than `complaint`.
+* The action `correction`, the roles `finance` and `dealer`, the basis `paid`.
 
 ## The hold-out group
 
@@ -226,6 +278,14 @@ before. Switching `HD_EVENTS` off stops the hold-out being enforced.
 A pass stops at the first event that got no usable answer (no connection, a time-out, a 5xx), so a
 collector that is down is asked once per pass. Events are sent in the order they were stored; after a
 retry a later event can arrive before an earlier one.
+
+**A slow collector holds nothing else up.** The demo seeder holds the product clock at past moments
+while it builds the book, under a lock that the scheduler's tick and a demo reset also take. The sender
+takes that lock only for its own short database work (taking the next row, recording an answer), so the
+times it writes are real ones, and never while it waits for the collector. While a reset runs, the pass
+stops taking rows; an answer that arrives during a reset is recorded when the reset is over (it waits up
+to 10 seconds; after that the row keeps its two-minute lease and is sent again, and the collector
+answers 200, duplicate).
 
 The log names the event, its id and the answer code. It never holds an event body, a key or the
 credential.
