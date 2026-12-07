@@ -30,6 +30,7 @@ EXPECTED = {
     ("GET", "/auth/hd/callback"): "open",
     ("POST", "/auth/hd/backchannel-logout"): "open",
     ("GET", "/auth/hd/logout"): "open",
+    ("POST", "/auth/hd/logout"): "open",
     ("POST", "/api/auth/logout"): "viewer",
     ("GET", "/api/console/summary"): "viewer",
     ("GET", "/api/console/renewals"): "viewer",
