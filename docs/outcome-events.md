@@ -121,7 +121,7 @@ Sent when the policy is issued (`app/policy/issue.py`, `issue_policy`).
 | `basis` | `issued` |
 | `person_involved` | See "Was a person involved". |
 | `net_premium_inr`, `total_premium_inr` | The `net` and `total` lines of the issued policy's premium. Left out when zero. |
-| `days_after_end_date` | Whole days from the old policy's end date to the issue date. Left out when the policy was issued before the end date. |
+| `days_after_end_date` | Whole days from the old policy's end date to the issue date. Left out when the policy was issued before the end date, or more than 400 days after it (the contract's range is -400 to 400). |
 | `payment_confirmed_by` | `gateway`: a policy is issued only for a payment the payment provider confirmed. |
 
 Record id: the platform renewal reference, so one renewal has one `renewal.completed` id.

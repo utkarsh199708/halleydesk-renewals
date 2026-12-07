@@ -112,7 +112,7 @@ _RULES: dict[str, dict[str, tuple[bool, Any]]] = {
         "policy_key": (True, _key), "closed_by": (True, _among("whatsapp", "voice", "customer_process")),
         "completed_at": (True, _stamp), "basis": (True, _among("issued", "paid")), "person_involved": (True, _flag),
         "net_premium_inr": (False, _rupees), "total_premium_inr": (False, _rupees),
-        "days_after_end_date": (False, _whole),
+        "days_after_end_date": (False, lambda value: _whole(value) and -400 <= value <= 400),
         "payment_confirmed_by": (False, _among("gateway", "insurer", "staff")),
     },
     "renewal.closed": {
@@ -1132,6 +1132,27 @@ def test_a_policy_issued_after_its_end_date_says_how_many_days_after(
     completed = stored_events(conn)[1]
     assert completed["event_name"] == "renewal.completed" and completed["data"]["days_after_end_date"] == 7
     assert sender.send_due()["delivered"] == 3 and events_on.refusals == []
+
+
+def test_days_after_end_date_stays_inside_the_contracts_range(conn: Any, events_on: Collector, renewal_record: Any) -> None:
+    def completed(days: int) -> dict[str, Any]:
+        return contract.build("renewal.completed", TENANT, ROHAN_REF, clock.now(), {
+            "policy_key": "ab" * 32, "closed_by": "whatsapp", "completed_at": clock.iso(), "basis": "issued",
+            "person_involved": False, "days_after_end_date": days})
+
+    assert [contract.problems(completed(days)) for days in (-400, 0, 400)] == [[], [], []]
+    assert contract.problems(completed(401)) == ["data.days_after_end_date"]
+    assert contract.problems(completed(-401)) == ["data.days_after_end_date"]
+
+    # A renewal issued more than 400 days after its end date is still reported, without the count of days:
+    # the collector refuses the count, and works lateness out itself from completed_at and the end date.
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    very_late = clock.now() + timedelta(days=30 + 401)  # the policy ends 30 days from today
+    with db.transaction(conn):
+        hd_events.on_policy_issued(conn, renewal_id, {"issued_at": clock.iso(very_late), "premium": {"net": 10000}})
+    assert stored_names(conn) == ["renewal.assigned", "renewal.completed", "case.finished"]
+    assert "days_after_end_date" not in stored_events(conn)[1]["data"]
+    assert sender.send_due() == {"delivered": 3, "failed": 0, "retry": 0} and events_on.refusals == []
 
 
 # ==========================================================================================================

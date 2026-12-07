@@ -386,8 +386,9 @@ def on_policy_issued(conn: Any, renewal_id: int, policy: Mapping[str, Any]) -> N
                 "person_involved": _person_involved(conn, int(renewal_id)),
                 "net_premium_inr": premium.get("net") if premium.get("net") else None,
                 "total_premium_inr": premium.get("total") if premium.get("total") else None,
-                # Left out when the policy was issued before the old one ended.
-                "days_after_end_date": days_after if days_after >= 0 else None,
+                # Left out when the policy was issued before the old one ended, or later than the contract's
+                # range allows (the collector works lateness out itself from completed_at and the end date).
+                "days_after_end_date": days_after if 0 <= days_after <= contract.DAYS_AFTER_END_DATE[1] else None,
                 "payment_confirmed_by": "gateway",  # a policy is issued only for a payment the provider confirmed
             })
         else:
