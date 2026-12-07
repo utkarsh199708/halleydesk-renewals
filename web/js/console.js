@@ -139,6 +139,7 @@ const el = {
   panels: {
     "tab-renewals": document.getElementById("tab-renewals"),
     "tab-integration": document.getElementById("tab-integration"),
+    "tab-pilot": document.getElementById("tab-pilot"),
     "tab-audit": document.getElementById("tab-audit"),
   },
 };
