@@ -13,10 +13,12 @@ The code: `app/auth/shared.py` (this product's rules), `app/api/hd_sign_in.py` (
 1. Ask the platform team for the `renewals` client secret of the identity service, and for the tenant
    alias of the tenant this deployment serves (for the demo: `demo-motors`).
 2. Link that alias to this deployment's own tenant in `app/data/tenants.json`, with the
-   `halley_desk_tenant` field. The demo tenant already has it:
+   `hd_tenant_id` key. The demo tenant already has it:
    ```json
-   "demo": { ..., "halley_desk_tenant": "demo-motors" }
+   "demo": { ..., "hd_tenant_id": "demo-motors", ... }
    ```
+   The value is 2 to 63 small letters, digits or hyphens, and does not start with a hyphen. It is the
+   one key that names a tenant's Halley Desk tenant: outcome events (X-10) read the same key.
 3. Give existing users their email addresses (see "Existing users" below), so they keep their own
    user when they first sign in with Halley Desk.
 4. Set the settings below and restart. The app refuses to start, with a message naming the problem, when
@@ -81,14 +83,14 @@ database. The identity service tells the console which tenant a person belongs t
 thing that decides it:
 
 - A person is let in only when their tenant is one this deployment holds: a registry tenant whose
-  `halley_desk_tenant` names it. When the deployment is pinned (`RENEWALS_TENANT_ID`), only the pinned
+  `hd_tenant_id` names it. When the deployment is pinned (`RENEWALS_TENANT_ID`), only the pinned
   tenant is held. Anyone else is refused ("wrong tenant").
 - The session's tenant is the person's tenant. The `X-Tenant-ID` header is ignored on every address
   for a Halley Desk session: the app replaces it with the session's tenant before anything else reads it.
   A session cookie names its tenant and is only looked up in that tenant's own database.
 - `HD_SSO_TENANT` names this deployment's own tenant (the pinned one, otherwise `demo`), as the
   identity service calls it. The app refuses to start when it does not match that tenant's
-  `halley_desk_tenant`. It does not narrow who can sign in on a deployment that is not pinned: to serve
+  `hd_tenant_id`. It does not narrow who can sign in on a deployment that is not pinned: to serve
   one tenant only, pin the deployment.
 - With `RENEWALS_DATABASE_URL` set (one shared PostgreSQL database), the app refuses to start with
   `HD_SSO=on` unless the deployment is pinned, because the tenants would not each have their own database.

@@ -15,7 +15,7 @@ edited here. This module is what Renewals builds around it, following the helper
   tenant. Any ``X-Tenant-ID`` header the browser sent is dropped before the tenant is chosen.
 
 The tenants. ``app/data/tenants.json`` links a registry tenant to the identity service's tenant with
-the optional field ``halley_desk_tenant`` (``demo`` is linked to ``demo-motors``). A tenant this
+the optional key ``hd_tenant_id`` (``demo`` is linked to ``demo-motors``). A tenant this
 deployment holds is a linked tenant of the registry; on a deployment pinned with ``RENEWALS_TENANT_ID``,
 only the pinned one. ``HD_SSO_TENANT`` must name the identity service's tenant of the deployment's own
 tenant (the pinned one, else ``demo``): start-up refuses any other value. It does not narrow who may
@@ -196,7 +196,7 @@ def check_deployment(settings: hd_sso.Settings) -> None:
         linked = f"linked to {own_alias}" if own_alias else "not linked to a Halley Desk tenant"
         raise ConfigError(
             f"Refusing to start: HD_SSO_TENANT is {settings.tenant}, but this deployment's own tenant {own} is "
-            f"{linked} (halley_desk_tenant in app/data/tenants.json)."
+            f"{linked} ({tenancy.HD_TENANT_KEY} in app/data/tenants.json)."
         )
     if (os.environ.get("RENEWALS_DATABASE_URL") or "").strip() and not tenancy.pinned_tenant_id():
         raise ConfigError(

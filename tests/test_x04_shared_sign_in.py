@@ -325,13 +325,41 @@ def test_the_token_tenant_is_accepted_only_when_this_deployment_holds_it(fake, t
         ours._identity(_claims(tenant="demo-motors"))
 
 
-def test_the_registry_link_must_be_an_alias_named_once(monkeypatch) -> None:
+def _registry_with(monkeypatch, tenant_id: str, **keys) -> None:
     registry = tenancy._registry()
-    broken = {**registry, "tenants": {**registry["tenants"],
-                                      "cedar-auto": {**registry["tenants"]["cedar-auto"], "halley_desk_tenant": "demo-motors"}}}
-    monkeypatch.setattr(tenancy, "_registry", lambda: broken)
+    changed = {**registry, "tenants": {**registry["tenants"], tenant_id: {**registry["tenants"][tenant_id], **keys}}}
+    monkeypatch.setattr(tenancy, "_registry", lambda: changed)
+
+
+def test_the_registry_link_must_be_an_alias_named_once(monkeypatch) -> None:
+    _registry_with(monkeypatch, "cedar-auto", hd_tenant_id="demo-motors")
     with pytest.raises(ValueError):
         tenancy.halley_desk_tenants()
+
+
+def test_the_registry_names_the_halley_desk_tenant_with_one_key(monkeypatch) -> None:
+    """``hd_tenant_id`` is the one registry key for a tenant's Halley Desk tenant: outcome events (X-10)
+    read the same key, with the same rule for its value. No second key is read."""
+    assert tenancy.HD_TENANT_KEY == "hd_tenant_id"
+    rows = tenancy._registry()["tenants"]
+    assert rows["demo"]["hd_tenant_id"] == "demo-motors"
+    assert not any("halley_desk_tenant" in row for row in rows.values())
+    assert tenancy.halley_desk_tenants() == {"demo-motors": "demo"}
+    _registry_with(monkeypatch, "cedar-auto", halley_desk_tenant="sample-cedar")  # the old key links nothing
+    assert tenancy.halley_desk_tenants() == {"demo-motors": "demo"}
+    _registry_with(monkeypatch, "cedar-auto", hd_tenant_id="sample-cedar")
+    assert tenancy.halley_desk_tenants() == {"demo-motors": "demo", "sample-cedar": "cedar-auto"}
+
+
+@pytest.mark.parametrize("value", ["a", "", "-sample", "Sample-Cedar", "sample_cedar", "s" * 64, 7, ["sample-cedar"]])
+def test_the_registry_link_follows_the_rule_for_a_halley_desk_tenant_id(monkeypatch, value) -> None:
+    """Two to 63 small letters, digits or hyphens, not starting with a hyphen."""
+    _registry_with(monkeypatch, "cedar-auto", hd_tenant_id=value)
+    with pytest.raises(ValueError) as refused:
+        tenancy.halley_desk_tenants()
+    assert "hd_tenant_id" in str(refused.value)
+    _registry_with(monkeypatch, "cedar-auto", hd_tenant_id="s" * 63)
+    assert tenancy.halley_desk_tenants()["s" * 63] == "cedar-auto"
 
 
 # ------------------------------------------------------------------------------------- signing in
