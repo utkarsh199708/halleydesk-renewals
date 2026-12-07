@@ -363,6 +363,9 @@ def check_startable(settings: Settings | None = None) -> Settings:
             f"Refusing to start: RENEWALS_PRICE_SOURCE is {source!r}. Only 'demo' runs in this build: the v2.0 clients "
             "exist (app/v2) but the engine is not wired to them yet (docs/v2-adapter-contract.md, section 10). Unset it."
         )
+    from app.hd_events.settings import check_settings as check_outcome_events  # X-10: nothing to check while off
+
+    check_outcome_events()
     return settings
 
 

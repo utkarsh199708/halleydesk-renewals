@@ -46,7 +46,7 @@ import weakref
 from datetime import timedelta
 from typing import Any
 
-from app import audit, clock, db
+from app import audit, clock, db, hd_events
 from app.channel import templates
 from app.engine import cards, consent, grievance, registry, state
 from app.engine import send as outbound
@@ -181,6 +181,7 @@ def raise_handoff(
         (reason, clock.iso(), handoff_summary(conn, renewal, reason), renewal_id),
     )
     audit.record(conn, renewal_id, actor, "handoff_raised", {"reason": reason})
+    hd_events.on_handed_to_person(conn, renewal_id)  # X-10
     paused = _pause_pay_link(conn, renewal, actor, reason)
     outbound.push_status(conn, renewal_id, "needs_person", {"reason": reason})
     if not notify_owner:
@@ -239,6 +240,7 @@ def close_renewal(conn: sqlite3.Connection, renewal_id: int, reason: str, actor:
             {"payment_id": payment["id"], "amount": payment["amount"], "reason": reason},
         )
     outbound.push_status(conn, renewal_id, "closed", {"reason": reason})
+    hd_events.on_renewal_closed(conn, renewal_id, reason)  # X-10
     reply = cards.closure_message(reason, cards.language_of(renewal)) if actor == "owner" else None
     if reply is not None:
         outbound.send(conn, renewal_id, reply)
@@ -259,6 +261,7 @@ def opt_out(conn: sqlite3.Connection, renewal_id: int, text: str = "") -> bool:
         (clock.iso(), " ".join(str(text or "").split())[:200], renewal_id),
     )
     audit.record(conn, renewal_id, "owner", "opted_out", {})
+    hd_events.on_opted_out(conn, renewal_id)  # X-10
     outbound.send(
         conn, renewal_id, cards.opt_out_confirmation(renewal, cards.language_of(renewal)),
         purpose=outbound.OPT_OUT_CONFIRMATION,
@@ -1202,7 +1205,9 @@ def takeover(renewal_id: int, operator: str = "operator") -> dict[str, Any]:
                 )
                 _pause_pay_link(conn, renewal, "operator", REASON_TAKEOVER)
                 outbound.push_status(conn, renewal_id, "needs_person", {"reason": REASON_TAKEOVER})
+                hd_events.on_handed_to_person(conn, renewal_id)  # X-10
             audit.record(conn, renewal_id, "operator", "operator_takeover", {"operator": str(operator or "operator")[:80]})
+            hd_events.on_person_action(conn, renewal_id, "takeover")  # X-10
             return {"ok": True, "renewal_id": renewal_id, "handled_by": "operator", "was_already_with_a_person": already}
     finally:
         conn.close()
@@ -1277,6 +1282,8 @@ def operator_reply(renewal_id: int, text: str) -> dict[str, Any]:
                     (REASON_TAKEOVER, clock.iso(), handoff_summary(conn, renewal, REASON_TAKEOVER), renewal_id),
                 )
                 audit.record(conn, renewal_id, "operator", "operator_takeover", {"operator": "operator", "by": "reply"})
+                hd_events.on_handed_to_person(conn, renewal_id)  # X-10
+                hd_events.on_person_action(conn, renewal_id, "takeover")  # X-10
                 _pause_pay_link(conn, renewal, "operator", REASON_TAKEOVER)
                 outbound.push_status(conn, renewal_id, "needs_person", {"reason": REASON_TAKEOVER})
 
@@ -1297,6 +1304,7 @@ def operator_reply(renewal_id: int, text: str) -> dict[str, Any]:
                 conn, renewal_id, "operator", "operator_reply",
                 {"message_id": outcome.message_id, "text_sent": text_sent, "template_name": template_name},
             )
+            hd_events.on_person_action(conn, renewal_id, "manual_message")  # X-10
             reason = None
             if not text_sent:
                 reason = (

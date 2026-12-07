@@ -25,11 +25,11 @@ import re
 from datetime import date
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import ai, audit, clock, db, metrics, runtime
+from app import ai, audit, clock, db, hd_events, metrics, runtime
 from app.api import health
 from app.config import get_settings
 from app.engine import conversation, pause, reminders, rm_route
@@ -536,6 +536,11 @@ class ReplyBody(BaseModel):
     text: str = Field(default="", max_length=2000)
 
 
+def _acting_role(request: Request) -> str | None:
+    """The console role of the signed-in user, or None while sign-in is off (X-10)."""
+    return getattr(getattr(request.state, "auth_user", None), "role", None)
+
+
 def _require_conversation(renewal_id: RenewalId) -> None:
     conn = db.connect()
     try:
@@ -545,10 +550,11 @@ def _require_conversation(renewal_id: RenewalId) -> None:
 
 
 @router.post("/conversations/{renewal_id}/takeover")
-def takeover(renewal_id: RenewalId) -> dict[str, Any]:
+def takeover(renewal_id: RenewalId, request: Request) -> dict[str, Any]:
     """A person takes the conversation; the assistant goes silent."""
     _require_conversation(renewal_id)
-    return conversation.takeover(renewal_id, "operator")
+    with hd_events.acting_as(_acting_role(request)):  # X-10
+        return conversation.takeover(renewal_id, "operator")
 
 
 @router.post("/conversations/{renewal_id}/release")
@@ -559,10 +565,11 @@ def release(renewal_id: RenewalId) -> dict[str, Any]:
 
 
 @router.post("/conversations/{renewal_id}/reply")
-def reply(renewal_id: RenewalId, body: ReplyBody) -> dict[str, Any]:
+def reply(renewal_id: RenewalId, body: ReplyBody, request: Request) -> dict[str, Any]:
     """A person's message to the owner. Reports whether it was sent, or only the follow-up template."""
     _require_conversation(renewal_id)
-    return _scrub(conversation.operator_reply(renewal_id, body.text))
+    with hd_events.acting_as(_acting_role(request)):  # X-10
+        return _scrub(conversation.operator_reply(renewal_id, body.text))
 
 
 # --------------------------------------------------------------------------

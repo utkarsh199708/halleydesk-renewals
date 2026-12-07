@@ -156,4 +156,8 @@ def issue_policy(conn: sqlite3.Connection, payment_id: int) -> dict[str, Any]:
         conn, payment["renewal_id"], "system", "policy_issued",
         {"policy_id": policy_id, "policy_number": number, "insurer_code": insurer_code},
     )
-    return get_policy(conn, policy_id)  # type: ignore[return-value]
+    issued = get_policy(conn, policy_id)
+    from app import hd_events  # X-10: reported once per renewal; does nothing while HD_EVENTS is off
+
+    hd_events.on_policy_issued(conn, payment["renewal_id"], issued or {})
+    return issued  # type: ignore[return-value]

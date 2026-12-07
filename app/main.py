@@ -159,9 +159,21 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
             runner.start()
             log.info("The reminder scheduler is on: one tick every %s seconds.", runner.interval)
         app.state.scheduler = runner
+        events_sender = None  # X-10: the outcome-event sender, only while HD_EVENTS is on
+        from app import hd_events
+
+        if hd_events.enabled():
+            from app.hd_events.sender import Runner as EventsRunner
+
+            events_sender = EventsRunner()
+            events_sender.start()
+            log.info("Outcome events are on: the outbox is sent every %s seconds.", events_sender.interval)
+        app.state.hd_events_sender = events_sender
         try:
             yield
         finally:
+            if events_sender is not None:
+                await events_sender.stop()
             if runner is not None:
                 await runner.stop()
             if warm_assistant:
