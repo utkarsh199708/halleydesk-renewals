@@ -47,6 +47,17 @@ The identity service must know the console's addresses for the `renewals` client
 (`<HD_SSO_PUBLIC_URL>/login`), and the back-channel sign-out address
 `<HD_SSO_PUBLIC_URL>/auth/hd/backchannel-logout`.
 
+### The access code
+
+With `HD_SSO=on` the access code (`RENEWALS_ACCESS_CODE`) is not checked. `HD_SSO=on` needs
+`RENEWALS_AUTH=on`, and with the console sign-in on the access gate (`AccessGateMiddleware` in
+`app/security.py`) hands every request to the sign-in gate (`app/auth/gate.py`) and never looks at the
+code or its cookie. That is how `RENEWALS_AUTH=on` already worked before X-04; the Halley Desk sign-in
+does not add the code back. The console is then protected by the sign-in and the roles alone, with or
+without `HD_SSO_ONLY=on`. Do not count on the access code as a second gate in front of the Halley Desk
+sign-in. The app still refuses to start without an access code when other machines can reach it: the
+code must be set, but it opens nothing and is not needed to reach the sign-in.
+
 ## The four addresses
 
 | Address | What it does |
@@ -167,8 +178,12 @@ is audited (`auth_user_email_set`) without the address itself.
 
 Migration `0149_auth_users_halley_desk` adds `email` and `hd_sub` to `auth_users` (with a unique index on
 `hd_sub`) and adds the `hd_sessions` table. It is in `migrations/` for `python -m app.storage.migrate`,
-and the app also applies it itself at start-up (`app/auth/store.py`), so it works whichever runs first.
-It is recorded once in `schema_migrations` either way. It only adds; nothing is removed or rewritten.
+and the app also applies it itself (`ensure_schema` in `app/auth/store.py`), so it works whichever runs
+first. The app does not apply it at start-up. It applies it to a tenant's database on the first
+`ensure_schema` call for that database: the first time the console sign-in or the Halley Desk sign-in
+reads or writes users or sessions there. Each tenant has its own database, so a tenant nobody has used
+since the change gets it then, not before. It is recorded once in `schema_migrations` either way. It
+only adds; nothing is removed or rewritten.
 
 ## The helper
 
@@ -195,7 +210,6 @@ the new files from the platform and record their new digests in `tests/test_x04_
 - PostgreSQL: the migration and the session table were run on SQLite only.
 - Several app instances: the check claim (`claimed_until`) keeps two requests from checking the same
   session at once within one database, but was not tested across processes.
-- `HD_SSO_ONLY=on` with the access code: the access code gate is unchanged and still applies in front of
-  the console.
+- A second gate in front of the Halley Desk sign-in: there is none. See "The access code" above.
 - A tenant other than the demo tenant linked in `app/data/tenants.json`: only `demo` is linked. The
   tests link a second tenant for themselves.
