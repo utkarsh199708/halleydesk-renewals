@@ -1232,6 +1232,7 @@ def release(renewal_id: int) -> dict[str, Any]:
                 (renewal_id,),
             )
             audit.record(conn, renewal_id, "operator", "operator_release", {"reason": renewal["handoff_reason"]})
+            hd_events.on_person_action(conn, renewal_id, "approval")  # X-10: a person handed it back
         result: dict[str, Any] = {"ok": True, "renewal_id": renewal_id, "handled_by": "assistant"}
         issued = _issue_held_policy(conn, renewal_id)
         if issued is not None:

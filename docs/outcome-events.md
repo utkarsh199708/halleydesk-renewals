@@ -88,8 +88,10 @@ Record id: the platform renewal reference. `occurred_at`: the time of the import
 
 ### `renewal.contacted`
 
-Sent when the first reminder goes out (`app/engine/reminders.py`, `deliver`). Later reminders send
-nothing. An owner who writes in before any reminder gets no `renewal.contacted`.
+Sent when the first reminder goes out (`app/engine/reminders.py`, `deliver`), whoever sends it. Later
+reminders send no `renewal.contacted`. An owner who writes in before any reminder gets no
+`renewal.contacted`. A reminder a person sends from the console is also a `case.person_action` (see
+below).
 
 | Field | Where it comes from |
 |---|---|
@@ -108,7 +110,7 @@ Sent when the policy is issued (`app/policy/issue.py`, `issue_policy`).
 | `closed_by` | `whatsapp` |
 | `completed_at` | The new policy's `issued_at`. |
 | `basis` | `issued` |
-| `person_involved` | True when a person took the conversation over or wrote to the owner (audit rows `operator_takeover`, `operator_reply`): the same rule as the renewed-policy write-back. |
+| `person_involved` | See "Was a person involved". |
 | `net_premium_inr`, `total_premium_inr` | The `net` and `total` lines of the issued policy's premium. Left out when zero. |
 | `days_after_end_date` | Whole days from the old policy's end date to the issue date. Left out when the policy was issued before the end date. |
 | `payment_confirmed_by` | `gateway`: a policy is issued only for a payment the payment provider confirmed. |
@@ -160,31 +162,47 @@ Sent when the renewal reaches one of its two final states.
 | `case_type` | `renewal_followup` |
 | `finished_at` | The policy's `issued_at`, or the time the renewal was closed. |
 | `outcome` | `done` when the policy was issued; `closed` when the owner closed the renewal. `rejected` is never sent. |
-| `person_involved` | As for `renewal.completed`. |
+| `person_involved` | See "Was a person involved". |
 | `corrected` | Always `false`: the product has no step in which a person corrects a finished renewal. |
 | `started_at` | The time of the first reminder (the stored `renewal.contacted`). Left out when there was none. |
 
 Record id: the platform renewal reference. An opt-out or a hand-off does not finish the case: the
 renewal stays open in the product.
 
+### Was a person involved
+
+`person_involved` in `renewal.completed` and `case.finished` is this product's own rule for events
+(`hd_events._person_involved`). A case reported with no person counts toward hours saved, so the rule
+is strict: it is true when
+
+* any audit row of the renewal was written by a person in the console (actor `operator`): taking the
+  conversation over, writing to the owner, handing the conversation back (`operator_release`), a
+  reminder sent or queued from the console (single or bulk), a refused attempt, a grievance acted on,
+  a pre-issue check cleared; or
+* the conversation was ever handed to a person (`handoff_raised`, whoever asked for one).
+
+A conversation held by a person cannot reach a policy until a person hands it back, so every renewal
+that went to a person is reported with a person. The renewed-policy write-back to the platform
+(`app/v2/builders.py`, `PERSON_ACTIONS`) keeps its own, narrower rule; this change does not touch it.
+
 ### `case.person_action`
 
-Sent when a person acts on the conversation from the console (`conversation.takeover`,
-`conversation.operator_reply`).
+Sent when a person acts on the case from the console.
 
 | Field | Where it comes from |
 |---|---|
 | `case_key` | See "Keys". |
-| `action` | `takeover` when a person takes the conversation; `manual_message` when a person writes to the owner. The message text is never sent. |
-| `actor_role` | The signed-in console role, mapped: admin to `administrator`, operator to `operations`, reviewer to `compliance`, viewer to `read-only`. With console sign-in off, `operations`. |
+| `action` | `takeover` when a person takes the conversation (`conversation.takeover`, or a reply that takes it over); `manual_message` when a person writes to the owner (`conversation.operator_reply`) or sends a reminder from the console (the button or the bulk bar, also when the scheduler releases a reminder a person queued in quiet hours); `approval` when a person hands the conversation back (`conversation.release`): the person lets the journey go on, and a policy paid for while the person held the conversation is issued then. The message text is never sent. |
+| `actor_role` | The signed-in console role, mapped: admin to `administrator`, operator to `operations`, reviewer to `compliance`, viewer to `read-only`. With console sign-in off, or for a queued reminder the scheduler releases, `operations`. |
 
-Record id: the reference, the action and the time, so each action is its own fact.
+Record id: the reference, the action and the time (plus the reminder's number for a reminder), so each
+action is its own fact. A reminder from the scheduler is no person's action and sends none.
 
 ### Not sent by this product
 
 * `renewal.reversed`: the product has no cancellation, refund or "recorded in error" step.
 * `case.reopened`: a finished renewal is never reopened here.
-* The actions `correction` and `approval`, the roles `finance` and `dealer`, the basis `paid`.
+* The action `correction`, the roles `finance` and `dealer`, the basis `paid`.
 
 ## The hold-out group
 

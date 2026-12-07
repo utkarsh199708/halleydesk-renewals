@@ -507,14 +507,15 @@ def rm_notifications() -> dict[str, Any]:
 
 
 @router.post("/renewals/{renewal_id}/remind")
-def remind(renewal_id: RenewalId) -> dict[str, Any]:
+def remind(renewal_id: RenewalId, request: Request) -> dict[str, Any]:
     """Send the next reminder as the operator. A refusal is a normal answer: ``sent`` false with the reason."""
     conn = db.connect()
     try:
         _require(conn, renewal_id)
     finally:
         conn.close()
-    result = reminders.send_reminder(renewal_id, "operator")
+    with hd_events.acting_as(_acting_role(request)):  # X-10: a reminder sent by a person is that person's action
+        result = reminders.send_reminder(renewal_id, "operator")
     _notify_if_held(renewal_id, result.reason)
     if result.sent:
         from app import ai
@@ -558,10 +559,11 @@ def takeover(renewal_id: RenewalId, request: Request) -> dict[str, Any]:
 
 
 @router.post("/conversations/{renewal_id}/release")
-def release(renewal_id: RenewalId) -> dict[str, Any]:
+def release(renewal_id: RenewalId, request: Request) -> dict[str, Any]:
     """Hand the conversation back to the assistant."""
     _require_conversation(renewal_id)
-    return conversation.release(renewal_id)
+    with hd_events.acting_as(_acting_role(request)):  # X-10
+        return conversation.release(renewal_id)
 
 
 @router.post("/conversations/{renewal_id}/reply")
@@ -618,7 +620,7 @@ class BulkRemindBody(BaseModel):
 
 
 @router.post("/reminders/bulk")
-def remind_bulk(body: BulkRemindBody) -> dict[str, Any]:
+def remind_bulk(body: BulkRemindBody, request: Request) -> dict[str, Any]:
     """Send the next reminder to each selected renewal, one at a time, each through the same gate as a single send.
 
     A refusal is a normal per-row answer (``sent`` false with the reason). Nothing here skips opt-out,
@@ -635,7 +637,8 @@ def remind_bulk(body: BulkRemindBody) -> dict[str, Any]:
         if found is None:
             results.append({"renewal_id": renewal_id, "owner_name": None, "sent": False, "reason": "There is no such renewal."})
             continue
-        outcome = reminders.send_reminder(renewal_id, "operator")
+        with hd_events.acting_as(_acting_role(request)):  # X-10
+            outcome = reminders.send_reminder(renewal_id, "operator")
         _notify_if_held(renewal_id, outcome.reason)
         results.append(
             {"renewal_id": renewal_id, "owner_name": found["owner_name"], "sent": bool(outcome.sent), "reason": outcome.reason}
