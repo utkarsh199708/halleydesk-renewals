@@ -937,8 +937,11 @@ def test_placeholder_page_for_a_screen_that_is_not_built_yet():
 
     response = _page("no-such-screen.html", "Owner's <phone>")
     html = response.body.decode("utf-8")
-    assert BANNER in html and "not built yet" in html
+    assert BANNER in html  # the placeholder still carries the demo banner
+    # RR-191: a buyer never reads "not built yet"; the page says it is unavailable for now.
+    assert "temporarily unavailable" in html and "not built yet" not in html
     assert "Owner&#x27;s &lt;phone&gt;" in html  # the title is escaped
+    assert "Owner's <phone>" not in html
     assert "markReady()" in html
 
 
