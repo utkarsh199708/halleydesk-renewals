@@ -1,0 +1,31 @@
+/* Room for the Halley Desk top bar (X-07) on the console's full-height pages.
+
+   Linked only on a page that shows the bar (app/auth/topbar.py), after hd-topbar.css, so with the
+   shared sign-in off, or for anyone not signed in with Halley Desk, nothing here applies.
+   hd-topbar.css itself is the platform's copy and is never edited here. */
+
+/* The console fills the window (100vh) and scrolls inside: with the bar above it, the page becomes a
+   column so the console takes what is left instead of being pushed below the window. */
+.console-page {
+  display: flex;
+  flex-direction: column;
+}
+
+.console-page > .console-shell {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+/* The split view and the phone are columns already: the bar keeps its own height there. */
+.hd-topbar {
+  flex: none;
+}
+
+/* The demo banner sticks to the top above the page (z-index 80). The open product list must be drawn
+   over it, so the bar comes forward while the list is open, and only then (a closed bar scrolls away
+   under the banner as before). */
+.hd-topbar:has(details[open]) {
+  position: relative;
+  z-index: 85;
+}
