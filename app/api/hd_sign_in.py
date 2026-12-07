@@ -8,14 +8,18 @@
 They are open in ``app/auth/roles.py``: the person is not signed in yet, and the back-channel address is
 called by the identity service, not a browser, so it sits outside the sign-in and CSRF checks. Every answer
 carries ``Cache-Control: no-store``. A person who signed in but may not come in sees a plain page that says
-why, with a link to sign out. The product logic is in ``app/auth/shared.py``; the helper is ``app/auth/hd_sso.py``.
+why, with a link to sign out. An error nobody planned for in the callback is answered with a plain page
+too (500), and the state cookie is deleted as for a refusal; the log names the kind of error and where it
+was raised, never its text. The product logic is in ``app/auth/shared.py``; the helper is ``app/auth/hd_sso.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import traceback
 from html import escape
+from pathlib import PurePath
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Request
@@ -27,6 +31,10 @@ router = APIRouter()
 log = logging.getLogger("renewals.shared_sign_in")
 
 _NO_STORE = {"Cache-Control": "no-store"}
+_UNEXPECTED = (
+    "Something went wrong in Ria Renewals while signing you in, and you are not signed in. Try again. "
+    "If it happens again, tell your administrator."
+)
 _PAGE = """<!doctype html>
 <html lang="en">
 <head>
@@ -59,6 +67,13 @@ def _page(title: str, message: str, status_code: int, *, sign_out: bool = False)
         links.append(f'<a href="{hd_sso.LOGOUT_PATH}">Sign out of Halley Desk</a>')
     body = _PAGE.format(title=escape(title), message=escape(message), links=" &middot; ".join(links))
     return HTMLResponse(body, status_code=status_code, headers=_NO_STORE)
+
+
+def _where(error: BaseException) -> str:
+    """Where an error was raised: file, line and function of its last frames, innermost first. Never
+    the error's own text, which could carry part of a token or of the identity service's answer."""
+    frames = traceback.extract_tb(error.__traceback__)[-4:]
+    return " < ".join(f"{PurePath(frame.filename).name}:{frame.lineno} in {frame.name}" for frame in reversed(frames))
 
 
 def _secure() -> bool:
@@ -108,6 +123,10 @@ async def hd_callback(request: Request) -> Response:
     except hd_sso.SsoError as error:
         log.warning("Could not finish a Halley Desk sign-in: %s", error)
         response = _page("Halley Desk sign-in", shared.NOT_REACHED, 503)
+    except Exception as error:  # anything else: the same page, no-store and state-cookie cleanup
+        log.error("A Halley Desk sign-in stopped on an unexpected error: %s at %s", type(error).__name__,
+                  _where(error))
+        response = _page("Halley Desk sign-in", _UNEXPECTED, 500)
     else:
         response = RedirectResponse(result.return_to, status_code=303, headers=_NO_STORE)
         response.set_cookie(shared.SESSION_COOKIE, cookie, max_age=shared.MAX_SECONDS, path="/",

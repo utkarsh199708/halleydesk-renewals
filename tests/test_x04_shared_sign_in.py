@@ -426,6 +426,46 @@ def test_a_callback_without_the_state_cookie_is_refused_and_the_cookie_is_cleare
     assert in_tenant("demo", "SELECT * FROM hd_sessions") == []
 
 
+@pytest.mark.parametrize("where", ["finish_sign_in", "the helper"])
+def test_an_unexpected_error_in_the_callback_still_clears_the_state_cookie(hd, monkeypatch, caplog, where) -> None:
+    """An error nobody planned for (a database error while the person's row is linked, say) is answered
+    like a handled refusal: a plain page, ``no-store``, the state cookie deleted, no session. The log
+    names the kind of error and where it was raised, and never the error's own text or a token."""
+    seen: dict = {}
+
+    def broken(*args, **kwargs):
+        tokens = next((a for a in args if isinstance(a, hd_sso.Tokens)), None)
+        if tokens is not None:
+            seen.update(id_token=tokens.id_token, refresh_token=tokens.refresh_token)
+        raise RuntimeError("sample-token-text-that-must-not-be-logged")
+
+    if where == "finish_sign_in":
+        monkeypatch.setattr(shared, "finish_sign_in", broken)
+    else:
+        monkeypatch.setattr(shared.RenewalsClient, "finish", broken)
+    client = TestClient(hd.app, follow_redirects=False, raise_server_exceptions=False)
+    person = hd.fake.add_person(address(), roles=["operations"], products=["renewals"])
+    with caplog.at_level("DEBUG"):
+        client, answer = sign_in(hd, person, client=client)
+    assert answer.status_code == 500
+    assert answer.headers["content-type"].startswith("text/html") and "Back to the sign-in page" in answer.text
+    assert answer.headers["cache-control"] == "no-store"
+    cookies = answer.headers.get_list("set-cookie")
+    assert any(c.startswith(hd_sso.STATE_COOKIE + "=") and "Max-Age=0" in c for c in cookies)
+    assert not any(c.startswith(shared.SESSION_COOKIE + "=") for c in cookies)
+    assert client.cookies.get(hd_sso.STATE_COOKIE) is None  # the browser has dropped it
+    assert me(client)["signed_in"] is False
+    assert in_tenant("demo", "SELECT * FROM hd_sessions") == []
+    logged = " | ".join(record.getMessage() + str(record.exc_info or "") + str(record.exc_text or "")
+                       for record in caplog.records)
+    assert "RuntimeError" in logged and "broken" in logged  # the kind of error, and where
+    assert "sample-token-text-that-must-not-be-logged" not in logged and "sample-token-text" not in answer.text
+    if where == "finish_sign_in":
+        assert seen["id_token"] and seen["refresh_token"]
+    for secret in seen.values():
+        assert secret not in logged and secret not in answer.text
+
+
 @pytest.mark.parametrize("roles", [["dealer"], ["dealer", "operations"]])
 def test_a_dealer_is_refused_with_a_clear_page(hd, roles) -> None:
     person = hd.fake.add_person(address("dealer"), roles=roles, products=["renewals"], dealer="DLR-0001")
