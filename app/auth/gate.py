@@ -75,7 +75,18 @@ def csrf_ok(scope: Scope, session: service.Session) -> bool:
 
 
 def current_session(scope: Scope) -> service.Session | None:
-    """The live session of this request's cookie, or None."""
+    """The live session of this request's cookie, or None.
+
+    A Halley Desk shared session (X-04), found by ``app.auth.shared.SharedSessionMiddleware``, comes
+    first. With ``HD_SSO_ONLY=on`` a username and password session no longer counts.
+    """
+    from app.auth import shared
+
+    hd_session = shared.session_of(scope)
+    if hd_session is not None:
+        return hd_session.as_auth_session()
+    if not shared.password_sign_in_allowed():
+        return None
     cookie = Request(scope).cookies.get(service.SESSION_COOKIE)
     if not cookie:
         return None

@@ -10,6 +10,7 @@
 const $ = (id) => document.getElementById(id);
 let csrfToken = "";
 let signedInAs = "";
+let signOutAddress = "";
 
 function show(element, text) {
   element.textContent = text || "";
@@ -61,6 +62,11 @@ async function signIn(event) {
 }
 
 async function signOut() {
+  if (signOutAddress) {
+    // A Halley Desk sign-in (X-04): sign out here and at Halley Desk, which then sends the browser back.
+    window.location.assign(signOutAddress);
+    return;
+  }
   await call("POST", "/api/auth/logout");
   window.location.assign("/login");
 }
@@ -221,7 +227,11 @@ async function showAccount(me) {
   $("signin-card").hidden = true;
   $("account-name").textContent = me.user.username;
   $("account-role").textContent = me.user.role;
-  $("account-tenant").textContent = me.user.tenant_id;
+  $("account-tenant").textContent = me.tenant || me.user.tenant_id;
+  if (me.sign_in === "halley-desk" && me.halley_desk && me.halley_desk.sign_out) {
+    signOutAddress = me.halley_desk.sign_out;
+    $("account-hd").hidden = false;
+  }
   $("account-card").hidden = false;
   const settings = await call("GET", "/api/auth/tenant-settings");
   if (settings.ok) fillSettings(settings.data);
@@ -229,7 +239,8 @@ async function showAccount(me) {
 }
 
 async function start() {
-  $("signin-form").addEventListener("submit", signIn);
+  // The password form is not on the page while only the Halley Desk sign-in is allowed (HD_SSO_ONLY).
+  if ($("signin-form")) $("signin-form").addEventListener("submit", signIn);
   $("signout-button").addEventListener("click", signOut);
   $("settings-form").addEventListener("submit", saveSettings);
   $("add-user-form").addEventListener("submit", addUser);

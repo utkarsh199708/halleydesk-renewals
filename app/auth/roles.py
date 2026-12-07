@@ -36,6 +36,12 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     # The WhatsApp webhook (RR-136): Meta cannot sign in. GET answers a verify token, POST checks X-Hub-Signature-256.
     ("GET", "/webhooks/whatsapp", OPEN),
     ("POST", "/webhooks/whatsapp", OPEN),
+    # The Halley Desk shared sign-in (X-04): the person is not signed in yet, and the identity service
+    # (not a browser) posts the back-channel logout. Each answers 404 while HD_SSO is off.
+    ("GET", "/auth/hd/login", OPEN),
+    ("GET", "/auth/hd/callback", OPEN),
+    ("POST", "/auth/hd/backchannel-logout", OPEN),
+    ("GET", "/auth/hd/logout", OPEN),
     # Viewer: read the console.
     ("POST", "/api/auth/logout", "viewer"),
     ("GET", "/api/console/summary", "viewer"),

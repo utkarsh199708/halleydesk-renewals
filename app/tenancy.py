@@ -93,6 +93,27 @@ def configured_tenant_ids() -> tuple[str, ...]:
     return tuple(_registry()["tenants"])
 
 
+_HD_TENANT_ALIAS = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def halley_desk_tenants() -> dict[str, str]:
+    """The Halley Desk sign-in's tenant alias of each registry tenant that names one (X-04).
+
+    Read from the optional ``halley_desk_tenant`` field of a registry entry; returns alias -> tenant id.
+    A tenant without the field cannot be reached by the shared sign-in. Raises ValueError for a field
+    that is not a tenant alias, or an alias that two tenants name.
+    """
+    found: dict[str, str] = {}
+    for tenant_id, row in _registry()["tenants"].items():
+        alias = row.get("halley_desk_tenant")
+        if alias is None:
+            continue
+        if not isinstance(alias, str) or not _HD_TENANT_ALIAS.fullmatch(alias) or alias in found:
+            raise ValueError("A halley_desk_tenant in the tenant registry must be a tenant alias, named by one tenant only.")
+        found[alias] = tenant_id
+    return found
+
+
 def pinned_tenant_id() -> str | None:
     """The tenant ``RENEWALS_TENANT_ID`` pins this deployment to, or None when it is not pinned."""
     return (os.environ.get("RENEWALS_TENANT_ID") or "").strip() or None

@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__, db
+from app.auth import shared as shared_sign_in
 from app.config import WEB_DIR, check_startable, get_settings
 from app.security import AccessGateMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware, new_link_generation_if_the_book_is_empty
 from app.tenancy import TenantScopeMiddleware, configured_tenant_ids, pinned_tenant_id, tenant_scope
@@ -132,6 +133,7 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     background at start-up, so the first question of a demo is not the slow one.
     """
     check_startable()
+    shared_sign_in.configure_from_env()  # X-04: HD_SSO_*; off by default, and then nothing changes
     problems: list[str] = []
 
     @asynccontextmanager
@@ -180,11 +182,13 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     app.state.problems = problems
     app.state.scheduler = None  # the running app.scheduler.Runner, set at start-up when the scheduler is on
 
-    # The middleware added last runs first: headers, then the tenant scope, then the body cap,
-    # then the access gate. A refused tenant's 404 still carries the safety headers.
+    # The middleware added last runs first: headers, then the shared sign-in's session (X-04: it names
+    # the session's tenant, whatever X-Tenant-ID the browser sent), then the tenant scope, then the body
+    # cap, then the access gate. A refused tenant's 404 still carries the safety headers.
     app.add_middleware(AccessGateMiddleware)
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(TenantScopeMiddleware)
+    app.add_middleware(shared_sign_in.SharedSessionMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.state.routers = _include_routers(app, problems)

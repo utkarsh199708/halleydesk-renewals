@@ -62,6 +62,7 @@ def _login_page(message: str = "", status_code: int = 200) -> HTMLResponse:
     except FileNotFoundError:
         pass
     page = _keep_block(page, "signin" if auth.enabled() else "code")
+    page = _keep_shared_sign_in_blocks(page)
     note = f'<p class="form-error" role="alert">{escape(message)}</p>' if message else ""
     return HTMLResponse(page.replace(_MESSAGE_SLOT, note), status_code=status_code)
 
@@ -77,6 +78,18 @@ def _keep_block(page: str, keep: str) -> str:
         page = pattern.sub((lambda match: match.group(1)) if name == keep else "", page)
     if keep == "signin":
         page = re.sub(r"<title>.*?</title>", _SIGN_IN_TITLE, page, count=1, flags=re.DOTALL)
+    return page
+
+
+def _keep_shared_sign_in_blocks(page: str) -> str:
+    """X-04: the "Sign in with Halley Desk" block stays only while the shared sign-in is on, and the
+    username and password form goes while HD_SSO_ONLY is on. With HD_SSO off the page is as before."""
+    from app.auth import shared
+
+    keep = {"hd": shared.enabled(), "password": shared.password_sign_in_allowed()}
+    for name, kept in keep.items():
+        pattern = re.compile(rf"<!--{name}-start-->(.*?)<!--{name}-end-->", re.DOTALL)
+        page = pattern.sub((lambda match: match.group(1)) if kept else "", page)
     return page
 
 
@@ -145,6 +158,7 @@ async def login(request: Request) -> Response:
 # --------------------------------------------------------------------------
 
 _OFF = {"detail": "Console sign-in is off. Set RENEWALS_AUTH=on to use it."}
+_PASSWORD_OFF = "Sign in with Halley Desk. The username and password sign-in is switched off here."
 _NO_STORE = {"Cache-Control": "no-store"}
 _NEEDS_BODY = "Send a JSON body with a username and a password."
 
@@ -197,8 +211,12 @@ async def _form_sign_in(request: Request) -> Response:
     """POST /login with sign-in on: the no-script form. Goes to the console when it works."""
     from app.auth import gate, service
 
+    from app.auth import shared
+
     if gate.cross_site(request.scope):
         return _login_page("This sign-in did not come from this site.", status_code=403)
+    if not shared.password_sign_in_allowed():
+        return _login_page(_PASSWORD_OFF, status_code=403)
     result = _try_sign_in(await _submitted(request, "username"), await _submitted(request, "password"))
     if isinstance(result, service.SignInRefused):
         return _login_page(str(result), status_code=result.status)
@@ -224,6 +242,10 @@ async def api_sign_in(request: Request) -> Response:
         return _json(_OFF, 404)
     if gate.cross_site(request.scope):
         return _json({"detail": "This sign-in did not come from this site."}, 403)
+    from app.auth import shared
+
+    if not shared.password_sign_in_allowed():
+        return _json({"detail": _PASSWORD_OFF}, 403)
     body = await _json_body(request)
     if body is None:
         return _json({"detail": _NEEDS_BODY}, 400)
@@ -244,6 +266,15 @@ def api_sign_out(request: Request) -> Response:
 
     if not auth.enabled():
         return _json(_OFF, 404)
+    from app.auth import hd_sso, shared
+
+    if shared.session_of(request.scope) is not None:
+        # X-04: a Halley Desk session ends here at once; GET /auth/hd/logout also signs out there.
+        shared.end_session_for_cookie(request.cookies.get(shared.SESSION_COOKIE), "signed out")
+        response = _json({"signed_in": False, "halley_desk_sign_out": hd_sso.LOGOUT_PATH})
+        response.delete_cookie(shared.SESSION_COOKIE, path="/", secure=shared.settings().cookie_secure,
+                               httponly=True, samesite="lax")
+        return response
     conn = db.connect()
     try:
         service.sign_out(conn, request.cookies.get(service.SESSION_COOKIE))
@@ -259,13 +290,27 @@ def api_me(request: Request) -> Response:
     """Whether sign-in is on, and who is signed in. Open: the sign-in page asks before anyone signs in."""
     from app.auth import gate
 
+    from app.auth import hd_sso, shared
+
     if not auth.enabled():
         return _json({"enabled": False, "signed_in": False})
+    # X-04: only while the shared sign-in is on does the answer say so (the page then offers it).
+    extra: dict[str, Any] = {}
+    if shared.enabled():
+        extra["halley_desk"] = {
+            "on": True,
+            "sign_in": hd_sso.LOGIN_PATH + "?return_to=/console",
+            "password_sign_in": shared.password_sign_in_allowed(),
+        }
     session = gate.current_session(request.scope)
     if session is None:
-        return _json({"enabled": True, "signed_in": False})
+        return _json({"enabled": True, "signed_in": False, **extra})
+    hd_session = shared.session_of(request.scope)
+    if hd_session is not None:
+        extra.update(hd_session.public())
+        extra["halley_desk"]["sign_out"] = hd_sso.LOGOUT_PATH
     return _json(
-        {"enabled": True, "signed_in": True, "user": session.user.public(), "csrf_token": session.csrf_token}
+        {"enabled": True, "signed_in": True, "user": session.user.public(), "csrf_token": session.csrf_token, **extra}
     )
 
 

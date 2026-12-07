@@ -8,7 +8,8 @@
       "insurer_panel": "insurer_panel.json",
       "dealers": "dealers.json",
       "vehicles": "vehicles.json",
-      "renewals_feed": "v2_renewals_due.json"
+      "renewals_feed": "v2_renewals_due.json",
+      "halley_desk_tenant": "demo-motors"
     },
     "orchid-mobility": {
       "broker_name": "Orchid Mobility Insurance (sample broker)",

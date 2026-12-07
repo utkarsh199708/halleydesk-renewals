@@ -242,6 +242,8 @@ The access code must be set to a non-empty value and passed into the container (
 
 The registry, tenant-specific databases, OEM catalogues, insurer panels and synthetic profiles are described in [docs/multi-tenancy.md](docs/multi-tenancy.md). The `demo` profile remains the default.
 
+The console can also accept the Halley Desk shared sign-in. It is off by default (`HD_SSO=off`); how to switch it on, the role table and what happens to existing users are in [docs/halley-desk-sign-in.md](docs/halley-desk-sign-in.md).
+
 ## What is not in the first build
 
 Each of these is another path that can break live, so it is built only after three clean rehearsals:
