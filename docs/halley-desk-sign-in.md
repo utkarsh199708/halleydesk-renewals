@@ -129,6 +129,28 @@ person's first Halley Desk sign-in the console looks in the person's own tenant 
 A user is not linked, and the person sees a page saying why, when it is a demo user, is switched off,
 is already linked to another person, or shares its email address with another user.
 
+### Removing or demoting a person
+
+Removing a person at Halley Desk does not remove their console user. The Halley Desk sign-in never
+changes a user's stored role or password and never switches a user off. When a person is switched off
+at Halley Desk, or loses the `renewals` product or their role there, their Halley Desk session here ends
+(see "Sessions") and they cannot start a new one. What stays behind in `auth_users`:
+
+- A user linked by email (step 2) keeps their console password and their stored role. Unless
+  `HD_SSO_ONLY=on`, that person can still sign in on the password form, with the stored role, after they
+  were removed at Halley Desk. A demotion at Halley Desk lowers the role of their Halley Desk session
+  only: on the password form they still get the stored role.
+- A user made by the Halley Desk sign-in (step 3) has no password, so the password form does not let
+  them in. Its `auth_users.role` is the console role of that person's first Halley Desk sign-in and is
+  not updated when their Halley Desk role changes. The stored role is what the "Users and roles" list
+  shows, and what the user would get on the password form if an admin later gave it a password.
+
+So off-boarding a person takes two steps: remove them at Halley Desk, and switch off their user in the
+console ("Users and roles" on the `/login` page, or `POST /api/auth/users/{name}/active`). A switched-off
+user cannot sign in with a password or with Halley Desk. To demote a person, also change the stored role
+of their user. The other way is to run with `HD_SSO_ONLY=on`: the password form is then off, the only way
+in is Halley Desk, and the role is the Halley Desk role at every check.
+
 Set or change a user's email address with:
 
 ```
