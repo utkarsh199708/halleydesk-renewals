@@ -18,6 +18,10 @@ called from                     when                                        even
 ``conversation.takeover``,      a person takes the conversation, writes     ``case.person_action``
 ``conversation.operator_reply`` to the owner, or hands the conversation
 ``conversation.release``        back
+``grievance.open_grievance``    a complaint opens a ticket on a renewal     ``case.reopened``
+                                that had finished (issued or closed)
+``grievance.update_grievance``  a person resolves, reopens or notes a       ``case.person_action``
+                                ticket on the console
 ==============================  ==========================================  =============================
 
 Whether a person was involved (``person_involved``) is this module's own rule (``_person_involved``),
@@ -52,9 +56,9 @@ from app.hd_events import contract, outbox, settings
 from app.hd_events.settings import check_settings, enabled
 
 __all__ = [
-    "HOLDOUT_REASON", "acting_as", "check_settings", "enabled", "holdout_reason", "on_handed_to_person",
-    "on_opted_out", "on_person_action", "on_policy_issued", "on_reminder_sent", "on_renewal_closed",
-    "on_renewal_imported", "record_outside_renewal",
+    "HOLDOUT_REASON", "acting_as", "check_settings", "enabled", "holdout_reason", "on_grievance_opened",
+    "on_handed_to_person", "on_opted_out", "on_person_action", "on_policy_issued", "on_reminder_sent",
+    "on_renewal_closed", "on_renewal_imported", "record_outside_renewal",
 ]
 
 log = logging.getLogger("renewals.hd_events")
@@ -460,6 +464,29 @@ def on_person_action(conn: Any, renewal_id: int, action: str, *, fact: str | Non
         _person_action(conn, scope, renewal, action, clock.now(), fact)
 
     _guarded("case.person_action", conn, work)
+
+
+def on_grievance_opened(conn: Any, renewal_id: int, grievance_id: int, opened_at: datetime) -> None:
+    """A complaint opened a grievance ticket (not a repeat of one that is open).
+
+    On a renewal that had finished (issued or closed) the case is open again: ``case.reopened`` with
+    the reason ``complaint``, once per ticket, so the collector takes back a credit it gave. On a renewal
+    still under way nothing is stored here: the complaint hands the conversation to a person, which is
+    reported as before, and the renewal can then finish only after a person hands it back.
+    """
+    if not enabled():
+        return
+
+    def work() -> None:
+        renewal = _renewal(conn, renewal_id)
+        scope = _scope(conn)
+        if renewal is None or scope is None or renewal["state"] not in _FINAL_STATES:
+            return
+        record_id = f"{renewal['v2_renewal_id']}|complaint|grievance:{int(grievance_id)}|{clock.iso(opened_at)}"
+        _emit(conn, scope, "case.reopened", record_id, opened_at,
+              {"case_key": _case_key(scope, renewal), "reason": "complaint"})
+
+    _guarded("case.reopened", conn, work)
 
 
 def record_outside_renewal(

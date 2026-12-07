@@ -1090,6 +1090,81 @@ def test_a_policy_issued_after_its_end_date_says_how_many_days_after(
 
 
 # ==========================================================================================================
+# A complaint after the renewal ended
+# ==========================================================================================================
+
+
+COMPLAINT = "This is a fraud, you cheated me, I will go to consumer court"
+
+
+def test_a_complaint_after_the_policy_is_issued_reopens_the_case_and_a_persons_work_on_it_is_reported(
+    client: TestClient, conn: Any, events_on: Collector, hash_secret: str, renewal_record: Any, no_background_sender: None
+) -> None:
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    case_key = keyed(hash_secret, f"renewals:{ROHAN_REF}")
+    remind_as_scheduler(renewal_id)
+    clock.advance(minutes=5)
+    renew_on_the_phone(client, renewal_id)
+    finished = next(e for e in stored_events(conn) if e["event_name"] == "case.finished")
+    assert finished["data"]["person_involved"] is False  # handled with no person: credited, until now
+
+    # A complaint after the policy is issued: a ticket, the conversation with a person, the renewal still issued.
+    clock.advance(days=2)
+    before = len(outbox_rows(conn))
+    inbound(client, renewal_id, kind="text", text=COMPLAINT)
+    row = conn.execute("SELECT state, handled_by FROM renewals WHERE id = ?", (renewal_id,)).fetchone()
+    assert row["state"] == "issued" and row["handled_by"] == "operator"
+    (ticket,) = [dict(t) for t in conn.execute("SELECT * FROM grievances")]
+    assert stored_names(conn)[before:] == ["case.reopened"]  # no renewal.closed: the journey had ended
+    reopened = stored_events(conn)[-1]
+    assert reopened["data"] == {"case_key": case_key, "reason": "complaint"}
+    assert reopened["occurred_at"] == ticket["opened_at"] == clock.iso()
+    assert reopened["event_id"] == contract.event_id(
+        TENANT, "case.reopened", f"{ROHAN_REF}|complaint|grievance:{ticket['id']}|{ticket['opened_at']}")
+
+    # The same fact told again, and a second complaint while the ticket is open: no second reopening.
+    with db.transaction(conn):
+        hd_events.on_grievance_opened(conn, renewal_id, ticket["id"], clock.parse(ticket["opened_at"]))
+    clock.advance(minutes=1)
+    inbound(client, renewal_id, kind="text", text=COMPLAINT)
+    assert stored_names(conn).count("case.reopened") == 1
+
+    # A person resolves the ticket on the console: that person's action, never the note.
+    clock.advance(hours=2)
+    resolved = client.post(f"/api/console/grievances/{ticket['id']}",
+                           json={"status": "resolved", "note": "Called the owner back."})
+    assert resolved.status_code == 200, resolved.text
+    action = stored_events(conn)[-1]
+    assert action["event_name"] == "case.person_action" and action["occurred_at"] == clock.iso()
+    assert action["data"] == {"case_key": case_key, "action": "takeover", "actor_role": "operations"}
+    stored_text = json.dumps(stored_events(conn))
+    assert "Called the owner back" not in stored_text and "cheated" not in stored_text
+
+    # A new complaint after the ticket was resolved is a new ticket, and a new reopening with its own id.
+    clock.advance(days=1)
+    inbound(client, renewal_id, kind="text", text=COMPLAINT)
+    reopenings = [e for e in stored_events(conn) if e["event_name"] == "case.reopened"]
+    assert len(reopenings) == 2 and reopenings[0]["event_id"] != reopenings[1]["event_id"]
+
+    sent = sender.send_all()
+    assert sent["failed"] == 0 and sent["retry"] == 0 and events_on.refusals == []
+    assert events_on.names(case_key=case_key) == ["case.finished", "case.reopened", "case.person_action", "case.reopened"]
+
+
+def test_a_complaint_before_the_renewal_ends_reopens_nothing(
+    client: TestClient, conn: Any, events_on: Collector, hash_secret: str, renewal_record: Any, no_background_sender: None
+) -> None:
+    (renewal_id,) = import_records(conn, [renewal_record()])
+    remind_as_scheduler(renewal_id)
+    clock.advance(minutes=5)
+    inbound(client, renewal_id, kind="text", text=COMPLAINT)
+    assert conn.execute("SELECT COUNT(*) FROM grievances").fetchone()[0] == 1
+    # Still under way: the hand-off is reported as before, and the case cannot finish until a person hands it back.
+    assert stored_names(conn) == ["renewal.assigned", "renewal.contacted", "renewal.closed"]
+    assert stored_events(conn)[-1]["data"]["reason"] == "handed_to_person"
+
+
+# ==========================================================================================================
 # One renewal counts once
 # ==========================================================================================================
 

@@ -13,7 +13,7 @@ import sqlite3
 from datetime import timedelta
 from typing import Any
 
-from app import audit, clock
+from app import audit, clock, hd_events
 from app.channel import grievance_line
 from app.engine import consent
 from app.models import OutboundMessage
@@ -473,6 +473,7 @@ def open_grievance(conn: sqlite3.Connection, renewal_id: int, text: str = "") ->
     gid = int(cursor.lastrowid)
     audit.record(conn, renewal_id, "owner", "grievance_opened",
                  {"grievance_id": gid, "due_at": clock.iso(opened + timedelta(days=SLA_DAYS)), "officer": who["name"]})
+    hd_events.on_grievance_opened(conn, renewal_id, gid, opened)  # X-10: reopens a finished case
     return gid
 
 
@@ -497,6 +498,8 @@ def update_grievance(
     conn.execute("UPDATE grievances SET status = ?, note = ?, resolved_at = ? WHERE id = ?",
                  (new_status, new_note, resolved_at, grievance_id))
     audit.record(conn, row["renewal_id"], actor, "grievance_updated", {"grievance_id": grievance_id, "status": new_status})
+    if actor == "operator":  # X-10: a person working the complaint handles the case by hand
+        hd_events.on_person_action(conn, row["renewal_id"], "takeover", fact=f"grievance:{grievance_id}")
     return True
 
 

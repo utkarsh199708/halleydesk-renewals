@@ -148,9 +148,9 @@ The journey ended, or left the assistant, without a renewal here.
 this product produces it.
 
 An opt-out or a hand-off can happen more than once for one renewal (opt out, opt back in, opt out
-again). Each occurrence is its own fact with its own id. Nothing is sent for an opt-out or hand-off
-that happens after the policy is issued or the renewal is closed, or for a renewal known to be
-completed elsewhere.
+again). Each occurrence is its own fact with its own id. No `renewal.closed` is sent for an opt-out
+or hand-off that happens after the policy is issued or the renewal is closed, or for a renewal known to
+be completed elsewhere. (A complaint after the renewal ended does send `case.reopened`: see below.)
 
 ### `case.finished`
 
@@ -163,7 +163,7 @@ Sent when the renewal reaches one of its two final states.
 | `finished_at` | The policy's `issued_at`, or the time the renewal was closed. |
 | `outcome` | `done` when the policy was issued; `closed` when the owner closed the renewal. `rejected` is never sent. |
 | `person_involved` | See "Was a person involved". |
-| `corrected` | Always `false`: the product has no step in which a person corrects a finished renewal. |
+| `corrected` | Always `false` when it is sent. A complaint after the case finished is reported later, as `case.reopened`. |
 | `started_at` | The time of the first reminder (the stored `renewal.contacted`). Left out when there was none. |
 
 Record id: the platform renewal reference. An opt-out or a hand-off does not finish the case: the
@@ -195,13 +195,38 @@ Sent when a person acts on the case from the console.
 | `action` | `takeover` when a person takes the conversation (`conversation.takeover`, or a reply that takes it over); `manual_message` when a person writes to the owner (`conversation.operator_reply`) or sends a reminder from the console (the button or the bulk bar, also when the scheduler releases a reminder a person queued in quiet hours); `approval` when a person hands the conversation back (`conversation.release`): the person lets the journey go on, and a policy paid for while the person held the conversation is issued then. The message text is never sent. |
 | `actor_role` | The signed-in console role, mapped: admin to `administrator`, operator to `operations`, reviewer to `compliance`, viewer to `read-only`. With console sign-in off, or for a queued reminder the scheduler releases, `operations`. |
 
-Record id: the reference, the action and the time (plus the reminder's number for a reminder), so each
-action is its own fact. A reminder from the scheduler is no person's action and sends none.
+A person who resolves, reopens or writes a note on a grievance ticket on the console
+(`POST /api/console/grievances/{id}`, `grievance.update_grievance`) sends `takeover`: the person handles
+the complaint by hand. Nothing says whether the outcome of the renewal was changed, so it is not sent
+as `correction`. The note is never sent.
+
+Record id: the reference, the action and the time (plus the reminder's number for a reminder, or the
+ticket for a grievance), so each action is its own fact. A reminder from the scheduler is no person's
+action and sends none.
+
+### `case.reopened`
+
+Sent when a complaint opens a grievance ticket (`grievance.open_grievance`, RR-75) on a renewal that
+had finished: the policy was issued, or the renewal was closed. The complaint hands the conversation to
+a person and the renewal stays `issued` (or `closed`), so without this event the collector would keep
+the hours credited for a case a person now has to handle.
+
+| Field | Where it comes from |
+|---|---|
+| `case_key` | See "Keys". |
+| `reason` | `complaint`. |
+
+Record id: the reference, `complaint`, the ticket's id and the time it was opened. `occurred_at`: the
+time the ticket was opened. Once per ticket: a second complaint while the ticket is open is noted on
+that ticket and sends nothing; a complaint after the ticket was resolved opens a new ticket and sends a
+new `case.reopened`. A complaint while the renewal is still under way sends no `case.reopened`: the
+hand-off is reported as `renewal.closed` (`handed_to_person`), and the renewal can then finish only
+after a person hands it back, so it is reported with a person. The complaint text is never sent.
 
 ### Not sent by this product
 
 * `renewal.reversed`: the product has no cancellation, refund or "recorded in error" step.
-* `case.reopened`: a finished renewal is never reopened here.
+* `case.reopened` with a reason other than `complaint`.
 * The action `correction`, the roles `finance` and `dealer`, the basis `paid`.
 
 ## The hold-out group
