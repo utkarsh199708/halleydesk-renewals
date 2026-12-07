@@ -2,10 +2,10 @@
 
 People of a Halley Desk tenant can open the Ria Renewals console with their Halley Desk account, the
 same account they use for the other Halley Desk products. It is off by default. While it is off, nothing
-changes: the four `/auth/hd/` addresses answer 404, the app makes no call to the identity service, and
+changes: the `/auth/hd/` addresses answer 404, the app makes no call to the identity service, and
 the console sign-in (`RENEWALS_AUTH`), the demo users and the access code work exactly as before.
 
-The code: `app/auth/shared.py` (this product's rules), `app/api/hd_sign_in.py` (the four addresses),
+The code: `app/auth/shared.py` (this product's rules), `app/api/hd_sign_in.py` (the addresses),
 `app/auth/hd_sso.py` (the platform's helper, an unedited copy; see "The helper" below).
 
 ## Switching it on
@@ -58,7 +58,7 @@ without `HD_SSO_ONLY=on`. Do not count on the access code as a second gate in fr
 sign-in. The app still refuses to start without an access code when other machines can reach it: the
 code must be set, but it opens nothing and is not needed to reach the sign-in.
 
-## The four addresses
+## The addresses
 
 | Address | What it does |
 | --- | --- |
@@ -66,6 +66,7 @@ code must be set, but it opens nothing and is not needed to reach the sign-in.
 | `GET /auth/hd/callback` | Checks the answer (the helper's checks, then this product's), finds or makes the person's user, starts the session and sends the browser back to `return_to`. A person who may not come in sees a plain page saying why, with a link to sign out. |
 | `POST /auth/hd/backchannel-logout` | The identity service says a person signed out somewhere: their sessions here end. |
 | `GET /auth/hd/logout` | Ends the session here, then sends the browser to the identity service to sign out of every product. |
+| `POST /auth/hd/logout` | The same, from the top bar's "Sign out" form (X-07). The form's `csrf` field must be the session's form token; without a live shared session or with a wrong token nothing is ended (403). |
 
 They are listed as open in `app/auth/roles.py`: the person is not signed in yet when they use them, and
 the back-channel address is called by the identity service, not by a browser.
@@ -173,6 +174,70 @@ python -m app.auth.set_email --username sample-ops --unlink
 `--tenant <tenant id>` picks another tenant (default: the deployment's own). `--unlink` forgets the
 linked person and ends their Halley Desk sessions, for a user linked to the wrong person. Every change
 is audited (`auth_user_email_set`) without the address itself.
+
+## The Halley Desk top bar (X-07)
+
+A person signed in with Halley Desk sees the Halley Desk top bar at the top of `/`, `/console`, `/phone`
+and `/login` (which is also their account page): the Halley Desk mark (a link to the home page), the
+product switcher, their name and tenant, and "Sign out". Anyone else, and everyone while `HD_SSO` is off,
+gets the pages exactly as before: no bar, no extra stylesheet or request, the same bytes.
+
+How it works (`app/auth/topbar.py`):
+
+- The pages are files in `web/` that the server sends. For a request with a live shared session the
+  server adds the two stylesheets, a skip link and the bar's markup to the page before sending it. There
+  is no script. The markup is the platform's sample markup; the switcher is a native `<details>`.
+- `web/css/hd-topbar.css` is the platform's stylesheet, copied unedited (a test checks its sha256).
+  `web/css/hd-topbar-fit.css` holds this product's own few rules: the console page becomes a column so
+  the console keeps the rest of the window, and the open product list is drawn over the demo banner.
+- The list comes from the person's shared session: the `products` claim is stored with the session and
+  written again at every check with the identity service (at most five minutes apart), so a product an
+  administrator adds or takes away shows up without a new sign-in. A product the person does not have is
+  never in the page. A session stored before this change shows only Ria Renewals until its next check.
+- Inside the split view (`/`) the phone and the console are frames: the browser marks those requests
+  (`Sec-Fetch-Dest: iframe`) and they get no bar of their own, so the split view shows one bar.
+- "Sign out" is a form posted to `POST /auth/hd/logout` with the session's form token. That address is
+  open in `app/auth/roles.py` and checks the token itself, because the gate's check of a posted form
+  leans on the `Origin` header, which this product's `Referrer-Policy: no-referrer` makes `null` in
+  Chromium. The existing `GET /auth/hd/logout` is unchanged.
+- While `HD_SSO` is on, every page's Content-Security-Policy has the identity service's origin (from
+  `HD_SSO_ISSUER`) in `form-action`, because the sign-out form is answered with a redirect there.
+  `style-src 'self'` already allows the stylesheets. `Referrer-Policy` stays `no-referrer`.
+
+### Settings
+
+Read at start-up, only while `HD_SSO=on`. The names and values are the same in every Halley Desk product
+and on the home page. Each address must be `https://`, or `http://` on localhost only, with no query; the
+app refuses to start naming the setting that is wrong, as for the `HD_SSO_*` settings.
+
+| Setting | Meaning |
+| --- | --- |
+| `HD_HOME_URL` | The home page, for example `http://localhost:4370`. Not set: the mark is plain text and the list has no Home item. |
+| `HD_HOME_URL_RENEWALS` | Where Ria Renewals is, for example `http://localhost:4300/auth/hd/login`. Not set: Ria Renewals is in the list as "not set up yet" and no item is marked current. |
+| `HD_HOME_URL_RIA_VOICE`, `HD_HOME_URL_SOLUTIONAI`, `HD_HOME_URL_RIA`, `HD_HOME_URL_RECONMATE_RUNS`, `HD_HOME_URL_RECONMATE_PAYOUTS` | Where each of the other products is. Not set: "not set up yet" for the people who have it. |
+| `HD_SSO_TENANT_NAME` | Optional. The display name of the `HD_SSO_TENANT` tenant, for example `Demo Motors`. Not set, or for a session of another tenant this deployment holds: the tenant's alias is shown. |
+
+An address must take a person who is already signed in to Halley Desk straight into that product. Ria
+Renewals shows its own sign-in page to a visitor with no session, so the address of Ria Renewals (here
+and in every other product) is its shared sign-in address, `<its address>/auth/hd/login`: the identity
+service sees the person is signed in, sends them back, and the split view opens.
+
+### What was checked, and what was not
+
+- Tests (`tests/test_x07_top_bar.py`): the items and their order, a product the person lacks being absent,
+  `aria-current="true"` on Ria Renewals only, "not set up yet", the mark without `HD_HOME_URL`, escaping
+  of names, the tenant name and alias, the list following the session at the next check, the skip link and
+  `<main>` of each page, no bar in frames, the sign-out form (right token, wrong token, no session), the
+  Content-Security-Policy, the settings checks, the stylesheet's sha256, and every page byte for byte the
+  same with `HD_SSO` off (console sign-in on and off) and for a password session.
+- In Chromium (the desktop app's browser pane) against the stand-in identity service on localhost: `/`,
+  `/console`, `/phone` and `/login` at 360 px and 1440 px wide. Nothing scrolls sideways; the console and
+  the phone still fill the window below the bar; the split view's frames have no bar; the open list is
+  drawn over the banner and the console; "Sign out" ends the session and comes back to `/login` with no
+  Content-Security-Policy error.
+- Not checked: Firefox, Safari, a screen reader, the real identity service, and a hosted deployment.
+  `/login` is now taller than the window by the bar's height (it scrolls down a little; it did not fill the
+  window exactly before either). The raw files (`/console.html` and the like) are served without the bar.
 
 ## The database change
 
