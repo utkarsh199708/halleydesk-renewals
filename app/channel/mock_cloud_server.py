@@ -66,8 +66,9 @@ def _error_body(code: int, message: str) -> dict[str, Any]:
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "MockCloudAPI/1"
-    # Keep-alive, so the client closes first and the TIME_WAIT stays on its side: on Windows the port is held
-    # exclusively (RR-143) and a TIME_WAIT on it would keep it taken for minutes. Every answer has a Content-Length.
+    # Keep-alive, so on a normal answer the client closes first and the TIME_WAIT stays on its side: on Windows the
+    # port is held exclusively (RR-143) and a TIME_WAIT on it would keep it taken for minutes ("drop" and malformed
+    # requests still close from here; the port scan skips a port held that way). Every answer has a Content-Length.
     protocol_version = "HTTP/1.1"
     state: _State  # set on the subclass made per server
 
@@ -290,7 +291,30 @@ class _ExclusiveServer(ThreadingHTTPServer):
         exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
         if exclusive is not None:
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        self._open: set[socket.socket] = set()
+        self._open_lock = threading.Lock()
         super().server_bind()
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        with self._open_lock:
+            self._open.add(request)
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request: Any) -> None:
+        with self._open_lock:
+            self._open.discard(request)
+        super().shutdown_request(request)
+
+    def server_close(self) -> None:
+        """Also end kept-alive connections, so no late request reaches a mock that has stopped."""
+        super().server_close()
+        with self._open_lock:
+            still_open, self._open = list(self._open), set()
+        for request in still_open:
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
 def _bind(port: int, handler: type) -> ThreadingHTTPServer:

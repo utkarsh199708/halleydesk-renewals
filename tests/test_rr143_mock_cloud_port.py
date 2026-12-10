@@ -115,6 +115,25 @@ def _server_side_time_waits(port: int, client_ports: list[int]) -> list[int]:
     return [remotes[row[2]] for row in rows if row[1] == local and row[2] in remotes and row[3] == "06"]
 
 
+def test_a_kept_alive_connection_ends_when_its_mock_stops() -> None:
+    """Keep-alive must not let a request reach a mock that has stopped while a new one holds its port."""
+    body = json.dumps({"messaging_product": "whatsapp", "to": "910000000101", "type": "text", "text": {"body": "late"}})
+    headers = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
+    old = MockCloudServer(expected_token=TOKEN).start()
+    connection = http.client.HTTPConnection(HOST, old.port, timeout=5)
+    try:
+        connection.request("POST", "/vTEST/000000000000001/messages", body=body, headers=headers)
+        assert connection.getresponse().read()
+        old.stop()
+        with MockCloudServer(port=old.port, expected_token=TOKEN) as new:
+            with pytest.raises((OSError, http.client.HTTPException)):
+                connection.request("POST", "/vTEST/000000000000001/messages", body=body, headers=headers)
+                connection.getresponse().read()
+            assert len(old.requests) == 1 and new.requests == []
+    finally:
+        connection.close()
+
+
 @pytest.mark.skipif(not Path("/proc/net/tcp").exists(), reason="reads the kernel's TCP table, which only Linux has")
 def test_the_client_closes_first_so_no_time_wait_holds_the_mocks_port() -> None:
     """With the port held exclusively (Windows), a TIME_WAIT on the mock's side would keep the port taken for minutes
