@@ -270,14 +270,34 @@ class MockCloudServer:
         self.stop()
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    """A loopback server that owns its port alone (RR-143; the same rule as the v2 contract stub's, RR-19).
+
+    ``HTTPServer`` sets SO_REUSEADDR. On Windows that lets a second process bind a port that is already
+    listening, so two pytest processes' mocks shared 4650 and one received the other's requests (finding
+    R2-9). There reuse is off and the port is claimed with SO_EXCLUSIVEADDRUSE. On POSIX SO_REUSEADDR only
+    lets a port in TIME_WAIT be bound again, so it stays on; SO_REUSEPORT, which would share a listening
+    port, is always off.
+    """
+
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+    allow_reuse_port = False
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
 def _bind(port: int, handler: type) -> ThreadingHTTPServer:
     if port:
         if port not in PORT_RANGE:
             raise ValueError(f"The mock binds only ports {PORT_RANGE.start}-{PORT_RANGE.stop - 1}, not {port}.")
-        return ThreadingHTTPServer((HOST, port), handler)
+        return _ExclusiveServer((HOST, port), handler)
     for candidate in PORT_RANGE:
         try:
-            return ThreadingHTTPServer((HOST, candidate), handler)
+            return _ExclusiveServer((HOST, candidate), handler)
         except OSError:
             continue
     raise OSError(f"No free port in {PORT_RANGE.start}-{PORT_RANGE.stop - 1} for the mock.")
