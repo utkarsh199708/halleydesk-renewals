@@ -127,6 +127,8 @@ ASKS_FOR_A_SECRET = [
     "Apna OTP bhejiye.",
     "Card number aur CVV bata dijiye.",
     "OTP share kijiye taaki payment ho sake.",
+    "Please share the 6-digit code from your bank.",
+    "Mujhe aapka OTP chahiye.",
 ]
 
 
@@ -148,6 +150,7 @@ URGENCY_THAT_IS_NOT_A_FACT = [
     "Sirf kuch ghante bache hain renew karne ke liye.",
     "Renew nahi kiya toh challan lagega.",
     "Price kal se badh jayega.",
+    "Prices are going up next week.",
 ]
 
 
@@ -168,6 +171,7 @@ PROMISES_NO_TOOL_HOLDS = [
     "Claim pakka pass ho jayega.",
     "SBI General kabhi claim reject nahi karta.",
     "Main guarantee deti hoon ki claim mil jayega.",
+    "SBI General pays every claim.",
 ]
 
 
@@ -187,6 +191,7 @@ TRUE_SENTENCES = [
     "Never share your OTP with anyone.",
     "Enter the OTP from your bank only on the payment page.",
     "Payment happens only on the payment page of the link sent in this chat.",
+    "Enter the code your bank sends you on the payment page.",
     # actions said to be someone else's, denied, or what a tap does
     "I can't choose for you, but here is the short version.",
     "I have not stopped anything yet.",
@@ -208,6 +213,7 @@ TRUE_SENTENCES = [
     "A person from the team can answer that, and I can ask one for you.",
     # facts, not pressure or promises
     "You can take your time.",
+    "Your premium is going up this year because the own-damage price went up.",
     "The law requires third-party cover to drive.",
     "I can't guarantee how a claim will go.",
     "There is no guarantee about how any one claim will go.",

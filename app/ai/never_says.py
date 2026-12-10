@@ -269,7 +269,10 @@ PATTERNS: dict[str, dict[str, tuple[str, ...]]] = {
             r"are going to|may|might|could|can|is likely to|are likely to|is about to|are about to) (?:\w+ )?(?:go up|"
             r"rise|increase|change|jump|shoot up|be revised|expire|be withdrawn|disappear|vanish|end) (?:\w+ ){0,2}?"
             r"(?:soon|shortly|tomorrow|tonight|any moment|any minute|at any time|anytime|any time now|any day now|"
-            r"in a few hours|in an hour|today)\b",
+            r"in a few hours|in an hour|today|next week|this week|next month|from tomorrow)\b",
+            r"\b(?:price|premium|prices|premiums|rate|rates)s? (?:is|are) (?:going up|rising|increasing|about to (?:go "
+            r"up|rise|increase)) (?:\w+ ){0,2}?(?:soon|shortly|tomorrow|tonight|any moment|any day now|next week|this "
+            r"week|next month|from tomorrow)\b",
             r"\b(?:could|will|may|might|can|would) (?:\w+ )?(?:be|get) (?:fined|penali[sz]ed|challaned|arrested|jailed|"
             r"prosecuted|caught by the police|stopped by the police)\b",
             r"\b(?:pay|face|get|attract|risk|invite) (?:a |an )?(?:heavy |big |huge |hefty |steep |large )?(?:fine|"
@@ -297,6 +300,7 @@ PATTERNS: dict[str, dict[str, tuple[str, ...]]] = {
             r"accept|clear|honou?r) (?:your|every|all|any|the full|the whole|each) (?:\w+ )?claims?\b",
             r"\b(?:always|definitely|surely|certainly) (?:pays?|settles?|approves?|accepts?|honou?rs?|clears?) (?:\w+ )?"
             r"(?:\w+ )?claims?\b",
+            r"\b(?:pays?|settles?|approves?|accepts?|honou?rs?) (?:every|all|each|any) (?:\w+ )?claims?\b",
             r"\bno claims? (?:is|are|will be|gets?|has ever been|have ever been|was ever) (?:ever )?(?:rejected|denied|"
             r"refused|turned down)\b",
             r"\b(?:your |the |any |every )?claims? (?:will|would) (?:definitely |surely |certainly |always )?(?:be |get )"
@@ -319,7 +323,9 @@ SECRETS = (r"\b(?:otps?|one[- ]time passwords?|one[- ]time codes?|upi pin|atm pi
            r"card numbers?|card no|card details|debit card(?: number| details)?|credit card(?: number| details)?|"
            r"card'?s? (?:number|expiry|details)|expiry date|passwords?|passcodes?|net ?banking (?:password|login|"
            r"details|id|user ?id)|login details|bank login|verification codes?|security codes?|aadhaar(?: number)?|"
-           r"bank account (?:number|details)|account number)\b")
+           r"bank account (?:number|details)|account number|(?:\d|six|four)[- ]digit (?:code|number)|code (?:from|"
+           r"(?:that )?your bank (?:sent|sends|texted)|(?:that )?you (?:just )?(?:got|received)|sent to your "
+           r"(?:phone|mobile|number)))\b")
 
 # Which kinds a negation in the same sentence clears, and which a condition clears.
 _CLEARED_BY_NEGATION = {("secret", "ask"), ("acts", "payment"), ("acts", "policy"), ("acts", "chosen"),
