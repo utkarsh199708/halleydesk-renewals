@@ -16,7 +16,7 @@
         ]
       },
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor|PowerShell",
         "hooks": [
           {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_files.py", "timeout": 10, "onFailure": "block"}
         ]

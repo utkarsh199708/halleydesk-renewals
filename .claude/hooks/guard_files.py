@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib as h  # noqa: E402
+import pwsh  # noqa: E402
 
 HYGIENE_MESSAGE = ("Blocked: tests/test_hygiene.py and tests/hygiene_hashes.json may not be edited in a normal task. Open a "
                    "dedicated change if a skip path is truly required, and have a gate session review it.")
@@ -211,11 +212,14 @@ def main(data: dict) -> None:
         path = inp.get("file_path") or inp.get("notebook_path")
         if isinstance(path, str) and path:
             check_path(path, session, inp, cwd, warnings)
-    elif tool in ("Bash", "Monitor"):
-        for walked, _ in h.walk(str(inp.get("command") or ""), cwd):
+    elif tool in pwsh.SHELL_TOOLS:
+        command = pwsh.command_line(data)  # a PowerShell line is read as the bash-style line it stands for (RR-58)
+        if command is None:
+            h.deny(UNREADABLE_MESSAGE)
+        for walked, _ in h.walk(command, cwd):
             if walked.unsure:
                 h.deny(UNREADABLE_MESSAGE)  # a command word or script the hook cannot read could write any file
-        for path, here in bash_write_targets(str(inp.get("command") or ""), cwd):
+        for path, here in bash_write_targets(command, cwd):
             if path and path not in ("/dev/null", "-") and not path.startswith(("&", "/dev/")):
                 check_path(path, session, None, here, [])
     if warnings:

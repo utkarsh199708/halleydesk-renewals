@@ -53,15 +53,38 @@ def command_line(data: dict):
 
 DASHES = {"\u2013": "-", "\u2014": "-", "\u2015": "-"}
 QUOTES = {"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"', "\u201d": '"', "\u201e": '"'}
-WORD_END = set(" \t\r\n;|&(){},")
+WORD_END = set(" \t\r\n;|&(){},<>")
 # .NET and engine entry points that run a command or code the line does not spell out
 HIDDEN_EXECUTION = re.compile(r"Diagnostics\.Process\b|ProcessStartInfo|\[\s*(?:System\.Management\.Automation\.)?scriptblock\s*\]|"
                               r"\bNewScriptBlock\b|\bInvokeScript\b|\bInvokeCommand\b|\.Invoke(?:Async)?\s*\(|\bAddScript\b|\bAddCommand\b|"
-                              r"\[\s*(?:System\.Management\.Automation\.)?powershell\s*\]|\$ExecutionContext\b|\bAdd-Type\b|"
+                              r"\[\s*(?:System\.Management\.Automation\.)?powershell\s*\]|\$ExecutionContext\b|\bAdd-Type\b(?!\s+-AssemblyName\s+[\w.]+\s*(?:[;|\n]|$))|"
                               r"\bRunspace(?:Factory)?\b|Microsoft\.PowerShell\.Commands|\bWScript\.Shell\b|\bShell\.Application\b|"
-                              r"Win32_Process\b[^|;]*\bCreate\b|\bInvoke-(?:CimMethod|WmiMethod)\b", re.I)
-KILL_METHOD = re.compile(r"\.(?:Kill|CloseMainWindow)\s*\(", re.I)
-SET_ENV = re.compile(r"SetEnvironmentVariable\s*\(\s*(['\"])(\w+)\1\s*,\s*(?:(['\"])([^'\"$`]*)\3|(\d+))\s*([,)])", re.I)
+                              r"Win32_Process\b[^|;]*\bCreate\b|\bInvoke-(?:CimMethod|WmiMethod)\b|"
+                              r"\b(?:alias|function|filter|variable):", re.I)  # provider drives define aliases, functions, variables
+KILL_METHOD = re.compile(r"\.(?:Kill|CloseMainWindow)\s*\(|(?:%|\bforeach(?:-object)?)\s+(?:-m\w*\s+)?['\"]?(?:Kill|CloseMainWindow)\b",
+                         re.I)  # $p.Kill(), ... | % Kill, ForEach-Object -MemberName Kill
+SET_ENV = re.compile(r"SetEnvironmentVariable\s*\(\s*(['\"])(\w+)\1\s*,\s*(?:(['\"])([^'\"$`]*)\3|(\d+))\s*"
+                     r"(?:\)|,\s*(?:\[\w.]+\]::)?['\"]?(\w+)['\"]?\s*\))", re.I)
+# common parameters every cmdlet takes: (valued, switches)
+COMMON_VALUED = {"erroraction": "_ea", "ea": "_ea", "warningaction": "_wa", "wa": "_wa", "informationaction": "_ia", "infa": "_ia",
+                 "progressaction": "_pa", "proga": "_pa", "outbuffer": "_ob", "ob": "_ob", "errorvariable": "_var", "ev": "_var",
+                 "warningvariable": "_var", "wv": "_var", "informationvariable": "_var", "iv": "_var", "outvariable": "_var", "ov": "_var",
+                 "pipelinevariable": "_var", "pv": "_var"}
+COMMON_SWITCHES = {"verbose": "_vb", "vb": "_vb", "debug": "_db", "db": "_db"}
+VARIABLE_PARAMS = {"errorvariable", "ev", "warningvariable", "wv", "informationvariable", "iv", "outvariable", "ov", "pipelinevariable", "pv"}
+VARIABLE_CMDLETS = {"set-variable", "sv", "new-variable", "nv", "clear-variable", "clv", "remove-variable", "rv"}
+ENV_OK = {"get-item", "gi", "get-childitem", "gci", "dir", "ls", "get-content", "gc", "cat", "type", "test-path", "write-output", "echo",
+          "select-string", "sls", "set-item", "si", "new-item", "ni", "remove-item", "ri", "rm", "del", "erase", "rd", "rmdir"}
+# file writers, read as the bash program guard_files knows: (bash name, parameters that name the file, parameters that take a value)
+FILE_WRITERS = {
+    "set-content": "tee", "sc": "tee", "add-content": "tee", "ac": "tee", "clear-content": "tee", "clc": "tee", "out-file": "tee",
+    "tee-object": "tee", "tee": "tee", "new-item": "tee", "ni": "tee", "set-item": "tee", "si": "tee", "copy-item": "cp", "cpi": "cp",
+    "copy": "cp", "cp": "cp", "move-item": "mv", "mi": "mv", "move": "mv", "mv": "mv", "remove-item": "rm", "ri": "rm", "rm": "rm",
+    "del": "rm", "erase": "rm", "rd": "rm", "rmdir": "rm", "rename-item": "mv", "rni": "mv", "ren": "mv", "export-csv": "tee",
+    "export-clixml": "tee", "set-itemproperty": "tee", "sp": "tee"}
+PATH_PARAMS = ("path", "literalpath", "lp", "pspath", "filepath", "destination", "newname", "name")
+VALUE_PARAMS = ("value", "inputobject", "encoding", "itemtype", "type", "stream", "filter", "include", "exclude", "credential", "width",
+                "delimiter", "depth", "variable", "append")
 ASSIGN_OP = re.compile(r"(?:\?\?|[+\-*/%])?=(?!=)")
 
 
@@ -72,6 +95,7 @@ class Word:
     def __init__(self, text="", dynamic=False, quoted=False, var=None, items=None, group=None):
         self.text, self.dynamic, self.quoted, self.var = text, dynamic, quoted, var
         self.raw = text  # the source text, set by the lexer
+        self.splat = False
         self.items = items  # a comma list: the words in it
         self.group = group  # a bare (..), $(..), @(..), {..} or @{..}: (kind, statements)
 
@@ -88,6 +112,7 @@ class Lexer:
             text = text.replace(k, v)
         self.s, self.i = text, 0
         self.pending: list = []  # groups from $(...), method calls and indexing inside words: read as commands of their own
+        self.redirects: list = []  # words that output is redirected to (judged as written files)
 
     def peek(self, n=0) -> str:
         j = self.i + n
@@ -190,7 +215,9 @@ class Lexer:
                 self.i = redirect.end()
                 if "&" not in redirect.group(0):
                     self._skip_blanks()
-                    self.word()  # the redirection target
+                    target = self.word()  # the redirection target
+                    if redirect.group(0) != "<":
+                        self.redirects.append(target)
                 continue
             start_word = self.i
             word = self.word()
@@ -226,6 +253,12 @@ class Lexer:
             return self._tail(Word(UNKNOWN, True, group=("@" + opener, body)))
         if c == "@" and self.peek(1) in ("'", '"') and self.peek(2) in ("\n", "\r"):
             return self._tail(self.here_string())
+        if c == "@" and re.match(r"[A-Za-z_?]", self.peek(1)):
+            m = re.compile(r"@[\w?:]+").match(self.s, self.i)
+            self.i = m.end()
+            word = Word(UNKNOWN, True)
+            word.splat = True  # @args: the arguments are a value the hook cannot read
+            return word
         if c == "[":
             depth, j = 0, self.i
             while j < len(self.s):
@@ -252,10 +285,10 @@ class Lexer:
                 break
             if c == "`":
                 nxt = self.peek(1)
-                self.i += 2
                 if nxt in ("\n", "\r"):
+                    self.i += 2
                     break
-                parts.append(nxt)
+                parts.append(self.escape())
             elif c == "'":
                 parts.append(self.single_quoted())
             elif c == '"':
@@ -298,6 +331,19 @@ class Lexer:
             word.dynamic, word.text = True, UNKNOWN
         return word
 
+    def escape(self) -> str:
+        """At a backtick: `u{XXXX} is that character; any other `x is read as x, so "mai`n" is judged as main (fail closed)."""
+        m = re.compile(r"`u\{([0-9A-Fa-f]{1,6})\}").match(self.s, self.i)
+        if m:
+            self.i = m.end()
+            try:
+                return chr(int(m.group(1), 16))
+            except (ValueError, OverflowError) as exc:
+                raise Unreadable("escape") from exc
+        nxt = self.peek(1)
+        self.i += 2
+        return nxt
+
     def single_quoted(self) -> str:
         self.i += 1
         out = []
@@ -322,9 +368,7 @@ class Lexer:
             if c == "":
                 raise Unreadable("unclosed quote")
             if c == "`":
-                nxt = self.peek(1)
-                self.i += 2
-                out.append(nxt)  # `n is read as n, so "mai`n" is judged as main (fail closed)
+                out.append(self.escape())
                 continue
             if c == '"':
                 self.i += 1
@@ -414,6 +458,7 @@ def cmd_words(text: str) -> list:
         out.append(Word("".join(cur), dynamic))
     for w in out:
         new = re.sub(r"%(\w+)%|!(\w+)!", lambda m: "$" + (m.group(1) or m.group(2)).upper(), w.text)
+        new = re.sub(r"%[^%\s]+%|![^!\s]+!|%~?\d", UNKNOWN, new)  # %VAR:~1%, %VAR:a=b%, !VAR:~1!, %1: values the hook cannot read
         if new != w.text:
             w.text, w.dynamic = new, True
     return out
@@ -473,6 +518,7 @@ def match_param(name: str, known: dict):
 
 def bind(args: list, valued: dict, switches: dict, positional: list):
     """Bind cmdlet arguments: {canonical: [Word]} plus switches as {canonical: True}. Unknown parameters make the line unreadable."""
+    valued, switches = {**COMMON_VALUED, **valued}, {**COMMON_SWITCHES, **switches}
     known = {**valued, **switches}
     bound, pos, i = {}, 0, 0
     while i < len(args):
@@ -533,6 +579,8 @@ class Translator:
         self.aliases: dict = {}
         self.out: list = []
         self.depth = 0
+        self.block = 0  # > 0 while reading a script block or group: what it sets may not run, or may end with its scope
+        self.assigned: set = set()
 
     def child(self, read, text: str) -> None:
         """Read the line a child process (cmd /c, powershell -Command) runs. Its environment variables, directory and aliases end
@@ -556,15 +604,25 @@ class Translator:
             raise Unreadable("hidden execution")
         lexer = Lexer(text)
         stmts = lexer.statements()
+        self.block += 1
         for pending in lexer.pending:
             self.statements(pending)
+        self.block -= 1
         self.statements(stmts)
+        for target in lexer.redirects:
+            if not target.dynamic or target.text != "$psv_null":
+                self.out.append("tee " + quote(target))  # > FILE writes FILE
         self.depth -= 1
 
     def statements(self, stmts) -> None:
         for pipeline in stmts:
             segments = []
             for k, element in enumerate(pipeline):
+                words = element["words"]
+                if k == 0 and len(words) > 1 and words[1].text in ("=", "+=", "-=", "*=", "/=", "??=") and words[0].items:
+                    for item in words[0].items:  # $a, $b = ...: every target becomes a value the hook cannot read
+                        if item.var:
+                            self.forget(item.var)
                 if k == 0 and len(element["words"]) > 1 and element["words"][1].text in ("=", "+=", "-=", "*=", "/=", "??=") \
                         and not element["words"][1].quoted and element["words"][0].var:
                     self.assignment(element, pipeline[1:])
@@ -583,10 +641,12 @@ class Translator:
             for item in w.values() if w.items else [w]:
                 if item.group:
                     kind, body = item.group
+                    self.block += 1
                     if kind == "@{":
                         self.hashtable(body)
                     else:
                         self.statements(body)
+                    self.block -= 1
 
     def hashtable(self, body) -> None:
         """A @{ ... } literal: the groups in its values are read as commands; a value that is a bare word is a command too."""
@@ -606,7 +666,9 @@ class Translator:
         self.nested(value)
         scope, name = target.var
         text = UNKNOWN
-        if op == "=" and len(value) == 1 and not value[0].dynamic and not rest_pipeline and (value[0].quoted or re.fullmatch(r"[+-]?[\d_]+", value[0].text)):
+        if self.block:
+            pass  # set inside a block, loop or child scope: it may not run, or may not outlive the block
+        elif op == "=" and len(value) == 1 and not value[0].dynamic and not rest_pipeline and (value[0].quoted or re.fullmatch(r"[+-]?[\d_]+", value[0].text)):
             text = value[0].text
         elif value and not value[0].quoted and not value[0].dynamic and not value[0].group and not re.fullmatch(r"[+-]?[\d.]+", value[0].text) \
                 and value[0].text not in ("-not", "!"):
@@ -615,18 +677,35 @@ class Translator:
         elif rest_pipeline:
             self.statements([rest_pipeline])
         prefix = "export " if scope == "env" else ""
+        self.assigned.add((scope, name))
         self.out.append(prefix + shlex.quote(f"{name}={text}"))
+
+    def forget(self, var) -> None:
+        """A variable set in a way the hook does not follow: from here on its value cannot be read."""
+        scope, name = var
+        self.assigned.add(var)
+        self.out.append(("export " if scope == "env" else "") + shlex.quote(f"{name}={UNKNOWN}"))
+
+    def forget_all(self) -> None:
+        for var in sorted(self.assigned):
+            self.forget(var)
 
     def element(self, element, piped: bool) -> str:
         words = list(element["words"])
         raw = element["raw"]
+        if words and words[0].text.lower() == "foreach" and len(words) > 1 and words[1].group and words[1].group[1]:
+            loop = words[1].group[1][0][0]["words"]
+            if loop and loop[0].var:
+                self.forget(loop[0].var)  # foreach ($x in ...): the loop sets $x, before its body runs
         self.nested(words)
         extra = ""
         if KILL_METHOD.search(raw):
             extra = "xargs kill"
         m = SET_ENV.search(raw)
-        if m and m.group(6) == ",":
-            pass  # a third argument (User, Machine) writes the stored environment, not this process's
+        if m and m.group(6) and m.group(6).lower() in ("user", "machine"):
+            pass  # User or Machine writes the stored environment, not this process's
+        elif m and m.group(6) and m.group(6).lower() != "process":
+            raise Unreadable("environment target")
         elif m:
             self.out.append("export " + shlex.quote(f"{m.group(2).upper()}={m.group(4) if m.group(4) is not None else m.group(5)}"))
         elif re.search(r"SetEnvironmentVariable", raw, re.I):
@@ -641,6 +720,8 @@ class Translator:
             if words[0].group and words[0].group[0] == "{":
                 return extra  # & { ... }: the block was read above
             return self.command(words, piped) or extra
+        if re.search(r"\[ref\]", raw, re.I):
+            self.forget_all()  # [ref] lets a method set any variable
         if first.quoted or first.dynamic or first.group or re.fullmatch(r"[+-]?[\d.,_]+(?:[kmgtp]b)?", first.text, re.I) \
                 or first.text.startswith(("-", "!", "[", "@")):
             return extra  # an expression, not a command
@@ -649,7 +730,8 @@ class Translator:
             return extra
         if low in KEYWORDS_PASS:
             return self.element({"words": words[1:], "raw": raw}, piped) if len(words) > 1 else extra
-        return self.command(words, piped) or extra
+        result = self.command(words, piped)
+        return f"{result} | {extra}" if result and extra else (result or extra)
 
     # -------------------------------------------------------------------------------------------- commands
 
@@ -665,12 +747,34 @@ class Translator:
             break
         canon = ALIASES.get(name, name)
         args = words[1:]
+        flat = [v for a in args for v in a.values()]
+        if any(w.splat for w in flat):
+            raise Unreadable("splatted arguments")
+        for i, a in enumerate(flat):
+            pname, glued = param_name(a)
+            if pname in VARIABLE_PARAMS:  # -OutVariable x and the like set $x
+                target = glued or (flat[i + 1] if i + 1 < len(flat) else None)
+                if target is None or target.dynamic:
+                    self.forget_all()
+                else:
+                    self.forget(("var", "psv_" + re.sub(r"\W", "_", target.text.lstrip("+").lower())))
+        if canon in VARIABLE_CMDLETS:
+            names = [a for a in flat if param_name(a)[0] is None]
+            if not names or names[0].dynamic:
+                self.forget_all()
+            else:
+                for n in names[0].values():
+                    self.forget(("var", "psv_" + re.sub(r"\W", "_", n.text.lower())))
+            return ""
+        if any(re.match(r"^-?\w*:?env:", a.text, re.I) for a in flat) and canon not in ENV_OK:
+            raise Unreadable("environment drive write")  # Set-Content env:X, Rename-Item env:X, Copy-Item env:A env:B ...
         handler = getattr(self, "do_" + canon.replace("-", "_"), None)
         if handler is not None:
             return handler(args, piped)
-        flat = [v for a in args for v in a.values()]
+        if canon in FILE_WRITERS:
+            return self.file_writer(canon, flat)
         if canon in PROCESS_FINDERS:
-            return " ".join(["ps", *map(quote, flat)])
+            return " ".join(["pgrep", *map(quote, flat)])
         if canon in PRINTERS:
             return " ".join(["echo", *map(quote, flat)])
         if canon in SEARCHERS:
@@ -785,12 +889,36 @@ class Translator:
             i += 1
         return " ; ".join(parts) or "killall5"
 
+    def do_tskill(self, args, piped):
+        flat = [v for a in args for v in a.values() if not v.text.startswith("/")]
+        if not flat:
+            return "killall5"
+        target = flat[0]
+        if target.dynamic:
+            return "pkill " + quote(target)
+        return ("kill " + shlex.quote(target.text)) if target.text.isdigit() else "pkill -i " + shlex.quote(glob_regex(target.text))
+
+    def do_wmic(self, args, piped):
+        text = " ".join(v.text for a in args for v in a.values()).lower()
+        return "killall5" if re.search(r"\b(?:delete|terminate)\b", text) else ""
+
+    def do_remove_ciminstance(self, args, piped):
+        return "killall5"  # removing a Win32_Process instance ends that process
+
+    def do_remove_wmiobject(self, args, piped):
+        return "killall5"
+
+    def do_rcim(self, args, piped):
+        return "killall5"
+
     def do_set_location(self, args, piped):
         bound = bind(args, {"path": "path", "literalpath": "path", "lp": "path", "pspath": "path", "stackname": "stack"},
                      {"passthru": "passthru"}, ["path"])
         target = (bound.get("path") or [None])[0]
         if target is None:
             return ""
+        if self.block or target.dynamic:
+            raise Unreadable("directory change the hook cannot follow")
         if not target.dynamic:
             self.cwd = os.path.normpath(os.path.join(self.cwd, target.text.replace("\\", "/")))
         return "cd " + quote(target)
@@ -800,6 +928,8 @@ class Translator:
         return self.do_set_location(args, piped)
 
     def do_pop_location(self, args, piped):
+        if self.block:
+            raise Unreadable("directory change the hook cannot follow")
         if not self.stack:
             return ""
         self.cwd = self.stack.pop()
@@ -817,12 +947,17 @@ class Translator:
     def do_new_alias(self, args, piped):
         return self.do_set_alias(args, piped)
 
-    def _env_item(self, args, remove: bool):
+    def _env_item(self, args, remove: bool, canon: str = "set-item"):
         flat = [v for a in args for v in a.values()]
         path = next((a for a in flat if re.match(r"^env:", a.text, re.I)), None)
         if path is None:
-            return " ".join(["true", *map(quote, flat)]) if not remove else ""
+            return self.file_writer("remove-item" if remove else canon, flat)
         name = path.text.split(":", 1)[1].strip("/\\").upper()
+        if path.dynamic or not re.fullmatch(r"\w+", name):
+            raise Unreadable("environment name the hook cannot read")  # env:P*, env:$x
+        if self.block:
+            self.forget(("env", name))
+            return ""
         if remove:
             return "unset " + shlex.quote(name)
         others = [a for a in flat if a is not path]
@@ -839,11 +974,36 @@ class Translator:
                 value = positional[0].text if not positional[0].dynamic else UNKNOWN
         return "export " + shlex.quote(f"{name}={value}")
 
+    def file_writer(self, canon: str, flat: list) -> str:
+        """Set-Content, Out-File, Copy-Item, Move-Item, Remove-Item ... as tee / cp / mv / rm of the files they name, for guard_files."""
+        paths, values, i = [], [], 0
+        while i < len(flat):
+            name, glued = param_name(flat[i])
+            if name is not None:
+                hit = next((p for p in PATH_PARAMS if p.startswith(name) and len(name) >= 2 or p == name), None)
+                skip = any(v.startswith(name) and len(name) >= 2 or v == name for v in VALUE_PARAMS) or name in COMMON_VALUED
+                value = glued or (flat[i + 1] if i + 1 < len(flat) and glued is None else None)
+                if hit and value is not None:
+                    paths.append(value)
+                if (hit or skip) and glued is None:
+                    i += 1
+            else:
+                values.append(flat[i])
+            i += 1
+        program = FILE_WRITERS[canon]
+        if program in ("cp", "mv"):
+            paths = values[:2] + paths if len(paths) < 2 else paths
+        else:
+            paths = values[:1] + paths
+        if canon in ("new-item", "ni") and len(paths) > 1:
+            paths.append(Word(paths[0].text.rstrip("/\\") + "/" + paths[-1].text, paths[0].dynamic or paths[-1].dynamic))
+        return " ".join([program, *map(quote, paths)]) if paths else ""
+
     def do_set_item(self, args, piped):
         return self._env_item(args, False)
 
     def do_new_item(self, args, piped):
-        return self._env_item(args, False)
+        return self._env_item(args, False, "new-item")
 
     def do_remove_item(self, args, piped):
         return self._env_item(args, True)
@@ -891,6 +1051,8 @@ class Translator:
                 if body.lower().startswith(("/a", "/p")):
                     name = re.split(r"[\s=]", body[2:].strip(), maxsplit=1)[0]
                     self.out.append("export " + shlex.quote(f"{name.upper()}={UNKNOWN}"))
+                elif "=" not in body:
+                    self.out.append("set")  # set PREFIX prints every variable that starts with PREFIX, values included
                 elif "=" in body:
                     name, value = body.split("=", 1)
                     value = value if "$" not in value else UNKNOWN
@@ -921,6 +1083,24 @@ class Translator:
 
     def _pwsh(self, args):
         flat = [v for a in args for v in a.values()]
+        for w in flat:
+            if not w.quoted and re.match(r"^(?:--|/)[A-Za-z]", w.text):
+                w.text = "-" + w.text.lstrip("-/")  # pwsh takes --command and /command like -command
+        wd = None
+        for i, w in enumerate(flat):
+            pname, glued = param_name(w)
+            if pname in ("workingdirectory", "wd") or (pname and len(pname) >= 3 and "workingdirectory".startswith(pname)):
+                wd = glued or (flat[i + 1] if i + 1 < len(flat) else None)
+                if wd is None or wd.dynamic:
+                    raise Unreadable("working directory the hook cannot read")
+                break
+
+        def in_dir(read):
+            def go(text):
+                if wd is not None:
+                    self.out.append(self.do_set_location([wd], False))
+                read(text)
+            return go
         valued = ("executionpolicy", "ex", "ep", "windowstyle", "w", "inputformat", "if", "outputformat", "of", "o",
                   "workingdirectory", "wd", "version", "v", "configurationname", "config", "settingsfile", "psconsolefile",
                   "custompipename")
@@ -944,7 +1124,7 @@ class Translator:
                     decoded = base64.b64decode(value.text, validate=True).decode("utf-16-le")
                 except (ValueError, UnicodeDecodeError) as exc:
                     raise Unreadable("encoded command") from exc
-                self.child(self.run, decoded)
+                self.child(in_dir(self.run), decoded)
                 return ""
             if name in ("file", "f") or (len(name) >= 2 and "file".startswith(name)):
                 target = glued or (flat[i + 1] if i + 1 < len(flat) else None)
@@ -961,7 +1141,7 @@ class Translator:
             raise Unreadable("powershell reads its commands from stdin")
         if any(w.dynamic for w in rest):
             raise Unreadable("command from a variable")
-        self.child(self.run, " ".join(w.text for w in rest))
+        self.child(in_dir(self.run), " ".join(w.text for w in rest))
         return ""
 
     def do_py(self, args, piped):

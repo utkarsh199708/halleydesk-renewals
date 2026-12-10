@@ -282,13 +282,31 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 
 ### 4.h RR-58: PowerShell tool and the hook launcher
 
-- `PowerShell` is in the matchers of guard_key, guard_port, guard_git and guard_commit. Those guards read a PowerShell line through `.claude/hooks/pwsh.py`, which rewrites it as the bash-style line it stands for, and judge that with the existing rules. guard_files is not registered for PowerShell (see 4.h known limits).
+- `PowerShell` is in the matchers of guard_key, guard_port, guard_git, guard_commit and guard_files. Those guards read a PowerShell line through `.claude/hooks/pwsh.py`, which rewrites it as the bash-style line it stands for, and judge that with the existing rules.
+- Review round 1 additions:
+  - **Fail closed:** splatting (`@args`) and an alias, function or variable written through a provider drive (`alias:`, `function:`, `variable:`) are unreadable.
+  - **Escapes and expansion:** `` `u{XXXX} `` is decoded. cmd `%VAR:~n%`, `%VAR:a=b%`, `!VAR:~n!` and `%1` are values the hook cannot read.
+  - **pwsh parameters:** `pwsh` takes `--command` and `/command` like `-command`, and `-WorkingDirectory` moves the child line.
+  - **Variables:** a variable or `$env:` value set inside a script block, a group or a loop, a `foreach` loop variable, a multiple assignment, Set-Variable / New-Variable and `-OutVariable` (and the other `-*Variable` parameters) make that value unknown. `[ref]` makes every value unknown.
+  - **Directory changes:** Set-Location inside a block, or to a value the hook cannot read, is unreadable.
+  - **Environment writes:** `env:` changed by any cmdlet other than Set-Item, New-Item or Remove-Item of a plain name is unreadable. `SetEnvironmentVariable` with a `Process` target counts as a change to this process.
+  - **Redirection:** `>` glued to a word is a redirection, and redirection targets count as written files.
+  - **Stopping processes:** `% Kill` and `ForEach-Object -MemberName Kill` count as kills. `tskill`, `wmic ... delete|terminate` and Remove-CimInstance count as stopping processes.
+  - **Common parameters:** `-ErrorAction`, `-Verbose`, `-OutVariable` and the rest are known to every cmdlet.
+  - **Process finders:** they are read as `pgrep`.
+  - **Assemblies:** `Add-Type -AssemblyName X` alone is allowed.
+  - **guard_files:** Set-Content, Add-Content, Clear-Content, Out-File, Tee-Object, New-Item, Set-Item, Copy-Item, Move-Item, Rename-Item, Remove-Item and Export-Csv are read as `tee`, `cp`, `mv` or `rm` of the files they name.
 - Read: `'...'` and `"..."` quoting, here-strings, typographic quotes and dashes, backtick escapes and line continuations (`` `n `` is read as `n`, so `"mai`n"` is main), `#` and `<# #>` comments, `--%`; `;`, newline, `&&`, `||`, `|` and a trailing `&`; script blocks and `( )`, `$( )`, `@( )` groups are judged as commands; comma lists; case-insensitive command names with any directory and `.exe` / `.cmd` / `.bat`; `&` and dot-sourcing; Set-Alias / New-Alias; Set-Location, Push-Location, Pop-Location; `$name = value`, `$env:NAME = value`, Set-Item / New-Item / Remove-Item `env:NAME`, two-argument `[Environment]::SetEnvironmentVariable`; Start-Process (FilePath, ArgumentList, WorkingDirectory, Environment, UseNewEnvironment); Invoke-Expression of a literal; Invoke-Item; Stop-Process (Id, Name with wildcards, pipeline input), `taskkill`, `.Kill()`; `cmd /c` / `/k` (`^`, `%VAR%`, `set`, `cd /d`, `start`, `call`); `powershell` / `pwsh` `-Command`, `-EncodedCommand`, `-File`; `py -3` as python. Get-Process, Get-NetTCPConnection, `tasklist` and similar count as process finders, so Stop-Process fed by them is denied like `kill $(pgrep ...)`.
 - Variables, environment changes, directory and aliases set inside `cmd /c` or `powershell -Command` end with that child: its environment names are unset afterwards (a launcher after it is judged on the default port, fail closed).
 - Unreadable, so denied by all four guards: Invoke-Expression of anything but a literal (a variable, a pipe, a file), `cmd` or `powershell` with no command (they read stdin), `-EncodedCommand` that does not decode, an unclosed quote or group, an alias or `SetEnvironmentVariable` from a variable, and .NET or engine entry points that run a command the line does not spell out (`Diagnostics.Process`, `ProcessStartInfo`, `[scriptblock]`, `.Invoke(`, `InvokeScript`, `AddScript`, `[PowerShell]`, `$ExecutionContext`, `Add-Type`, runspaces, `WScript.Shell`, `Shell.Application`, `Invoke-CimMethod` / `Invoke-WmiMethod`).
-- guard_key also denies, for PowerShell: any mention of the key variable in any letter case except `Remove-Item env:NAME`, and a listing of the whole `env:` drive or of every variable (`Get-ChildItem env:`, `dir env:`, `GetEnvironmentVariables`).
+- guard_key also denies, for PowerShell:
+  - any mention of the key variable, in any letter case and with backticks removed, except `Remove-Item env:NAME`;
+  - a listing of the whole `env:` drive or of every variable (`Get-ChildItem env:`, `dir env:`, `GetEnvironmentVariables`, `cmd /c set PREFIX`);
+  - an `env:` name with a wildcard or built from a value (`env:ANTH*`, `"env:$n"`, `("env:" + ...)`), and `GetEnvironmentVariable` of anything but a literal name;
+  - .NET file reads (`[IO.File]`, `[IO.StreamReader]`, `New-Object IO.*`);
+  - a reader (Get-Content, Get-Item, Copy-Item ...) whose path is a value the hook cannot read.
 - Hook launcher: every hook is registered in shell form as `sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh" guard_X.py` (Claude Code runs shell-form hooks with `sh -c`, and with Git Bash on Windows). The launcher runs the guard with the first of `python3`, `python` and `py -3` that passes a Python 3.10 version check, so the Microsoft Store `python3` alias is skipped. With none it exits 2 with a fixed message, which blocks the call. `onFailure: "block"` stays on every hook.
-- Known limits: a Windows machine with no Git Bash runs shell-form hooks in PowerShell, where `sh` is missing; the hook then fails and `onFailure: "block"` blocks every guarded call (fail closed, not open). guard_files does not read PowerShell writes (`Set-Content`, `Out-File`, `Copy-Item` into the hygiene files or another worktree); the Edit and Write tools stay guarded. A script file run with `pwsh -File x.ps1` or `.\x.ps1` is not read, like `bash x.sh`.
+- Known limits: a Windows machine with no Git Bash runs shell-form hooks in PowerShell, where `sh` is missing; the hook then fails and `onFailure: "block"` blocks every guarded call (fail closed, not open). guard_files reads only the PowerShell writers listed above, not .NET writes (`[IO.File]::WriteAllText`). A file path built from a variable is not resolved, as in Bash. `cd -` is not followed (an existing hooklib limit, also in Bash). A script file run with `pwsh -File x.ps1` or `.\x.ps1` is not read, like `bash x.sh`.
 
 ## 5. Shape of the change (when it is built)
 

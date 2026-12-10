@@ -2553,3 +2553,118 @@ def test_rr58_powershell_is_a_noop_outside_renewals(hook, tmp_path):
 def test_rr58_other_tools_are_still_ignored_by_the_bash_guards(hook, wt):
     payload = {"tool_name": "WebFetch", "tool_input": {"command": "git push origin main", "url": "https://example.com"}}
     assert decision(run_hook(hook, payload, cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 review round 1
+# Each deny case below was allowed by the first RR-58 commit (an independent review found them); each allow case was denied.
+
+RR58_R1_GIT_DENY = [
+    "$a = @('push','origin','HEAD:main'); git @a", "$p = @{FilePath='git'; ArgumentList='push origin main'}; Start-Process @p",
+    "git push origin \"`u{6d}ain\"", "git push origin \"HEAD:`u{6D}`u{61}in\"",
+    "$env:B='xmain'; cmd /c git push origin %B:~1%", "cmd /c git push origin %B:x=main%", "cmd /v:on /c git push origin !B:~1!",
+    "pwsh --command git push origin main", "pwsh /command git push origin main", "powershell --c \"git push origin HEAD:main\"",
+    "$b='main'; & { $b='feature' }; git push origin $b", "$b='feature'; foreach ($b in 'main') { git push origin $b }",
+    "$b='feature'; $b,$c = 'main','x'; git push origin $b", "$b='feature'; Set-Variable b main; git push origin $b",
+    "$b='feature'; sv -Name b -Value main; git push origin $b", "$b='feature'; Write-Output main -OutVariable b | Out-Null; git push origin $b",
+    "$b='feature'; Get-Item x -ov b; git push origin $b", "$b='feature'; if ($x) { $b = 'main' }; git push origin $b",
+    "New-Item -Path alias:g -Value git; g push origin main", "Set-Item function:f 'git push origin main'; f", "Set-Item variable:b main",
+    "git push origin main>out.txt", "git push origin HEAD:main>>log.txt",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R1_GIT_DENY)
+def test_rr58_r1_powershell_git_guard_denies_review_bypasses(command, wt):
+    assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "git \"`u{63}ommit\" -m x", "$a = @('commit','-m','x'); git @a", "$env:B='xcommit'; cmd /c git %B:~1% -m x", "pwsh --command git commit -m x",
+    "New-Item -Path alias:g -Value git; g commit -m x", "git commit>log.txt", "$s='status'; foreach ($s in 'commit') { git $s -m x }",
+])
+def test_rr58_r1_powershell_commit_bypasses_are_blocked(command, tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad", hygiene_ok=False)
+    results = [decision(run_hook(hook, ps(command), cwd=bad)) for hook in ("guard_commit.py", "guard_git.py")]
+    assert "deny" in results  # every guard runs on each call: one deny blocks it
+
+
+def test_rr58_r1_powershell_working_directory_and_loops_cannot_hide_main(tmp_path, wt):
+    on_main = make_checkout(tmp_path / "renewals-main", branch="main")
+    for command in (f"pwsh -WorkingDirectory '{on_main}' -Command git commit -m x", f"pwsh -wd '{on_main}' -c 'git commit -m x'",
+                    f"$d='{wt}'; foreach ($d in '{on_main}') {{ Set-Location $d }}; git commit -m x",
+                    f"if ($x) {{ Set-Location '{on_main}' }}; git commit -m x", "Set-Location $somewhere; git commit -m x"):
+        assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "deny", command
+    assert decision(run_hook("guard_git.py", ps(f"pwsh -WorkingDirectory '{wt}' -Command git commit -m x"), cwd=wt)) == "allow"
+
+
+RR58_R1_PORT_DENY = [
+    "$a='run.py','--port','4300'; python @a", "$env:B='x4300'; cmd /c python run.py --port %B:~1%", "python run.py>log.txt",
+    "pwsh --command python run.py", "$env:PORT='5000'; [Environment]::SetEnvironmentVariable('PORT','4300','Process'); python run.py",
+    "$env:PORT='5000'; [Environment]::SetEnvironmentVariable('PORT', '', 'Process'); python run.py",
+    "$env:PORT='5000'; [Environment]::SetEnvironmentVariable('PORT', '4300', [EnvironmentVariableTarget]::Process); python run.py",
+    "$env:PORT='5000'; Set-Content env:PORT 4300; python run.py", "$env:PORT='5000'; Clear-Item env:PORT; python run.py",
+    "$env:PORT='5000'; Rename-Item env:PORT OLDPORT; python run.py", "$env:PORT='5000'; Copy-Item env:RENEWALS_PORT env:PORT; python run.py",
+    "$env:PORT='5000'; Remove-Item env:P*; python run.py", "$env:PORT='5000'; if ($x) { $env:PORT = '5001' }; Remove-Item env:PORT; python run.py",
+    "if ($x) { $env:RENEWALS_PORT = '5001' }; python -m app",
+    "Get-Process python | % Kill", "Get-Process python | ForEach-Object -MemberName Kill", "Get-Process python | foreach Kill",
+    "Get-Process -Id (Get-NetTCPConnection -LocalPort 4300).OwningProcess | % Kill", "tskill python", "tskill 1234 /a; tskill python",
+    "wmic process where name='python.exe' delete", "wmic process where name='python.exe' call terminate",
+    "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Remove-CimInstance",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R1_PORT_DENY)
+def test_rr58_r1_powershell_port_guard_denies_review_bypasses(command, wt):
+    assert decision(run_hook("guard_port.py", ps(command), cwd=wt)) == "deny"
+
+
+KEY_DIR = "/workspace/halleydesk/" + "secrets/"
+RR58_R1_KEY_DENY = [
+    "[IO.File]::ReadAllText('" + KEY_FILE + "')", "[System.IO.File]::ReadAllLines(\"" + KEY_FILE + "\")",
+    "New-Object System.IO.StreamReader '" + KEY_FILE + "'", "Get-Content ('" + KEY_DIR + "' + 'anthropic' + '.env')",
+    "$f = Join-Path $dir x; Get-Content $f", "[Environment]::GetEnvironmentVariable(\"ANTHROPIC`_API_KEY\")",
+    "[Environment]::GetEnvironmentVariable('ANTHROPIC_' + 'API_KEY')", "[Environment]::GetEnvironmentVariable($n)",
+    "gci env:ANTH*", "$e = Get-Item env:" + KEY_VAR[:-1] + "?; $e.Value", "Get-Item (\"env:\" + $n)", "Get-Item \"env:$n\"",
+    "cmd /c set ANTHROPIC", "cmd /c set A",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R1_KEY_DENY)
+def test_rr58_r1_powershell_key_guard_denies_review_bypasses(command, wt):
+    assert decision(run_hook("guard_key.py", ps(command), cwd=wt)) == "deny"
+
+
+RR58_R1_ALLOW = [
+    "Start-Process notepad -ErrorAction Stop", "Set-Location app -ErrorAction Stop", "Stop-Process -Name notepad -ErrorAction SilentlyContinue",
+    "Get-Process notepad", "Get-Process -Name notepad", "Get-Process code", "Get-NetTCPConnection -State Listen",
+    "Get-NetTCPConnection -LocalPort 4300 -ErrorAction SilentlyContinue", "Add-Type -AssemblyName System.Web",
+    "Set-Location app -Verbose; git status", "[IO.Path]::Combine('a','b')", "Get-ChildItem tests -Recurse", "git status > status.txt",
+    "git log -1 2>&1", "git status *> $null", "Set-Content notes.txt 'hello'", "Copy-Item README.md copy.md",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R1_ALLOW)
+def test_rr58_r1_routine_powershell_is_allowed_by_every_guard(command, wt):
+    for hook in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):
+        assert decision(run_hook(hook, ps(command), cwd=wt)) in ("allow", "warn"), hook
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 guard_files for PowerShell writes
+
+@pytest.mark.parametrize("command", [
+    "Set-Content tests/test_hygiene.py 'x'", "Set-Content -Path tests\\test_hygiene.py -Value x", "sc tests/hygiene_hashes.json '{}'",
+    "Add-Content tests/test_hygiene.py '# x'", "'x' | Out-File tests/test_hygiene.py", "'x' | Out-File -FilePath tests/test_hygiene.py",
+    "Copy-Item x.py tests/test_hygiene.py", "Copy-Item -Path x.py -Destination tests/test_hygiene.py", "Move-Item x.py tests/test_hygiene.py",
+    "Remove-Item tests/test_hygiene.py", "del tests\\hygiene_hashes.json", "Clear-Content tests/test_hygiene.py",
+    "New-Item -Path tests -Name test_hygiene.py -ItemType File -Force", "Rename-Item tests/test_hygiene.py old.py",
+    "'x' > tests/test_hygiene.py", "Write-Output x >> tests\\test_hygiene.py", "'x' | Tee-Object -FilePath tests/test_hygiene.py",
+    "cmd /c copy x.py tests\\test_hygiene.py",
+])
+def test_rr58_powershell_files_guard_keeps_the_hygiene_files_read_only(command, wt):
+    assert decision(run_hook("guard_files.py", ps(command), cwd=wt)) == "deny"
+
+
+def test_rr58_powershell_files_guard_blocks_writes_in_another_worktree(tmp_path, wt):
+    other = make_checkout(tmp_path / "renewals-other")
+    assert decision(run_hook("guard_files.py", ps(f"Set-Content '{other}/app/x.py' 'x'"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_files.py", ps("Invoke-Expression $c"), cwd=wt)) == "deny"
+    assert decision(run_hook("guard_files.py", ps("Set-Content notes.txt 'x'"), cwd=wt)) in ("allow", "warn")

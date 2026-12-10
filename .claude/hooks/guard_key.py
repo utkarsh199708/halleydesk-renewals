@@ -304,9 +304,21 @@ def powershell_blocked(command: str, data: dict, cwd: str) -> bool:
     line = pwsh.command_line(data)
     if line is None:
         return True
-    if VAR.lower() in PS_UNSET.sub(" ", command).lower() or PS_ENV_DUMP.search(command):
+    plain = command.replace("`", "")  # "ANTHROPIC`_API_KEY" is the variable name
+    if VAR.lower() in PS_UNSET.sub(" ", plain).lower() or PS_ENV_DUMP.search(plain) or PS_KEY_READ.search(plain):
+        return True
+    if PS_DYNAMIC_READ.search(line):
         return True
     return command_blocked(line, cwd)
+
+
+# a name or path the hook cannot read: env:ANTH*, env:$name, ("env:" + ...), GetEnvironmentVariable($x) or ('A' + 'B'); .NET file reads
+PS_KEY_READ = re.compile(r"\benv:(?:[\w]*[*?\[]|['\"]?\s*[+)]|['\"]?\$)|GetEnvironmentVariable\s*\(\s*(?!(['\"])\w+\1\s*[,)])|"
+                         r"\[\s*(?:System\.)?IO\.(?:File|FileInfo|StreamReader|FileStream|BinaryReader)\s*\]|"
+                         r"New-Object\s+(?:-TypeName\s+)?(?:System\.)?IO\.", re.I)
+# a reader whose path is a value the hook cannot read (in the bash-style reading of the line)
+PS_DYNAMIC_READ = re.compile(r"(?:^|[;|]\s*)(?:get-content|gc|cat|type|more|grep|cp|mv|tee|get-filehash|format-hex|import-csv|"
+                             r"import-clixml|get-item|gi|get-itemproperty|gp|get-childitem|gci|dir|ls|copy|xcopy|robocopy)\s[^;|]*\$", re.I)
 
 
 if __name__ == "__main__":
