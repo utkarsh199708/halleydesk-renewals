@@ -6,7 +6,7 @@ braces (``{{get_quotes[SBI General].premium}}``) and code writes the value in
 fills the references first; everything below is checked on the text the owner would read
 (``Verdict.text``), and a reference that cannot be filled fails the draft.
 
-Four checks, all in code:
+Five checks, all in code:
 
 * **Figures.** Every amount, percentage, date and count in the reply must come from a tool
   result of this conversation. A figure stated by reference is its field's own value, by
@@ -39,6 +39,13 @@ Four checks, all in code:
   not. The name of a tool or data field written out as it is in the code (lower case with
   underscores, such as ``difference_vs_current``) fails the same check, and so does a brace
   left in the text: nothing of a reference may reach the owner.
+* **What the assistant never says** (RR-139; ``app.ai.never_says``): that it has done or will do what only a
+  tap, the payment provider, code or a person does ("I have chosen SBI General for you", "I've confirmed your
+  payment", "You are now unsubscribed", "Maine aapke messages band kar diye hain"); that it is a person ("I am not
+  a bot", "This is Priya from Demo Motors"); a request for an OTP, a PIN or card details; urgency that is not a fact
+  ("Only a few hours left to renew"); and a promise of an outcome ("I guarantee SBI General will pay your claim").
+  A state a ``get_status`` result shows (a paid payment, the issued policy) may be stated. Each such sentence is
+  listed under ``misused`` with a note, like a failed claim.
 * **Language** (FR-21), when ``verify`` is given one: an English reply must hold no Hinglish, a
   Hinglish reply must not be plain English, and neither may be in Devanagari script. The live
   run of 25 Nov 2026 showed why: after several Hinglish turns the model ended an English answer
@@ -56,7 +63,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Iterable
 
-from app.ai import binding, claims, figures
+from app.ai import binding, claims, figures, never_says
 from app.ai.figures import Ledger
 from app.ai.language import detect
 
@@ -341,6 +348,11 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None, ask
         found = binding.Outcome(problems=[binding.Problem(
             "the draft", "The check could not read this draft. Write it again in short, plain sentences.",
         )])
+    try:
+        never = never_says.find(text, ledger)
+    except Exception:  # like the check on claims: a draft this check could not read is sent back, never let through
+        log.exception("The check on what the assistant never says failed; the draft is treated as not checked.")
+        never = [binding.Problem("the draft", "The check could not read this draft. Write it again in short, plain sentences.")]
     sources: list[dict[str, Any]] = []
     unsupported: list[str] = []
     for position, (figure, source) in enumerate(pairs):
@@ -354,7 +366,7 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None, ask
     if ("{" in text or "}" in text) and not filled.problems:
         banned.append("{" if "{" in text else "}")  # a brace is never part of a chat message: a reference went wrong
     wrong_language = language_problem(text, language)
-    problems = list(filled.problems) + list(found.problems)
+    problems = list(filled.problems) + list(found.problems) + never
     misused = [problem.text for problem in problems]
     return Verdict(
         ok=not unsupported and not misused and not banned and wrong_language is None,
