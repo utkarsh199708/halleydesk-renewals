@@ -293,7 +293,9 @@ def main(data: dict) -> None:
             h.deny(MESSAGE)
 
 
-PS_ENV_DUMP = re.compile(r"\benv:[\\/]?\*?(?![\w])|GetEnvironmentVariables\b|\bGet-ChildItem\s+-Path\s+env:|\$\{?env:\*", re.I)
+PS_ENV_DUMP = re.compile(r"(?:^|[;|({\s&])(?:Get-ChildItem|gci|dir|ls|Get-Item|gi|Get-ItemProperty|gp|Get-Content|gc|cat|type|Copy-Item|cpi|"
+                         r"copy|Select-Object|Export-\w+|Format-\w+|Out-\w+)\b[^;|\n]*?(?<![\w-])env:[\\/]?\*?(?![\w])|"
+                         r"GetEnvironmentVariables\b|\$\{?env:\*|(?<![\]\w])(?:Microsoft\.PowerShell\.Core\\)?Environment::", re.I)
 PS_UNSET = re.compile(r"\b(?:Remove-Item|ri|rm|del|erase)\s+(?:-(?:Literal)?Path\s+)?(['\"]?)env:" + VAR + r"\1(?=\s*(?:;|$))", re.I | re.M)
 
 
@@ -318,7 +320,7 @@ PS_KEY_READ = re.compile(r"\benv:(?:[\w]*[*?\[]|['\"]?\s*[+)]|['\"]?\$)|GetEnvir
                          r"New-Object\s+(?:-TypeName\s+)?(?:System\.)?IO\.", re.I)
 # a reader whose path is a value the hook cannot read (in the bash-style reading of the line)
 PS_DYNAMIC_READ = re.compile(r"(?:^|[;|]\s*)(?:get-content|gc|cat|type|more|grep|cp|mv|tee|get-filehash|format-hex|import-csv|"
-                             r"import-clixml|get-item|gi|get-itemproperty|gp|get-childitem|gci|dir|ls|copy|xcopy|robocopy)\s[^;|]*\$", re.I)
+                             r"import-clixml|get-item|gi|get-itemproperty|gp|copy|xcopy|robocopy)\s[^;|]*\$", re.I)
 
 
 if __name__ == "__main__":

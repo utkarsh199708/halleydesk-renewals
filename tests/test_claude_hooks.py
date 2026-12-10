@@ -2668,3 +2668,109 @@ def test_rr58_powershell_files_guard_blocks_writes_in_another_worktree(tmp_path,
     assert decision(run_hook("guard_files.py", ps(f"Set-Content '{other}/app/x.py' 'x'"), cwd=wt)) == "deny"
     assert decision(run_hook("guard_files.py", ps("Invoke-Expression $c"), cwd=wt)) == "deny"
     assert decision(run_hook("guard_files.py", ps("Set-Content notes.txt 'x'"), cwd=wt)) in ("allow", "warn")
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 review round 2
+# Each deny case below was allowed after round 1 (a second independent review found them); each allow case was denied.
+
+RR58_R2_GIT_DENY = [
+    "$y = 'feat'; $x = $y = 'main'; git push origin $y",
+    "$b = 'feat'; function f($b) { git push origin $b }; f main",
+    "$branch='feat'; Invoke-Command -ScriptBlock { param($branch) git push origin $branch } -ArgumentList main",
+    "$_ = 'feat'; 'main' | ForEach-Object { git push origin $_ }", "$args='status'; function g { git $args }; g push origin main",
+    "cmd /c '@git push origin main'", "cmd /c '(git push origin main)'", "cmd /c \"(git status) && (git push origin main)\"",
+    "Start-Process git -ArgumentList '-c x.y=\\\" push origin main'", "cmd /c 'git -c x.y=\\\" push origin main'",
+    "git --% -c x.y=\\\" push origin main", "git push origin \"main`0\"", "git push origin main`0x",
+    "echo x > (git push origin main)", "echo x 2> $(git push origin HEAD:main)",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R2_GIT_DENY)
+def test_rr58_r2_powershell_git_guard_denies_review_bypasses(command, wt):
+    assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "deny"
+
+
+def test_rr58_r2_directory_tricks_cannot_hide_a_commit_on_main(tmp_path, wt):
+    on_main = make_checkout(tmp_path / "renewals-main", branch="main")
+    main_dir = on_main.as_posix()
+    for command in (f"pwsh -wd {main_dir} -c 'git commit -m x'", f"pwsh -c git -C {main_dir} commit -m x",
+                    f"pwsh -wo {main_dir} -c 'git commit -m x'", f"Push-Location -StackName s {main_dir}; Pop-Location; git commit -m x",
+                    f"Set-Location FileSystem::{main_dir}; git commit -m x", f"Set-Location Microsoft.PowerShell.Core\\FileSystem::{main_dir}; git commit -m x",
+                    f"cmd /c start /d {main_dir} git commit -m x", f"cmd /c start /b /d {main_dir} git commit -m x",
+                    f"cmd /c start /D{main_dir} git commit -m x", "Set-Location Registry::HKCU; git commit -m x"):
+        assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "deny", command
+    for command in (f"pwsh -c git -C {wt.as_posix()} status", f"Set-Location FileSystem::{wt.as_posix()}; git commit -m x"):
+        assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "allow", command
+
+
+def test_rr58_r2_cmd_start_directory_is_where_hygiene_is_judged(tmp_path, wt):
+    bad = make_checkout(tmp_path / "renewals-bad", hygiene_ok=False)
+    command = f"cmd /c start /b /d {bad.as_posix()} git commit -m x"
+    assert decision(run_hook("guard_commit.py", ps(command), cwd=wt)) == "deny"
+
+
+RR58_R2_PORT_DENY = [
+    "Set-Item -Path env:PORT -Value 5000 -WhatIf; python run.py", "Set-Item env:PORT -v 5000; python run.py",
+    "$env:PORT='4300'; New-Item env:PORT -Value 5000; python run.py", "$env:PORT='5000'; Get-Item env:PORT | Remove-Item; python run.py",
+    "$env:PORT='5000'; 'env:PORT' | Remove-Item; python run.py", "cmd /c 'set PORT =5000&& python run.py'",
+    "$env:port='5000'; python run.py", "$env:Renewals_Port='5000'; python -m app",
+    "Get-Process python | ForEach-Object Kil*", "Get-Process python | % { $_.'Kill'() }", "Get-Process python | % { $_.$m() }",
+    "Get-Process python | ForEach-Object -MemberName K*", "echo x 2> (python run.py)",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R2_PORT_DENY)
+def test_rr58_r2_powershell_port_guard_denies_review_bypasses(command, wt):
+    assert decision(run_hook("guard_port.py", ps(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["Set-Item env:PORT 5000; python run.py", "Set-Item -Path env:PORT -Value 5000; python run.py",
+                                     "New-Item env:PORT -Value 5000 -Force; python run.py", "cmd /c \"set PORT=5000&& python run.py\"",
+                                     "$env:PORT='5000'; python run.py"])
+def test_rr58_r2_powershell_port_guard_still_allows_a_plain_other_port(command, wt):
+    assert decision(run_hook("guard_port.py", ps(command), cwd=wt)) == "allow"
+
+
+RR58_R2_FILES_DENY = [
+    "'x' | Out-File -Append tests/test_hygiene.py", "'x' | Tee-Object -Append tests/test_hygiene.py",
+    "$o | Export-Csv -Append tests/hygiene_hashes.json", "Set-Content junk.txt,tests/test_hygiene.py 'x'",
+    "Remove-Item junk.txt,tests/hygiene_hashes.json", "Set-Content tests/test_hyg*.py 'x'", "Set-Content tests/test_hygien[e].py 'x'",
+    "Remove-Item tests/hygiene_hashes.js?n", "Copy-Item x.py -Destination tests/test_hygiene.py",
+    "Rename-Item -Path tests/x.py -NewName test_hygiene.py",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R2_FILES_DENY)
+def test_rr58_r2_powershell_files_guard_denies_review_bypasses(command, wt):
+    (wt / "tests" / "hygiene_hashes.json").write_text("{}", encoding="utf-8")
+    assert decision(run_hook("guard_files.py", ps(command), cwd=wt)) == "deny"
+
+
+def test_rr58_r2_powershell_files_guard_sees_every_path_in_a_list(tmp_path, wt):
+    other = make_checkout(tmp_path / "renewals-other")
+    assert decision(run_hook("guard_files.py", ps(f"Set-Content junk.txt,'{other.as_posix()}/app/x.py' 'x'"), cwd=wt)) == "deny"
+
+
+RR58_R2_KEY_DENY = [
+    "Write-Output ${C:\\workspace\\halleydesk\\" + "secrets\\anthropic" + ".env}", "Write-Output ${C:\\repo\\.env}",
+    "Get-ChildItem Environment::", "Get-ChildItem Microsoft.PowerShell.Core\\Environment::", "Get-Item Environment::ANTHR*",
+    "Get-ChildItem /workspace/halleydesk -Recurse -Force | Get-Content", "Get-ChildItem " + KEY_DIR + " | gc",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R2_KEY_DENY)
+def test_rr58_r2_powershell_key_guard_denies_review_bypasses(command, wt):
+    assert decision(run_hook("guard_key.py", ps(command), cwd=wt)) == "deny"
+
+
+RR58_R2_ALLOW = [
+    "git commit -m 'filter: drop stale rows'", "git commit -m 'docs: alias: add note'", "Write-Host \"Variable: $name\"",
+    "Write-Host 'Function: ok'", "git commit -m 'env: bump defaults'", "Select-String -Path .github/workflows/ci.yml -Pattern 'env:'",
+    "Copy-Item tests/test_hygiene.py backup.py", "Get-ChildItem *.md | Select-Object Name", "Get-Content README.md -TotalCount 5",
+]
+
+
+@pytest.mark.parametrize("command", RR58_R2_ALLOW)
+def test_rr58_r2_everyday_powershell_is_allowed_by_every_guard(command, wt):
+    for hook in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):
+        assert decision(run_hook(hook, ps(command), cwd=wt)) in ("allow", "warn"), hook
