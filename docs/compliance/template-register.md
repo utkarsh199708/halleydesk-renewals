@@ -128,6 +128,33 @@ Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind
 
 Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
 
+**Case: 7 days before, No Claim Bonus already lost**
+
+> Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
+> The insurance policy on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 7 days.
+> After the end date the car is not insured.
+> Reply STOP at any time to stop these messages.
+
+Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
+
+**Case: 7 days before, bonus can still be kept (countdown with rupee value)**
+
+> Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
+> The insurance policy on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 7 days.
+> You have 12 days left to keep your 25% No Claim Bonus (about ₹3,500 on your renewal quote).
+> Reply STOP at any time to stop these messages.
+
+Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
+
+**Case: 7 days before, bonus can still be kept (countdown, no rupee value)**
+
+> Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
+> The insurance policy on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 7 days.
+> You have 12 days left to keep your 25% No Claim Bonus.
+> Reply STOP at any time to stop these messages.
+
+Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
+
 Marketing variant (intended category MARKETING; not the default). Variables of this variant: first name; vehicle make; vehicle model; registration number (masked); policy end date; partner name (setting); No Claim Bonus grace days (setting); days left; days left to keep the bonus; grace days; No Claim Bonus percent (printed).
 
 **Case: 7 days before**

@@ -459,7 +459,8 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
         # RR-142: owner whose bonus is already gone — no keep-NCB line.
         CloudTemplate(
             "renewal_last_week_no_ncb", "renewal_last_week",
-            "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.", _STOP]),
+            "\n".join([_HELLO, "The insurance policy on your {{3}} {{4}}.",
+                       "After the end date the car is not insured.", _STOP]),
             (_P_NAME, _P_PARTNER, _P_VEHICLE, _P_ENDS), _ENDS, _REMINDER_BUTTONS,
         ),
         # RR-169: countdown + rupee stake (lapsed rescue path can reuse last_week wording in tests).
