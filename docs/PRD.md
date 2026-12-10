@@ -96,8 +96,15 @@ An owner can pay the next day, and a person can reply the next day. So the messa
 |---|---|---|
 | `payment_received` | The payment provider confirms payment | always `template` |
 | `policy_issued` | The policy is issued (document attached, **Report a claim** button) | always `template` |
+| `payment_received_policy_issued` | The payment is confirmed and the policy is issued in the same minute: the receipt and the policy message as one message, with the document and **Report a claim** button (RR-96) | always `template` |
+| `payment_received_no_policy` | A payment is confirmed after its renewal was closed: a receipt that says no policy has been issued and a person will contact the owner (RR-104) | always `template` |
+| `payment_received_hold_ended` | A payment is confirmed after its price hold ended: a receipt that says no policy has been issued and a person will contact the owner (RR-105) | always `template` |
 | `payment_failed` | The payment provider reports a failure (link button to try again) | always `template` |
 | `person_followup` | A person replies from the console and the window is closed | `template`; the person's own text is not sent, and the console says so |
+
+The reminder templates also carry a No Claim Bonus line (RR-169, RR-142): a countdown of the days left to keep the bonus, with the rupee stake when it is known, while the bonus can still be kept; the grace-period wording when no countdown is set; and no bonus line when the owner has no bonus or it is already lost. `section_ii_offer` (the mid-term Section II offer, RR-168) is a further template in the code.
+
+After the policy message, the assistant offers a one-tap rating list, once: "How was getting your policy sorted today? Tap a rating from 1 (poor) to 5 (great)." with rows 1 to 5 (`app/engine/self_service.py`). It is a session message, not a template. It is on by default and off with `RENEWALS_OFFER_RATING=0`; typing "rate" shows it at any time; one rating is kept per renewal and a later one replaces it.
 
 A refused or failed send never undoes or interrupts a confirmed payment: the payment and the policy are committed first, each message is sent afterwards, and a refusal is caught, audited and shown on the console (rule R-13).
 
