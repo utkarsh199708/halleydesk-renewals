@@ -637,15 +637,15 @@ Each of these is another path that can break live. They are built only after thr
 | Item | Was | Now |
 |---|---|---|
 | WhatsApp Cloud API payload mapping (`whatsapp_cloud.py`) | FR-38 | Later. `docs/whatsapp-go-live.md` stays. |
-| CSV export of the book and the audit trail | FR-48 | Later. |
-| Sending a reminder to a selection of rows | Part of FR-39 | Later. One row at a time. |
+| CSV export of the book and the audit trail | FR-48 | Built: `GET /api/console/renewals.csv` and `/audit.csv`. |
+| Sending a reminder to a selection of rows | Part of FR-39 | Built: up to 25 ticked rows, each through the same gate (`POST /api/console/reminders/bulk`). |
 | Opting back in with START | Part of FR-32 | Built (section 4.8): START restores the messages, audited and pushed to v2.0. |
 | Three snooze choices | Part of FR-5 | Built: 3 days, 7 days, a day before it ends. |
-| Re-pricing when a price hold ends | FR-14 | The hold is 7 days; an expired tap gets a fixed line. |
+| Re-pricing when a price hold ends | FR-14 | Built for the price cards: a Choose, Compare or See all tap after the 7-day hold gets today's prices. An expired payment link still goes to a person (section 4.9). |
 | "Help me choose" asking a question and re-sorting three ways | FR-31 | One fixed card. |
 | Change cover for every add-on and third-party-only by taps | FR-15 | One toggle: zero depreciation. |
-| Money-and-timing tiles | Part of FR-45 | Cut. The share renewed before expiry moved into the TAT panel. |
-| Sorting the dealer table | Part of FR-45 | Plain table. |
+| Money-and-timing tiles | Part of FR-45 | Built: the Money and timing panel on the console. |
+| Sorting the dealer table | Part of FR-45 | Built: the dealer table sorts by an allow-listed key. |
 | A queue for messages blocked by quiet hours | Never built | Built (section 4.3): with the scheduler on, held back and released when quiet hours end; with it off, refused with the reason. |
 
 ---

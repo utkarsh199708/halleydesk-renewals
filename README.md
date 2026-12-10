@@ -249,7 +249,7 @@ The console can also accept the Halley Desk shared sign-in. It is off by default
 
 ## What is not in the first build
 
-The console now also has CSV downloads of the book and the audit trail (`GET /api/console/renewals.csv`, `/audit.csv`), a bulk reminder to up to 25 ticked rows (`POST /api/console/reminders/bulk`, each row through the same gate), a sortable dealer table, the money-and-timing tiles, and re-pricing when a 7-day price hold ends (`app/engine/reprice.py`). They are no longer on the list below.
+The console now also has CSV downloads of the book and the audit trail (`GET /api/console/renewals.csv`, `/audit.csv`), a bulk reminder to up to 25 ticked rows (`POST /api/console/reminders/bulk`, each row through the same gate), a sortable dealer table, the money-and-timing tiles, and re-pricing the price cards (Choose, Compare, See all) when a 7-day price hold ends (`app/engine/reprice.py`); an expired payment link still goes to a person ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) item 20). They are no longer on the list below.
 
 Each of these is another path that can break live, so it is built only after three clean rehearsals:
 
