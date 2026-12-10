@@ -22,7 +22,8 @@ All are environment variables. They are read only when `HD_EVENTS` is `on`.
 | `HD_EVENTS_URL` | The collector's base address. Events go to `{HD_EVENTS_URL}/v1/events`. Must be `https`; plain `http` is accepted only for this machine (`localhost`, `127.0.0.1`). No user name, query or fragment. |
 | `HD_EVENTS_KEY` | The credential sent as `Authorization: Bearer ...`. At least 32 characters. |
 | `HD_EVENTS_HASH_SECRET_<TENANT>` | The hash secret of one tenant, at least 32 characters. The name is the tenant id in capitals with every other character as `_`: `HD_EVENTS_HASH_SECRET_DEMO_MOTORS` for `demo-motors`. |
-| `RENEWALS_HOLDOUT_PERCENT` | Optional, a whole number from 0 to 100, default 0. The share of newly imported policies placed in the hold-out group (see below). Used only while `HD_EVENTS` is `on`. |
+| `RENEWALS_HOLDOUT_PERCENT` | Optional, a whole number from 0 to 100, default 0 (20 while `RENEWALS_PILOT` is `on`). The share of newly imported policies placed in the hold-out group (see below). Used only while `HD_EVENTS` is `on`. |
+| `RENEWALS_PILOT` | Optional, `off` (the default) or `on`: this deployment runs a customer's pilot. On, the hold-out share is 20% unless `RENEWALS_HOLDOUT_PERCENT` is set (RR-155, see "The hold-out group"). Any other value stops the start-up. Used only while `HD_EVENTS` is `on`. |
 
 With `HD_EVENTS=on` the product refuses to start when a setting is missing or wrong. The message names
 the setting and never prints a value. The hash secret is required for every tenant this deployment
@@ -246,6 +247,13 @@ Before this change the product had no real hold-out group (the pilot page shows 
 * When a policy is imported, take the first 8 hex characters of its `policy_key` as a number, modulo
   100. Below `RENEWALS_HOLDOUT_PERCENT`, the policy is in the `holdout` group; otherwise `ria`. The
   default percent is 0, so switching events on stops no reminder.
+* **In a pilot the share is 20%** (RR-155). With `RENEWALS_PILOT=on` and no `RENEWALS_HOLDOUT_PERCENT`,
+  the percent is 20 (`settings.PILOT_HOLDOUT_PERCENT`): decision 1 of the platform's metrics (accepted
+  6 December 2026), a 20% hold-out with one rule for both channels, and the same one in five as the
+  synthetic pilot report (`app.pilot.HOLDOUT_SHARE`). The rule is unchanged, so the events say
+  `key-mod100.v1:h20`. A percent that is set still wins: `0` keeps no hold-out (the customer has not
+  agreed to one yet), another value is the share the customer agreed. Because the rule compares the same
+  number with the percent, a larger share only adds policies to the hold-out, never swaps them.
 * A policy in the hold-out group gets no reminder. The reminder gate (`reminders.blocked`) says so,
   the console shows the reason, and the send itself (`reminders.deliver`) refuses.
 * The group is stored once, at import, in `hd_renewal_facts`, and does not move when the percent
