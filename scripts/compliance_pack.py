@@ -83,6 +83,11 @@ def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
                 "amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF,
                 "document_url": "https://example.com/doc/sample.pdf",
             }),
+            ("with the policy document attached and the qualified person named (RR-138)", {
+                "amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF,
+                "document_url": "https://example.com/doc/sample.pdf",
+                "person_line": "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
+            }),
         ],
         "payment_failed": [("payment failed", {"pay_url": "https://example.com/pay/sample"})],
         "person_followup": [("a person has an update", {})],

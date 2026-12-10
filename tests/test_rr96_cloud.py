@@ -81,3 +81,43 @@ def test_an_interactive_body_over_1024_is_still_refused_on_the_cloud_channel(con
     with pytest.raises(ChannelLimitError):
         _send(conn, renewal["id"], message)
     assert _posts(cloud_env) == [] and _count(conn) == 0
+
+
+# ------------------------------------------------------------------ RR-138: the combined message names the qualified person
+
+PERSON = "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001"
+
+
+@pytest.mark.parametrize("document", [True, False])
+def test_rr138_the_combined_message_with_the_person_line_matches_its_own_cloud_wording(conn, make_renewal, document) -> None:
+    renewal = make_renewal()
+    extra = {"document_url": "https://renewals.example.com/api/policies/3/pdf?t=T", "document_name": "p.pdf"} if document else {}
+    message = without_demo_lines(render(COMBINED, _row(conn, renewal["id"]), **PARAMS, **extra, person_line=PERSON))
+    assert PERSON in message.text.split("\n")
+    spec, values = wc.match_template(message)
+    assert spec.name == "payment_received_policy_issued_person" + ("_document" if document else "")
+    assert spec.document_header is document and spec.fill(values) == message.text and PERSON in values
+    payload = wc.build_template_payload("919999999999", message, "en")
+    assert payload["template"]["name"] == spec.name
+
+
+def test_rr138_a_combined_message_without_a_person_still_matches_the_wording_without_the_line(conn, make_renewal) -> None:
+    renewal = make_renewal()
+    message = without_demo_lines(render(COMBINED, _row(conn, renewal["id"]), **PARAMS))
+    assert "Qualified person" not in message.text
+    assert wc.match_template(message)[0].name == "payment_received_policy_issued"
+
+
+def test_rr138_a_person_variable_cannot_carry_other_text_into_the_template(conn, make_renewal) -> None:
+    renewal = make_renewal()
+    message = without_demo_lines(render(COMBINED, _row(conn, renewal["id"]), **PARAMS, person_line="Call me on the number below"))
+    with pytest.raises(ChannelRefused, match="approved template"):
+        wc.match_template(message)
+
+
+def test_rr138_every_person_variant_can_be_submitted_for_approval() -> None:
+    for name in ("payment_received_policy_issued_person", "payment_received_policy_issued_person_document"):
+        body = wc.build_template_submission(name)["components"]
+        text = next(c for c in body if c["type"] == "BODY")
+        assert "Qualified person" not in text["text"] and "{{8}}" in text["text"]  # the person is a variable, not fixed wording
+        assert len(text["example"]["body_text"][0]) == 8

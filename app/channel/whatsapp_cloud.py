@@ -430,6 +430,11 @@ _RECEIPT = "Payment of {{1}} received. Reference {{2}}."
 _RECEIPT_PARAMS = (("amount", "₹12,345"), ("provider reference", "DEMO-PAY-000000"))
 _ISSUED_AFTER_RECEIPT = "Your policy is issued. {{3}}, policy number {{4}}, valid {{5}} to {{6}}."
 _ISSUED_TAIL_AFTER_RECEIPT = "\nRenewed through {{7}}. Reply here any time if you need help."
+# RR-138: the combined message names the qualified person on its own line, as the separate policy message does.
+_PERSON_LINE = "\n{{7}}"
+_PERSON_PATTERN = {7: r"Qualified person \([^)\n]+\): [^\n]+"}
+_ISSUED_TAIL_AFTER_PERSON = "\nRenewed through {{8}}. Reply here any time if you need help."
+_PERSON_PARAMS = (("qualified person line", "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001"), _P_DEALER)
 
 TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
     "renewal_first": (
@@ -555,6 +560,16 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
         CloudTemplate("payment_received_policy_issued", "payment_received_policy_issued",
                       _RECEIPT + "\n" + _ISSUED_AFTER_RECEIPT + _ISSUED_TAIL_AFTER_RECEIPT,
                       _RECEIPT_PARAMS + _ISSUED_PARAMS,
+                      quick_replies=(("report_claim", "Report a claim"),)),
+        # RR-138: the same two, with the qualified person's line after the policy line. Needs Meta approval before live use.
+        CloudTemplate("payment_received_policy_issued_person_document", "payment_received_policy_issued",
+                      _RECEIPT + "\n" + _ISSUED_AFTER_RECEIPT + " The policy document is attached." + _PERSON_LINE
+                      + _ISSUED_TAIL_AFTER_PERSON,
+                      _RECEIPT_PARAMS + _ISSUED_PARAMS[:-1] + _PERSON_PARAMS, _PERSON_PATTERN,
+                      quick_replies=(("report_claim", "Report a claim"),), document_header=True),
+        CloudTemplate("payment_received_policy_issued_person", "payment_received_policy_issued",
+                      _RECEIPT + "\n" + _ISSUED_AFTER_RECEIPT + _PERSON_LINE + _ISSUED_TAIL_AFTER_PERSON,
+                      _RECEIPT_PARAMS + _ISSUED_PARAMS[:-1] + _PERSON_PARAMS, _PERSON_PATTERN,
                       quick_replies=(("report_claim", "Report a claim"),)),
     ),
     "payment_failed": (
