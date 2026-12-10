@@ -8,9 +8,10 @@ This page says what is sent, when, and where each field comes from. The last sec
 **not** checked.
 
 * Contract: version 1.0 of the Halley Desk outcome events (`schema_version` `"1.0"`).
-* Code: `app/hd_events/` (`settings.py`, `contract.py`, `outbox.py`, `sender.py`, and the hooks in
-  `__init__.py`).
-* Tests: `tests/test_x10_outcome_events.py`, with a stand-in collector inside the test process.
+* Code: `app/hd_events/` (`settings.py`, `contract.py`, `outbox.py`, `sender.py`, the outcome feed in
+  `outside_feed.py`, and the hooks in `__init__.py`).
+* Tests: `tests/test_x10_outcome_events.py`, with a stand-in collector inside the test process;
+  `tests/test_rr155_outside_renewals_feed.py` (the outcome feed) and `tests/test_rr155_pilot_share.py`.
 
 ## Settings
 
@@ -137,10 +138,11 @@ Record id: the platform renewal reference, so one renewal has one `renewal.compl
 * If this product learns of a renewal made by the customer's own process, it relays one
   `renewal.completed` with `closed_by` `customer_process`.
 
-Both arrive through one function, `hd_events.record_outside_renewal`. **Nothing in the product calls
-it yet**, because the v2.0 feed does not say that a policy was renewed outside. It is the entry point
-for that news when a feed carries it. Until then, an owner who taps "I already renewed" produces
-`renewal.closed` with the reason `renewed_elsewhere`, not a completion.
+Both arrive through one function, `hd_events.record_outside_renewal`. The customer's outcome feed
+calls it with `customer_process` for every renewal its file lists (see "Renewals made outside Ria"
+below). Nothing calls it with `voice` yet. An owner who taps "I already renewed" still produces
+`renewal.closed` with the reason `renewed_elsewhere`, not a completion; if the customer's feed later
+lists that renewal, it is relayed as `renewal.completed` too.
 
 ### `renewal.closed`
 
@@ -265,6 +267,69 @@ Limits to know: an owner in the hold-out group who writes in first is still answ
 imported while events were off, or for a tenant with no hash secret, have no group and are treated as
 before. Switching `HD_EVENTS` off stops the hold-out being enforced.
 
+## Renewals made outside Ria: the outcome feed (RR-155)
+
+The comparison with the hold-out group needs the outcome of every due policy, including those renewed
+by the customer's own process: every renewal in the hold-out group and some in the Ria group. Only the
+customer's system knows them. The customer sends a CSV file; the console imports it, and every renewal
+it lists is relayed once as `renewal.completed` with `closed_by` `customer_process`.
+
+* **Where:** the console's Pilot report tab, panel "Renewals made outside Ria (outcome feed)": choose
+  the file, then Import. Underneath, `POST /api/console/outcome-feed` takes the file itself as the body
+  (`Content-Type: text/csv`, at most 5 MB, 50,000 rows) and answers the report. It needs an operator
+  while console sign-in is on (`app/auth/roles.py`), and the console's access code while it is off,
+  like every console route. `GET /api/console/outcome-feed/sample.csv` downloads the sample.
+* **Code:** `app/hd_events/outside_feed.py` (reading, matching and relaying), `app/api/outcome_feed.py`
+  (the routes), `web/js/outcome-feed.js` (the panel).
+* **Sample:** `app/data/outcome_feed_sample.csv`, synthetic, on the demo book: five renewals that are
+  relayed, one the demo book shows as issued on WhatsApp (already completed, not counted again), one
+  policy that is not in the book and one row with a date that cannot be read. Its dates are fixed
+  (18 to 23 November 2026).
+
+### The columns (provisional)
+
+**No customer feed has been seen yet. These columns were chosen here and are provisional.** When a
+real feed arrives, map its names in `outside_feed.COLUMN_ALIASES` (or change the reading there). The
+first line names the columns, in any order; names are read without regard to case, spaces or hyphens.
+Other columns are ignored and named in the report.
+
+| Column | Needed | Meaning |
+|---|---|---|
+| `policy_number` | one of these two | The number of the policy that was up for renewal (`policy.policy_number` in the imported record), so the same `policy_key` is made. Matched after trimming, in capitals, with spaces and hyphens removed. Also read from `policy_no`. |
+| `renewal_ref` | | The platform renewal reference (`V2-RNW-000023`). Needed when one policy number is in the book twice. When both are given they must name the same renewal. Also read from `renewal_id`, `renewal_reference`. |
+| `renewed_on` | yes | When the renewal was made: a date (`2026-11-21`, taken as 00:00 India time) or a date and time (no offset means India time). Not in the future, and at most 400 days from the policy's end date. Sent as `completed_at`. Also read from `renewed_at`, `renewal_date`. |
+| `basis` | no | `issued` (the default) or `paid`. |
+| `payment_confirmed_by` | no | `gateway`, `insurer` or `staff`. Left out of the event when empty. |
+| `person_involved` | no | `yes` or `no` (also `true`/`false`, `1`/`0`). Empty means `yes`: the strict reading, since a renewal by the customer's own process is normally staff work. |
+
+### What happens to each row
+
+| Outcome | When |
+|---|---|
+| `recorded` | The renewal was relayed: one `renewal.completed` is in the outbox, and `hd_renewal_facts.completed_by` is `customer_process`. |
+| `already_completed` | The renewal is already known to be completed: issued here (a stored policy, or the state `issued`), closed on a call (`voice`), or relayed by an earlier feed. Nothing is stored. So importing the same file twice, or a file that repeats a renewal, counts nothing twice. |
+| `not_in_book` | No renewal in this tenant's book has that policy number or reference. |
+| `invalid` | The row cannot be read. The report names the line, the column and the problem, never the value. The row is skipped and the others go on. |
+| `not_recorded` | Events are off, the tenant has no hash secret, or the row could not be written (the log says why; the row can be imported again later). |
+
+A file that cannot be read at all (empty, not UTF-8, an open quote, no `renewed_on` column, too large)
+is refused whole with 422 (413 when too large) and nothing is imported.
+
+The report also counts the recorded renewals by group (`ria`, `holdout`, or `none` for a renewal that
+was imported while events were off). The hold-out group is not special: its renewals are relayed like
+any other, and they still get no reminder. One `outcome_feed_imported` audit row holds the counts,
+never a row of the file.
+
+**Nothing waits for the collector.** A row only writes the outbox, in its own transaction; the
+background sender sends it later. A collector that is down, slow or refusing changes nothing in the
+import. **Off means off:** with `HD_EVENTS` off the file is still read and matched to the book, so a
+feed can be tried out, but nothing is written: a good row is `not_recorded` (or `already_completed` when it was issued here).
+
+**What the import does not do.** It does not close the renewal or stop its reminders: a renewal the
+feed lists stays in its state in the console, and the scheduler can still remind an owner in the Ria
+group who renewed elsewhere. Closing it would end the case (`case.finished`) as if this product had
+handled it. Whether the feed should also stop reminders is a question for the product owner.
+
 ## How events are sent
 
 1. **Stored with the fact.** Each event is written to `hd_events_outbox` on the same connection and
@@ -322,7 +387,9 @@ meet a migration from another branch.
 * The background sender runs in the web process only, not in `python -m app.runtime worker`. On a
   host that stops the process between requests (Cloud Run without always-on CPU) sending waits until
   the process runs again. This was not tried on a hosted deployment; no hosted setting was changed.
-* `record_outside_renewal` is tested directly, but no feed calls it (see `renewal.completed`).
+* The outcome feed was tested with the synthetic sample and test files only. No customer feed has been
+  seen: its columns, date formats, size and how often it comes are unknown, so the columns above are
+  provisional.
 * The hold-out rule was checked for the split it makes and for refusing reminders; whether its groups
   are balanced enough for the dashboard's comparison was not studied.
 * Add-on campaign rows (the Section II campaign writes its own renewal rows) get no
