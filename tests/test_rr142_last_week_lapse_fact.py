@@ -22,7 +22,7 @@ def _ananya(make_renewal, **policy):
     return make_renewal(policy={"ncb_percent": 20, "claims_in_term": 1, **policy})
 
 
-def _reminder_text(renewal, lang=None):
+def _reminder_text(renewal):
     row = dict(renewal)
     name, params = reminders._template_for(row, STEP)
     assert name == "renewal_last_week"
@@ -60,14 +60,29 @@ def test_the_translated_reminder_does_not_say_the_bonus_is_kept_either(make_rene
     renewal = make_renewal(language=lang, policy={"ncb_percent": 20, "claims_in_term": 1})
     _name, _params, message = _reminder_text(renewal)
     assert "No Claim Bonus" not in message.text
+    assert "बीमित" in message.text or "विमा" in message.text   # the translated lapse fact is present
 
 
-def test_the_seeded_ananya_conversation_reminder_carries_no_bonus_sentence(conn):
-    """Through the seeded data itself, not a hand-built record."""
+def test_the_seeded_ananya_renewal_gets_the_lapse_fact_and_no_bonus_sentence(make_renewal):
+    """Built from the seeded feed record itself (20% on record, one claim in the policy year)."""
     from pathlib import Path
 
-    data = json.loads((Path(reminders.__file__).resolve().parents[1] / "data" / "v2_renewals_due.json").read_text())
-    rows = data if isinstance(data, list) else next(v for v in data.values() if isinstance(v, list))
-    ananya = next(r for r in rows if "Ananya" in json.dumps(r))
-    policy = ananya.get("policy") or ananya["record"]["policy"]
-    assert policy["ncb_percent"] == 20 and policy["claims_in_term"] == 1
+    feed = json.loads((Path(reminders.__file__).resolve().parents[1] / "data" / "v2_renewals_due.json").read_text())
+    record = next(i for i in feed["items"] if i["customer"]["full_name"] == "Ananya Deshpande")
+    assert record["policy"]["ncb_percent"] == 20 and record["policy"]["claims_in_term"] == 1
+    _name, _params, message = _reminder_text(make_renewal(record=record))
+    assert "No Claim Bonus" not in message.text
+    assert LAPSE_FACT in message.text
+
+
+@pytest.mark.parametrize("claims", [0, 1])
+def test_an_owner_with_no_bonus_on_record_gets_the_lapse_fact(make_renewal, claims):
+    _name, _params, message = _reminder_text(make_renewal(policy={"ncb_percent": 0, "claims_in_term": claims}))
+    assert "No Claim Bonus" not in message.text and LAPSE_FACT in message.text
+
+
+def test_the_followup_reminder_makes_no_bonus_claim_for_this_owner(make_renewal):
+    renewal = dict(_ananya(make_renewal))
+    name, params = reminders._template_for(renewal, {"step": 2, "template": "renewal_followup"})
+    assert name == "renewal_followup"
+    assert "No Claim Bonus" not in render(name, renewal, days_left=15, **params).text
