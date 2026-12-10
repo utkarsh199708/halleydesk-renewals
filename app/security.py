@@ -364,7 +364,7 @@ def check_access_code(candidate: str | None) -> bool:
 
 def _proxy_hops() -> int:
     raw = (os.environ.get(PROXY_HOPS_ENV) or "").strip()
-    return int(raw) if raw.isdigit() and 1 <= int(raw) <= 5 else 1
+    return int(raw) if raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 5 else 1
 
 
 def client_address(scope: Scope) -> str:
@@ -384,7 +384,10 @@ def client_address(scope: Scope) -> str:
         if entries:
             address = entries[-min(_proxy_hops(), len(entries))]
     try:
-        parsed = ipaddress.ip_address(address.strip("[]"))
+        bracketed = re.fullmatch(r"\[([^\]]+)\](?::\d+)?", address)  # [v6]:port
+        with_port = re.fullmatch(r"(\d+\.\d+\.\d+\.\d+):\d+", address)  # v4:port
+        address = bracketed.group(1) if bracketed else with_port.group(1) if with_port else address
+        parsed = ipaddress.ip_address(address)
     except ValueError:
         return address.lower()[:64] or "unknown"
     if isinstance(parsed, ipaddress.IPv6Address):

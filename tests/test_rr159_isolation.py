@@ -66,6 +66,14 @@ def books(renewal_record) -> dict[str, Any]:
     second = insert_renewal(OTHER, renewal_record(renewal_id="V2-RNW-000072", customer={"full_name": "Sample Orchid Two"}))
     _create_user(OTHER, "sample-orchid-admin", "admin")
     _create_user(OTHER, "sample-orchid-ops", "operator")
+    with tenancy.tenant_scope(OTHER):  # the other tenant's own display name is a marker of a leak too
+        conn = db.connect()
+        try:
+            from app.auth import tenant
+
+            tenant.update(conn, OTHER, {"display_name": "Sample Orchid Desk"}, by="sample-orchid-admin")
+        finally:
+            conn.close()
     return {"other_id": second}
 
 

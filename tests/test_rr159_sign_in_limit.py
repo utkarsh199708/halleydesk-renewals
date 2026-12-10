@@ -163,3 +163,10 @@ def test_with_the_access_code_a_change_marked_cross_site_is_refused(gated) -> No
         assert answer.status_code == 200, (fetch_site, answer.text)
     assert gated.post("/api/console/pause/check").status_code == 200  # a script with no browser headers
     assert gated.get("/api/console/pause", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200  # a read
+
+
+def test_a_port_on_the_proxy_entry_does_not_make_a_new_address(behind_proxy, monkeypatch) -> None:
+    assert security.client_address(_scope([("X-Forwarded-For", f"{CALLER}:5678")])) == CALLER
+    assert security.client_address(_scope([("X-Forwarded-For", "[2001:db8:1:2::1]:443")])) == "2001:db8:1:2::/64"
+    monkeypatch.setenv(PROXY_HOPS, "٢")  # a digit, but not an ASCII one: the default holds
+    assert security.client_address(_scope([("X-Forwarded-For", f"192.0.2.1, {CALLER}")])) == CALLER
