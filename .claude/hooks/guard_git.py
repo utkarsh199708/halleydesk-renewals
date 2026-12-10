@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib as h  # noqa: E402
+import pwsh  # noqa: E402
 
 MAIN_MESSAGE = ("Blocked: nobody commits to, pushes to, or merges into main. Open a pull request from the task branch. "
                 "Merging main into a feature branch is allowed.")
@@ -261,10 +262,11 @@ def main(data: dict) -> None:
     root = h.session_root(data)
     if root is None:
         return
-    inp = data.get("tool_input") or {}
-    if data.get("tool_name") not in ("Bash", "Monitor"):
+    if data.get("tool_name") not in pwsh.SHELL_TOOLS:
         return
-    command = str(inp.get("command") or "")
+    command = pwsh.command_line(data)  # a PowerShell line is read as the bash-style line it stands for
+    if command is None:
+        h.deny(MAIN_MESSAGE)  # a PowerShell line the hook cannot read
     cwd = data.get("cwd") or str(root)
     simulated: dict = {}
     variables: dict = {}

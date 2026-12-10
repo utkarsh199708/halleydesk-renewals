@@ -2227,3 +2227,329 @@ def test_round_22_port_and_key_guards_deny(command, wt):
     assert decision(run_hook("guard_port.py", bash(command), cwd=wt)) == "deny"
     assert decision(run_hook("guard_key.py", bash(command), cwd=wt)) == "deny"
     assert decision(run_hook("guard_files.py", bash(command), cwd=wt)) == "deny"
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 PowerShell tool and launcher
+# The PowerShell tool is guarded like Bash: guard_key, guard_port, guard_git and guard_commit read its line through
+# .claude/hooks/pwsh.py, and every hook starts through .claude/hooks/launch.sh, which does not depend on "python3".
+
+import base64  # noqa: E402
+import shutil  # noqa: E402
+
+LAUNCHER = HOOKS / "launch.sh"
+PS_GUARDS = ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py")
+KEY_VAR = "ANTHROPIC" + "_API_KEY"
+
+
+def ps(command: str) -> dict:
+    return {"tool_name": "PowerShell", "tool_input": {"command": command}}
+
+
+def encoded(command: str) -> str:
+    return base64.b64encode(command.encode("utf-16-le")).decode("ascii")
+
+
+def test_rr58_settings_register_powershell_for_every_bash_guard():
+    doc = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    seen = set()
+    for entry in doc["hooks"]["PreToolUse"]:
+        matchers = entry["matcher"].split("|")
+        scripts = json.dumps(entry["hooks"])
+        for guard in PS_GUARDS:
+            if guard in scripts:
+                assert "Bash" in matchers and "Monitor" in matchers and "PowerShell" in matchers
+                seen.add(guard)
+    assert seen == set(PS_GUARDS)
+
+
+def test_rr58_settings_start_every_hook_through_the_launcher_not_python3():
+    doc = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    for entry in doc["hooks"]["PreToolUse"]:
+        for hook in entry["hooks"]:
+            assert "args" not in hook  # shell form: Git Bash on Windows, sh elsewhere
+            assert hook["command"].startswith('sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh" guard_')
+            assert "python3" not in hook["command"]
+            assert hook["onFailure"] == "block"
+            assert (HOOKS / hook["command"].rsplit(" ", 1)[1]).is_file()
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 launcher
+
+def stub_bin(tmp_path: Path, **programs) -> Path:
+    """A PATH directory holding only the given programs: "real" runs the test's Python, "store" acts like the Microsoft Store
+    alias (prints a message, fails), "old" is a Python older than 3.10, "py" is the Windows launcher taking -3."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    bodies = {"store": 'echo "Python was not found; run without arguments to install from the Microsoft Store" >&2\nexit 49\n',
+              "old": "exit 1\n",
+              "real": f'exec "{sys.executable}" "$@"\n',
+              "py": f'[ "$1" = "-3" ] || exit 1\nshift\nexec "{sys.executable}" "$@"\n'}
+    for name, kind in programs.items():
+        path = bin_dir / name
+        path.write_text("#!/bin/sh\n" + bodies[kind], encoding="utf-8")
+        path.chmod(0o755)
+    return bin_dir
+
+
+def run_launcher(script: str, payload: dict, cwd: Path, bin_dir: Path):
+    env = {"PATH": str(bin_dir), "CLAUDE_PROJECT_DIR": str(cwd), "RENEWALS_HOOK_PYTHON": sys.executable}
+    doc = {"hook_event_name": "PreToolUse", "cwd": str(cwd), **payload}
+    proc = subprocess.run([shutil.which("sh") or "/bin/sh", str(LAUNCHER), script], input=json.dumps(doc), capture_output=True,
+                          text=True, env=env, cwd=str(cwd), timeout=200)
+    parsed = json.loads(proc.stdout) if proc.stdout.strip() else None
+    return proc.returncode, parsed, proc.stdout, proc.stderr
+
+
+posix_only = pytest.mark.skipif(os.name == "nt" or not shutil.which("sh"), reason="the launcher test stubs are POSIX sh scripts")
+
+
+@posix_only
+@pytest.mark.parametrize("programs", [
+    {"python3": "real"},
+    {"python3": "store", "python": "real"},
+    {"python": "real"},
+    {"python3": "old", "python": "real"},
+    {"python3": "store", "python": "store", "py": "py"},
+])
+def test_rr58_launcher_finds_a_working_python_when_python3_is_the_store_alias(programs, tmp_path, wt):
+    bin_dir = stub_bin(tmp_path, **programs)
+    assert decision(run_launcher("guard_git.py", bash("git push origin HEAD:main"), wt, bin_dir)) == "deny"
+    assert decision(run_launcher("guard_git.py", ps("git push origin HEAD:main"), wt, bin_dir)) == "deny"
+    assert decision(run_launcher("guard_git.py", ps("git status"), wt, bin_dir)) == "allow"
+
+
+@posix_only
+@pytest.mark.parametrize("programs", [{}, {"python3": "store"}, {"python3": "store", "python": "store"}, {"python3": "old", "py": "old"}])
+def test_rr58_launcher_blocks_when_no_python_works(programs, tmp_path, wt):
+    bin_dir = stub_bin(tmp_path, **programs)
+    for script in ("guard_git.py", "guard_key.py", "guard_port.py", "guard_commit.py", "guard_files.py"):
+        code, parsed, raw, err = run_launcher(script, ps("git status"), wt, bin_dir)
+        assert code == 2 and parsed is None and raw == ""  # exit 2 blocks the call even without onFailure
+        assert "no working Python" in err and "git status" not in err
+
+
+@posix_only
+@pytest.mark.parametrize("script", ["", "x.py", "../guard_git.py", "hooklib.py", "guard_git.py; true"])
+def test_rr58_launcher_refuses_anything_but_a_guard(script, tmp_path, wt):
+    code, _, raw, _ = run_launcher(script, ps("git status"), wt, stub_bin(tmp_path, python3="real"))
+    assert code == 2 and raw == ""
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 PowerShell: git
+
+RR58_PS_GIT_DENY = [
+    "git push origin main", "git push origin HEAD:main", "GIT push origin HEAD:main", "git.exe push origin HEAD:main",
+    "& git push origin HEAD:main", "& 'C:\\Program Files\\Git\\cmd\\git.exe' push origin HEAD:main", "git push origin HEAD:refs/heads/main",
+    "g`it push origin ma`in", "git push origin `\n  HEAD:main", "git push origin 'HEAD:main'", "git push origin \"HEAD:main\"",
+    "git status; git push origin HEAD:main", "git status && git push origin HEAD:main", "git status || git push origin HEAD:main",
+    "git log | git push origin HEAD:main", "git push origin HEAD:main &", "git push --all origin", "git push --mirror origin",
+    "$b = 'main'; git push origin HEAD:$b", "$b='main'; git push origin \"HEAD:$b\"", "$B = 'main'; git push origin HEAD:$b",
+    "git push origin \"HEAD:$(git branch --show-current)\"", "git push origin (Get-Content target.txt)", "git push origin $target",
+    "git push origin --% HEAD:main", "git push origin @('HEAD:main')", "git push origin 'HEAD:x','HEAD:main'",
+    "Start-Process git -ArgumentList 'push origin HEAD:main'",
+    "Start-Process -FilePath git -ArgumentList 'push','origin','HEAD:main' -NoNewWindow -Wait",
+    "saps git 'push origin HEAD:main'", "start git 'push origin HEAD:main'", "Start-Process -FilePath $g -ArgumentList 'status'",
+    "Invoke-Expression 'git push origin HEAD:main'", "iex 'git push origin HEAD:main'", "iex \"git push origin HEAD:main\"",
+    "Invoke-Expression $line", "'git push origin HEAD:main' | Invoke-Expression", "iex (Get-Content cmd.txt -Raw)",
+    "cmd /c git push origin HEAD:main", "cmd.exe /c \"git push origin HEAD:main\"", "cmd /c \"git status && git push origin HEAD:main\"",
+    "cmd /k git push origin HEAD:main", "cmd /c gi^t push origin HEAD:main", "cmd", "cmd /c $line",
+    "powershell -Command \"git push origin HEAD:main\"", "pwsh -NoProfile -c 'git push origin HEAD:main'",
+    "powershell.exe -nop -ExecutionPolicy Bypass -Command git push origin HEAD:main",
+    "pwsh -EncodedCommand " + encoded("git push origin HEAD:main"), "powershell -enc " + encoded("git push origin HEAD:main"),
+    "pwsh -EncodedCommand not-base64!", "pwsh -Command -", "pwsh", "powershell -NoProfile",
+    "if ($true) { git push origin HEAD:main }", "foreach ($r in 1) { git push origin HEAD:main }", "function P { git push origin HEAD:main }; P",
+    "& { git push origin HEAD:main }", ". { git push origin HEAD:main }", "Invoke-Command -ScriptBlock { git push origin HEAD:main }",
+    "Start-Job { git push origin HEAD:main }", "1 | ForEach-Object { git push origin HEAD:main }", "$sb = { git push origin HEAD:main }; & $sb",
+    "$x = git push origin HEAD:main", "Write-Output (git push origin HEAD:main)", "Write-Output \"$(git push origin HEAD:main)\"",
+    "try { git push origin HEAD:main } catch { }", "Set-Alias p git; p push origin HEAD:main", "New-Alias -Name p -Value git; p push origin HEAD:main",
+    "Set-Alias g Invoke-Expression; g 'git push origin HEAD:main'", "$g = 'git'; & $g push origin HEAD:main",
+    "[Diagnostics.Process]::Start('git', 'push origin HEAD:main')", "[System.Diagnostics.Process]::Start('git')",
+    "$psi = New-Object System.Diagnostics.ProcessStartInfo git", "[scriptblock]::Create('git push origin HEAD:main').Invoke()",
+    "$ExecutionContext.InvokeCommand.InvokeScript('git push origin HEAD:main')", "[PowerShell]::Create().AddScript('git push').Invoke()",
+    "Add-Type -TypeDefinition 'x'", "(New-Object -ComObject WScript.Shell).Run('git push origin HEAD:main')",
+    "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='git push origin HEAD:main'}",
+    "git push --force origin rr-58-x", "git push -f origin rr-58-x", "git push --force-with-lease origin rr-58-x", "git push origin +rr-58-x",
+    "Start-Process git -ArgumentList 'push','--force-with-lease','origin','rr-58-x'", "cmd /c git push -f origin rr-58-x",
+    "git -c alias.p=push p origin HEAD:main", "git push origin 'HEAD:main", "git push origin \"HEAD:main", "git push origin (HEAD:main",
+    "git push origin \u201cHEAD:main\u201d", "git push origin \u2013\u2013force rr-58-x",
+]
+
+
+@pytest.mark.parametrize("command", RR58_PS_GIT_DENY)
+def test_rr58_powershell_git_guard_denies_push_to_main_force_and_hidden_commands(command, wt):
+    assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "deny"
+
+
+RR58_PS_GIT_ALLOW = [
+    "git status", "git log --oneline -5 | Select-Object -First 2", "git push -u origin rr-58-hooks-powershell", "git push origin HEAD:rr-58-x",
+    "$b = 'rr-58-x'; git push origin HEAD:$b", "git commit -m \"RR-58: main menu\"", "git fetch origin main", "git merge origin/main",
+    "git diff origin/main...HEAD", "git checkout -b rr-58-y", "Get-ChildItem; git status", "cmd /c \"git status\"",
+    "pwsh -NoProfile -Command 'git status'", "Start-Process git -ArgumentList 'status' -NoNewWindow -Wait", "iex 'git status'",
+    "pwsh -EncodedCommand " + encoded("git status"), "Write-Output 'git push origin main'", "# git push origin main",
+    "<# git push origin main #> git status", "$env:GIT_TRACE = '0'; git status", "if (Test-Path x) { git status } else { git log -1 }",
+    "Set-Location ..; Set-Location -", "",
+]
+
+
+@pytest.mark.parametrize("command", RR58_PS_GIT_ALLOW)
+def test_rr58_powershell_git_guard_allows_feature_branch_work(command, wt):
+    assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", ["git commit -m x", "git merge feature", "git pull", "git reset --hard HEAD~1", "cmd /c git commit -m x",
+                                     "Start-Process git -ArgumentList 'commit -m x'"])
+def test_rr58_powershell_git_guard_blocks_writes_while_head_is_main(command, tmp_path):
+    on_main = make_checkout(tmp_path / "renewals-main", branch="main")
+    assert decision(run_hook("guard_git.py", ps(command), cwd=on_main)) == "deny"
+
+
+def test_rr58_powershell_git_guard_follows_set_location_and_working_directory(tmp_path, wt):
+    on_main = make_checkout(tmp_path / "renewals-main", branch="main")
+    for command in (f"Set-Location '{on_main}'; git commit -m x", f"cd {on_main}; git commit -m x", f"Push-Location {on_main}; git commit -m x",
+                    f"Start-Process git -ArgumentList 'commit -m x' -WorkingDirectory '{on_main}'"):
+        assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "deny", command
+    for command in (f"Push-Location {on_main}; Pop-Location; git commit -m x",
+                    f"Start-Process git -ArgumentList 'status' -WorkingDirectory '{on_main}'; git commit -m x",
+                    f"cmd /c \"cd /d {on_main}\"; git commit -m x"):
+        assert decision(run_hook("guard_git.py", ps(command), cwd=wt)) == "allow", command
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 PowerShell: port 4300
+
+RR58_PS_PORT_DENY = [
+    "python run.py", "python .\\run.py", "py -3 run.py", "py run.py", "python3.exe run.py", "& .\\.venv\\Scripts\\python.exe -m app",
+    ".\\run.py", ".\\start.ps1", "pwsh -File start.ps1", "pwsh -File scripts\\start.ps1", "Invoke-Item run.py", "ii .\\run.py",
+    "$env:RENEWALS_PORT = 4300; python run.py", "$env:RENEWALS_PORT = '4300'; python -m app", "$env:renewals_port=4300; python -m app",
+    "$env:RENEWALS_PORT = '43' + '00'; python -m app", "$env:RENEWALS_PORT = $p; python -m app", "$env:PORT = 4300; python -m app",
+    "[Environment]::SetEnvironmentVariable('RENEWALS_PORT', '4300'); python -m app",
+    "[Environment]::SetEnvironmentVariable('RENEWALS_PORT', $p); python -m app",
+    "$env:RENEWALS_PORT = 4311; [Environment]::SetEnvironmentVariable('RENEWALS_PORT', '4300'); python -m app",
+    "Set-Item env:RENEWALS_PORT 4300; python -m app", "Set-Item -Path Env:RENEWALS_PORT -Value 4300; python -m app",
+    "$env:RENEWALS_PORT = 4311; Remove-Item env:RENEWALS_PORT; python -m app",
+    "Start-Process python -ArgumentList 'run.py'", "Start-Process python -ArgumentList '-m','app'", "saps python '-m app' -NoNewWindow",
+    "$env:RENEWALS_PORT = 4311; Start-Process python -ArgumentList '-m','app' -UseNewEnvironment",
+    "Start-Process python -ArgumentList '-m','app' -Environment @{RENEWALS_PORT='4300'}", "Start-Process $py -ArgumentList '-m','app'",
+    "cmd /c python run.py", "cmd /c \"set RENEWALS_PORT=4300 && python -m app\"", "cmd /c set RENEWALS_PORT=4311; python -m app",
+    "iex 'python run.py'", "powershell -Command \"python -m app\"", "pwsh -c 'python run.py'", "pwsh -EncodedCommand " + encoded("python run.py"),
+    "uvicorn app.main:app --port 4300", "python -m uvicorn app.main:app --port 4300", "docker run -p 4300:4300 renewals",
+    "Stop-Process -Name python", "Stop-Process -Name python -Force", "Stop-Process -Name py*", "Stop-Process -ProcessName uvicorn",
+    "spps -n python", "kill -Name python", "Stop-Process -Name $n", "Get-Process python | Stop-Process",
+    "Get-Process | Where-Object { $_.Name -like 'py*' } | Stop-Process -Force",
+    "Stop-Process -Id (Get-NetTCPConnection -LocalPort 4300).OwningProcess",
+    "Get-NetTCPConnection -LocalPort 4300 | ForEach-Object { Stop-Process -Id $_.OwningProcess }",
+    "(Get-Process python).Kill()", "Get-Process python | ForEach-Object { $_.Kill() }", "taskkill /IM python.exe /F", "taskkill /F /IM py*",
+    "taskkill /F /FI \"IMAGENAME eq python.exe\"", "cmd /c taskkill /IM python.exe /F", "Stop-Process -Id 1 -Bogus",
+    "Invoke-Expression $line", "iex (Get-Content c.txt -Raw)", "[Diagnostics.Process]::Start('python', 'run.py')", "cmd", "pwsh -Command -",
+]
+
+
+@pytest.mark.parametrize("command", RR58_PS_PORT_DENY)
+def test_rr58_powershell_port_guard_denies_start_stop_and_reuse_of_4300(command, wt):
+    assert decision(run_hook("guard_port.py", ps(command), cwd=wt)) == "deny"
+
+
+RR58_PS_PORT_ALLOW = [
+    "python run.py --check", "py -3 run.py --check", "python -m pytest -q tests/test_hygiene.py",
+    "python scripts/demo_check.py http://127.0.0.1:4311", "$env:RENEWALS_PORT = 4311; python -m app", "$env:RENEWALS_PORT='4311'; python -m app",
+    "$env:RENEWALS_PORT = \"4311\"; py -3 -m app", "[Environment]::SetEnvironmentVariable('RENEWALS_PORT', '4311'); python -m app",
+    "Set-Item env:RENEWALS_PORT 4311; python -m app", "Start-Process python -ArgumentList '-m','app' -Environment @{RENEWALS_PORT='4311'}",
+    "cmd /c \"set RENEWALS_PORT=4311 && python -m app\"", "Invoke-WebRequest http://127.0.0.1:4300/healthz",
+    "curl.exe http://127.0.0.1:4300/healthz", "Get-Process python", "Get-NetTCPConnection -LocalPort 4300", "Stop-Process -Id 12345",
+    "Stop-Process -Name node", "taskkill /PID 12345 /F", "$p = Start-Process python -ArgumentList 'x.py' -PassThru; $p.Kill()",
+    "Select-String -Path run.py -Pattern 4300", "git status", "Stop-Process -Name python -WhatIf",
+]
+
+
+@pytest.mark.parametrize("command", RR58_PS_PORT_ALLOW)
+def test_rr58_powershell_port_guard_allows_other_ports_checks_and_probes(command, wt):
+    assert decision(run_hook("guard_port.py", ps(command), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 PowerShell: hygiene before commit
+
+@pytest.mark.parametrize("command", ["git commit -m x", "git add -A; git commit -m x", "cmd /c \"git commit -m x\"", "& git commit -am 'x y'",
+                                     "Start-Process git -ArgumentList 'commit -m x' -Wait", "iex 'git commit -m x'",
+                                     "pwsh -EncodedCommand " + encoded("git commit -m x")])
+def test_rr58_powershell_commit_runs_hygiene_and_blocks_a_failing_run(command, tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad", hygiene_ok=False)
+    result = run_hook("guard_commit.py", ps(command), cwd=bad)
+    assert decision(result) == "deny"
+    assert "test_hygiene.py must pass" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_rr58_powershell_commit_is_allowed_after_a_passing_hygiene_run(wt):
+    for command in ("git commit -m x", "git add -A; git commit -m \"RR-58: x\"", "git status"):
+        assert decision(run_hook("guard_commit.py", ps(command), cwd=wt)) == "allow"
+
+
+def test_rr58_powershell_commands_that_do_not_commit_skip_hygiene(tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad", hygiene_ok=False)
+    for command in ("git commit --dry-run -m x", "git status", "git log -1", "Get-ChildItem", "python -m pytest -q"):
+        assert decision(run_hook("guard_commit.py", ps(command), cwd=bad)) == "allow"
+
+
+def test_rr58_powershell_demo_script_commit_needs_known_issues_staged(wt):
+    assert decision(run_hook("guard_commit.py", ps("git add docs/demo-script.md; git commit -m x"), cwd=wt)) == "deny"
+    both = "git add docs/demo-script.md docs/KNOWN_ISSUES.md; git commit -m x"
+    assert decision(run_hook("guard_commit.py", ps(both), cwd=wt)) == "allow"
+
+
+@pytest.mark.parametrize("command", ["Invoke-Expression $c", "cmd", "[Diagnostics.Process]::Start('git', 'commit -m x')", "git commit -m 'x"])
+def test_rr58_powershell_commit_guard_denies_a_line_it_cannot_read(command, wt):
+    result = run_hook("guard_commit.py", ps(command), cwd=wt)
+    assert decision(result) == "deny"
+    assert "did not finish or could not start" in result[1]["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 PowerShell: key
+
+RR58_PS_KEY_DENY = [
+    "Get-Content " + KEY_FILE, "gc " + KEY_FILE, "type " + KEY_FILE, "cat " + KEY_FILE, "Get-Content -Path '" + KEY_FILE + "'",
+    "Get-Content " + KEY_FILE + " -Raw | Out-String", "Get-Content .env", "Copy-Item " + KEY_FILE + " x.txt",
+    "Write-Output $env:" + KEY_VAR, "echo $env:" + KEY_VAR.lower(), "$k = $env:" + KEY_VAR,
+    "[Environment]::GetEnvironmentVariable('" + KEY_VAR + "')", "[Environment]::GetEnvironmentVariables()",
+    "Get-ChildItem env:", "gci env:", "dir env:", "ls env:*", "Get-Item env:*", "Get-ChildItem -Path env:", "Get-ChildItem Env:\\",
+    "cmd /c set", "cmd /c echo %" + KEY_VAR + "%", "Get-ChildItem -Recurse /workspace/halleydesk/secrets",
+    "Invoke-Expression $c", "pwsh -Command -",
+]
+
+
+@pytest.mark.parametrize("command", RR58_PS_KEY_DENY)
+def test_rr58_powershell_key_guard_denies_key_reads_and_environment_dumps(command, wt):
+    assert decision(run_hook("guard_key.py", ps(command), cwd=wt)) == "deny"
+
+
+@pytest.mark.parametrize("command", ["Get-Content README.md", "Get-Content .env.example", "Remove-Item env:" + KEY_VAR,
+                                     "$env:RENEWALS_PORT = 4311; python -m app", "git status", "Get-ChildItem tests",
+                                     "Write-Output $env:RENEWALS_PORT"])
+def test_rr58_powershell_key_guard_allows_ordinary_reads(command, wt):
+    assert decision(run_hook("guard_key.py", ps(command), cwd=wt)) == "allow"
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 messages and scope
+
+@pytest.mark.parametrize("hook,command", [
+    ("guard_git.py", "git push origin HEAD:main # marker-zq9"), ("guard_port.py", "python run.py # marker-zq9"),
+    ("guard_key.py", "Get-Content " + KEY_FILE + " # marker-zq9"), ("guard_git.py", "Invoke-Expression $marker_zq9"),
+    ("guard_port.py", "iex $marker_zq9"), ("guard_key.py", "iex $marker_zq9"), ("guard_commit.py", "iex $marker_zq9"),
+])
+def test_rr58_powershell_deny_reasons_never_echo_input(hook, command, wt):
+    code, parsed, raw, err = run_hook(hook, ps(command), cwd=wt)
+    assert decision((code, parsed, raw, err)) == "deny"
+    for text in ("marker-zq9", "marker_zq9", KEY_FILE, "secrets"):
+        assert text not in raw and text not in err
+
+
+@pytest.mark.parametrize("hook", ["guard_git.py", "guard_port.py", "guard_commit.py", "guard_key.py"])
+def test_rr58_powershell_is_a_noop_outside_renewals(hook, tmp_path):
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", str(other)], check=True)
+    for command in ("git push origin main", "python run.py", "Invoke-Expression $c"):
+        assert decision(run_hook(hook, ps(command), cwd=other, extra_env={"CLAUDE_PROJECT_DIR": str(other)})) == "allow"
+
+
+@pytest.mark.parametrize("hook", ["guard_git.py", "guard_port.py", "guard_commit.py"])
+def test_rr58_other_tools_are_still_ignored_by_the_bash_guards(hook, wt):
+    payload = {"tool_name": "WebFetch", "tool_input": {"command": "git push origin main", "url": "https://example.com"}}
+    assert decision(run_hook(hook, payload, cwd=wt)) == "allow"

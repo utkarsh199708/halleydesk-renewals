@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib as h  # noqa: E402
+import pwsh  # noqa: E402
 
 MESSAGE = ("Blocked: the Anthropic key may only reach a process through the ANTHROPIC_API_KEY environment variable, set by "
            "the founder. Do not read, print, write or commit the key file or the variable.")
@@ -287,6 +288,25 @@ def main(data: dict) -> None:
         command = str(inp.get("command") or "")
         if command_blocked(command, cwd):
             h.deny(MESSAGE)
+    if tool == "PowerShell":
+        if powershell_blocked(str(inp.get("command") or ""), data, cwd):
+            h.deny(MESSAGE)
+
+
+PS_ENV_DUMP = re.compile(r"\benv:[\\/]?\*?(?![\w])|GetEnvironmentVariables\b|\bGet-ChildItem\s+-Path\s+env:|\$\{?env:\*", re.I)
+PS_UNSET = re.compile(r"\b(?:Remove-Item|ri|rm|del|erase)\s+(?:-(?:Literal)?Path\s+)?(['\"]?)env:" + VAR + r"\1(?=\s*(?:;|$))", re.I | re.M)
+
+
+def powershell_blocked(command: str, data: dict, cwd: str) -> bool:
+    """A PowerShell line: a line the hook cannot read, any mention of the key variable (PowerShell names are case-insensitive)
+    except Remove-Item env:NAME, a listing of the whole env: drive or of every environment variable, and whatever the
+    bash-style reading of the line (pwsh.py) would be blocked for."""
+    line = pwsh.command_line(data)
+    if line is None:
+        return True
+    if VAR.lower() in PS_UNSET.sub(" ", command).lower() or PS_ENV_DUMP.search(command):
+        return True
+    return command_blocked(line, cwd)
 
 
 if __name__ == "__main__":

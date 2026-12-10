@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib as h  # noqa: E402
+import pwsh  # noqa: E402
 
 HYGIENE_MESSAGE = "Blocked: tests/test_hygiene.py must pass before every commit. Fix the findings; do not weaken the test."
 HYGIENE_UNRUN = ("Blocked: tests/test_hygiene.py must pass before every commit, and the hygiene run did not finish or could "
@@ -80,9 +81,11 @@ def hygiene_result(root: Path, project: Path | None) -> str:
 
 def main(data: dict) -> None:
     project = h.session_root(data)
-    if project is None or data.get("tool_name") not in ("Bash", "Monitor"):
+    if project is None or data.get("tool_name") not in pwsh.SHELL_TOOLS:
         return
-    command = str((data.get("tool_input") or {}).get("command") or "")
+    command = pwsh.command_line(data)  # a PowerShell line is read as the bash-style line it stands for
+    if command is None:
+        h.deny(HYGIENE_UNRUN)  # a PowerShell line the hook cannot read
     cwd = data.get("cwd") or str(project)
     pending_adds: list = []
     for cmd, here in h.walk(command, cwd):

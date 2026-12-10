@@ -2,23 +2,23 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|NotebookRead|Grep|Glob|Bash|Monitor",
+        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|NotebookRead|Grep|Glob|Bash|Monitor|PowerShell",
         "hooks": [
-          {"type": "command", "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard_key.py"], "timeout": 10, "onFailure": "block"}
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_key.py", "timeout": 10, "onFailure": "block"}
         ]
       },
       {
-        "matcher": "Bash|Monitor",
+        "matcher": "Bash|Monitor|PowerShell",
         "hooks": [
-          {"type": "command", "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard_port.py"], "timeout": 10, "onFailure": "block"},
-          {"type": "command", "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard_git.py"], "timeout": 10, "onFailure": "block"},
-          {"type": "command", "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard_commit.py"], "timeout": 180, "onFailure": "block", "statusMessage": "Running tests/test_hygiene.py before the commit"}
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_port.py", "timeout": 10, "onFailure": "block"},
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_git.py", "timeout": 10, "onFailure": "block"},
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_commit.py", "timeout": 180, "onFailure": "block", "statusMessage": "Running tests/test_hygiene.py before the commit"}
         ]
       },
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor",
         "hooks": [
-          {"type": "command", "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard_files.py"], "timeout": 10, "onFailure": "block"}
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_files.py", "timeout": 10, "onFailure": "block"}
         ]
       }
     ]
