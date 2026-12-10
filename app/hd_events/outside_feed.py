@@ -16,8 +16,8 @@ column                      needed    meaning
 ``policy_number``           one of    The policy number of the policy that was up for renewal (the
 ``renewal_ref``             the two   platform renewal reference, for example ``V2-RNW-000001``).
 ``renewed_on``              yes       When the renewal was made: a date (``2026-12-03``, taken as the
-                                      start of that day in India time) or a date and time (no offset:
-                                      India time).
+                                      end of that day in India time, or now when it is today) or a date
+                                      and time (no offset: India time).
 ``basis``                   no        ``issued`` (the default) or ``paid``.
 ``payment_confirmed_by``    no        ``gateway``, ``insurer`` or ``staff``.
 ``person_involved``         no        ``yes`` or ``no`` (also true/false, 1/0). Not given: ``yes``, the
@@ -26,9 +26,13 @@ column                      needed    meaning
 
 Rules it keeps:
 
-* **Idempotent.** A renewal already known to be completed (issued here, closed on a call, or relayed
-  by an earlier feed) is reported as ``already_completed`` and nothing is stored again. Importing the
-  same file twice counts nothing twice.
+* **Idempotent.** A renewal already known to be completed (issued or paid here, or relayed by an
+  earlier feed) is reported as ``already_completed`` and nothing is stored again. Importing the same
+  file twice counts nothing twice. (A Voice close is caught only once something records it here with
+  ``record_outside_renewal(closed_by="voice")``; nothing does yet.)
+* **A date alone is the end of that day.** The collector credits a policy to its earliest
+  ``renewal.completed``. A feed row with only a date must not beat a WhatsApp or Voice close made later
+  that same day, so it is taken as 23:59:59 India time (now, when the date is today).
 * **A bad row is reported and skipped**; the other rows go on. The report names the line, the column
   and the problem, never the value.
 * **Nothing waits for the collector.** A row only writes the outbox, in its own transaction; the
@@ -56,6 +60,9 @@ log = logging.getLogger("renewals.hd_events")
 MAX_BYTES = 5 * 1024 * 1024
 """The largest feed file taken in one import (about 50,000 rows of the columns above)."""
 MAX_ROWS = 50_000
+SAMPLE_WRITTEN_FOR = date(2026, 11, 25)
+"""The day the sample feed's dates were written for. A download moves them by the days since, as the
+demo book's end dates move with today."""
 MAX_DAYS_FROM_END_DATE = 400
 """A renewal date more than this many days before or after the policy's end date is refused: it is not
 this renewal (the contract's own range for ``days_after_end_date``)."""
@@ -103,10 +110,16 @@ def _header_name(raw: str) -> str:
 
 
 def _parse_moment(text: str) -> datetime | None:
-    """A date (start of the day) or a date and time; no offset means India time."""
+    """A date or a date and time; no offset means India time.
+
+    A date alone is the end of that day (now, when it is today): the collector credits a policy to its
+    earliest ``renewal.completed``, and a Ria channel that closed it the same day must come first.
+    """
     try:
         if len(text) == 10:
-            return datetime.combine(date.fromisoformat(text), time(0, 0), tzinfo=clock.IST)
+            day = date.fromisoformat(text)
+            end_of_day = datetime.combine(day, time(23, 59, 59), tzinfo=clock.IST)
+            return min(end_of_day, clock.now().replace(microsecond=0)) if day <= clock.today() else end_of_day
         moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return None
@@ -184,7 +197,7 @@ def parse(raw: bytes | str) -> tuple[list[Row], list[str]]:
             if len(rows) >= MAX_ROWS:
                 raise FeedRefused(f"The file has more than {MAX_ROWS} rows. Split it and import each part.")
             line = reader.line_num
-            if len(cells) > len(names):
+            if any(cell.strip() for cell in cells[len(names):]):
                 rows.append(Row(line=line, problems=["the row has more cells than the first line names"]))
                 continue
             values = {name: cells[i].strip() for i, name in enumerate(names) if i < len(cells) and name in COLUMNS}
@@ -229,10 +242,14 @@ def _completed_by(conn: Any, renewal: dict[str, Any], has_tables: bool) -> str |
     """Who completed this renewal, when that is known already; else None.
 
     Issued here (a stored policy, or the state ``issued``: the demo's sample history has no policy rows)
-    is ``whatsapp``. Otherwise the stored fact, if any.
+    is ``whatsapp``. So is a payment confirmed through Ria's gateway with no policy yet (held for a
+    person, or not issued yet): the sale is Ria's, and ``on_policy_issued`` reports it when the policy
+    is issued here. Otherwise the stored fact, if any.
     """
+    renewal_id = int(renewal["id"])
     if renewal["state"] == "issued" or conn.execute(
-            "SELECT 1 FROM policies WHERE renewal_id = ?", (int(renewal["id"]),)).fetchone():
+            "SELECT 1 FROM policies WHERE renewal_id = ?", (renewal_id,)).fetchone() or conn.execute(
+            "SELECT 1 FROM payments WHERE renewal_id = ? AND status = 'paid'", (renewal_id,)).fetchone():
         return "whatsapp"
     facts = outbox.facts_of(conn, str(renewal["v2_renewal_id"])) if has_tables else None
     return str(facts["completed_by"]) if facts and facts["completed_by"] else None
@@ -320,7 +337,36 @@ def _relay(conn: Any, renewal: dict[str, Any], row: Row, blocked: str | None, by
         log.error("Outcome feed: a row could not be recorded (%s).", type(error).__name__)
         recorded = False
     if not recorded:
+        # Another import may have recorded it after the check above (first one wins): not a failure.
+        try:
+            done_by = _completed_by(conn, renewal, outbox.has_tables(conn))
+        except Exception:  # noqa: BLE001 - the row is reported either way
+            done_by = None
+        if done_by is not None:
+            return {**found, "outcome": "already_completed", "completed_by": done_by}
         return {**found, "outcome": "not_recorded", "problems": [NOT_WRITTEN]}
     by_group[group or "none"] += 1
     return {**found, "outcome": "recorded"}
 
+
+def sample_for_today(text: str) -> str:
+    """The sample feed with its dates moved by the days since ``SAMPLE_WRITTEN_FOR``, so the rows stay
+    near the demo book's end dates (which move with today). Values that are not dates stay as they are."""
+    shift = clock.today() - SAMPLE_WRITTEN_FOR
+    if not shift:
+        return text
+    rows = list(csv.reader(io.StringIO(text, newline="")))
+    names = [_header_name(cell) for cell in rows[0]] if rows else []
+    column = names.index("renewed_on") if "renewed_on" in names else None
+    for cells in rows[1:]:
+        if column is None or column >= len(cells):
+            continue
+        value = cells[column]
+        try:
+            moved = date.fromisoformat(value[:10]) + shift
+        except ValueError:
+            continue
+        cells[column] = moved.isoformat() + value[10:]
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows(rows)
+    return out.getvalue()

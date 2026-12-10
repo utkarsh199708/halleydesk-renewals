@@ -5,7 +5,8 @@
   (``app.hd_events.outside_feed``). Answers the report: counts by outcome and one result per row. A
   file that cannot be read at all is refused with 422 and nothing is imported. Adds one
   ``outcome_feed_imported`` audit row with the counts (no row of the file).
-* ``GET  /api/console/outcome-feed/sample.csv``: the synthetic sample feed for the demo.
+* ``GET  /api/console/outcome-feed/sample.csv``: the synthetic sample feed for the demo, its dates moved
+  to today (``outside_feed.sample_for_today``), as the demo book's end dates are.
 
 Who may call them is in ``app.auth.roles``: an operator, like every other change to the book. With
 sign-in off the console's access code guards them, as it guards every console route. Only
@@ -75,9 +76,9 @@ async def import_outcome_feed(request: Request) -> dict[str, Any]:
 @router.get("/outcome-feed/sample.csv")
 def outcome_feed_sample() -> Response:
     """The synthetic sample feed: policies of the demo book, one already issued here, one not in the
-    book and one with a bad date, so an import shows every outcome."""
+    book and one with a bad date, so an import shows every outcome. Its dates move with today."""
     return Response(
-        SAMPLE_FILE.read_bytes(),
+        outside_feed.sample_for_today(SAMPLE_FILE.read_text(encoding="utf-8")).encode("utf-8"),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="outcome-feed-sample.csv"', "Cache-Control": "no-store"},
     )

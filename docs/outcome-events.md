@@ -140,7 +140,8 @@ Record id: the platform renewal reference, so one renewal has one `renewal.compl
 
 Both arrive through one function, `hd_events.record_outside_renewal`. The customer's outcome feed
 calls it with `customer_process` for every renewal its file lists (see "Renewals made outside Ria"
-below). Nothing calls it with `voice` yet. An owner who taps "I already renewed" still produces
+below). Nothing calls it with `voice` yet, so a renewal Ria Voice closed is not known here: if the
+feed lists it, it is relayed as `customer_process` (see "Same-day order" below). An owner who taps "I already renewed" still produces
 `renewal.closed` with the reason `renewed_elsewhere`, not a completion; if the customer's feed later
 lists that renewal, it is relayed as `renewal.completed` too.
 
@@ -283,8 +284,10 @@ it lists is relayed once as `renewal.completed` with `closed_by` `customer_proce
   (the routes), `web/js/outcome-feed.js` (the panel).
 * **Sample:** `app/data/outcome_feed_sample.csv`, synthetic, on the demo book: five renewals that are
   relayed, one the demo book shows as issued on WhatsApp (already completed, not counted again), one
-  policy that is not in the book and one row with a date that cannot be read. Its dates are fixed
-  (18 to 23 November 2026).
+  policy that is not in the book and one row with a date that cannot be read. The file's dates were
+  written for 25 November 2026 (18 to 23 November); a download moves them by the days since
+  (`outside_feed.sample_for_today`), as the demo book's end dates move with today, so the import keeps
+  showing every outcome.
 
 ### The columns (provisional)
 
@@ -297,7 +300,7 @@ Other columns are ignored and named in the report.
 |---|---|---|
 | `policy_number` | one of these two | The number of the policy that was up for renewal (`policy.policy_number` in the imported record), so the same `policy_key` is made. Matched after trimming, in capitals, with spaces and hyphens removed. Also read from `policy_no`. |
 | `renewal_ref` | | The platform renewal reference (`V2-RNW-000023`). Needed when one policy number is in the book twice. When both are given they must name the same renewal. Also read from `renewal_id`, `renewal_reference`. |
-| `renewed_on` | yes | When the renewal was made: a date (`2026-11-21`, taken as 00:00 India time) or a date and time (no offset means India time). Not in the future, and at most 400 days from the policy's end date. Sent as `completed_at`. Also read from `renewed_at`, `renewal_date`. |
+| `renewed_on` | yes | When the renewal was made: a date (`2026-11-21`, taken as the end of that day, 23:59:59 India time, or now when it is today; see "Same-day order") or a date and time (no offset means India time). Not in the future, and at most 400 days from the policy's end date. Sent as `completed_at`. Also read from `renewed_at`, `renewal_date`. |
 | `basis` | no | `issued` (the default) or `paid`. |
 | `payment_confirmed_by` | no | `gateway`, `insurer` or `staff`. Left out of the event when empty. |
 | `person_involved` | no | `yes` or `no` (also `true`/`false`, `1`/`0`). Empty means `yes`: the strict reading, since a renewal by the customer's own process is normally staff work. |
@@ -307,7 +310,7 @@ Other columns are ignored and named in the report.
 | Outcome | When |
 |---|---|
 | `recorded` | The renewal was relayed: one `renewal.completed` is in the outbox, and `hd_renewal_facts.completed_by` is `customer_process`. |
-| `already_completed` | The renewal is already known to be completed: issued here (a stored policy, or the state `issued`), closed on a call (`voice`), or relayed by an earlier feed. Nothing is stored. So importing the same file twice, or a file that repeats a renewal, counts nothing twice. |
+| `already_completed` | The renewal is already known to be completed: issued here (a stored policy, or the state `issued`), paid through Ria's gateway with the policy not issued yet (the sale is Ria's; `renewal.completed` `whatsapp` is sent when the policy is issued here), relayed by an earlier feed (also one running at the same time), or recorded here as closed on a call (`voice`; nothing records that today, so a Voice close is not caught). Nothing is stored. So importing the same file twice, or a file that repeats a renewal, counts nothing twice. |
 | `not_in_book` | No renewal in this tenant's book has that policy number or reference. |
 | `invalid` | The row cannot be read. The report names the line, the column and the problem, never the value. The row is skipped and the others go on. |
 | `not_recorded` | Events are off, the tenant has no hash secret, or the row could not be written (the log says why; the row can be imported again later). |
@@ -324,6 +327,14 @@ never a row of the file.
 background sender sends it later. A collector that is down, slow or refusing changes nothing in the
 import. **Off means off:** with `HD_EVENTS` off the file is still read and matched to the book, so a
 feed can be tried out, but nothing is written: a good row is `not_recorded` (or `already_completed` when it was issued here).
+
+**Same-day order.** The collector credits a policy to its earliest `renewal.completed`. A feed row
+with only a date is therefore taken as the end of that day, so a WhatsApp or Voice close made the same
+day comes first. This is a guard, not a full answer: a Voice close is not known here (nothing calls
+`record_outside_renewal` with `voice`), so if the feed lists it with a date and time earlier than the
+call, or a date before the call's day, the collector credits `customer_process`. Either the collector
+should let a Ria channel win when one policy has both, or Ria Voice should tell this product about its
+closures (see "Questions for the platform").
 
 **What the import does not do.** It does not close the renewal or stop its reminders: a renewal the
 feed lists stays in its state in the console, and the scheduler can still remind an owner in the Ria
@@ -403,3 +414,7 @@ meet a migration from another branch.
 3. Should a renewal the owner says is "renewed already" be relayed as `renewal.completed` with
    `customer_process`? Today it is `renewal.closed` with `renewed_elsewhere`, because the product has
    no confirmation of that renewal.
+4. When one policy has `renewal.completed` from a Ria channel (`whatsapp` or `voice`) and from
+   `customer_process`, should the Ria channel win whatever the order? The customer's feed can list
+   renewals Ria made (it is the customer's record of every renewal), and this product cannot see Ria
+   Voice's closures.

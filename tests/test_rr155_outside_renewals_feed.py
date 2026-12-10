@@ -52,6 +52,10 @@ def run(conn: Any, text: str) -> dict[str, Any]:
     return outside_feed.import_feed(conn, text.encode("utf-8"))
 
 
+def problems_of(report: dict[str, Any], line: int) -> list[str]:
+    return next(r.get("problems", []) for r in report["results"] if r["line"] == line)
+
+
 def completions(conn: Any) -> list[dict[str, Any]]:
     return [e for e in stored_events(conn) if e["event_name"] == "renewal.completed"]
 
@@ -81,10 +85,10 @@ def test_each_row_is_relayed_as_renewal_completed_by_the_customers_process(
 
     by_key = {e["data"]["policy_key"]: e for e in completions(conn)}
     rohan = by_key[keyed(hash_secret, ROHAN_POLICY)]
-    midnight = clock.parse(f"{yesterday()}T00:00:00+05:30")
+    end_of_day = clock.parse(f"{yesterday()}T23:59:59+05:30")
     assert rohan["data"] == {
         "policy_key": keyed(hash_secret, ROHAN_POLICY), "closed_by": "customer_process",
-        "completed_at": clock.iso(midnight), "basis": "issued", "person_involved": True,
+        "completed_at": clock.iso(end_of_day), "basis": "issued", "person_involved": True,
         "payment_confirmed_by": "insurer",
     }
     assert rohan["event_id"] == contract.event_id(TENANT, "renewal.completed", ROHAN_REF)
@@ -108,6 +112,22 @@ def test_a_row_with_no_person_column_is_reported_with_a_person(
     (completed,) = completions(conn)
     assert completed["data"]["person_involved"] is True and completed["data"]["basis"] == "issued"
     assert "payment_confirmed_by" not in completed["data"]
+
+
+def test_a_date_with_no_time_is_the_end_of_that_day_so_a_ria_close_that_day_comes_first(
+    conn: Any, events_on: Collector, hash_secret: str, renewal_record: Any
+) -> None:
+    """The collector credits a policy to its earliest renewal.completed. A feed row with only a date
+    must not beat a WhatsApp or Voice close made later that same day, so it is taken as the end of the
+    day (23:59:59 India time), or now when the date is today."""
+    two_policies(conn, renewal_record)
+    report = run(conn, feed(f"{ROHAN_POLICY},,{yesterday()},,,", f"{SECOND_POLICY},,{clock.today().isoformat()},,,"))
+    assert report["recorded"] == 2
+    by_key = {e["data"]["policy_key"]: e["data"]["completed_at"] for e in completions(conn)}
+    assert by_key[keyed(hash_secret, ROHAN_POLICY)] == f"{yesterday()}T23:59:59+05:30"
+    assert by_key[keyed(hash_secret, SECOND_POLICY)] == clock.iso(clock.now())  # today: now, never the future
+    a_voice_close_that_afternoon = clock.parse(f"{yesterday()}T15:00:00+05:30")
+    assert clock.parse(by_key[keyed(hash_secret, ROHAN_POLICY)]) > a_voice_close_that_afternoon
 
 
 # ==========================================================================================================
@@ -170,7 +190,7 @@ def test_a_renewal_issued_here_or_closed_on_a_call_is_not_counted_again(
     remind(client, first)
     clock.advance(minutes=5)
     renew_on_the_phone(client, first)  # issued here, on WhatsApp
-    with db.transaction(conn):  # Ria Voice closed the other on a call
+    with db.transaction(conn):  # Ria Voice closed the other on a call (recorded by hand: nothing in the product does yet)
         hd_events.record_outside_renewal(conn, second, closed_by="voice", completed_at=clock.now(), person_involved=True)
     before = completions(conn)
 
@@ -179,6 +199,35 @@ def test_a_renewal_issued_here_or_closed_on_a_call_is_not_counted_again(
     assert [r["completed_by"] for r in report["results"]] == ["whatsapp", "voice"]
     assert completions(conn) == before
     assert [e["data"]["closed_by"] for e in before] == ["whatsapp"]
+
+
+def pay_here(conn: Any, renewal_id: int, status: str) -> None:
+    """A payment through Ria's gateway for this renewal (a placeholder amount); no policy issued yet."""
+    with db.transaction(conn):
+        quote_set = conn.execute(
+            "INSERT INTO quote_sets (renewal_id, inputs, quotes, valid_until, created_at) VALUES (?, '{}', '[]', ?, ?)",
+            (renewal_id, clock.iso(), clock.iso()),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO payments (renewal_id, quote_set_id, quote_id, insurer_code, amount, status)"
+            " VALUES (?, ?, 'q', 'X', 1, ?)", (renewal_id, quote_set, status))
+        if status == "paid":
+            conn.execute("UPDATE renewals SET state = 'paid' WHERE id = ?", (renewal_id,))
+
+
+def test_a_renewal_paid_through_ria_is_not_relayed_as_the_customers_own(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    """Paid through Ria's gateway, the policy held or not yet issued: the sale is Ria's. Relaying it as
+    customer_process would stop the WhatsApp renewal.completed when the policy is issued here."""
+    first, second = two_policies(conn, renewal_record)
+    pay_here(conn, first, "paid")
+    pay_here(conn, second, "failed")  # a failed payment is no sale: the feed row is relayed
+    report = run(conn, feed(f"{ROHAN_POLICY},,{yesterday()},,,", f"{SECOND_POLICY},,{yesterday()},,,"))
+    assert [r["outcome"] for r in report["results"]] == ["already_completed", "recorded"]
+    assert report["results"][0]["completed_by"] == "whatsapp"
+    assert outbox.facts_of(conn, ROHAN_REF)["completed_by"] is None  # left for the policy issued here
+    assert len(completions(conn)) == 1
 
 
 # ==========================================================================================================
@@ -204,11 +253,12 @@ def test_invalid_rows_are_reported_and_skipped_and_the_good_rows_go_on(
         f"{ROHAN_POLICY},,{long_ago},issued,,yes",                      # 10: too far from the end date
         f"{ROHAN_POLICY},,{yesterday()},issued,,yes,extra",             # 11: more cells than columns
         "DEMO-SBI_GENERAL-2025-199999,,2026-11-20,issued,staff,yes",    # 12: not in the book
-        f"{SECOND_POLICY},,{yesterday()},issued,,yes",                  # 13: good
+        f"{SECOND_POLICY},,{yesterday()},issued,,yes,, ,",              # 13: good (blank trailing cells)
     ))
     outcomes = {r["line"]: r["outcome"] for r in report["results"]}
     assert outcomes == {**{line: "invalid" for line in range(2, 12)}, 12: "not_in_book", 13: "recorded"}
     assert report["invalid"] == 10 and report["not_in_book"] == 1 and report["recorded"] == 1
+    assert problems_of(report, 11) == ["the row has more cells than the first line names"]
     problems = {r["line"]: r["problems"][0] for r in report["results"] if r["outcome"] == "invalid"}
     assert problems[2].startswith("renewed_on:") and problems[3] == "renewed_on: in the future"
     assert problems[4].startswith("basis:") and problems[5].startswith("payment_confirmed_by:")
@@ -293,6 +343,28 @@ def test_a_row_that_cannot_be_written_is_reported_and_the_import_goes_on(
     assert outbox.facts_of(conn, ROHAN_REF)["completed_by"] is None  # rolled back with the event: can be imported again
     monkeypatch.setattr(outbox, "write", real_write)
     assert run(conn, feed(f"{ROHAN_POLICY},,{yesterday()},,,"))["recorded"] == 1
+
+
+def test_a_row_another_import_recorded_first_is_already_completed_not_a_failure(
+    conn: Any, events_on: Collector, renewal_record: Any, monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Two imports at the same time: the other one records the row after this one checked it."""
+    import_records(conn, [renewal_record()])
+    checked = outside_feed._completed_by
+
+    def check_then_the_other_import_records_it(*args: Any) -> str | None:
+        found = checked(*args)
+        with db.transaction(conn):
+            outbox.mark_completed(conn, ROHAN_REF, "customer_process", clock.iso())
+        return found
+
+    monkeypatch.setattr(outside_feed, "_completed_by", check_then_the_other_import_records_it)
+    with caplog.at_level(logging.ERROR, logger="renewals.hd_events"):
+        report = run(conn, feed(f"{ROHAN_POLICY},,{yesterday()},,,"))
+    assert report["results"][0]["outcome"] == "already_completed"
+    assert report["results"][0]["completed_by"] == "customer_process" and "problems" not in report["results"][0]
+    assert report["not_recorded"] == 0 and completions(conn) == []
 
 
 def test_with_events_off_the_feed_is_checked_but_nothing_is_written(
@@ -394,6 +466,21 @@ def test_the_sample_feed_shows_every_outcome_on_the_demo_book(
     sender.send_all()
     assert events_on.refusals == []
     assert len([e for e in events_on.accepted if e["data"].get("closed_by") == "customer_process"]) == 5
+
+
+def test_the_downloaded_sample_moves_with_today_so_the_demo_keeps_working(
+    client: TestClient, conn: Any, events_on: Collector, no_background_sender: None
+) -> None:
+    """The demo book's end dates move with today; the sample's dates move with them when downloaded."""
+    clock.advance(days=730)
+    assert client.post("/api/demo/reset").status_code == 200
+    sample = client.get("/api/console/outcome-feed/sample.csv")
+    rows = list(csv.DictReader(io.StringIO(sample.text)))
+    assert rows[0]["renewed_on"] == (clock.today() - timedelta(days=4)).isoformat()
+    assert rows[2]["renewed_on"] == f"{(clock.today() - timedelta(days=3)).isoformat()}T15:40:00"
+    assert rows[7]["renewed_on"] == "next week"
+    report = post(client, sample.content).json()
+    assert (report["recorded"], report["already_completed"], report["not_in_book"], report["invalid"]) == (5, 1, 1, 1)
 
 
 def test_the_console_page_offers_the_import() -> None:
