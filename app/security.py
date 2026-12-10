@@ -640,6 +640,13 @@ def _console_sign_in_on() -> bool:
     return auth.enabled()
 
 
+def _marked_cross_site(scope: Scope) -> bool:
+    """True when the browser's Sec-Fetch-Site says the request came from another origin. Origin is not used:
+    with Referrer-Policy no-referrer a browser sends ``Origin: null`` for a post from this very site."""
+    fetch_site = Headers(scope=scope).get("sec-fetch-site")
+    return fetch_site is not None and fetch_site.strip().lower() not in ("same-origin", "none")
+
+
 class AccessGateMiddleware:
     """When an access code is set, every page and API needs the access cookie.
 
@@ -664,7 +671,15 @@ class AccessGateMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
-        if is_open_path(path) or access_cookie_ok(Request(scope).cookies.get(ACCESS_COOKIE)):
+        if is_open_path(path):
+            await self.app(scope, receive, send)
+            return
+        if access_cookie_ok(Request(scope).cookies.get(ACCESS_COOKIE)):
+            if scope.get("method") not in ("GET", "HEAD", "OPTIONS") and _marked_cross_site(scope):
+                # RR-159: the cookie is SameSite=Lax; a change the browser marks as from another site is refused too.
+                await JSONResponse({"detail": "This change did not come from this site."}, status_code=403)(
+                    scope, receive, send)
+                return
             await self.app(scope, receive, send)
             return
         if path.startswith("/api/") or scope.get("method") not in ("GET", "HEAD"):

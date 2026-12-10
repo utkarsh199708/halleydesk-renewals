@@ -146,3 +146,20 @@ def test_the_address_is_the_one_the_nearest_proxy_appended(behind_proxy, monkeyp
 def test_on_this_machine_only_the_header_is_ignored(monkeypatch) -> None:
     monkeypatch.setenv("RENEWALS_BIND_HOST", "127.0.0.1")
     assert security.client_address(_scope([("X-Forwarded-For", CALLER)], client="127.0.0.1")) == "127.0.0.1"
+
+
+# ------------------------------------------------------------------------------------------ cross-site changes
+
+
+def test_with_the_access_code_a_change_marked_cross_site_is_refused(gated) -> None:
+    """The access cookie is SameSite=Lax; a browser that says a change came from another site is refused too.
+    (Origin cannot be used here: with Referrer-Policy no-referrer a browser sends Origin: null from this site.)"""
+    assert gated.post("/login", data={"code": "test-access-code"}, headers=via(OTHER)).status_code == 303
+    for fetch_site in ("cross-site", "same-site", "Cross-Site"):
+        answer = gated.post("/api/console/pause/check", headers={"Sec-Fetch-Site": fetch_site, "Origin": "null"})
+        assert answer.status_code == 403, fetch_site
+    for fetch_site in ("same-origin", "none"):
+        answer = gated.post("/api/console/pause/check", headers={"Sec-Fetch-Site": fetch_site, "Origin": "null"})
+        assert answer.status_code == 200, (fetch_site, answer.text)
+    assert gated.post("/api/console/pause/check").status_code == 200  # a script with no browser headers
+    assert gated.get("/api/console/pause", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200  # a read
