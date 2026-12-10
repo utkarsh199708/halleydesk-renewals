@@ -120,3 +120,24 @@ def test_api_returns_masked_values(client):
 def test_api_is_404_for_a_tenant_without_the_list(client):
     response = client.get("/api/demo-motors/policies", headers={"X-Tenant-Id": "orchid-mobility"})
     assert response.status_code == 404
+
+
+def test_renewed_policy_offsets_and_unissued_items(conn):
+    seed.reset()
+    listed = _load(conn)
+    for item in COPY["items"]:
+        if item["renewed_policy"] is None:
+            assert listed[item["id"]]["renewed_policy"] is None, item["id"]
+            continue
+        issued = clock.to_ist(clock.parse(listed[item["id"]]["renewed_policy"]["issued_at"]))
+        expected = clock.now() + timedelta(days=item["renewed_policy"]["issued_offset_days"])
+        assert abs((issued - expected).total_seconds()) < 36 * 3600, item["id"]
+
+
+def test_api_masks_every_item_exactly(client):
+    seed.reset()
+    for row in client.get("/api/demo-motors/policies").json()["items"]:
+        item = next(i for i in COPY["items"] if i["id"] == row["id"])
+        plate = item["vehicle"]["registration_number"]
+        assert row["registration"] == f"{plate[:4]}••{plate[-4:]}"
+        assert row["phone"].endswith(item["customer"]["last3_digits"]) and row["phone"].startswith("+91 ")
