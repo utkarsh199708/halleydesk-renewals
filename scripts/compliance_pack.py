@@ -77,6 +77,10 @@ def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
         "policy_issued": [
             ("without a document", {}),
             ("with the policy document attached", {"document_url": "https://example.com/doc/sample.pdf"}),
+            ("with the policy document attached and the qualified person named (RR-138)", {
+                "document_url": "https://example.com/doc/sample.pdf",
+                "person_line": "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
+            }),
         ],
         "payment_received_policy_issued": [
             ("with the policy document attached", {

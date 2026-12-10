@@ -269,6 +269,17 @@ Buttons: **Report a claim** (`report_claim`)
 
 Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
 
+**Case: with the policy document attached and the qualified person named (RR-138)**
+
+> Your policy is issued. HDFC ERGO, policy number DEMO-HDFC_ERGO-2026-000000, valid 26 Dec 2026 to 25 Dec 2027. The policy document is attached.
+> Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001
+> (Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)
+> Renewed through Demo Motors Dwarka (sample dealer). Reply here any time if you need help.
+
+Buttons: **Report a claim** (`report_claim`)
+
+Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
+
 ## `payment_received_policy_issued`
 
 - Meta category (intended): UTILITY

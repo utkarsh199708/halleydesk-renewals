@@ -121,3 +121,70 @@ def test_rr138_every_person_variant_can_be_submitted_for_approval() -> None:
         text = next(c for c in body if c["type"] == "BODY")
         assert "Qualified person" not in text["text"] and "{{8}}" in text["text"]  # the person is a variable, not fixed wording
         assert len(text["example"]["body_text"][0]) == 8
+
+
+# ------------------------------------------------------------------ RR-138: the fallback keeps the policy message deliverable
+
+ISSUED = "policy_issued"
+
+
+@pytest.mark.parametrize("document", [True, False])
+def test_rr138_the_policy_message_with_the_person_line_matches_its_own_cloud_wording(conn, make_renewal, document) -> None:
+    renewal = make_renewal()
+    extra = {"document_url": "https://renewals.example.com/api/policies/3/pdf?t=T", "document_name": "p.pdf"} if document else {}
+    message = without_demo_lines(render(ISSUED, _row(conn, renewal["id"]), **PARAMS, **extra, person_line=PERSON))
+    assert PERSON in message.text.split("\n")
+    spec, values = wc.match_template(message)
+    assert spec.name == "policy_issued_person" + ("_document" if document else "")
+    assert spec.document_header is document and spec.fill(values) == message.text and PERSON in values
+    assert wc.build_template_payload("919999999999", message, "en")["template"]["name"] == spec.name
+
+
+def test_rr138_a_policy_message_without_a_person_still_matches_the_wording_without_the_line(conn, make_renewal) -> None:
+    renewal = make_renewal()
+    message = without_demo_lines(render(ISSUED, _row(conn, renewal["id"]), **PARAMS))
+    assert wc.match_template(message)[0].name == "policy_issued"
+
+
+def test_rr138_a_person_variable_cannot_carry_other_text_into_the_policy_template(conn, make_renewal) -> None:
+    renewal = make_renewal()
+    message = without_demo_lines(render(ISSUED, _row(conn, renewal["id"]), **PARAMS, person_line="Call me on the number below"))
+    with pytest.raises(ChannelRefused, match="approved template"):
+        wc.match_template(message)
+
+
+def test_rr138_every_policy_person_variant_can_be_submitted_for_approval() -> None:
+    for name in ("policy_issued_person", "policy_issued_person_document"):
+        text = next(c for c in wc.build_template_submission(name)["components"] if c["type"] == "BODY")
+        assert "Qualified person" not in text["text"] and "{{6}}" in text["text"]
+        assert len(text["example"]["body_text"][0]) == 6
+
+
+async def test_rr138_on_cloud_with_pilot_wording_a_refused_combined_message_falls_back_to_the_receipt_then_the_policy_message(
+    conn, make_renewal, cloud_env, monkeypatch
+) -> None:
+    """The person-line combined template is new, so Meta refuses it until it is approved. The owner must still get the
+    receipt and the policy message (with the qualified person), each as an approved-wording template."""
+    from app.channel import templates
+    from app.engine.conversation import handle_payment_event
+    from tests.test_rr96_fewer_messages import drive_to_payment_pending, paid_event
+
+    monkeypatch.setenv(wc.CHANNEL_ENV, "simulator")  # the journey up to the payment runs on the simulator
+    renewal_id = await drive_to_payment_pending(conn, make_renewal)
+    event = paid_event(conn, renewal_id)
+    monkeypatch.setenv(wc.CHANNEL_ENV, "whatsapp_cloud")
+    real = templates.render
+    monkeypatch.setattr(templates, "render", lambda *a, **k: without_demo_lines(real(*a, **k)))  # the pilot wording
+    cloud_env.script(("error", 400, 132001, "Template does not exist (synthetic)"))  # Meta has not approved the new name
+
+    await handle_payment_event(event)
+
+    sent = [r.body["template"]["name"] for r in _posts(cloud_env) if r.body.get("type") == "template"]
+    assert sent == [
+        "payment_received_policy_issued_person_document",  # refused by Meta
+        "payment_received",
+        "policy_issued_person_document",
+    ]
+    policy = [r for r in _posts(cloud_env) if r.body.get("type") == "template"][-1]
+    body = next(c for c in policy.body["template"]["components"] if c["type"] == "body")
+    assert any(p["text"].startswith("Qualified person (POSP): ") for p in body["parameters"])

@@ -434,6 +434,10 @@ _ISSUED_TAIL_AFTER_RECEIPT = "\nRenewed through {{7}}. Reply here any time if yo
 _PERSON_LINE = "\n{{7}}"
 _PERSON_PATTERN = {7: r"Qualified person \([^)\n]+\): [^\n]+"}
 _ISSUED_TAIL_AFTER_PERSON = "\nRenewed through {{8}}. Reply here any time if you need help."
+# The separate policy message with the same line, for the fallback when the combined message is refused.
+_ISSUED_PERSON_LINE = "\n{{5}}"
+_ISSUED_PERSON_PATTERN = {5: r"Qualified person \([^)\n]+\): [^\n]+"}
+_ISSUED_TAIL_AFTER_ISSUED_PERSON = "\nRenewed through {{6}}. Reply here any time if you need help."
 _PERSON_PARAMS = (("qualified person line", "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001"), _P_DEALER)
 
 TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
@@ -548,6 +552,15 @@ TEMPLATE_SPECS: dict[str, tuple[CloudTemplate, ...]] = {
                       _ISSUED + " The policy document is attached." + _ISSUED_TAIL, _ISSUED_PARAMS,
                       quick_replies=(("report_claim", "Report a claim"),), document_header=True),
         CloudTemplate("policy_issued", "policy_issued", _ISSUED + _ISSUED_TAIL, _ISSUED_PARAMS,
+                      quick_replies=(("report_claim", "Report a claim"),)),
+        # RR-138: the same two, with the qualified person's line after the policy line. Needs Meta approval before live use.
+        CloudTemplate("policy_issued_person_document", "policy_issued",
+                      _ISSUED + " The policy document is attached." + _ISSUED_PERSON_LINE + _ISSUED_TAIL_AFTER_ISSUED_PERSON,
+                      _ISSUED_PARAMS[:-1] + _PERSON_PARAMS, _ISSUED_PERSON_PATTERN,
+                      quick_replies=(("report_claim", "Report a claim"),), document_header=True),
+        CloudTemplate("policy_issued_person", "policy_issued",
+                      _ISSUED + _ISSUED_PERSON_LINE + _ISSUED_TAIL_AFTER_ISSUED_PERSON,
+                      _ISSUED_PARAMS[:-1] + _PERSON_PARAMS, _ISSUED_PERSON_PATTERN,
                       quick_replies=(("report_claim", "Report a claim"),)),
     ),
     # RR-96: the receipt and the policy message as one template, when the policy is issued in the same minute as the
