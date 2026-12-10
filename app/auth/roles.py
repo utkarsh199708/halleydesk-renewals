@@ -57,6 +57,7 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/api/console/rm-notifications", "viewer"),
     ("GET", "/api/dealer/credit", "viewer"),
     ("GET", "/api/dealer/weekly", "viewer"),
+    ("GET", "/api/demo-motors/policies", "viewer"),
     ("GET", "/api/ranking/rules", "viewer"),
     ("GET", "/api/ranking/neutrality", "viewer"),
     ("GET", "/api/sim/conversations", "viewer"),
