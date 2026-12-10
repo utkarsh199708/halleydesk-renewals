@@ -582,3 +582,29 @@ def test_marketing_offer_is_held_in_quiet_hours(conn, make_renewal, monkeypatch)
         sent = addon_campaign.send_offer(conn, renewal["id"])
     assert sent["sent"] is True
     assert sent["whatsapp_mock_mode"] is True
+
+
+def test_bulk_send_in_quiet_hours_refuses_once_without_audit_rows(conn, make_renewal, monkeypatch) -> None:
+    renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-MKT-BULK")
+    monkeypatch.setenv("RENEWALS_QUIET_HOURS", "09:00-11:00")
+    with db.transaction(conn):
+        result = addon_campaign.send_campaign(conn, insurer_code="TATA_AIG")
+    assert result["sent"] == 0 and result["attempted"] == 0
+    assert "Quiet hours" in result["refused_reason"]
+    assert conn.execute(
+        "SELECT COUNT(*) FROM audit_log WHERE renewal_id = ? AND action = 'section_ii_campaign_refused'",
+        (renewal["id"],),
+    ).fetchone()[0] == 0
+
+
+def test_quiet_hours_window_edges_and_midnight_span(conn, make_renewal, monkeypatch) -> None:
+    from datetime import datetime
+
+    renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-MKT-EDGE")
+    monkeypatch.setenv("RENEWALS_QUIET_HOURS", "21:00-09:00")
+    clock.set_fixed(datetime(2026, 11, 25, 23, 30, tzinfo=clock.IST))
+    with db.transaction(conn):
+        assert addon_campaign.send_offer(conn, renewal["id"])["sent"] is False
+    clock.set_fixed(datetime(2026, 11, 26, 9, 0, tzinfo=clock.IST))  # the end is open: 09:00 is allowed
+    with db.transaction(conn):
+        assert addon_campaign.send_offer(conn, renewal["id"])["sent"] is True

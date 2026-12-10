@@ -470,6 +470,16 @@ def send_campaign(
     limit: int = 25,
 ) -> dict[str, Any]:
     """Send offers to eligible third-party-only customers, routed by issuing insurer."""
+    quiet = reminders.quiet_hours_reason()
+    if quiet is not None:  # marketing template: one refusal for the batch, no per-customer audit rows
+        return {
+            "whatsapp_mock_mode": whatsapp_in_mock_mode(),
+            "insurer_code": insurer_code,
+            "attempted": 0,
+            "sent": 0,
+            "results": [],
+            "refused_reason": quiet,
+        }
     targets = list_targets(conn, insurer_code=insurer_code)
     if renewal_ids is not None:
         wanted = set(int(x) for x in renewal_ids)
