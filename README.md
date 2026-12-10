@@ -131,6 +131,7 @@ All settings are environment variables. None is needed to run the demo on your o
 | `RENEWALS_DB_PATH` | `var/renewals.db` | The database file. |
 | `RENEWALS_SECRET` | generated once, saved to `var/secret` | Signing keys are derived from it. |
 | `RENEWALS_ACCESS_CODE` | unset | Required when not bound to the local machine. |
+| `RENEWALS_PROXY_HOPS` | `1` | RR-159: proxies in front of the app that append to `X-Forwarded-For` (1 for Caddy or Cloud Run; 2 with a load balancer in front of Cloud Run). Ten wrong codes or passwords a minute lock out that client address only. |
 | `RENEWALS_QUIET_HOURS` | `off` | For example `21:00-09:00`. The refusal message names this setting. |
 | `RENEWALS_REMINDER_CAP` | `5` | Most reminders per renewal. |
 | `RENEWALS_NCB_GRACE_DAYS` | `90` | Days after expiry in which the No Claim Bonus is kept (car window; alias of `RENEWALS_NCB_GRACE_DAYS_CAR`). |

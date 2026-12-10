@@ -114,7 +114,7 @@ security drill must fail S1, and the test checks that it does.
 | F-FAIL-3 | medium | When the policy cannot be issued after a confirmed payment, the owner gets no receipt | Send the receipt on the "paid but not issued" path, before the hand-off |
 | F-SEC-1 | medium | With no access code (the default on 127.0.0.1), another web page in the presenter's browser can post to the demo's no-body routes; a foreign Host header is answered | Refuse state-changing requests from another Origin; answer only known Host headers |
 | F-IDEM-1 | low | Fixed by RR-105 (check I8 now passes): a signed paid event dated after the price hold ended used to be issued at the expired price | Done: the payment is recorded and a person is brought in |
-| F-SEC-2 | low | Ten wrong access codes from anyone lock every visitor out of /login for a minute | Count failed logins per client as well as in total |
+| F-SEC-2 | observation | Ten wrong access codes from one client address lock that address out of /login for a minute | Done in RR-159: counted per client address, so other visitors are not locked out |
 | F-SEC-5 | low | A deeply nested JSON body (40 KB) makes POST /login and POST /api/payments/callback answer 500 | Catch RecursionError where a body is parsed by hand; answer 400 |
 | F-LOAD-1 | observation | Every send re-reads the whole book for the stop conditions: fine at 1,200, projected past the 60 s tick interval from about 6,000 renewals | Scope the per-send stop checks to the renewal, or run them once per tick |
 | F-SEC-3 | observation | Every rejected payment callback writes an audit row; no rate limit | Rate-limit rejected callbacks; fold repeats |

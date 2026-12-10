@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -327,8 +328,11 @@ def signed_value_ok(value: str, signature: str | None, purpose: str) -> bool:
 _OPEN_EXACT = frozenset({"/healthz", "/api/healthz", LOGIN_PATH, "/webhooks/whatsapp"})
 _OPEN_PDF = re.compile(r"^/api/policies/[^/]+/pdf$")
 
-_failed_logins: deque[float] = deque(maxlen=64)
-_FAILED_LOGIN_LIMIT = 10  # wrong codes allowed per minute, across all visitors
+_failed_logins: deque[tuple[float, str]] = deque(maxlen=4096)
+_FAILED_LOGIN_LIMIT = 10  # wrong codes or passwords allowed per minute, per client address (RR-159)
+PROXY_HOPS_ENV = "RENEWALS_PROXY_HOPS"
+"""How many proxies in front of the app append to X-Forwarded-For (default 1: Caddy, or Cloud Run's own front
+end). Set 2 behind Cloud Run with an external load balancer in front."""
 
 
 def is_open_path(path: str) -> bool:
@@ -358,14 +362,50 @@ def check_access_code(candidate: str | None) -> bool:
     return hmac.compare_digest(candidate.strip().encode("utf-8"), expected.encode("utf-8"))
 
 
-def login_allowed() -> bool:
-    """False for a minute after too many wrong codes."""
+def _proxy_hops() -> int:
+    raw = (os.environ.get(PROXY_HOPS_ENV) or "").strip()
+    return int(raw) if raw.isdigit() and 1 <= int(raw) <= 5 else 1
+
+
+def client_address(scope: Scope) -> str:
+    """The visitor's address, for the wrong-try limit (RR-159).
+
+    On this machine only (bound to loopback) it is the connection's own peer. Behind a proxy it is the entry
+    the nearest proxy appended to X-Forwarded-For (``RENEWALS_PROXY_HOPS`` from the right), never the leftmost
+    entry, which the visitor writes (uvicorn's ``scope["client"]`` is that leftmost entry when every proxy is
+    trusted). An IPv6 address counts by its /64, which one visitor usually holds whole.
+    """
+    peer = scope.get("client")
+    address = str(peer[0]) if peer else ""
+    if not get_settings().is_loopback:
+        values = [value.decode("latin-1") for name, value in scope.get("headers", [])
+                  if name.lower() == b"x-forwarded-for"]
+        entries = [entry.strip() for entry in ",".join(values).split(",") if entry.strip()]
+        if entries:
+            address = entries[-min(_proxy_hops(), len(entries))]
+    try:
+        parsed = ipaddress.ip_address(address.strip("[]"))
+    except ValueError:
+        return address.lower()[:64] or "unknown"
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
+    return str(parsed)
+
+
+def login_allowed(client: str = "") -> bool:
+    """False for a minute after too many wrong codes or passwords from this client address.
+
+    Counted per address, not across all visitors, so one caller cannot lock everyone out (RR-159; F-SEC-2).
+    A console user name has its own lockout as well (``app.auth.service``).
+    """
     cutoff = time.monotonic() - 60
-    return sum(1 for moment in _failed_logins if moment > cutoff) < _FAILED_LOGIN_LIMIT
+    return sum(1 for moment, who in _failed_logins if moment > cutoff and who == client) < _FAILED_LOGIN_LIMIT
 
 
-def note_failed_login() -> None:
-    _failed_logins.append(time.monotonic())
+def note_failed_login(client: str = "") -> None:
+    _failed_logins.append((time.monotonic(), client))
 
 
 def make_access_cookie() -> str:
