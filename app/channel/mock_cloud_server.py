@@ -66,6 +66,9 @@ def _error_body(code: int, message: str) -> dict[str, Any]:
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "MockCloudAPI/1"
+    # Keep-alive, so the client closes first and the TIME_WAIT stays on its side: on Windows the port is held
+    # exclusively (RR-143) and a TIME_WAIT on it would keep it taken for minutes. Every answer has a Content-Length.
+    protocol_version = "HTTP/1.1"
     state: _State  # set on the subclass made per server
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the base class names it

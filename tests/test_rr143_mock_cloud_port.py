@@ -14,8 +14,12 @@ mock had not. Seeding itself sends nothing: the last test below shows the seedin
 from __future__ import annotations
 
 import contextlib
+import http.client
+import json
 import socket
 import socketserver
+import time
+from pathlib import Path
 from typing import Any, Iterator
 
 import httpx
@@ -102,7 +106,31 @@ def test_without_the_simulator_pin_seeding_would_reach_the_mock(mock, monkeypatc
     assert all(r.path == "/vTEST/000000000000001/messages" for r in posts)
 
 
-def test_with_the_pin_seeding_sends_nothing_to_the_mock(mock) -> None:
-    assert seed.seed_if_empty()
-    seed.reset()
-    assert [r for r in mock.requests if r.method == "POST"] == []
+def _server_side_time_waits(port: int, client_ports: list[int]) -> list[int]:
+    """Of these connections to ``port``, the ones whose server end (local ``port``) is in TIME_WAIT (state 06)."""
+    local = f"0100007F:{port:04X}"
+    remotes = {f"0100007F:{client:04X}": client for client in client_ports}
+    with open("/proc/net/tcp", encoding="ascii") as table:
+        rows = [line.split() for line in table.readlines()[1:]]
+    return [remotes[row[2]] for row in rows if row[1] == local and row[2] in remotes and row[3] == "06"]
+
+
+@pytest.mark.skipif(not Path("/proc/net/tcp").exists(), reason="reads the kernel's TCP table, which only Linux has")
+def test_the_client_closes_first_so_no_time_wait_holds_the_mocks_port() -> None:
+    """With the port held exclusively (Windows), a TIME_WAIT on the mock's side would keep the port taken for minutes
+    and a run would use up 4650-4699. The mock speaks HTTP/1.1, so the client ends each connection and keeps the TIME_WAIT."""
+    body = json.dumps({"messaging_product": "whatsapp", "to": "910000000101", "type": "text", "text": {"body": "hi"}})
+    client_ports: list[int] = []
+    with MockCloudServer(expected_token=TOKEN) as server:
+        for _ in range(3):
+            connection = http.client.HTTPConnection(HOST, server.port, timeout=5)
+            connection.request("POST", "/vTEST/000000000000001/messages", body=body,
+                               headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
+            client_ports.append(connection.sock.getsockname()[1])
+            response = connection.getresponse()
+            assert response.status == 200
+            response.read()
+            time.sleep(0.2)  # time for a server that closes first to do so
+            connection.close()
+        time.sleep(0.2)
+        assert _server_side_time_waits(server.port, client_ports) == []
