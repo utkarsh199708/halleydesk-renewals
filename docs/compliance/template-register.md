@@ -19,7 +19,7 @@ Fixed line on every reminder: `Reply STOP at any time to stop these messages.`
 | `person_followup` | UTILITY | one wording |
 | `payment_received_no_policy` | UTILITY | one wording |
 | `payment_received_hold_ended` | UTILITY | one wording |
-| `section_ii_offer` | UTILITY | one wording |
+| `section_ii_offer` | MARKETING | one wording |
 
 ## `renewal_first`
 
@@ -351,8 +351,8 @@ Owner-facing wording (default style), one block for each branch:
 
 ## `section_ii_offer`
 
-- Meta category (intended): UTILITY
-- Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
+- Meta category (intended): MARKETING
+- Why: Mid-term Section II add-on for an existing third-party policy: states the issuing insurer's premium and asks the owner to reply YES / tap Yes to request the endorsement. Intended MARKETING until Meta assigns a category on submit (see `open-items.md`).
 - Sent when: RR-168 Section II add-on campaign: mid-term occupant/pillion offer to a third-party-only customer
 - Variables: first name; vehicle make; vehicle model; registration number (masked); Section II insurer display name; Section II cover label; Section II insurer premium
 - Language: English only in the template. Hinglish is not used in templates.

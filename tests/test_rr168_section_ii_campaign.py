@@ -522,3 +522,63 @@ def test_solutionai_redirect_is_refused_and_token_never_follows(
     assert "redirect" in message
     assert solutionai_redirects_built == []  # no follow-up request was built
     assert token not in str(caught.value)
+
+
+# ---- RR-168 patch 0002: section_ii_offer is a marketing template
+
+
+def test_section_ii_offer_is_marketing_not_utility() -> None:
+    from app.channel import templates
+
+    assert templates.TEMPLATE_META["section_ii_offer"]["category"] == "marketing"
+    assert templates.category_for("section_ii_offer") == "marketing"
+    # the four reminders stay utility by default
+    assert templates.category_for("renewal_first") == "utility"
+
+
+def test_section_ii_offer_is_billed_at_the_marketing_rate() -> None:
+    from app.billing.usage import template_category
+
+    assert template_category("section_ii_offer") == "marketing"
+
+
+def test_compliance_register_says_marketing_and_matches_generator() -> None:
+    from pathlib import Path
+
+    from scripts import compliance_pack
+
+    text = (Path(__file__).resolve().parents[1] / "docs" / "compliance" / "template-register.md").read_text(encoding="utf-8")
+    assert "| `section_ii_offer` | MARKETING | one wording |" in text
+    block = text.split("## `section_ii_offer`", 1)[1].split("\n## ", 1)[0]
+    assert "Meta category (intended): MARKETING" in block
+    assert "no prices, offers" not in block
+    assert compliance_pack.build_register() == text
+
+
+def test_marketing_offer_still_needs_consent_and_refuses_opted_out(conn, make_renewal) -> None:
+    no_consent = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-MKT-NC")
+    with db.transaction(conn):
+        conn.execute("UPDATE renewals SET consent_opted_in = 0 WHERE id = ?", (no_consent["id"],))
+        refused = addon_campaign.send_offer(conn, no_consent["id"])
+    assert refused["sent"] is False and "consent" in refused["reason"].lower()
+
+    opted_out = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-MKT-OO")
+    with db.transaction(conn):
+        conn.execute("UPDATE renewals SET opted_out_at = ? WHERE id = ?", (clock.iso(), opted_out["id"]))
+        refused = addon_campaign.send_offer(conn, opted_out["id"])
+    assert refused["sent"] is False
+
+
+def test_marketing_offer_is_held_in_quiet_hours(conn, make_renewal, monkeypatch) -> None:
+    renewal = _tp_renewal(make_renewal, renewal_id="V2-RNW-SII-MKT-QH")
+    monkeypatch.setenv("RENEWALS_QUIET_HOURS", "09:00-11:00")  # the fixed clock is 10:00
+    with db.transaction(conn):
+        refused = addon_campaign.send_offer(conn, renewal["id"])
+    assert refused["sent"] is False and "Quiet hours" in refused["reason"]
+    assert conn.execute("SELECT COUNT(*) FROM messages WHERE renewal_id = ?", (renewal["id"],)).fetchone()[0] == 0
+
+    monkeypatch.setenv("RENEWALS_QUIET_HOURS", "21:00-09:00")
+    with db.transaction(conn):
+        sent = addon_campaign.send_offer(conn, renewal["id"])
+    assert sent["sent"] is True
+    assert sent["whatsapp_mock_mode"] is True

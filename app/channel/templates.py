@@ -67,8 +67,9 @@ TEMPLATE_META: dict[str, dict[str, Any]] = {
         ("person_followup", "utility"),
         ("payment_received_no_policy", "utility"),
         ("payment_received_hold_ended", "utility"),
-        # RR-168: mid-term Section II offer. Written as utility; Meta assigns the live category on submit.
-        ("section_ii_offer", "utility"),
+        # RR-168: mid-term Section II add-on carries the insurer premium and a YES CTA,
+        # so it is intended MARKETING (Meta still assigns the live category on submit).
+        ("section_ii_offer", "marketing"),
     )
 }
 """Reminders are written as utility notices. With RENEWALS_REMINDER_STYLE=marketing they are

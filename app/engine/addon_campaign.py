@@ -20,6 +20,7 @@ from typing import Any, Mapping
 from app import audit, clock, db
 from app.channel.templates import STOP_LINE, format_date, mask_registration, rupees
 from app.config import ROOT
+from app.engine import reminders
 from app.engine import send as outbound
 from app.engine.registry import on_tap
 from app.models import Button, MessageMeta, OutboundMessage, SendOutcome
@@ -374,6 +375,11 @@ def send_offer(
         return {"sent": False, "reason": "There is no such renewal."}
     renewal = dict(renewal)
     ok, reason = eligible(conn, renewal)
+    if ok:
+        # section_ii_offer is a marketing template (RR-168): it honours quiet hours like the reminders do.
+        quiet = reminders.quiet_hours_reason()
+        if quiet is not None:
+            ok, reason = False, quiet
     if not ok:
         audit.record(
             conn,
