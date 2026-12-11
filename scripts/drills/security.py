@@ -616,15 +616,14 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
         if right == 429:
             check.finding = "F-SEC-2"
             result.findings.append(Finding(
-                "F-SEC-2", "low",
-                "Ten wrong access codes from anyone lock every visitor out of /login for a minute, the presenter too",
-                "Security follow-up: count failed logins per client address (behind the proxy's forwarded address) as "
-                "well as in total, and keep a valid session cookie working during a lockout",
-                "With RENEWALS_ACCESS_CODE set, POST /login with ten wrong codes, then the right one: 429 'Too many "
-                "tries'. `security.login_allowed` counts failures 'across all visitors' by design (a global cap keeps "
-                "guessing slow); the cost is that anyone who knows the address can keep the presenter out during a "
-                "call. A logged-in browser keeps working (the cookie is not checked against the lockout). "
-                "`python scripts/drills/security.py` check S8.",
+                "F-SEC-2", "observation",
+                "Ten wrong access codes from one client address lock that address out of /login for a minute",
+                "None: since RR-159 failures count per client address (the entry the nearest proxy appended to "
+                "X-Forwarded-For), so other visitors are not locked out (tests/test_rr159_sign_in_limit.py)",
+                "With RENEWALS_ACCESS_CODE set, POST /login with ten wrong codes, then the right one, all from the "
+                "drill's one address: 429 'Too many tries'. `security.login_allowed` counts per client address; "
+                "another address still gets in. A logged-in browser keeps working (the cookie is not checked against "
+                "the lockout). `python scripts/drills/security.py` check S8.",
                 "app/security.py (login_allowed, note_failed_login), app/api/auth.py",
             ))
         if audit_added:
