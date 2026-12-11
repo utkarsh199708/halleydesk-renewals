@@ -95,7 +95,6 @@ model fixes are not proposals for the product code and are never written to it.
 
 | Pinned check | Finding | Model fix (in the test process only) |
 |---|---|---|
-| C2 | F-FAIL-1 | a channel exception is not recorded as the day's dropped reminder |
 | C3, R1b, R2b, R3b | F-FAIL-2, F-RESTART-1 | a duplicate paid event is passed to the engine, which finishes the issue and sends any receipt or policy message still owed |
 | V1b | F-FAIL-3 | the receipt is sent on the "paid but not issued" path |
 | S6 | F-SEC-5 | RecursionError is caught where /login and the callback parse a body |
@@ -109,7 +108,7 @@ security drill must fail S1, and the test checks that it does.
 | Id | Severity | Finding | Suggested ticket title |
 |---|---|---|---|
 | F-RESTART-1 | high | A payment committed just before a crash is never finished: the provider's retry is answered "duplicate", nothing resumes the issue or the messages, no person is brought in, and the chat then says it sees no payment | On a duplicate paid event, and once at start-up, finish any renewal whose payment is paid but has no policy (or whose receipt/policy message was never sent) |
-| F-FAIL-1 | medium | A transient channel failure at the scheduled time drops that day's reminder; the whole schedule then runs a step late | Retry a reminder the channel failed to take (an exception, not a refusal by rule) on a later tick the same day, with a cap |
+| F-FAIL-1 | medium | Fixed by RR-334 (check C2 now passes): a transient channel failure at the scheduled time used to drop that day's reminder, and the whole schedule then ran a step late. A passing refusal (the channel raised, the Cloud API not reached, its rate limit) now waits in the queue for a retry, the first within 5 minutes, capped by RENEWALS_SEND_RETRY_MAX_TRIES | Done: retried on a later tick the same day, with a cap; a refusal by rule is still dropped |
 | F-FAIL-2 | medium | A receipt or policy message the channel failed to send is never sent again | Keep refused payment_received / policy_issued sends owed and resend them when the channel is back |
 | F-FAIL-3 | medium | When the policy cannot be issued after a confirmed payment, the owner gets no receipt | Send the receipt on the "paid but not issued" path, before the hand-off |
 | F-SEC-1 | medium | With no access code (the default on 127.0.0.1), another web page in the presenter's browser can post to the demo's no-body routes; a foreign Host header is answered | Refuse state-changing requests from another Origin; answer only known Host headers |
