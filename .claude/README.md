@@ -11,4 +11,8 @@
 | `hooks/guard_commit.py` | `tests/test_hygiene.py` must pass before a commit; a demo-script change needs `docs/KNOWN_ISSUES.md` staged |
 | `hooks/guard_files.py` | Hygiene files are read-only; demo-script reminder; one writer per file (`ownership.json`); synthetic data only |
 
+Hooks start through `hooks/launch.sh`, which runs the guard with the first working `python3`, `python` or `py -3` (the Windows
+Store `python3` alias is skipped) and blocks the call when there is none. Bash, Monitor and PowerShell calls are guarded; a PowerShell
+line is read by `hooks/pwsh.py` as the bash-style line it stands for (docs/hooks-spec.md 4.h); guard_files also reads PowerShell file writes.
+
 Each script does nothing unless the session belongs to a Renewals checkout. Update `ownership.json` when a new RR task starts.

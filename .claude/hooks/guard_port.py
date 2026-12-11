@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib as h  # noqa: E402
+import pwsh  # noqa: E402
 
 MESSAGE = ("Blocked: port 4300 is the founder's running demo. Start test servers on 127.0.0.1 with another port and a temp "
            "RENEWALS_DB_PATH outside the repository. Do not stop or reuse 4300.")
@@ -271,8 +272,10 @@ def judge(cmd: h.Cmd, exported: dict, outer: h.Cmd) -> bool:
 def main(data: dict) -> None:
     if h.session_root(data) is None:
         return
-    inp = data.get("tool_input") or {}
-    if data.get("tool_name") in ("Bash", "Monitor") and blocked(str(inp.get("command") or "")):
+    if data.get("tool_name") not in pwsh.SHELL_TOOLS:
+        return
+    command = pwsh.command_line(data)  # a PowerShell line is read as the bash-style line it stands for
+    if command is None or blocked(command):
         h.deny(MESSAGE)
 
 

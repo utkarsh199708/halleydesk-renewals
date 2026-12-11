@@ -280,6 +280,114 @@ Covered under 3.5: block edits to the hygiene test and hash file.
 - mawk takes any unique prefix of `-W exec` (`-W e`, `-We`, `-Wex`, `-W exe`) and `exec=FILE`; a program file that is stdin makes the call unsure. `make --file=-`, `--makefile=-`, `--file /dev/stdin` and a grouped `-sf -` read the makefile from stdin. `m4` reads commands from stdin unless it has an operand that is a file: `-`, `/dev/stdin` and `/dev/fd/N` operands are stdin, and the values of `-D`, `-U`, `-I`, `-t` and similar are not operands.
 - Added to `STDIN_PROGRAMS` (unsure unless given code or enough operands): `lldb`, `jshell`, `jrunscript`, `psql`, `R`, `octave`, `guile`, `racket`, `erl`, `iex`, `sbcl`, `clisp`, and any of these programs given a command or script file that is stdin (`lldb -s /dev/stdin`, `gdb -x /dev/stdin`). `su` without `-c` starts a login shell that reads the pipe, like `sudo -s`, and is unsure.
 
+### 4.h RR-58: PowerShell tool and the hook launcher
+
+- `PowerShell` is in the matchers of guard_key, guard_port, guard_git, guard_commit and guard_files. Those guards read a PowerShell line through `.claude/hooks/pwsh.py`, which rewrites it as the bash-style line it stands for, and judge that with the existing rules.
+- Review round 1 additions:
+  - **Fail closed:** splatting (`@args`) and an alias, function or variable written through a provider drive (`alias:`, `function:`, `variable:`) are unreadable.
+  - **Escapes and expansion:** `` `u{XXXX} `` is decoded. cmd `%VAR:~n%`, `%VAR:a=b%`, `!VAR:~n!` and `%1` are values the hook cannot read.
+  - **pwsh parameters:** `pwsh` takes `--command` and `/command` like `-command`, and `-WorkingDirectory` moves the child line.
+  - **Variables:** a variable or `$env:` value set inside a script block, a group or a loop, a `foreach` loop variable, a multiple assignment, Set-Variable / New-Variable and `-OutVariable` (and the other `-*Variable` parameters) make that value unknown. `[ref]` makes every value unknown.
+  - **Directory changes:** Set-Location inside a block, or to a value the hook cannot read, is unreadable.
+  - **Environment writes:** `env:` changed by any cmdlet other than Set-Item, New-Item or Remove-Item of a plain name is unreadable. `SetEnvironmentVariable` with a `Process` target counts as a change to this process.
+  - **Redirection:** `>` glued to a word is a redirection, and redirection targets count as written files.
+  - **Stopping processes:** `% Kill` and `ForEach-Object -MemberName Kill` count as kills. `tskill`, `wmic ... delete|terminate` and Remove-CimInstance count as stopping processes.
+  - **Common parameters:** `-ErrorAction`, `-Verbose`, `-OutVariable` and the rest are known to every cmdlet.
+  - **Process finders:** they are read as `pgrep`.
+  - **Assemblies:** `Add-Type -AssemblyName X` alone is allowed.
+  - **guard_files:** Set-Content, Add-Content, Clear-Content, Out-File, Tee-Object, New-Item, Set-Item, Copy-Item, Move-Item, Rename-Item, Remove-Item and Export-Csv are read as `tee`, `cp`, `mv` or `rm` of the files they name.
+- Read: `'...'` and `"..."` quoting, here-strings, typographic quotes and dashes, backtick escapes and line continuations (`` `n ``, `` `r `` and the other escapes are those characters; see the gate round 8 additions), `#` and `<# #>` comments, `--%`; `;`, newline, `&&`, `||`, `|` and a trailing `&`; script blocks and `( )`, `$( )`, `@( )` groups are judged as commands; comma lists; case-insensitive command names with any directory and `.exe` / `.cmd` / `.bat`; `&` and dot-sourcing; Set-Alias / New-Alias; Set-Location, Push-Location, Pop-Location; `$name = value`, `$env:NAME = value`, Set-Item / New-Item / Remove-Item `env:NAME`, two-argument `[Environment]::SetEnvironmentVariable`; Start-Process (FilePath, ArgumentList, WorkingDirectory, Environment, UseNewEnvironment); Invoke-Expression of a literal; Invoke-Item; Stop-Process (Id, Name with wildcards, pipeline input), `taskkill`, `.Kill()`; `cmd /c` / `/k` (`^`, `%VAR%`, `set`, `cd /d`, `start`, `call`); `powershell` / `pwsh` `-Command`, `-EncodedCommand`, `-File`; `py -3` as python. Get-Process, Get-NetTCPConnection, `tasklist` and similar count as process finders, so Stop-Process fed by them is denied like `kill $(pgrep ...)`.
+- Variables, environment changes, directory and aliases set inside `cmd /c` or `powershell -Command` end with that child: its environment names are unset afterwards (a launcher after it is judged on the default port, fail closed).
+- Unreadable, so denied by all five guards: Invoke-Expression of anything but a literal (a variable, a pipe, a file), `cmd` or `powershell` with no command (they read stdin), `-EncodedCommand` that does not decode, an unclosed quote or group, an alias or `SetEnvironmentVariable` from a variable, and .NET or engine entry points that run a command the line does not spell out (`Diagnostics.Process`, `ProcessStartInfo`, `[scriptblock]`, `.Invoke(`, `InvokeScript`, `AddScript`, `[PowerShell]`, `$ExecutionContext`, `Add-Type`, runspaces, `WScript.Shell`, `Shell.Application`, `Invoke-CimMethod` / `Invoke-WmiMethod`).
+- Review round 2 additions:
+  - **Script blocks:** every variable inside a `{ }` block is unknown, because a function, `param(...)`, `$_`, `$args` or `-ArgumentList` can give it any value. A chained assignment (`$x = $y = v`) makes `$y` unknown.
+  - **Keywords and calls:** `param(...)`, `if(...)` and `name(...)` are a keyword or command followed by a group, and a command after `param(...)` is judged.
+  - **Environment writes:** `Set-Item` / `New-Item` of `env:` count only in their plain form (New-Item needs `-Force`). `-WhatIf`, an ambiguous `-v` or any other parameter makes the value unknown. `Remove-Item` fed by the pipeline forgets every `env:` value and unsets PORT and RENEWALS_PORT.
+  - **Case of `$env:` names:** a name not in upper case is unknown, because names are case-sensitive off Windows.
+  - **Paths:** `${C:\path}` (file content through a variable) is unreadable. `FileSystem::` paths are read; other provider paths, `-StackName` and `Pop-Location` arguments are unreadable.
+  - **pwsh parameters:** pwsh `/` and `--` parameters are read only in parameter position, not as paths. `-wo` is `-WorkingDirectory`.
+  - **cmd.exe:** `@`, `( )`, `start /d DIR` (also `/DDIR`) and `/affinity` / `/node` values are read. `set NAME =v` names `NAME `, not NAME.
+  - **Windows argv:** backslash-quote rules are applied (`\"` is a literal quote).
+  - **Escapes:** `` `0 `` ends a native argument, and lone surrogates are unreadable.
+  - **Kills:** `% Kil*`, `$_.'Kill'()` and `$_.$m()` count as kills.
+  - **File writers:** every path in a comma list counts, `-Append` is a switch, and wildcards are expanded against existing files.
+  - **Readers:** Get-ChildItem is read as `ls`, or `find` with `-Recurse`. Get-Content fed by the pipeline is `xargs cat`.
+  - **Redirection:** a group used as a redirection target is judged.
+  - **Narrower checks:** provider-drive and `env:` words are judged per word, so `-m 'filter: x'` and `-Pattern 'env:'` are allowed. guard_key's `env:` listing rule applies to listing and reading commands, and `Environment::` paths are denied.
+- guard_key also denies, for PowerShell:
+  - any mention of the key variable, in any letter case and with backticks removed, except `Remove-Item env:NAME`;
+  - a listing of the whole `env:` drive or of every variable (`Get-ChildItem env:`, `dir env:`, `GetEnvironmentVariables`, `cmd /c set PREFIX`);
+  - an `env:` name with a wildcard or built from a value (`env:ANTH*`, `"env:$n"`, `("env:" + ...)`), and `GetEnvironmentVariable` of anything but a literal name;
+  - .NET file reads (`[IO.File]`, `[IO.StreamReader]`, `New-Object IO.*`);
+  - a reader (Get-Content, Get-Item, Copy-Item ...) whose path is a value the hook cannot read.
+- Hook launcher: every hook is registered in shell form as `sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh" guard_X.py` (Claude Code runs shell-form hooks with `sh -c`, and with Git Bash on Windows). The launcher runs the guard with the first of `python3`, `python` and `py -3` that passes a Python 3.10 version check, so the Microsoft Store `python3` alias is skipped. With none it exits 2 with a fixed message, which blocks the call. `onFailure: "block"` stays on every hook.
+- Gate round 8 additions (RR-58):
+  - **Line ends and spacing:** a lone CR ends a line and a comment, and backtick + CRLF is one continuation. VT, FF, NBSP, NEL and the Unicode space, line and paragraph separators are whitespace. A here-string header may have blanks before its newline.
+  - **Escapes:** `` `n ``, `` `r ``, `` `t `` and the other escapes are those characters. A string read again by iex or `-Command` splits where PowerShell splits it. `` `0 `` ends a native argument.
+  - **.NET:**
+    - A static call (`[T]::M`) is unreadable unless T is on a safe list (Math, IO.Path, Environment, DateTime, String, Convert, Guid, numbers, Regex, Uri ...).
+    - So are `using namespace` / `assembly` / `module`, `$var::`, `GetType()`, `[type]`, `InvokeReturnAsIs`, `InvokeWithContext`, reflection, Microsoft.VisualBasic, and New-Object of anything but collections, StringBuilder, PSObject and the like.
+    - `.Terminate()` counts as a kill.
+  - **guard_key:**
+    - Every line the call runs is judged: the line itself, iex strings, and `-Command` and `cmd /c` lines.
+    - Any word naming a key path (the key file, a secrets directory, a `.env` file) is denied, whatever reads it.
+    - Also denied: an `env:` word inside a value the hook cannot read (`("Env:A" + "B")`), `ExpandEnvironmentVariables` of a non-literal, cmd `for /f ... ('set')`, and a value the hook cannot read piped into a reader.
+  - **Pipelines:**
+    - A literal or expression that starts a pipeline is passed on as `echo VALUE |`, so the reader and writer rules see the path.
+    - A file writer (Set-Content, Remove-Item, Rename-Item, Move-Item, Set-Item ...) whose path comes down the pipeline is unreadable.
+    - In Bash, `xargs` feeding a writer and `find -delete` / `-exec` are unreadable for guard_files, and a write target with a wildcard is expanded against existing files.
+  - **Variables:** Get-Variable and Tee-Object `-Variable` make every value unknown. A variable that holds a literal, and `(Join-Path A B)` of literals, are judged as that literal.
+  - **Environment writes:** Remove-Item / Set-Item / New-Item whose path is a value forget every `env:` value, and unset PORT and RENEWALS_PORT.
+  - **Writes:** Start-Process `-RedirectStandardInput` is a read, and `-RedirectStandardOutput` / `-RedirectStandardError` are writes. cmd `>FILE` (glued) is a write, and cmd `for ... in ('cmd') do body` runs both. Start-Transcript, Export-Alias and the other Export writers are file writers.
+  - **Child shells:** a `"` inside an argument to powershell, pwsh or cmd is unreadable, because Windows PowerShell 5.1 passes it on unescaped.
+  - **All tools:**
+    - A command word is read without its directory, without `.exe` / `.cmd` / `.bat` / `.com`, and in lower case (`R` keeps its case). `py [-3[.N]]` is python, and `py -0` / `--list` lists the installed Pythons.
+    - A Bash or Monitor line that starts pwsh, powershell, cmd, taskkill, tskill or wmic is also read through `pwsh.py`: `-EncodedCommand` is decoded, and one that reads stdin is unreadable.
+    - An attached option value (`--eval=STRING`, `-ESTRING`) is judged as a command line.
+    - A copy of git or gh (`cp`, `install`, `rsync`, `mv`, `dd`) is denied.
+    - An exported value keeps inner quotes (`GIT_EDITOR='sh -c "..."'`).
+  - **Launcher:** `launch.sh` runs Python with `-I -X utf8`. A hook document that cannot be decoded as UTF-8, cannot be parsed, or is not a JSON object blocks the call (exit 2).
+- Gate round 9 additions (RR-58, closing each class with a fail-closed rule):
+  - **Values:** a PowerShell variable holds a known value only when it is assigned once, outside any block, from one plain literal, and nothing changes it later. Anything else makes it unknown, and an unknown value in a git ref, push argument, env: or key path, written path, port value or kill target denies. That covers:
+    - an operator glued to a quoted part (`'a'+'b'`), `-f`, `-join`, `-replace`, `[string]::Concat`, interpolation, a subexpression or a pipeline;
+    - a second assignment, or a scope modifier (`$global:` ...);
+    - Get-Variable, `.Value` / `.set_Value()`, Set-, New-, Clear- or Remove-Variable, Tee-Object `-Variable`, and `-OutVariable` / `-PipelineVariable`.
+  - **Groups in order:** groups inside a word (`[void](...)`, method arguments, `$(...)`) are read with their own statement, in source order.
+  - **Parameter binding:** `--` ends a cmdlet's parameters. New-Object binds `-TypeName` wherever it stands, and denies a type outside the safe list.
+  - **Member calls:** `.Delete()`, `.MoveTo()`, `.CopyTo()`, `.InvokeMethod()`, `.Create()`, `.Put()`, `.Encrypt()`, the matching `% Member` forms, and WMI / ADSI / CIM type casts are unreadable.
+  - **cmd `for`:** a `for` loop is parsed before anything else. `for /f` with a command set in any quoting (`'cmd'`, `` `cmd` `` with usebackq) judges the command and the body; any other `for ... in (...)` shape is unreadable. `mklink` is a link.
+  - **Child shells from Bash and Monitor:** guard_key's reader rules apply to their lines too. The 5.1 quote rule does not apply, since bash passes argv directly.
+  - **Git copies and names:**
+    - `git-<sub>` and any program under a git-core directory are git.
+    - push arguments are judged whatever the program word is.
+    - Copying, linking or redirecting a git or gh binary is denied in any spelling: cp, cat or tee redirection, ln, dd, an interpreter string naming the binary, `$(command -v git)` / `$(which git)`, a glob that can match git, a source from a command substitution, and New-Item `-ItemType SymbolicLink/HardLink/Junction`.
+    - A program word that names a file written earlier on the same line is unreadable.
+  - **Pipelines and loops:** a writer whose path is `$_`, a foreach or pipeline variable, or any value the hook cannot read is unreadable, and `% Delete` is a writer. In Bash, a write target that is a `read` or `for` loop variable, and `parallel` feeding a writer, are unreadable. `find -exec` of a read-only command (grep, wc, cat, head ...) and `xargs sed` without `-i` are allowed.
+  - **IFS:** `${IFS}` and `$IFS` (also make's `$${IFS}`) count as spaces when deciding whether an argument is a nested command line.
+  - **Checkout detection:** a directory that carries this guard bundle (`.claude/settings.json` with `.claude/hooks/hooklib.py` and `guard_git.py`) is a Renewals checkout, so renaming or deleting `run.py`, `app/`, `.git` or the hygiene test does not switch the guards off.
+  - **Wildcard expansion:** guard_files and guard_key expand wildcards with a cap of 4000 directory entries and 2 seconds, and deny when the cap is hit. Literal targets are judged before any expansion.
+  - **Writers:** Clear-Item, Invoke-WebRequest / Invoke-RestMethod `-OutFile`, Compress-Archive / Expand-Archive `-DestinationPath` and New-ModuleManifest `-Path` are writers. Format-Hex and Split-Path are reads.
+  - **Launcher:** `pyw` is python. Every hook command ends with `|| exit 2`, so a shell that cannot find `sh` (PowerShell 7 with no Git Bash) exits 2 and blocks. `-I` keeps out the user site-packages and the PYTHON* variables. A `.pth` file in the interpreter's own site-packages still loads.
+  - **Input:** a shell command or file path that is not a string is denied.
+- Over-blocks added by gate round 9 (fail closed, for the founder to decide):
+  - a PowerShell variable assigned twice, or with a scope modifier, used in a sensitive position (`$b='x'; $b='y'; git push origin HEAD:$b`);
+  - any writer whose path is a variable the hook cannot read (`foreach ($f in $files) { Remove-Item $f }`, `Set-Content $out x` with `$out` from a command);
+  - `.Value` anywhere makes every variable unknown;
+  - member calls named Delete, MoveTo, CopyTo, Create, Put, InvokeMethod, Encrypt or Decrypt anywhere in a line;
+  - New-Object of any type outside the safe list;
+  - any cmd `for ... in (...)` that is not a plain `for` loop;
+  - program words starting with `git-` that are not git subcommands (`git-filter-repo`);
+  - copying from a command substitution (`cp "$(...)" x`);
+  - copying, reading or redirecting a path to a git or gh binary (`cat /usr/bin/git | head`);
+  - Bash writes to a `read` or `for` loop variable (`for f in *.tmp; do rm "$f"; done`);
+  - a wildcard that reaches more than 4000 directory entries (`rm -f big_dir/*`).
+- Known limits:
+  - A Windows machine with no Git Bash runs shell-form hooks in PowerShell, where `sh` is missing. Claude Code's own strings (gate round 9) say `onFailure` is ignored there and only exit 0 or 2 counts. In PowerShell 7 the hook command's `|| exit 2` turns the missing `sh` into exit 2, which blocks. Windows PowerShell 5.1 cannot parse `||`, so with 5.1 as the only shell the hooks would fail open. Not verified on Windows; this needs a founder decision (require Git Bash or pwsh 7, or move to the args form with a launcher binary).
+  - Splatting (`@args`) is always unreadable.
+  - In PowerShell, a written path the hook cannot read (built from a value, a loop or pipeline variable) is unreadable, so it is denied. In Bash, a written path from an unknown variable is still not resolved, except loop and `read` variables.
+  - `cd -` is not followed (an existing hooklib limit, also in Bash).
+  - A script file run with `pwsh -File x.ps1` or `.\x.ps1` is not read, like `bash x.sh`.
+
 ## 5. Shape of the change (when it is built)
 
 Commit, in a new branch and worktree (suggested `rr-hooks-guardrails`), not on `main` and not in a running task worktree:
@@ -368,7 +476,7 @@ Needed only to make the hooks stick for every future worktree and machine: merge
 
 ## 12. Rollout facts (for the local H-10 step)
 
-- Entry points: `.claude/hooks/guard_key.py`, `guard_port.py`, `guard_git.py`, `guard_commit.py` (timeout 180 s), `guard_files.py`. They need `hooklib.py` and, for ownership, `../ownership.json` beside the hooks directory, so copy `.claude/` as a whole. Run each as `python3 <dir>/hooks/<script>`.
+- Entry points: `.claude/hooks/guard_key.py`, `guard_port.py`, `guard_git.py`, `guard_commit.py` (timeout 180 s), `guard_files.py`. They need `hooklib.py` and, for ownership, `../ownership.json` beside the hooks directory, so copy `.claude/` as a whole. Run each as `sh <dir>/hooks/launch.sh <script>`, which picks `python3`, `python` or `py -3` (RR-58).
 - No-op rule: every script reads the hook JSON, takes the session's Renewals checkout from `CLAUDE_PROJECT_DIR` (then JSON `cwd`, then the process cwd) and exits 0 with no output when none of them is a checkout (a directory with `.git`, `run.py`, `app/` and `tests/test_hygiene.py`). A user-level bridge can register the same commands with absolute paths and the other demo apps are not affected.
 - Hygiene before commit picks Python from `RENEWALS_HOOK_PYTHON`, then the checkout's and the project's `.venv`, then the hook's own interpreter, and runs pytest with `--noconftest`.
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib as h  # noqa: E402
+import pwsh  # noqa: E402
 
 MAIN_MESSAGE = ("Blocked: nobody commits to, pushes to, or merges into main. Open a pull request from the task branch. "
                 "Merging main into a feature branch is allowed.")
@@ -231,6 +232,54 @@ def check_push(args: list, branch: str | None) -> str | None:
     return None
 
 
+GIT_BINARY = re.compile(r"(?:^|[^\w.-])(?:/[\w.+-]+)*/(?:git|gh|git-[\w-]+)(?:\.exe)?(?=$|[^\w.-])|git-core/", re.I)
+GIT_LOOKUP = re.compile(r"(?:\$\(|`)\s*(?:command\s+-[vV]|which|type\s+-[pP]|whereis|where|readlink\s+-f\s+\$\(which)\s+(?:git|gh)\b", re.I)
+COPIERS = {"cp", "install", "rsync", "mv", "dd", "ditto", "ln", "link", "cat", "tee", "head", "tail", "base64", "xxd", "gzip", "gunzip",
+           "zcat", "tar", "zip", "unzip", "busybox", "scp", "split", "csplit", "mklink", "objcopy", "strip"}
+INSPECTORS = {"ls", "stat", "file", "which", "type", "command", "readlink", "realpath", "sha256sum", "sha1sum", "md5sum", "test", "[",
+              "du", "wc", "whereis", "where", "echo", "printf", "git", "gh", "dirname", "basename"}
+
+
+def copies_git(cmd, here: str) -> bool:
+    """A command that copies or links a git (or gh) binary to a new name: cp, cat or tee redirection, ln, an interpreter one-liner
+    naming the binary, a source found with $(command -v git) / $(which git), a glob that can match git, or a copy whose source
+    cannot be read (a substitution or variable)."""
+    tokens = [t for t in cmd.tokens[1:]]
+    if cmd.name in INSPECTORS:
+        return False
+    if any(GIT_LOOKUP.search(t) for t in tokens):
+        return True
+    names_binary = any(GIT_BINARY.search(t.replace("\\", "/")) for t in tokens)
+    if names_binary and (cmd.name in COPIERS or h.interpreter_kind(cmd.name) or cmd.name in ("python", "node", "perl", "ruby", "php")):
+        return True
+    if cmd.name in COPIERS:
+        sources = [t.split("=", 1)[-1] for t in cmd.args if not t.startswith("-") or t.startswith("if=")]
+        for src in sources:
+            if "$(" in src or "`" in src:
+                return True  # cp "$(...)" x: the source is whatever the substitution prints (which git, command -v git ...)
+            if h.has_glob(src) and re.search(r"(?:^|/)[^/]*$", src):
+                import fnmatch
+                base = src.replace("\\", "/").rsplit("/", 1)[-1]
+                if any(fnmatch.fnmatchcase(name, base) for name in ("git", "gh", "git.exe", "gh.exe")) and \
+                        re.search(r"(?:^|/)(?:s?bin|git-core|cmd)(?:/|$)|^[^/]*$", src.replace("\\", "/")):
+                    return True  # cp /usr/bin/gi? x
+    return False
+
+
+def written_files(cmd) -> list:
+    """Files a command writes as far as the line shows: redirection targets, and the destination of cp / mv / install / ln / tee."""
+    out, toks = [], cmd.tokens
+    for i, t in enumerate(toks[:-1]):
+        if re.fullmatch(r"\d*>>?\|?|&>>?|>&", t):
+            out.append(toks[i + 1])
+    plain = [a for a in cmd.args if not a.startswith("-")]
+    if cmd.name in ("cp", "mv", "install", "ln", "link", "rsync", "ditto") and plain:
+        out.append(plain[-1])
+    elif cmd.name in ("tee", "dd"):
+        out += [a.split("=", 1)[-1] for a in cmd.args if not a.startswith("-") or a.startswith("of=")]
+    return out
+
+
 def check_git(sub: str, args: list, branch: str | None) -> str | None:
     if sub in PUSH_LIKE:
         return check_push(args, branch)
@@ -261,14 +310,19 @@ def main(data: dict) -> None:
     root = h.session_root(data)
     if root is None:
         return
-    inp = data.get("tool_input") or {}
-    if data.get("tool_name") not in ("Bash", "Monitor"):
+    if data.get("tool_name") not in pwsh.SHELL_TOOLS:
         return
-    command = str(inp.get("command") or "")
+    command = pwsh.command_line(data)  # a PowerShell line is read as the bash-style line it stands for
+    if command is None:
+        h.deny(MAIN_MESSAGE)  # a PowerShell line the hook cannot read
     cwd = data.get("cwd") or str(root)
+    if GIT_LOOKUP.search(command) and re.search(r"(?:^|[;&|(`]\s*|\$\(\s*)(?:sudo\s+)?(?:cp|install|cat|tee|ln|link|dd|rsync|mv|ditto|"
+                                                 r"base64|xxd|gzip|tar|zip|python\d*|perl|ruby|node)\b", command):
+        h.deny(MAIN_MESSAGE)  # cp $(which git) x: hooklib cannot read an unquoted substitution as one word, so judge the line
     simulated: dict = {}
     variables: dict = {}
     archive_seen = False
+    written: set = set()
     for cmd0, here in h.walk(command, cwd):
         h.track_assignments(cmd0, variables)
         # walk() already expanded plain assignments
@@ -285,6 +339,17 @@ def main(data: dict) -> None:
                     h.deny(HYGIENE_MESSAGE)  # git archive piped into tar -x over a checkout would overwrite the working tree
         if cmd0.unsure:
             h.deny(MAIN_MESSAGE)
+        if copies_git(cmd0, here):
+            h.deny(MAIN_MESSAGE)  # a copy or link of git (or gh) under another name would run unjudged (RR-58 L10, R9-09, BP-03, BP-06)
+        if cmd0.command_token and written and h.resolve(cmd0.command_token, here) in written:
+            h.deny(MAIN_MESSAGE)  # a program made earlier on this line (cat git > x; ./x push ...): what it is cannot be read
+        written |= {h.resolve(t, here) for t in written_files(cmd0) if t and not h.has_unresolved(t)}
+        if cmd0.name not in ("git", "gh") and cmd0.name not in h.NON_RUNNERS and "push" in cmd0.args:
+            # git's push arguments are judged whatever the program word is (a renamed or wrapped git): RR-58 rule 5
+            idx = cmd0.args.index("push")
+            message = check_push(cmd0.args[idx + 1:], h.current_branch(h.find_root(here) or root))
+            if message:
+                h.deny(message)
         # the command itself, then any git that an unlisted runner (parallel, fakeroot, chroot ...) would run
         for cmd in [cmd0, *h.embedded(cmd0, lambda word, prev, nxt: word == "git", skip=("git",))]:
             parsed = h.parse_git(cmd)
