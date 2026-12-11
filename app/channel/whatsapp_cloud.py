@@ -17,6 +17,8 @@ What it keeps to:
 * **Opt-out.** An opted-out owner gets nothing except the exceptions of PRD 4.8, and a number Meta
   reports as having stopped messages gets nothing at all.
 * **No blind retry.** A refusal from the service (4xx) stores nothing and raises ``ChannelRefused``.
+  The channel never sends again by itself; the scheduler tries a reminder again later only when the
+  refusal is transient (not reached, rate limit: ``app.channel.refusals``, RR-334).
   A send whose outcome is unknown (timeout after the request went, a 5xx, a dropped connection) is
   kept with status ``unknown`` and never sent again; a later status webhook settles it through
   ``biz_opaque_callback_data``.
@@ -99,7 +101,7 @@ LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 OPTED_OUT_REASON = "The owner has opted out, so no message is sent."
 SUPPRESSED_REASON = "The Cloud API reported that this number has opted out of messages, so no message is sent."
 NOT_REACHED_REASON = "The channel could not reach the Cloud API, so the message was not sent."
-RATE_LIMIT_REASON = "The Cloud API rate limit was reached; the message was not sent and is not retried."
+RATE_LIMIT_REASON = "The Cloud API rate limit was reached, so the message was not sent this time."
 SYNTHETIC_REASON = "The owner's number is a synthetic demo number, so it is sent only to the local mock, never to the real service."
 SYNTHETIC_NUMBER = re.compile(r"910\d{9}")
 MISMATCH_REASON = "The message does not match the approved template wording for {name}, so it is not sent."

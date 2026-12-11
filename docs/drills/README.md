@@ -95,7 +95,6 @@ model fixes are not proposals for the product code and are never written to it.
 
 | Pinned check | Finding | Model fix (in the test process only) |
 |---|---|---|
-| C2 | F-FAIL-1 | a channel exception is not recorded as the day's dropped reminder |
 | C3, R1b, R2b, R3b | F-FAIL-2, F-RESTART-1 | a duplicate paid event is passed to the engine, which finishes the issue and sends any receipt or policy message still owed. R1b, R2b and R3b are no longer pinned (F-RESTART-1 is fixed, RR-333); their rows stay as a check that the model fix and the real fix agree |
 | V1b | F-FAIL-3 | the receipt is sent on the "paid but not issued" path |
 | S6 | F-SEC-5 | RecursionError is caught where /login and the callback parse a body |
@@ -110,7 +109,7 @@ F-SEC-1 again and the other must still pass. The tests check all three.
 | Id | Severity | Finding | Suggested ticket title |
 |---|---|---|---|
 | F-RESTART-1 | high | Fixed by RR-333 (checks R1b, R2b and R3b now pass): a payment committed just before a crash used to be left unfinished, with the provider's retry answered "duplicate", nobody brought in and the chat saying it saw no payment | Done: a retried paid event reaches the engine (still answered "duplicate"), and one start-up pass (`app/engine/payment_resume.py`) finishes every paid-no-policy and issued-never-announced renewal; "I have paid" on a confirmed payment says so and brings in a person |
-| F-FAIL-1 | medium | A transient channel failure at the scheduled time drops that day's reminder; the whole schedule then runs a step late | Retry a reminder the channel failed to take (an exception, not a refusal by rule) on a later tick the same day, with a cap |
+| F-FAIL-1 | medium | Fixed by RR-334 (check C2 now passes): a transient channel failure at the scheduled time used to drop that day's reminder, and the whole schedule then ran a step late. A passing refusal (the channel raised, the Cloud API not reached, its rate limit) now waits in the queue for a retry, the first within 5 minutes, capped by RENEWALS_SEND_RETRY_MAX_TRIES | Done: retried on a later tick the same day, with a cap; a refusal by rule is still dropped |
 | F-FAIL-2 | medium | A receipt or policy message the channel failed to send is never sent again | Keep refused payment_received / policy_issued sends owed and resend them when the channel is back |
 | F-FAIL-3 | medium | When the policy cannot be issued after a confirmed payment, the owner gets no receipt | Send the receipt on the "paid but not issued" path, before the hand-off |
 | F-SEC-1 | medium | Fixed by RR-336 (checks S11a and S11b now pass): with no access code, another web page in the presenter's browser could post to the demo's no-body routes, and a foreign Host header was answered | Done: with no access code, a Host other than this machine or the public base URL's gets 403, and so does a change from another site (`app/local_guard.py`) |

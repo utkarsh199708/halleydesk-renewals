@@ -225,7 +225,8 @@ def _channel_down(result: DrillResult) -> None:
             ok = (not outage.sent and outage.errors == 0 and len(refused) == len(ids)
                   and all("channel failed" in row["detail"]["reason"] for row in refused)
                   and counts == [0] * len(ids) and messages == 0)
-            check.judge(ok, f"sent {len(outage.sent)}, dropped {len(outage.dropped)}, errors {outage.errors}; "
+            check.judge(ok, f"sent {len(outage.sent)}, dropped {len(outage.dropped)}, waiting for a retry "
+                            f"{len(outage.retrying)}, errors {outage.errors}; "
                             f"send_refused rows {len(refused)}; reminders_sent {counts}; stored messages {messages}",
                         f"tick: {outage.as_dict()}", f"refusal: {refused[0]['detail'] if refused else None}")
 
@@ -240,7 +241,7 @@ def _channel_down(result: DrillResult) -> None:
         with c.sandbox(ENV):
             ids = c.insert_many(5, expires_in_days=expiry_days)
             with c.replaced(channel, "_channel", DownChannel()):
-                tick_module.tick()
+                outage = tick_module.tick()
             clock.advance(minutes=5)
             back = tick_module.tick()
             clock.advance(days=1)
@@ -249,14 +250,21 @@ def _channel_down(result: DrillResult) -> None:
             day_15 = tick_module.tick()
             sent_rows = c.audit_actions(None, "reminder_sent")
             first_template = sorted({row["detail"].get("template") for row in sent_rows})
-            ok = len(back.sent) == len(ids)
+            step_1_each = sorted(sum(1 for row in sent_rows if row["renewal_id"] == renewal_id
+                                     and row["detail"].get("step") == 1) for renewal_id in ids)
+            # RR-334: the reminders wait for a retry, go out at +5 minutes, once each, and step 2 keeps its own day.
+            ok = (sorted(back.sent) == sorted((renewal_id, 1) for renewal_id in ids)
+                  and step_1_each == [1] * len(ids) and not next_day.sent
+                  and sorted(day_15.sent) == sorted((renewal_id, 2) for renewal_id in ids))
             check.judge(
                 ok,
-                f"5 minutes after the outage: sent {len(back.sent)}; next day: sent {len(next_day.sent)}; on day -15 "
+                f"during the outage: waiting for a retry {len(outage.retrying)}, dropped {len(outage.dropped)}; "
+                f"5 minutes after the outage: sent {len(back.sent)} as steps {sorted({s for _, s in back.sent})}; "
+                f"step-1 reminders per renewal {step_1_each}; next day: sent {len(next_day.sent)}; on day -15 "
                 f"(step 2's day): sent {len(day_15.sent)}, as steps {sorted({s for _, s in day_15.sent})} with "
-                f"templates {first_template}. The day's reminder is written down as dropped and is not tried again "
-                "until the next schedule day, when step 1 goes out 15 days late and every later step moves with it.",
-                f"dropped rows: {len(c.audit_actions(None, 'reminder_dropped'))}",
+                f"templates {first_template}.",
+                f"dropped rows: {len(c.audit_actions(None, 'reminder_dropped'))}; "
+                f"retry rows: {len(c.audit_actions(None, 'reminder_retry'))}",
                 finding="F-FAIL-1",
             )
 
@@ -264,7 +272,7 @@ def _channel_down(result: DrillResult) -> None:
         "C2", "Channel back after a short outage: the day's reminder still goes out",
         "As C1: the 10:00 tick met a channel outage. The channel is back at 10:05.",
         "tick() at 10:05, the next day, and on day -15",
-        "the owed step-1 reminders go out once the channel is back (the same day), once each",
+        "the owed step-1 reminders go out once the channel is back (the same day), once each; step 2 on its own day",
     ), recovers)
     if result.by_id("C2").status == c.FAIL:
         result.findings.append(Finding(

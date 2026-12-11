@@ -10,15 +10,26 @@ queued: the owner opted out, paid, chose an insurer or replied, or a person took
 over. That is read from the audit trail (rows after ``audit_mark``), so an opt-out that was taken
 back with START before the morning still counts. The reminder gate is asked again as well.
 
-The table is also where the scheduler writes down a due reminder it could not send (a channel
-refusal, a record it could not read): a ``dropped`` row. That day of the schedule is then dealt
-with, so the next tick does not try again; the step is tried on the next day of the schedule, and
-a reminder an owner asked for is tried again the next day (``app.scheduler.due``). There is no
-retry worker. A send refused because a stop condition pauses sending is not written here at all:
-it waits (``app.scheduler.tick``).
+A reminder the channel refused for a passing reason (RR-334: the channel raised, the Cloud API
+could not be reached, its rate limit; ``app.channel.refusals``) is not the day's answer. It is
+kept here as a ``queued`` row waiting for a retry (``retry_later``): ``held_reason`` begins with
+``RETRY_PREFIX``, ``release_at`` is when it is tried again (RENEWALS_SEND_RETRY_MINUTES after the
+first failure, each later wait twice the one before), and the ``reminder_retry`` audit row its
+``audit_mark`` points at holds how many tries it has had. The tick releases it, through the same
+gate as any queued reminder, once its time has come and quiet hours are not on. After
+RENEWALS_SEND_RETRY_MAX_TRIES tries in all it is dropped with its last reason. A reminder quiet
+hours held back that meets a passing refusal when it is released is kept for a retry the same way.
 
-Every function takes ``conn`` and never commits. ``reminder_queued`` and ``reminder_dropped`` are
-the two audit actions written here; a reminder that goes out is audited by the send path.
+The table is also where the scheduler writes down a due reminder it could not send for good (a
+refusal by rule, a retry past its cap, a record it could not read): a ``dropped`` row. That day
+of the schedule is then dealt with, so the next tick does not try again; the step is tried on the
+next day of the schedule, and a reminder an owner asked for is tried again the next day
+(``app.scheduler.due``). A send refused because a stop condition pauses sending is not written
+here at all: it waits (``app.scheduler.tick``).
+
+Every function takes ``conn`` and never commits. ``reminder_queued``, ``reminder_retry`` and
+``reminder_dropped`` are the audit actions written here; a reminder that goes out is audited by
+the send path.
 """
 
 from __future__ import annotations
@@ -29,10 +40,15 @@ from typing import Any, Mapping
 
 from app import audit, clock
 from app.config import get_settings
+from app.db import from_json
 
 QUEUED, SENT, DROPPED = "queued", "sent", "dropped"
 ACTION_QUEUED = "reminder_queued"
 ACTION_DROPPED = "reminder_dropped"
+ACTION_RETRY = "reminder_retry"
+
+RETRY_PREFIX = "Waiting for a retry: "
+"""How ``held_reason`` begins on a row waiting for a retry (RR-334); the rest is the last refusal."""
 
 LAST_QUEUED_LIMIT = 2000
 """How many of the newest queue rows ``last_queued`` reads. The table is pruned too, so this is a belt
@@ -140,6 +156,86 @@ def postpone(conn: sqlite3.Connection, queue_id: int, release: datetime) -> None
     )
 
 
+def _reason_text(reason: str) -> str:
+    return " ".join(str(reason or "Dropped").split())[:300]
+
+
+def is_retry(queued: Mapping[str, Any]) -> bool:
+    """True for a queued row that waits for a retry after a passing refusal, not for quiet hours to end."""
+    return str(queued["held_reason"] or "").startswith(RETRY_PREFIX)
+
+
+def retry_due(queued: Mapping[str, Any], now: datetime) -> bool:
+    """A row waiting for a retry is tried once its time has come. A quiet-hours row: always (the tick decides)."""
+    if not is_retry(queued):
+        return True
+    retry_at = clock.parse(queued["release_at"])
+    return retry_at is None or retry_at <= now
+
+
+def retry_info(conn: sqlite3.Connection, queued: Mapping[str, Any]) -> dict[str, Any] | None:
+    """For a row waiting for a retry: ``{tries, max_tries, retry_at, last_reason}``; None for any other row."""
+    if not is_retry(queued):
+        return None
+    found = conn.execute(
+        "SELECT detail FROM audit_log WHERE id = ? AND action = ?", (queued["audit_mark"], ACTION_RETRY)
+    ).fetchone()
+    detail = from_json(found["detail"], {}) if found is not None else {}
+    return {
+        "tries": int(detail.get("tries") or 1),
+        "max_tries": int(detail.get("max_tries") or get_settings().send_retry_max_tries),
+        "retry_at": queued["release_at"],
+        "last_reason": detail.get("reason") or str(queued["held_reason"])[len(RETRY_PREFIX):],
+    }
+
+
+def retry_later(
+    conn: sqlite3.Connection, renewal_id: int, step: int, reason: str, now: datetime | None = None,
+    *, held: Mapping[str, Any] | None = None,
+) -> bool:
+    """The channel refused this reminder for a passing reason: keep it for a retry, or drop it past the cap.
+
+    ``held`` is the queued row the reminder came from (a quiet-hours row, or one already waiting for a
+    retry); None for a due reminder the tick sent straight away, which then gets a new queued row. Returns
+    True when the reminder waits for a retry (audited ``reminder_retry`` with ``{step, queue_id, tries,
+    max_tries, retry_at, reason, by}``), False when this was the last try allowed and it is dropped with
+    ``reason`` (audited ``reminder_dropped``). The caller has checked that the refusal is transient.
+    """
+    now = clock.to_ist(now) if now is not None else clock.now()
+    settings = get_settings()
+    reason = _reason_text(reason)
+    info = retry_info(conn, held) if held is not None else None
+    tries = (info["tries"] if info is not None else 0) + 1
+    if tries >= settings.send_retry_max_tries:
+        if held is not None:
+            drop(conn, held, reason, now)
+        else:
+            record_dropped(conn, renewal_id, step, reason, now)
+        return False
+    retry_at = now + timedelta(minutes=settings.send_retry_minutes * 2 ** (tries - 1))
+    held_reason = f"{RETRY_PREFIX}{reason}"
+    if held is None:
+        cursor = conn.execute(
+            "INSERT INTO reminder_queue (renewal_id, step, status, held_reason, queued_by, queued_at, release_at)"
+            " VALUES (?, ?, ?, ?, 'scheduler', ?, ?)",
+            (renewal_id, int(step), QUEUED, held_reason, clock.iso(now), clock.iso(retry_at)),
+        )
+        queue_id = int(cursor.lastrowid)
+    else:
+        queue_id = int(held["id"])
+    detail = {
+        "step": int(step), "queue_id": queue_id, "tries": tries, "max_tries": settings.send_retry_max_tries,
+        "retry_at": clock.iso(retry_at), "reason": reason, "by": "scheduler",
+    }
+    mark = audit.record(conn, renewal_id, "system", ACTION_RETRY, detail)
+    # The mark moves to this row: what happened before it was checked by the try that just failed.
+    conn.execute(
+        "UPDATE reminder_queue SET held_reason = ?, release_at = ?, audit_mark = ? WHERE id = ? AND status = ?",
+        (held_reason, clock.iso(retry_at), mark, queue_id, QUEUED),
+    )
+    return True
+
+
 def happened_since(conn: sqlite3.Connection, queued: Mapping[str, Any]) -> str | None:
     """Why a queued reminder must not go out, read from what the audit trail gained after it was queued; or None."""
     rows = conn.execute(
@@ -163,7 +259,7 @@ def mark_sent(conn: sqlite3.Connection, queue_id: int, message_id: int | None, n
 
 def drop(conn: sqlite3.Connection, queued: Mapping[str, Any], reason: str, now: datetime | None = None) -> None:
     """The queued reminder is not sent. Audited as ``reminder_dropped`` with ``{step, queue_id, reason}``."""
-    reason = " ".join(str(reason or "Dropped").split())[:300]
+    reason = _reason_text(reason)
     conn.execute(
         "UPDATE reminder_queue SET status = ?, outcome = ?, done_at = ? WHERE id = ?",
         (DROPPED, reason, clock.iso(now), queued["id"]),
