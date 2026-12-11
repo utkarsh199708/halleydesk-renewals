@@ -481,8 +481,9 @@ def raw_post(web: TestClient, path: str, chunks: int, chunk_size: int = 64 * 102
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
         "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
-        "headers": [(b"host", b"testserver"), (b"content-type", b"text/csv")],
-        "client": ("127.0.0.1", 50000), "server": ("testserver", 80),
+        # This machine's Host, as every TestClient sends (tests/conftest.py): with no access code RR-336 refuses others.
+        "headers": [(b"host", b"127.0.0.1"), (b"content-type", b"text/csv")],
+        "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 80),
     }
     assert web.portal is not None
     web.portal.call(web.app, scope, receive, send)
