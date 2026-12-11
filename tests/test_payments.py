@@ -343,7 +343,10 @@ def test_a_failing_engine_never_undoes_the_payment(client, paying, monkeypatch):
     assert payment_row(payment["id"])["status"] == "paid"
 
 
-def test_the_engine_hears_about_an_applied_event_once(client, paying, monkeypatch):
+def test_the_engine_hears_an_applied_event_and_a_paid_retry_but_the_event_is_applied_once(client, paying, monkeypatch):
+    """RR-333 (F-RESTART-1): a paid event retried for a paid payment is told to the engine again, so the engine can
+    finish what a crash left; the engine changes nothing when all is done. The event itself is applied once, and
+    a retried failed event is not told again."""
     renewal, payment, token = paying()
     heard: list[Any] = []
 
@@ -354,9 +357,23 @@ def test_the_engine_hears_about_an_applied_event_once(client, paying, monkeypatc
     conversation.handle_payment_event = listen
     monkeypatch.setitem(sys.modules, "app.engine.conversation", conversation)
     headers, raw = get_provider().build_event(payment, "paid")
+    answers = [client.post("/api/payments/callback", content=raw, headers=headers) for _ in range(2)]
+    assert [answer.status_code for answer in answers] == [200, 200]
+    assert [answer.json()["outcome"] for answer in answers] == ["applied", "duplicate"]
+    assert [event.status for event in heard] == ["paid", "paid"]
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT status, attempts FROM payments WHERE id = ?", (payment["id"],)).fetchone()
+        confirmed = conn.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'payment_confirmed'").fetchone()[0]
+    finally:
+        conn.close()
+    assert (row["status"], row["attempts"], confirmed) == ("paid", 1, 1)
+
+    other, other_payment, _ = paying()
+    failed_headers, failed_raw = get_provider().build_event(other_payment, "failed")
     for _ in range(2):
-        assert client.post("/api/payments/callback", content=raw, headers=headers).status_code == 200
-    assert len(heard) == 1 and heard[0].status == "paid"
+        assert client.post("/api/payments/callback", content=failed_raw, headers=failed_headers).status_code == 200
+    assert [event.status for event in heard] == ["paid", "paid", "failed"]
 
 
 def test_callback_rejects_bad_signature_stale_and_wrong_amount(client, paying):
