@@ -3,6 +3,10 @@
 ``get_settings()`` reads the environment on every call, so a test can change a
 variable and see the change at once. Nothing here stores the Anthropic key:
 the settings only know whether one is set.
+
+RR-137: a call compares the variables the last read used, the tenant and the
+NCB windows file with what they are now, and returns the same ``Settings``
+when nothing changed; anything that changed is read again in full.
 """
 
 from __future__ import annotations
@@ -12,12 +16,20 @@ import hmac
 import ipaddress
 import os
 import re
+import threading
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from app.tenancy import DEFAULT_TENANT_ID, UnknownTenant, deployment_tenant_id, tenant_config
+from app.tenancy import (
+    DEFAULT_TENANT_ID,
+    TenantConfig,
+    UnknownTenant,
+    deployment_tenant_id,
+    pinned_tenant_id,
+    tenant_config,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 """The project folder (the one that holds ``app/`` and ``web/``)."""
@@ -67,7 +79,7 @@ class ConfigError(RuntimeError):
 
 def _non_negative_float(name: str, default: float, *, minimum: float = 0.0) -> float:
     """A float from the environment; the default when it is missing, not a number or below ``minimum``."""
-    raw = os.environ.get(name, "").strip()
+    raw = (_getenv(name) or "").strip()
     try:
         value = float(raw)
     except ValueError:
@@ -201,7 +213,7 @@ def is_loopback(host: str) -> bool:
 
 def _text(name: str) -> str | None:
     """An environment variable with spaces trimmed; None when unset or empty."""
-    value = os.environ.get(name)
+    value = _getenv(name)
     if value is None:
         return None
     value = value.strip()
@@ -246,7 +258,77 @@ def _tenant_secret(configured: str | None, tenant_id: str) -> str | None:
     return hmac.new(configured.encode("utf-8"), b"renewals-tenant:" + tenant_id.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+_SECRET_PRESENCE_ONLY = frozenset({"ANTHROPIC_API_KEY"})
+"""Variables whose value the settings never hold: only whether one is set is compared (and remembered)."""
+_NCB_WINDOWS_FILE = ROOT / "app" / "data" / "ncb_windows.json"
+_reading: ContextVar[dict[str, object] | None] = ContextVar("renewals_settings_reading", default=None)
+_settings_memo: dict[TenantConfig, tuple[tuple[tuple[str, object], ...], object, Settings]] = {}
+_settings_lock = threading.Lock()
+
+
+def _seen(name: str, value: str | None) -> object:
+    """What a read of ``name`` is remembered as: the value, or for the key only whether it is set."""
+    if name in _SECRET_PRESENCE_ONLY:
+        return value is not None and bool(value.strip())
+    return value
+
+
+def _getenv(name: str) -> str | None:
+    """``os.environ.get``, noted while the settings are being read (RR-137), so a later call can tell a change."""
+    value = os.environ.get(name)
+    reading = _reading.get()
+    if reading is not None:
+        reading.setdefault(name, _seen(name, value))
+    return value
+
+
+def _ncb_windows_stamp() -> object:
+    try:
+        stat = _NCB_WINDOWS_FILE.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
+def clear_settings_cache() -> None:
+    """Forget the remembered settings, so the next call reads everything again (RR-137)."""
+    with _settings_lock:
+        _settings_memo.clear()
+
+
 def get_settings() -> Settings:
+    """The settings for the active tenant. Raises ConfigError on a bad value.
+
+    RR-137: a turn asked for the settings hundreds of times, and each read resolved the tenant's
+    data files and read the NCB windows file again. The last read for each tenant is remembered
+    with every variable it used; it is returned while each of those variables, the pinned tenant,
+    the tenant's registry entry and the NCB windows file are unchanged. Any change is read again
+    in full, so a changed variable takes effect on the next call, as before.
+    """
+    try:
+        tenant = tenant_config()
+    except UnknownTenant as error:
+        raise ConfigError("RENEWALS_TENANT_ID must name a configured tenant.") from error
+    stamp = (pinned_tenant_id(), _ncb_windows_stamp())
+    remembered = _settings_memo.get(tenant)
+    if remembered is not None:
+        used, was_stamp, settings = remembered
+        if was_stamp == stamp and all(_seen(name, os.environ.get(name)) == value for name, value in used):
+            return settings
+    reading: dict[str, object] = {}
+    token = _reading.set(reading)
+    try:
+        settings = _read_settings()
+    finally:
+        _reading.reset(token)
+    with _settings_lock:
+        if len(_settings_memo) > 64:  # a handful of tenants; never grows without bound
+            _settings_memo.clear()
+        _settings_memo[tenant] = (tuple(reading.items()), stamp, settings)
+    return settings
+
+
+def _read_settings() -> Settings:
     """Read the settings from the environment. Raises ConfigError on a bad value."""
     llm = (_text("RENEWALS_LLM") or "auto").lower()
     if llm not in LLM_CHOICES:
@@ -292,7 +374,7 @@ def get_settings() -> Settings:
     try:
         import json as _json
 
-        raw = _json.loads((ROOT / "app" / "data" / "ncb_windows.json").read_text(encoding="utf-8")).get("windows") or {}
+        raw = _json.loads(_NCB_WINDOWS_FILE.read_text(encoding="utf-8")).get("windows") or {}
         for key in windows:
             try:
                 windows[key] = max(0, int(raw.get(key, windows[key])))

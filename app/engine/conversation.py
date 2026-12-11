@@ -836,6 +836,25 @@ def _show_price_card(conn: sqlite3.Connection, renewal_id: int, **keywords: Any)
     return handlers.show_options(conn, renewal_id, **keywords)
 
 
+async def _in_worker(func: Any, *args: Any) -> Any:
+    """Run one blocking step of a turn on a worker thread, with this context (the tenant), and return its result.
+
+    RR-137: the step runs whole, as it did on the event loop: when the waiting request is cancelled,
+    the step is still waited for before the cancellation goes on, so its connection is never closed
+    while the step is using it.
+    """
+    task = asyncio.ensure_future(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                continue
+        raise
+
+
 async def handle_inbound(
     renewal_id: int, inbound: InboundMessage, *, assistant: Any = None
 ) -> list[dict[str, Any]]:
@@ -845,21 +864,28 @@ async def handle_inbound(
     Raises LookupError when there is no such renewal.
     """
     async with _lock_for(renewal_id):
-        conn = db.connect()
+        # RR-137: the database work of a turn (and the checks each send runs) is done on a worker
+        # thread, one step at a time, so a long turn never holds up /healthz, the console or another chat.
+        conn = await _in_worker(db.connect)
         try:
-            from app.engine import addon_campaign as section_ii
 
-            section_ii._clear_pending()
-            with db.transaction(conn):
-                inbound_id, turn = _before_the_assistant(conn, renewal_id, inbound)
-            # RR-168: SolutionAI delivery runs outside the inbound write lock (PRD 11.4).
-            pending_sii = section_ii.take_pending_accept()
-            if pending_sii is not None:
-                # Prefer a prior local case; HTTP/mock delivery runs only when needed,
-                # still outside the inbound write lock (PRD 11.4).
-                result = section_ii.resolve_pending_accept_delivery(conn, pending_sii)
+            def before() -> tuple[int, dict[str, Any] | None]:
+                from app.engine import addon_campaign as section_ii
+
+                section_ii._clear_pending()
                 with db.transaction(conn):
-                    section_ii.complete_accept(conn, pending_sii, result)
+                    inbound_id, turn = _before_the_assistant(conn, renewal_id, inbound)
+                # RR-168: SolutionAI delivery runs outside the inbound write lock (PRD 11.4).
+                pending_sii = section_ii.take_pending_accept()
+                if pending_sii is not None:
+                    # Prefer a prior local case; HTTP/mock delivery runs only when needed,
+                    # still outside the inbound write lock (PRD 11.4).
+                    result = section_ii.resolve_pending_accept_delivery(conn, pending_sii)
+                    with db.transaction(conn):
+                        section_ii.complete_accept(conn, pending_sii, result)
+                return inbound_id, turn
+
+            inbound_id, turn = await _in_worker(before)
             if turn is not None:
                 # No transaction is open across this await (PRD 11.4).
                 ctx = TurnContext(
@@ -867,11 +893,15 @@ async def handle_inbound(
                     now=clock.now(), operator_note=turn["operator_note"], conn=conn,
                 )
                 reply = await _ask_assistant(assistant, ctx)
-                if conn.in_transaction:  # an assistant must not leave one open; never keep its writes half done
-                    conn.execute("ROLLBACK")
-                with db.transaction(conn):
-                    _after_the_assistant(conn, renewal_id, turn["text"], reply)
-            return outbound.outbound_after(conn, renewal_id, inbound_id)
+
+                def after() -> None:
+                    if conn.in_transaction:  # an assistant must not leave one open; never keep its writes half done
+                        conn.execute("ROLLBACK")
+                    with db.transaction(conn):
+                        _after_the_assistant(conn, renewal_id, turn["text"], reply)
+
+                await _in_worker(after)
+            return await _in_worker(outbound.outbound_after, conn, renewal_id, inbound_id)
         finally:
             conn.close()
 

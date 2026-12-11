@@ -38,8 +38,11 @@ pause is written, and only when there is something new.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import sqlite3
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -159,25 +162,74 @@ def _text(row: Any) -> str:
     return str(body.get("text") or "") if isinstance(body, dict) else ""
 
 
-def figures_not_in_system(conn: sqlite3.Connection, renewal_id: int | None = None) -> list[Finding]:
+_VERDICTS_MAX = 4096
+_verdicts: "OrderedDict[tuple[Any, ...], tuple[str, ...]]" = OrderedDict()
+_verdicts_lock = threading.Lock()
+
+
+def clear_figure_verdicts() -> None:
+    """Forget the remembered figure verdicts (RR-137); the next check reads every assistant message again."""
+    with _verdicts_lock:
+        _verdicts.clear()
+
+
+def _results(raw: Any) -> list[dict[str, Any]]:
+    stored = from_json(raw, []) or []
+    return [item for item in stored if isinstance(item, dict) and "result" in item]
+
+
+def _money_not_held(text: str, calls: list[dict[str, Any]], today: str) -> tuple[str, ...]:
+    """The amounts and percentages in ``text`` that no tool result in ``calls`` supports."""
     from app.ai import figures, grounding
+
+    ledger = grounding.build_ledger(calls, today=today)
+    money = {item.text for item in figures.figures_in(text, ledger) if item.kind in FIGURE_KINDS}
+    return tuple(item for item in grounding.verify(text, ledger).unsupported if item in money) if money else ()
+
+
+def figures_not_in_system(conn: sqlite3.Connection, renewal_id: int | None = None) -> list[Finding]:
+    """Every assistant message that states an amount or a percentage no tool result before it holds.
+
+    RR-137: this ran over every assistant message of the chat before and after each send, so each
+    answer made the next turn slower. The verdict on a message is a function of its stored body,
+    its date, every tool result stored up to it in that conversation and the settings (the tenant's
+    panel and partner name); it is remembered under exactly those, so a message is checked again
+    whenever any of them differs (an edited or deleted row, another tenant, a changed setting),
+    and the findings are the same as reading every message afresh.
+    """
+    from app.config import get_settings
 
     found: list[Finding] = []
     for owner, rows in _outbound(conn, renewal_id).items():
         if not any(row["answered_by"] in ASSISTANT for row in rows):
             continue
+        settings = get_settings()
         calls: list[dict[str, Any]] = []
+        unread: list[Any] = []  # stored tool calls not parsed yet: only a message not checked before needs them
+        history = hashlib.sha256()
         for row in rows:
-            stored = from_json(row["tool_calls"], []) or []
-            calls.extend(item for item in stored if isinstance(item, dict) and "result" in item)
+            raw = row["tool_calls"]
+            piece = b"" if raw is None else str(raw).encode("utf-8")
+            history.update(b"%d:%d:" % (raw is None, len(piece)) + piece)
+            unread.append(raw)
             if row["answered_by"] not in ASSISTANT:
                 continue
-            text = _text(row)
-            if not text:
-                continue
-            ledger = grounding.build_ledger(calls, today=str(row["at"])[:10])
-            money = {item.text for item in figures.figures_in(text, ledger) if item.kind in FIGURE_KINDS}
-            wrong = [item for item in grounding.verify(text, ledger).unsupported if item in money] if money else []
+            today = str(row["at"])[:10]
+            key = (settings, row["body"], today, history.digest())
+            with _verdicts_lock:
+                wrong = _verdicts.get(key)
+                if wrong is not None:
+                    _verdicts.move_to_end(key)
+            if wrong is None:
+                for item in unread:
+                    calls.extend(_results(item))
+                unread.clear()
+                text = _text(row)
+                wrong = _money_not_held(text, calls, today) if text else ()
+                with _verdicts_lock:
+                    _verdicts[key] = wrong
+                    while len(_verdicts) > _VERDICTS_MAX:
+                        _verdicts.popitem(last=False)
             if wrong:
                 listed = ", ".join(f'"{item}"' for item in wrong[:5])
                 found.append(Finding(
