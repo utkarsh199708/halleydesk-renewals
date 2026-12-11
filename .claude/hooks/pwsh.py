@@ -43,7 +43,10 @@ def command_line(data: dict):
 def command_line_and_children(data: dict):
     """(bash-style line or None, every PowerShell or cmd line the call would run, including iex strings and child lines)."""
     tool = data.get("tool_name")
-    command = str((data.get("tool_input") or {}).get("command") or "")
+    raw_command = (data.get("tool_input") or {}).get("command")
+    if raw_command is not None and not isinstance(raw_command, str) and tool in SHELL_TOOLS:
+        return None, []  # a command that is not a string cannot be judged (RR-58 IL-04)
+    command = str(raw_command or "")
     cwd = str(data.get("cwd") or os.getcwd())
     try:
         if tool in ("Bash", "Monitor"):
@@ -69,6 +72,7 @@ def bash_line(command: str, cwd: str):
         if program_name(cmd.name) not in (*SHELL_PROGRAMS, "taskkill", "tskill", "wmic"):
             continue
         t = Translator(here)
+        t.from_bash = True  # bash hands pwsh its argv directly: Windows PowerShell 5.1 argument quoting does not apply
         words = [Word(a, h.has_unresolved(a), quoted=bool(re.search(r"\s", a))) for a in cmd.args]
         res = t.command([Word(program_name(cmd.name)), *words], False)
         extra += [x for x in [*t.out, res] if x]
@@ -93,13 +97,16 @@ SAFE_TYPES = {"math", "io.path", "environment", "environmentvariabletarget", "da
               "int16", "int32", "int64", "long", "uint32", "uint64", "double", "float", "single", "decimal", "bool", "boolean", "byte",
               "text.encoding", "regex", "text.regularexpressions.regex", "uri", "version", "bitconverter", "array", "enum", "object",
               "globalization.cultureinfo", "stringcomparison", "consolecolor", "management.automation.wildcardpattern",
-              "net.ipaddress", "io.searchoption", "stringsplitoptions"}
+              "net.ipaddress", "io.searchoption", "stringsplitoptions", "console", "diagnostics.stopwatch", "net.webutility",
+              "web.httputility", "net.servicepointmanager", "net.securityprotocoltype", "runtime.interopservices.runtimeinformation",
+              "text.utf8encoding"}
 SAFE_NEW = re.compile(r"^(?:system\.)?(?:collections\.[\w.`\[\],]+|text\.stringbuilder|psobject|pscustomobject|object|datetime|timespan|"
                       r"uri|version|guid|random)$", re.I)
 STATIC_CALL = re.compile(r"\[\s*([\w.]+)\s*(?:\[[^\]]*\])?\s*\]\s*::", re.I)
 TYPE_TRICKS = re.compile(r"^\s*using\s+(?:namespace|assembly|module)\b|\$[\w:]+\s*::|\.GetType\s*\(|\bInvokeReturnAsIs\b|"
                          r"\bInvokeWithContext\b|\[\s*(?:System\.)?type\s*\]|Microsoft\.VisualBasic|-as\s+\[?\s*type\b|"
-                         r"\bGetMethod\s*\(|\bGetMember\s*\(|\bCreateInstance\s*\(", re.I | re.M)
+                         r"\bGetMethod\s*\(|\bGetMember\s*\(|\bCreateInstance\s*\(|"
+                         r"\[\s*(?:wmi|wmiclass|wmisearcher|adsi|adsisearcher|ciminstance|cimclass|cimsession|cimtype)\s*\]", re.I | re.M)
 NEW_OBJECT = re.compile(r"\bNew-Object\s+(?:-TypeName\s+|-T\w*\s+)?(-ComObject\b|-C\w*\b|['\"]?([\w.`\[\],]+))", re.I)
 
 
@@ -121,6 +128,9 @@ def check_types(text: str) -> None:
 
 PROVIDER_WORD = re.compile(r"^(?:-\w+:)?(?:Microsoft\.PowerShell\.Core\\)?(?:alias|function|filter|variable)(?::|::)\S*$", re.I)
 ENV_WORD = re.compile(r"^(?:-\w+:)?(?:env:|(?:Microsoft\.PowerShell\.Core\\)?Environment::)\S*$", re.I)
+MEMBER_WRITE = re.compile(r"\.\s*['\"]?(?:Delete|MoveTo|CopyTo|InvokeMethod|Create|CreateText|AppendText|OpenWrite|Encrypt|Decrypt|"
+                          r"Put|Replace(?=\s*\(\s*['\"][^'\"]*['\"]\s*,\s*['\"][^'\"]*['\"]\s*,))['\"]?\s*\(|"
+                          r"(?:%|\bforeach(?:-object)?)\s+(?:-m\w*\s+)?['\"]?(?:Delete|MoveTo|CopyTo|InvokeMethod|Create|Put|Encrypt)\b", re.I)
 KILL_METHOD = re.compile(r"\.\s*['\"]?(?:Kill|CloseMainWindow|Terminate)['\"]?\s*\(|\.\s*[$(]|"
                          r"(?:%|\bforeach(?:-object)?)\s+(?:-m\w*\s+)?['\"]?(?:Kill|CloseMainWindow|Terminate|[\w]*[*?\[][\w*?\[\]]*)(?=[\s'\";|)}]|$)",
                          re.I)  # $p.Kill(), $p.'Kill'(), $p.$m(), ... | % Kill, % Kil*, ForEach-Object -MemberName Kill
@@ -143,10 +153,14 @@ FILE_WRITERS = {
     "copy": "cp", "cp": "cp", "move-item": "mv", "mi": "mv", "move": "mv", "mv": "mv", "remove-item": "rm", "ri": "rm", "rm": "rm",
     "del": "rm", "erase": "rm", "rd": "rm", "rmdir": "rm", "rename-item": "mv", "rni": "mv", "ren": "mv", "export-csv": "tee",
     "export-clixml": "tee", "set-itemproperty": "tee", "sp": "tee", "start-transcript": "tee", "export-alias": "tee", "epal": "tee",
-    "export-console": "tee", "export-formatdata": "tee", "export-pssession": "tee", "out-printer": "tee"}
-PATH_PARAMS = ("path", "literalpath", "lp", "pspath", "filepath", "destination", "newname", "name")
+    "export-console": "tee", "export-formatdata": "tee", "export-pssession": "tee", "out-printer": "tee", "clear-item": "tee",
+    "cli": "tee", "invoke-webrequest": "tee", "iwr": "tee", "invoke-restmethod": "tee", "irm": "tee", "compress-archive": "tee",
+    "expand-archive": "tee", "new-modulemanifest": "tee"}
+PATH_PARAMS = ("path", "literalpath", "lp", "pspath", "filepath", "destination", "newname", "name", "outfile", "destinationpath")
+NAMED_PATH_ONLY = {"invoke-webrequest", "iwr", "invoke-restmethod", "irm", "compress-archive", "expand-archive", "new-modulemanifest"}
 VALUE_PARAMS = ("value", "inputobject", "encoding", "itemtype", "type", "stream", "filter", "include", "exclude", "credential", "width",
-                "delimiter", "depth", "variable", "usequotes", "quotefields", "header", "as", "description", "scope")
+                "delimiter", "depth", "variable", "usequotes", "quotefields", "header", "as", "description", "scope", "target",
+                "uri", "method", "body", "headers", "contenttype", "compressionlevel", "rootmodule", "moduleversion")
 ASSIGN_OP = re.compile(r"(?:\?\?|[+\-*/%])?=(?!=)")
 
 
@@ -189,7 +203,9 @@ class Lexer:
         def end_element():
             nonlocal words, start
             if words:
-                pipeline.append({"words": words, "raw": " ".join(w.raw for w in words)})
+                # groups read inside these words ($(...), method arguments, indexes, redirection targets) run with this element
+                pipeline.append({"words": words, "raw": " ".join(w.raw for w in words), "side": list(self.pending)})
+                self.pending.clear()
             words, start = [], self.i
 
         def end_statement():
@@ -334,7 +350,7 @@ class Lexer:
             text = self.s[self.i:j]
             self.i = j
             return self._tail(Word(text, True, quoted=True))
-        parts, dynamic, quoted, var, first = [], False, c in ("'", '"'), None, True
+        parts, dynamic, quoted, var, first, after_quote = [], False, c in ("'", '"'), None, True, False
         while True:
             c = self.peek()
             if c == "":
@@ -374,8 +390,11 @@ class Lexer:
                         return Word(text, True, False, name)  # $x=value: statements() reads the operator
                     var = name if first and self.peek() in WORD_END | {""} else None
             else:
+                if c in "+-*/%" and (after_quote or self.peek(1) in ("'", '"')):
+                    dynamic = True  # 'a'+'b', 'x'*2, "a"-replace...: an expression, not one literal
                 parts.append(c)
                 self.i += 1
+            after_quote = c in ("'", '"')
             first = False
         return Word("".join(parts), dynamic, quoted, var)
 
@@ -399,7 +418,8 @@ class Lexer:
         return word
 
     def escape(self) -> str:
-        """At a backtick: `u{XXXX} is that character; any other `x is read as x, so "mai`n" is judged as main (fail closed)."""
+        """At a backtick: `u{XXXX} is that character; `0 `a `b `e `f `n `r `t `v are those characters (`r is read as a line end,
+        like `n); any other `x is x."""
         m = re.compile(r"`u\{([0-9A-Fa-f]{1,6})\}").match(self.s, self.i)
         if m:
             self.i = m.end()
@@ -650,6 +670,22 @@ def blind(stmts) -> None:
                         blind(item.group[1])
 
 
+def link_target(args: list):
+    """The -Target / -Value of New-Item -ItemType SymbolicLink / HardLink / Junction, or None for any other New-Item."""
+    flat = [v for a in args for v in a.values()]
+    kind, target = None, None
+    for i, w in enumerate(flat):
+        name, glued = param_name(w)
+        value = glued or (flat[i + 1] if i + 1 < len(flat) else None)
+        if name and ("itemtype".startswith(name) or name == "type") and value is not None:
+            kind = value.text.lower()
+        elif name and (("target".startswith(name) and len(name) >= 2) or "value".startswith(name)) and value is not None:
+            target = value
+    if kind in ("symboliclink", "hardlink", "junction") or kind and kind.startswith(("sym", "hard", "junc")):
+        return target if target is not None else Word(UNKNOWN, True)
+    return None
+
+
 def literal_join_path(word: Word):
     """The path a group word (Join-Path A B ...) stands for when every part is a literal, else None."""
     if not word.group or word.group[0] != "(" or len(word.group[1]) != 1 or len(word.group[1][0]) != 1:
@@ -657,9 +693,22 @@ def literal_join_path(word: Word):
     words = word.group[1][0][0]["words"]
     if not words or words[0].text.lower() != "join-path" or len(words) < 3:
         return None
-    parts = words[1:]
-    if any(w.dynamic or w.group or w.items or w.text.startswith("-") for w in parts):
-        return None
+    parts, i, rest = [], 0, words[1:]
+    while i < len(rest):
+        name, glued = param_name(rest[i])
+        if name is not None:
+            if not any(p.startswith(name) for p in ("path", "childpath", "additionalchildpath", "literalpath")):
+                return None
+            value = glued or (rest[i + 1] if i + 1 < len(rest) else None)
+            if value is None:
+                return None
+            parts.append(value)
+            i += 1 if glued else 2
+            continue
+        parts.append(rest[i])
+        i += 1
+    if not parts or any(w.group or w.items or (w.dynamic and re.search(r"\$(?!(?:[A-Z_][A-Z0-9_]*))", w.text)) for w in parts):
+        return None  # only literals and $ENV values
     return "/".join(p.text.replace("\\", "/").rstrip("/") for p in parts)
 
 
@@ -692,6 +741,8 @@ def hash_pairs(body) -> list:
 class Translator:
     def __init__(self, cwd: str):
         self.cwd = cwd
+        self.from_bash = False
+        self.counts: dict = {}  # variable -> how many assignments the lines name (RR-58 class rule 1)
         self.stack: list = []
         self.aliases: dict = {}
         self.out: list = []
@@ -720,6 +771,12 @@ class Translator:
         if self.depth > 8:
             raise Unreadable("too deep")
         self.texts.append(text)
+        for m in re.finditer(r"\$(?:\{)?(?:(\w+):)?(\w+)\}?\s*(?:\?\?|[+\-*/%])?=(?!=)", text):
+            scope = (m.group(1) or "").lower()
+            key = ("env", m.group(2).upper()) if scope == "env" else ("var", "psv_" + m.group(2).lower())
+            self.counts[key] = self.counts.get(key, 0) + (2 if scope in ("global", "script", "local", "private", "using") else 1)
+        if MEMBER_WRITE.search(text):
+            raise Unreadable("member call that deletes, moves or starts something")
         if HIDDEN_EXECUTION.search(text):
             raise Unreadable("hidden execution")
         check_types(text)
@@ -739,6 +796,10 @@ class Translator:
         for pipeline in stmts:
             segments = []
             for k, element in enumerate(pipeline):
+                for side in element.get("side", ()):
+                    self.block += 1
+                    self.statements(side)
+                    self.block -= 1
                 words = element["words"]
                 if k == 0 and len(words) > 1 and words[1].text in ("=", "+=", "-=", "*=", "/=", "??=") and words[0].items:
                     for item in words[0].items:  # $a, $b = ...: every target becomes a value the hook cannot read
@@ -794,7 +855,10 @@ class Translator:
         text = UNKNOWN
         if self.block:
             pass  # set inside a block, loop or child scope: it may not run, or may not outlive the block
-        elif op == "=" and len(value) == 1 and not value[0].dynamic and not rest_pipeline and (value[0].quoted or re.fullmatch(r"[+-]?[\d_]+", value[0].text)):
+        elif scope == "var" and self.counts.get((scope, name), 0) > 1:
+            pass  # assigned more than once, or with a scope modifier: the value at any point is not one literal
+        elif op == "=" and len(value) == 1 and not value[0].dynamic and not rest_pipeline and not value[0].items and not value[0].group \
+                and (re.fullmatch(r"'[^']*'|\"[^\"$`]*\"", value[0].raw) or re.fullmatch(r"[+-]?[\d_]+", value[0].text)):
             text = value[0].text
         elif value and not value[0].quoted and not value[0].dynamic and not value[0].group and not re.fullmatch(r"[+-]?[\d.]+", value[0].text) \
                 and value[0].text not in ("-not", "!"):
@@ -850,8 +914,8 @@ class Translator:
             if words[0].group and words[0].group[0] == "{":
                 return extra  # & { ... }: the block was read above
             return self.command(words, piped) or extra
-        if re.search(r"\[ref\]", raw, re.I):
-            self.forget_all()  # [ref] lets a method set any variable
+        if re.search(r"\[ref\]|\.\s*(?:set_)?Value\b|\bPSVariable\b|\$ExecutionContext\.SessionState", raw, re.I):
+            self.forget_all()  # [ref], $v.Value = ..., .set_Value(...): a variable changed in a way the hook does not follow
         if first.quoted or first.dynamic or first.group or re.fullmatch(r"[+-]?[\d.,_]+(?:[kmgtp]b)?", first.text, re.I) \
                 or first.text.startswith(("-", "!", "[", "@")):
             if feeds:
@@ -890,6 +954,12 @@ class Translator:
             break
         canon = ALIASES.get(name, name)
         args = words[1:]
+        if any(a.text == "--" and not a.quoted and not a.items for a in args):
+            at = next(i for i, a in enumerate(args) if a.text == "--" and not a.quoted and not a.items)
+            for a in args[at + 1:]:
+                for v in a.values():
+                    v.quoted = True  # after --, every word is a positional value, never a parameter (R9-01)
+            args = args[:at] + args[at + 1:]
         flat = [v for a in args for v in a.values()]
         if any(w.splat for w in flat):
             raise Unreadable("splatted arguments")
@@ -905,7 +975,8 @@ class Translator:
         if canon in ("get-variable", "gv") or canon in ("tee-object", "tee") and any(
                 (param_name(a)[0] or "x").startswith("va") for a in flat):
             self.forget_all()  # Get-Variable hands out the variable itself; Tee-Object -Variable sets one
-        if canon in SHELL_PROGRAMS and any('"' in w.text for w in flat):
+        from_bash, self.from_bash = self.from_bash, False
+        if canon in SHELL_PROGRAMS and not from_bash and any('"' in w.text for w in flat):
             raise Unreadable("quote inside a child shell's argument")  # Windows PowerShell 5.1 passes it on unescaped
         for i, a in enumerate(flat):
             pname, glued = param_name(a)
@@ -941,6 +1012,17 @@ class Translator:
         word0 = words[0].text.replace("\\", "/")
         directory = word0.rsplit("/", 1)[0] + "/" if "/" in word0 else ""
         return " ".join([shlex.quote(directory + name), *map(quote, flat)])
+
+    def do_new_object(self, args, piped):
+        """New-Object binds -TypeName wherever it stands (-ArgumentList first, -TypeName:T, abbreviations, positional)."""
+        bound = bind(args, {"typename": "type", "argumentlist": "args", "args": "args", "comobject": "com", "property": "prop"},
+                     {"strict": "strict"}, ["type", "args"])
+        if bound.get("com"):
+            raise Unreadable("COM object")
+        kind = (bound.get("type") or [None])[0]
+        if kind is None or kind.dynamic or not SAFE_NEW.match(kind.text.replace("`", "")):
+            raise Unreadable("New-Object of a type the hook cannot follow")  # R9-03
+        return ""
 
     def do_invoke_expression(self, args, piped):
         bound = bind(args, {"command": "command"}, {}, ["command"])
@@ -1185,7 +1267,8 @@ class Translator:
                 skip = any(v == name or len(name) >= 2 and v.startswith(name) for v in VALUE_PARAMS) or name in COMMON_VALUED
                 value = (glued.values() if glued is not None else (args[i + 1].values() if i + 1 < len(args) else None))
                 if hit and value is not None:
-                    key = {"literalpath": "path", "lp": "path", "pspath": "path", "filepath": "path"}.get(hit, hit)
+                    key = {"literalpath": "path", "lp": "path", "pspath": "path", "filepath": "path", "outfile": "path",
+                           "destinationpath": "path"}.get(hit, hit)
                     named.setdefault(key, []).extend(value)
                 if (hit or skip) and glued is None:
                     i += 1
@@ -1193,7 +1276,14 @@ class Translator:
                 positional.append(args[i].values())
             i += 1
         program = FILE_WRITERS[canon]
+        if canon in NAMED_PATH_ONLY:
+            positional = []  # Invoke-WebRequest URI, Expand-Archive source: only -OutFile / -DestinationPath name a written file
         first = named.get("path") or (positional[0] if positional else [])
+        if canon in ("new-item", "ni") and link_target(args) is not None:
+            target, place = link_target(args), (first or [Word(UNKNOWN, True)])
+            return [f"ln -s {quote(target)} {quote(p)}" for p in place]  # a link to git counts as a copy of git (BP-03)
+        if any("$PSX" in w.text or "$psv_" in w.text for w in [*first, *named.get("destination", []), *named.get("newname", [])]):
+            raise Unreadable("written path the hook cannot read")  # Set-Content $p, Remove-Item $_ ... (class rule 1 and 6)
         if piped and not first:
             # Get-Item tests/x | Remove-Item, | Rename-Item -NewName y, | Set-Item -Value v: the file comes down the pipeline
             raise Unreadable("file writer fed by the pipeline")
@@ -1285,6 +1375,15 @@ class Translator:
     def do_rvpa(self, args, piped):
         return self._stat(args, piped)
 
+    def do_format_hex(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_fhx(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_split_path(self, args, piped):
+        return self._stat(args, piped)
+
     def do_get_filehash(self, args, piped):
         return self._stat(args, piped)
 
@@ -1325,6 +1424,23 @@ class Translator:
 
     def cmd_line(self, text: str) -> None:
         """A cmd.exe line: & && || | separate commands; set NAME=value, cd /d, start, call and nested programs are read."""
+        if re.search(r"(?:^|[\s&|(@])for\s", text, re.I) and re.search(r"\bin\s*\(", text, re.I):
+            m = re.match(r"\s*@?\s*for\s+(.*?)\s*(%%?~?\w)\s+in\s*\((.*)\)\s*do\s+(.*)$", text, re.I | re.S)
+            if not m:
+                raise Unreadable("cmd for loop the hook cannot read")  # R9-06: fail closed for any other for shape
+            options, _, items, body = m.groups()
+            items, usebackq = items.strip(), "usebackq" in options.lower()
+            if "/f" in options.lower():
+                if items[:1] == "'" and items[-1:] == "'" and not usebackq or items[:1] == "`" and items[-1:] == "`" and usebackq:
+                    self.cmd_line(items[1:-1].replace("^", ""))  # for /f ... in ('command'): it runs
+                elif items[:1] == '"' and items[-1:] == '"' and not usebackq:
+                    pass  # a literal string
+                elif items[:1] in ("'", "`", '"'):
+                    raise Unreadable("cmd for /f set the hook cannot read")
+                else:
+                    self.out.append("cat " + " ".join(shlex.quote(x.strip('"')) for x in items.split()))  # for /f ... in (files)
+            self.cmd_line(body)  # the do body runs, with %a a value the hook cannot read
+            return
         parts, cur, quoted, i = [], [], False, 0
         while i < len(text):
             c = text[i]
@@ -1372,6 +1488,13 @@ class Translator:
                     if re.fullmatch(r"[A-Za-z_]\w*", name):  # "set PORT =1" names the variable "PORT ", not PORT
                         value = value.rstrip().rstrip('"') if "$" not in value and "%" not in value else UNKNOWN
                         self.out.append("export " + shlex.quote(f"{name.upper()}={value}"))
+                continue
+            if low == "mklink":
+                plain = [w for w in words[1:] if not w.text.startswith("/")]
+                if len(plain) == 2:
+                    self.out.append(f"ln -s {quote(plain[1])} {quote(plain[0])}")  # mklink LINK TARGET
+                else:
+                    raise Unreadable("mklink the hook cannot read")
                 continue
             if low == "cd" or low == "chdir" or low == "pushd":
                 target = [w for w in words[1:] if w.text.lower() != "/d"]

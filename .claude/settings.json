@@ -4,21 +4,21 @@
       {
         "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|NotebookRead|Grep|Glob|Bash|Monitor|PowerShell",
         "hooks": [
-          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_key.py", "timeout": 10, "onFailure": "block"}
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_key.py || exit 2", "timeout": 10, "onFailure": "block"}
         ]
       },
       {
         "matcher": "Bash|Monitor|PowerShell",
         "hooks": [
-          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_port.py", "timeout": 10, "onFailure": "block"},
-          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_git.py", "timeout": 10, "onFailure": "block"},
-          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_commit.py", "timeout": 180, "onFailure": "block", "statusMessage": "Running tests/test_hygiene.py before the commit"}
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_port.py || exit 2", "timeout": 10, "onFailure": "block"},
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_git.py || exit 2", "timeout": 10, "onFailure": "block"},
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_commit.py || exit 2", "timeout": 180, "onFailure": "block", "statusMessage": "Running tests/test_hygiene.py before the commit"}
         ]
       },
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Monitor|PowerShell",
         "hooks": [
-          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_files.py", "timeout": 10, "onFailure": "block"}
+          {"type": "command", "command": "sh \"${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh\" guard_files.py || exit 2", "timeout": 10, "onFailure": "block"}
         ]
       }
     ]

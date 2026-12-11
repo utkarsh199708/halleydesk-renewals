@@ -122,7 +122,10 @@ def glob_could_match_secrets(pattern: str, cwd: str) -> bool:
     absolute = os.path.join(cwd, os.path.expanduser(pattern))
     if any(fnmatch.fnmatch(p, h.posix_path(os.path.normpath(absolute))) for p in (BOX_SECRETS, BOX_SECRETS + "/anthropic.env")):
         return True
-    return any(h.is_key_path(m) for m in glob.glob(absolute))
+    try:
+        return any(h.is_key_path(m) for m in h.bounded_glob(absolute))
+    except h.GlobCapped:
+        return True  # too many entries to check in time: fail closed (RR-58 IL-02)
 
 
 LISTERS = {"ls", "stat", "du", "file", "dir", "vdir", "tree"}  # show names or sizes, never contents: a glob is harmless
@@ -277,6 +280,8 @@ def main(data: dict) -> None:
     if tool in ("Read", "Edit", "Write", "MultiEdit", "NotebookEdit", "NotebookRead", "Grep", "Glob"):
         for key in ("file_path", "notebook_path", "path", "glob"):
             value = inp.get(key)
+            if value is not None and not isinstance(value, str):
+                h.deny(MESSAGE)  # a path that is not a string cannot be judged (RR-58 IL-04)
             if isinstance(value, str) and value and h.is_key_path(h.resolve(value, cwd) if key != "glob" else value):
                 h.deny(MESSAGE)
             if key == "path" and tool in ("Grep", "Glob") and isinstance(value, str) and value and holds_secrets(h.resolve(value, cwd)):
@@ -291,6 +296,8 @@ def main(data: dict) -> None:
         line, texts = pwsh.command_line_and_children(data)  # pwsh, powershell or cmd started from the line (RR-58 L2)
         if line is None or any(powershell_text_blocked(t) for t in texts) or (line != command and command_blocked(line, cwd)):
             h.deny(MESSAGE)
+        if line != command and PS_DYNAMIC_READ.search(line[len(command):]):
+            h.deny(MESSAGE)  # the same PowerShell reader rules for a child line started from Bash or Monitor (RR-58 R9-02)
     if tool == "PowerShell":
         if powershell_blocked(str(inp.get("command") or ""), data, cwd):
             h.deny(MESSAGE)

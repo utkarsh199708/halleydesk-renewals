@@ -175,6 +175,35 @@ def check_path(path: str, session: Path, inp: dict | None, cwd: str, warnings: l
         warnings.append(note)
 
 
+READ_ONLY_EXEC = {"grep", "egrep", "fgrep", "rg", "wc", "cat", "head", "tail", "ls", "stat", "file", "sha256sum", "sha1sum", "md5sum",
+                  "echo", "printf", "basename", "dirname", "du", "readlink", "realpath", "test", "[", "true", "false", "diff", "cmp",
+                  "less", "more", "strings", "od", "xxd", "hexdump", "nl", "sort", "uniq", "cut"}
+
+
+def find_writes(args: list) -> bool:
+    """find -delete, -fprint*, -fls, or -exec / -execdir / -ok of anything but a read-only command (grep, wc, cat, head ...)."""
+    if any(a in ("-delete", "-fprint", "-fprint0", "-fprintf", "-fls") for a in args):
+        return True
+    for i, a in enumerate(args):
+        if a in ("-exec", "-execdir", "-ok", "-okdir"):
+            if i + 1 >= len(args):
+                return True
+            program = h.program_word(args[i + 1])
+            if program not in READ_ONLY_EXEC:
+                return True
+    return False
+
+
+def writes_files(cmd) -> bool:
+    """A command that writes the files it is given: rm, cp, mv, tee ..., and sed / perl / ruby only with -i (in place)."""
+    if cmd.name in WRITE_OPS | {"cp", "mv", "dd"}:
+        return True
+    if cmd.name in ("sed", "gsed", "perl", "ruby"):
+        return any(a.startswith("-i") or a == "--in-place" or a.startswith("--in-place=") or
+                   (a.startswith("-") and not a.startswith("--") and "i" in a[1:] and cmd.name != "sed") for a in cmd.args)
+    return False
+
+
 def bash_write_targets(command: str, cwd: str):
     """(path, directory) for every file a Bash command writes, as far as it can be seen."""
     for cmd, here in h.walk(command, cwd):
@@ -219,18 +248,27 @@ def main(data: dict) -> None:
         for walked, _ in h.walk(command, cwd):
             if walked.unsure:
                 h.deny(UNREADABLE_MESSAGE)  # a command word or script the hook cannot read could write any file
-            if walked.stdin_args and walked.name in WRITE_OPS | {"cp", "mv", "sed", "dd", "perl", "ruby"}:
+            if walked.stdin_args and writes_files(walked):
                 h.deny(UNREADABLE_MESSAGE)  # xargs rm: the files come from stdin (RR-58 PS-13)
-            if walked.name == "find" and any(a in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls")
-                                             for a in walked.args):
-                h.deny(UNREADABLE_MESSAGE)  # find -delete / -exec: the files it writes are not named in the line
-        for path, here in bash_write_targets(command, cwd):
-            if path and path not in ("/dev/null", "-") and not path.startswith(("&", "/dev/")):
-                check_path(path, session, None, here, [])
-                if h.has_glob(path):  # rm tests/test_hy*: the shell expands it to the files that exist
-                    import glob
-                    for match in glob.glob(h.resolve(path, here)):
-                        check_path(match, session, None, here, [])
+            if walked.name == "parallel" and any(h.program_word(a) in WRITE_OPS | {"cp", "mv", "dd", "shred"} for a in walked.args):
+                h.deny(UNREADABLE_MESSAGE)  # ls x | parallel rm: the files come from stdin (RR-58 R9-11)
+            if walked.name == "find" and find_writes(walked.args):
+                h.deny(UNREADABLE_MESSAGE)  # find -delete / -exec rm: the files it writes are not named in the line
+        targets = [(path, here) for path, here in bash_write_targets(command, cwd)
+                   if path and path not in ("/dev/null", "-") and not path.startswith(("&", "/dev/"))]
+        loop_vars = set(re.findall(r"\b(?:read(?:\s+-[a-zA-Z]+)*|for|select|mapfile|readarray)\s+([a-z_][a-z0-9_]*)", command))
+        for path, here in targets:  # literal targets first: a slow wildcard must not delay the answer for them (IL-02)
+            check_path(path, session, None, here, [])
+            if any(re.search(r"\$\{?" + v + r"\b", path) for v in loop_vars) or re.search(r"\$\{?(?:REPLY|MAPFILE)\b", path):
+                h.deny(UNREADABLE_MESSAGE)  # while read f; do rm "$f"; done: the file comes from a loop (RR-58 R9-11)
+        for path, here in targets:
+            if h.has_glob(path) and not h.has_unresolved(path):  # rm tests/test_hy*: the shell expands it to the files that exist
+                try:
+                    matches = h.bounded_glob(h.resolve(path, here) if not os.path.isabs(path) else path)
+                except h.GlobCapped:
+                    h.deny(UNREADABLE_MESSAGE)  # too many files to check in time: fail closed
+                for match in matches:
+                    check_path(match, session, None, here, [])
     if warnings:
         h.warn(" ".join(dict.fromkeys(warnings)))
 

@@ -5,8 +5,8 @@
 # candidate is first asked to run a tiny version check (which reads no stdin), and only a candidate that passes gets the
 # hook, which then reads the hook document from stdin. Order: python3, python, py -3 (the Windows launcher).
 # When no candidate works, exit 2 with a fixed message: Claude Code blocks the tool call (fail closed), it never allows it.
-# The guard runs isolated (-I: no user site-packages, no PYTHON* variables, no current directory on the path) and in UTF-8 mode
-# (-X utf8), so a .pth file or the Windows code page cannot change how it reads the hook document.
+# The guard runs with -I (no user site-packages, no PYTHON* variables, no current directory on the path) and -X utf8 (the hook
+# document is read as UTF-8 whatever the code page). A .pth file in the interpreter's own site-packages still loads.
 
 dir=${0%/*}
 [ "$dir" = "$0" ] && dir=.

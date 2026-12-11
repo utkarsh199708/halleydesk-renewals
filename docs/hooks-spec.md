@@ -296,7 +296,7 @@ Covered under 3.5: block edits to the hygiene test and hash file.
   - **Process finders:** they are read as `pgrep`.
   - **Assemblies:** `Add-Type -AssemblyName X` alone is allowed.
   - **guard_files:** Set-Content, Add-Content, Clear-Content, Out-File, Tee-Object, New-Item, Set-Item, Copy-Item, Move-Item, Rename-Item, Remove-Item and Export-Csv are read as `tee`, `cp`, `mv` or `rm` of the files they name.
-- Read: `'...'` and `"..."` quoting, here-strings, typographic quotes and dashes, backtick escapes and line continuations (`` `n `` is read as `n`, so `"mai`n"` is main), `#` and `<# #>` comments, `--%`; `;`, newline, `&&`, `||`, `|` and a trailing `&`; script blocks and `( )`, `$( )`, `@( )` groups are judged as commands; comma lists; case-insensitive command names with any directory and `.exe` / `.cmd` / `.bat`; `&` and dot-sourcing; Set-Alias / New-Alias; Set-Location, Push-Location, Pop-Location; `$name = value`, `$env:NAME = value`, Set-Item / New-Item / Remove-Item `env:NAME`, two-argument `[Environment]::SetEnvironmentVariable`; Start-Process (FilePath, ArgumentList, WorkingDirectory, Environment, UseNewEnvironment); Invoke-Expression of a literal; Invoke-Item; Stop-Process (Id, Name with wildcards, pipeline input), `taskkill`, `.Kill()`; `cmd /c` / `/k` (`^`, `%VAR%`, `set`, `cd /d`, `start`, `call`); `powershell` / `pwsh` `-Command`, `-EncodedCommand`, `-File`; `py -3` as python. Get-Process, Get-NetTCPConnection, `tasklist` and similar count as process finders, so Stop-Process fed by them is denied like `kill $(pgrep ...)`.
+- Read: `'...'` and `"..."` quoting, here-strings, typographic quotes and dashes, backtick escapes and line continuations (`` `n ``, `` `r `` and the other escapes are those characters; see the gate round 8 additions), `#` and `<# #>` comments, `--%`; `;`, newline, `&&`, `||`, `|` and a trailing `&`; script blocks and `( )`, `$( )`, `@( )` groups are judged as commands; comma lists; case-insensitive command names with any directory and `.exe` / `.cmd` / `.bat`; `&` and dot-sourcing; Set-Alias / New-Alias; Set-Location, Push-Location, Pop-Location; `$name = value`, `$env:NAME = value`, Set-Item / New-Item / Remove-Item `env:NAME`, two-argument `[Environment]::SetEnvironmentVariable`; Start-Process (FilePath, ArgumentList, WorkingDirectory, Environment, UseNewEnvironment); Invoke-Expression of a literal; Invoke-Item; Stop-Process (Id, Name with wildcards, pipeline input), `taskkill`, `.Kill()`; `cmd /c` / `/k` (`^`, `%VAR%`, `set`, `cd /d`, `start`, `call`); `powershell` / `pwsh` `-Command`, `-EncodedCommand`, `-File`; `py -3` as python. Get-Process, Get-NetTCPConnection, `tasklist` and similar count as process finders, so Stop-Process fed by them is denied like `kill $(pgrep ...)`.
 - Variables, environment changes, directory and aliases set inside `cmd /c` or `powershell -Command` end with that child: its environment names are unset afterwards (a launcher after it is judged on the default port, fail closed).
 - Unreadable, so denied by all five guards: Invoke-Expression of anything but a literal (a variable, a pipe, a file), `cmd` or `powershell` with no command (they read stdin), `-EncodedCommand` that does not decode, an unclosed quote or group, an alias or `SetEnvironmentVariable` from a variable, and .NET or engine entry points that run a command the line does not spell out (`Diagnostics.Process`, `ProcessStartInfo`, `[scriptblock]`, `.Invoke(`, `InvokeScript`, `AddScript`, `[PowerShell]`, `$ExecutionContext`, `Add-Type`, runspaces, `WScript.Shell`, `Shell.Application`, `Invoke-CimMethod` / `Invoke-WmiMethod`).
 - Review round 2 additions:
@@ -347,10 +347,44 @@ Covered under 3.5: block edits to the hygiene test and hash file.
     - A copy of git or gh (`cp`, `install`, `rsync`, `mv`, `dd`) is denied.
     - An exported value keeps inner quotes (`GIT_EDITOR='sh -c "..."'`).
   - **Launcher:** `launch.sh` runs Python with `-I -X utf8`. A hook document that cannot be decoded as UTF-8, cannot be parsed, or is not a JSON object blocks the call (exit 2).
+- Gate round 9 additions (RR-58, closing each class with a fail-closed rule):
+  - **Values:** a PowerShell variable holds a known value only when it is assigned once, outside any block, from one plain literal, and nothing changes it later. Anything else makes it unknown, and an unknown value in a git ref, push argument, env: or key path, written path, port value or kill target denies. That covers:
+    - an operator glued to a quoted part (`'a'+'b'`), `-f`, `-join`, `-replace`, `[string]::Concat`, interpolation, a subexpression or a pipeline;
+    - a second assignment, or a scope modifier (`$global:` ...);
+    - Get-Variable, `.Value` / `.set_Value()`, Set-, New-, Clear- or Remove-Variable, Tee-Object `-Variable`, and `-OutVariable` / `-PipelineVariable`.
+  - **Groups in order:** groups inside a word (`[void](...)`, method arguments, `$(...)`) are read with their own statement, in source order.
+  - **Parameter binding:** `--` ends a cmdlet's parameters. New-Object binds `-TypeName` wherever it stands, and denies a type outside the safe list.
+  - **Member calls:** `.Delete()`, `.MoveTo()`, `.CopyTo()`, `.InvokeMethod()`, `.Create()`, `.Put()`, `.Encrypt()`, the matching `% Member` forms, and WMI / ADSI / CIM type casts are unreadable.
+  - **cmd `for`:** a `for` loop is parsed before anything else. `for /f` with a command set in any quoting (`'cmd'`, `` `cmd` `` with usebackq) judges the command and the body; any other `for ... in (...)` shape is unreadable. `mklink` is a link.
+  - **Child shells from Bash and Monitor:** guard_key's reader rules apply to their lines too. The 5.1 quote rule does not apply, since bash passes argv directly.
+  - **Git copies and names:**
+    - `git-<sub>` and any program under a git-core directory are git.
+    - push arguments are judged whatever the program word is.
+    - Copying, linking or redirecting a git or gh binary is denied in any spelling: cp, cat or tee redirection, ln, dd, an interpreter string naming the binary, `$(command -v git)` / `$(which git)`, a glob that can match git, a source from a command substitution, and New-Item `-ItemType SymbolicLink/HardLink/Junction`.
+    - A program word that names a file written earlier on the same line is unreadable.
+  - **Pipelines and loops:** a writer whose path is `$_`, a foreach or pipeline variable, or any value the hook cannot read is unreadable, and `% Delete` is a writer. In Bash, a write target that is a `read` or `for` loop variable, and `parallel` feeding a writer, are unreadable. `find -exec` of a read-only command (grep, wc, cat, head ...) and `xargs sed` without `-i` are allowed.
+  - **IFS:** `${IFS}` and `$IFS` (also make's `$${IFS}`) count as spaces when deciding whether an argument is a nested command line.
+  - **Checkout detection:** a directory that carries this guard bundle (`.claude/settings.json` with `.claude/hooks/hooklib.py` and `guard_git.py`) is a Renewals checkout, so renaming or deleting `run.py`, `app/`, `.git` or the hygiene test does not switch the guards off.
+  - **Wildcard expansion:** guard_files and guard_key expand wildcards with a cap of 4000 directory entries and 2 seconds, and deny when the cap is hit. Literal targets are judged before any expansion.
+  - **Writers:** Clear-Item, Invoke-WebRequest / Invoke-RestMethod `-OutFile`, Compress-Archive / Expand-Archive `-DestinationPath` and New-ModuleManifest `-Path` are writers. Format-Hex and Split-Path are reads.
+  - **Launcher:** `pyw` is python. Every hook command ends with `|| exit 2`, so a shell that cannot find `sh` (PowerShell 7 with no Git Bash) exits 2 and blocks. `-I` keeps out the user site-packages and the PYTHON* variables. A `.pth` file in the interpreter's own site-packages still loads.
+  - **Input:** a shell command or file path that is not a string is denied.
+- Over-blocks added by gate round 9 (fail closed, for the founder to decide):
+  - a PowerShell variable assigned twice, or with a scope modifier, used in a sensitive position (`$b='x'; $b='y'; git push origin HEAD:$b`);
+  - any writer whose path is a variable the hook cannot read (`foreach ($f in $files) { Remove-Item $f }`, `Set-Content $out x` with `$out` from a command);
+  - `.Value` anywhere makes every variable unknown;
+  - member calls named Delete, MoveTo, CopyTo, Create, Put, InvokeMethod, Encrypt or Decrypt anywhere in a line;
+  - New-Object of any type outside the safe list;
+  - any cmd `for ... in (...)` that is not a plain `for` loop;
+  - program words starting with `git-` that are not git subcommands (`git-filter-repo`);
+  - copying from a command substitution (`cp "$(...)" x`);
+  - copying, reading or redirecting a path to a git or gh binary (`cat /usr/bin/git | head`);
+  - Bash writes to a `read` or `for` loop variable (`for f in *.tmp; do rm "$f"; done`);
+  - a wildcard that reaches more than 4000 directory entries (`rm -f big_dir/*`).
 - Known limits:
-  - A Windows machine with no Git Bash runs shell-form hooks in PowerShell, where `sh` is missing. The hook then fails and `onFailure: "block"` blocks every guarded call: fail closed, not open. This was not verified on Windows.
+  - A Windows machine with no Git Bash runs shell-form hooks in PowerShell, where `sh` is missing. Claude Code's own strings (gate round 9) say `onFailure` is ignored there and only exit 0 or 2 counts. In PowerShell 7 the hook command's `|| exit 2` turns the missing `sh` into exit 2, which blocks. Windows PowerShell 5.1 cannot parse `||`, so with 5.1 as the only shell the hooks would fail open. Not verified on Windows; this needs a founder decision (require Git Bash or pwsh 7, or move to the args form with a launcher binary).
   - Splatting (`@args`) is always unreadable.
-  - A file path built from a variable is not resolved, as in Bash.
+  - In PowerShell, a written path the hook cannot read (built from a value, a loop or pipeline variable) is unreadable, so it is denied. In Bash, a written path from an unknown variable is still not resolved, except loop and `read` variables.
   - `cd -` is not followed (an existing hooklib limit, also in Bash).
   - A script file run with `pwsh -File x.ps1` or `.\x.ps1` is not read, like `bash x.sh`.
 

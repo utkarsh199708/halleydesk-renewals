@@ -49,6 +49,11 @@ def warn(message: str) -> None:
 # ------------------------------------------------------------------------------------------------ Renewals checkouts
 
 def is_checkout(path: Path) -> bool:
+    """A Renewals checkout: the app markers, or (RR-58 IL-01) this guard bundle itself, so renaming run.py, app/ or .git does not
+    switch the guards off."""
+    if (path / ".claude" / "settings.json").is_file() and (path / ".claude" / "hooks" / "hooklib.py").is_file() and \
+            (path / ".claude" / "hooks" / "guard_git.py").is_file():
+        return True
     return ((path / ".git").exists() and (path / "run.py").is_file() and (path / "app").is_dir()
             and (path / "tests" / "test_hygiene.py").is_file())
 
@@ -299,6 +304,59 @@ BRACE_GROUP = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*|[^{},\s]+\.\.[^{},\s]+)\}")
 GLOB_CHARS_RE = re.compile(r"[?*\[]|[@+!]\(")
 
 
+class GlobCapped(Exception):
+    """A wildcard expansion that would take too long or match too much to judge inside the hook's timeout."""
+
+
+def bounded_glob(pattern: str, max_entries: int = 4000, max_seconds: float = 2.0) -> list:
+    """The existing paths a shell-style wildcard pattern matches, read directory by directory. Raises GlobCapped when more than
+    max_entries directory entries would be read or max_seconds pass (RR-58 IL-02: every guard must answer well inside 10 s)."""
+    import fnmatch
+    import time
+    deadline, seen = time.monotonic() + max_seconds, [0]
+    pattern = pattern.replace("\\", "/")
+    absolute = pattern.startswith("/")
+    parts = [x for x in pattern.split("/") if x not in ("",)]
+    out: list = []
+
+    def tick():
+        seen[0] += 1
+        if seen[0] > max_entries or time.monotonic() > deadline:
+            raise GlobCapped()
+
+    def walk_parts(base: str, idx: int) -> None:
+        if idx == len(parts):
+            out.append(base)
+            return
+        part = parts[idx]
+        if not has_glob(part):
+            nxt = os.path.join(base, part) if base else part
+            tick()
+            if idx == len(parts) - 1:
+                if os.path.lexists(nxt):
+                    out.append(nxt)
+            elif os.path.isdir(nxt):
+                walk_parts(nxt, idx + 1)
+            return
+        try:
+            entries = list(os.scandir(base or "."))
+        except OSError:
+            return
+        for entry in entries:
+            tick()
+            if entry.name.startswith(".") and not part.startswith("."):
+                continue
+            if fnmatch.fnmatchcase(entry.name, part):
+                nxt = os.path.join(base, entry.name) if base else entry.name
+                if idx == len(parts) - 1:
+                    out.append(nxt)
+                elif entry.is_dir(follow_symlinks=False) or os.path.isdir(nxt):
+                    walk_parts(nxt, idx + 1)
+
+    walk_parts("/" if absolute else "", 0)
+    return out
+
+
 def has_glob(text: str) -> bool:
     """True when a word has a shell pattern character (? * [): the shell may turn it into a different name."""
     return bool(GLOB_CHARS_RE.search(text))
@@ -424,6 +482,7 @@ def track_assignments(cmd, env: dict) -> None:
 
 
 SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
+GIT_CORE = re.compile(r"(?:^|/)(?:git-core|libexec/git)(?:/|$)", re.I)
 KEEP_CASE = {"R"}  # program names whose letter case matters to the tables
 PY_LAUNCHER_FLAG = re.compile(r"-[23](?:\.\d+)?t?(?:-(?:32|64|arm64))?|-V:\S+")
 
@@ -461,7 +520,7 @@ def embedded(cmd, wanted, skip=()):
 
 
 FRESH_ENV_RUNNERS = {"tmux", "screen"}  # a running tmux or screen server does not hand its client's exported variables on
-NO_DESCENT = NON_RUNNERS | {"git", "gh", "cd", "pushd", "popd", "export", "declare", "typeset", "readonly", "pytest", "curl", "wget",
+NO_DESCENT = NON_RUNNERS | {"pwsh", "powershell", "cmd", "git", "gh", "cd", "pushd", "popd", "export", "declare", "typeset", "readonly", "pytest", "curl", "wget",
                             "jq", "node", "perl", "ruby", "php", "claude", "codex", "gemini", "aider", "llm", "sgpt"}
 RUNNER_NAMES = {"tmux", "screen", "parallel", "ssh", "su", "sudo", "doas", "env", "script", "docker", "podman", "kubectl", "nsenter", "chroot",
                 "fakeroot", "firejail", "proxychains", "sshpass", "xargs", "nohup", "timeout", "watch", "flock", "runuser", "unbuffer", "setsid"}
@@ -1152,7 +1211,11 @@ class Cmd:
             self.name = base
             self.command_token = tok
             self.args = tokens[i + 1:]
-            if base == "py":  # the Windows launcher: py [-3[.N]] [-V:tag] python-arguments, or py -0 / --list to list them
+            if base.startswith("git-") or GIT_CORE.search(tok.replace("\\", "/")):
+                # /usr/lib/git-core/git-push and git-push are git push (git runs a dashed argv[0] as the subcommand): RR-58 R9-10
+                self.name = "git"
+                self.args = ([base[4:]] if base.startswith("git-") and len(base) > 4 else []) + self.args
+            if base in ("py", "pyw"):  # the Windows launcher: py [-3[.N]] [-V:tag] python-arguments, or py -0 / --list to list them
                 rest = list(self.args)
                 if rest[:1] and rest[0] in ("-0", "-0p", "--list", "--list-paths", "-h", "--help"):
                     self.name = "py-list"
@@ -1472,6 +1535,7 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
             for index, tok in enumerate(cmd.tokens[1:], 1):
                 if cmd.tokens[index - 1] in PROSE_OPTIONS and not runs_commands(cmd):
                     continue  # the value of --prompt, --message, --body ... is prose, not a command line
+                tok = re.sub(r"\$?\$\{IFS\}|\$?\$IFS\b", " ", tok)  # ${IFS} (also make's $${IFS}) splits words like a space
                 if tok.startswith("-") and re.search(r"\s", tok):
                     # --eval=STRING and -ESTRING: an attached option value can be a command line too (RR-58 L7)
                     option, value = tok.split("=", 1) if tok.startswith("--") and "=" in tok else (tok[:2], tok[2:])
