@@ -217,7 +217,7 @@ def test_a_step_missed_while_the_process_was_down_goes_out_on_the_next_tick(conn
 
 
 def test_a_reminder_the_channel_refuses_is_written_down_and_not_tried_on_every_tick(conn, make_renewal, monkeypatch) -> None:
-    """There is no retry worker. A refusal is audited once, and the step is tried again on the next day of the schedule."""
+    """A refusal by rule (RR-334: not a passing one) is audited once, and the step is tried again on the next day of the schedule."""
     from app.channel.simulator import SimulatorChannel
     from app.interfaces import ChannelRefused
 

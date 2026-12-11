@@ -23,8 +23,16 @@ Sample-history rows (``renewals.is_sample_history``, the background of the demo 
 the scheduler neither sends to one nor queues one on its own. A reminder a person queued for such
 a row from the console in quiet hours is still released, because the console said it would be.
 
-What a tick writes to the audit trail: ``reminder_queued``, ``reminder_dropped``, and the rows of a
-reminder that goes out (``message_out``, ``reminder_sent``, the status push), the same as from the
+A reminder the channel refuses for a passing reason (RR-334: the channel raised, the Cloud API
+could not be reached, its rate limit; ``app.channel.refusals``) is not the day's answer: it waits in
+the queue for a retry, the first one RENEWALS_SEND_RETRY_MINUTES later, and is released like any
+queued reminder once its time has come, through the same gate. After RENEWALS_SEND_RETRY_MAX_TRIES
+tries it is dropped with its last reason. That goes for a due reminder and for one released from the
+quiet-hours queue alike. A refusal by rule is dropped at once, as before. An unknown outcome is not
+a refusal: the send path counts it as sent, and it is never tried again.
+
+What a tick writes to the audit trail: ``reminder_queued``, ``reminder_retry``, ``reminder_dropped``,
+and the rows of a reminder that goes out (``message_out``, ``reminder_sent``, the status push), the same as from the
 console. It writes nothing for a renewal the gate holds back: that reason is on the console row
 already, and a row a minute would bury the trail.
 """
@@ -39,6 +47,7 @@ from datetime import datetime
 from typing import Any
 
 from app import clock, db, runtime
+from app.channel import refusals
 from app.config import get_settings
 from app.engine import pause, reminders, state, stopguard
 from app.engine import send as outbound
@@ -63,6 +72,8 @@ class TickResult:
     sent: list[tuple[int, int]] = field(default_factory=list)
     queued: list[tuple[int, int]] = field(default_factory=list)
     dropped: list[tuple[int, int]] = field(default_factory=list)
+    retrying: list[tuple[int, int]] = field(default_factory=list)
+    """RR-334: refused for a passing reason on this tick, and kept in the queue for a retry."""
     errors: int = 0
     paused: bool = False  # RR-25: a stop condition holds, so nothing was sent, released or dropped
     skipped: bool = False
@@ -73,6 +84,7 @@ class TickResult:
         return {
             "at": clock.iso(self.at), "sent": len(self.sent), "queued": len(self.queued),
             "dropped": len(self.dropped), "errors": self.errors, **({"paused": True} if self.paused else {}),
+            **({"retrying": len(self.retrying)} if self.retrying else {}),
         }
 
     def note(self, outcome: tuple[str, int, int] | None) -> None:
@@ -130,7 +142,7 @@ def _tick() -> TickResult:
         runtime.set(conn, LAST_TICK_KEY, json.dumps(result.as_dict()))
     finally:
         conn.close()
-    if result.sent or result.queued or result.dropped or result.errors:
+    if result.sent or result.queued or result.dropped or result.retrying or result.errors:
         log.info("Scheduler tick: %s", result.as_dict())
     return result
 
@@ -141,7 +153,10 @@ def _tick() -> TickResult:
 
 
 def _release_queue(conn: sqlite3.Connection, now: datetime, result: TickResult) -> None:
-    """Outside quiet hours: send or drop every queued reminder, oldest first. Inside them: it waits."""
+    """Outside quiet hours: send or drop every queued reminder, oldest first. Inside them: it waits.
+
+    A reminder waiting for a retry (RR-334) is left until its time has come.
+    """
     held = queue.waiting(conn)
     if not held:
         return
@@ -153,6 +168,8 @@ def _release_queue(conn: sqlite3.Connection, now: datetime, result: TickResult) 
                 queue.postpone(conn, item["id"], release)
         return
     for item in held:
+        if not queue.retry_due(item, now):
+            continue  # a retry whose time has not come yet
         try:
             with db.transaction(conn):
                 outcome = _release_one(conn, int(item["id"]), now)
@@ -171,8 +188,8 @@ def _release_one(conn: sqlite3.Connection, queue_id: int, now: datetime) -> tupl
     if pause.current(conn) is not None:
         return _PAUSED  # a stop condition began since this tick started: the queue waits
     held = queue.get(conn, queue_id)
-    if held is None or held["status"] != queue.QUEUED:
-        return None  # another process dealt with it
+    if held is None or held["status"] != queue.QUEUED or not queue.retry_due(held, now):
+        return None  # another process dealt with it, or tried it and set its next time
     renewal_id, number = int(held["renewal_id"]), int(held["step"])
     renewal = outbound.get_renewal(conn, renewal_id)
     if renewal is None:
@@ -201,6 +218,9 @@ def _release_one(conn: sqlite3.Connection, queue_id: int, now: datetime) -> tupl
         if pause.current(conn) is not None:
             return _PAUSED  # the send path found a stop condition and refused: the row stays queued
         why = sent.reason or "The message was refused"
+        if refusals.is_transient(why):  # RR-334: not the answer; tried again later, up to the cap
+            kept = queue.retry_later(conn, renewal_id, number, why, now, held=held)
+            return ("retrying" if kept else "dropped", renewal_id, number)
     queue.drop(conn, held, why, now)
     return ("dropped", renewal_id, number)
 
@@ -260,8 +280,15 @@ def _send_one(conn: sqlite3.Connection, renewal_id: int, now: datetime, schedule
         return ("sent", renewal_id, number)
     if pause.current(conn) is not None:
         return _PAUSED  # the send path found a stop condition and refused: held, not dropped
-    # The channel refused it (audited by the send path). Written down, so the next tick does not try again.
-    queue.record_dropped(conn, renewal_id, number, sent.reason or "The message was refused", now)
+    reason = sent.reason or "The message was refused"
+    if refusals.is_transient(reason):
+        # RR-334: a passing refusal (audited by the send path) is not the day's answer. It waits in the queue for
+        # a retry, which the release pass sends through the same gate once its time has come; past the cap it is
+        # dropped with this reason.
+        kept = queue.retry_later(conn, renewal_id, number, reason, now)
+        return ("retrying" if kept else "dropped", renewal_id, number)
+    # A refusal by rule (audited by the send path). Written down, so the next tick does not try again.
+    queue.record_dropped(conn, renewal_id, number, reason, now)
     return ("dropped", renewal_id, number)
 
 

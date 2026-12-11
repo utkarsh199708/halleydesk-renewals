@@ -107,22 +107,6 @@ def fix_sec1_host() -> Iterator[None]:
         yield
 
 
-@contextlib.contextmanager
-def fix_fail1() -> Iterator[None]:
-    """F-FAIL-1: a channel exception is not written down as the day's answer, so a later tick tries again."""
-    from app.scheduler import queue
-
-    real = queue.record_dropped
-
-    def record_dropped(conn: Any, renewal_id: int, step: int, reason: str, now: Any) -> Any:
-        if str(reason).startswith("The channel failed"):
-            return None
-        return real(conn, renewal_id, step, reason, now)
-
-    with c.replaced(queue, "record_dropped", record_dropped):
-        yield
-
-
 def _messages_with(conn: Any, renewal_id: int, template: str) -> int:
     """Messages of this template; the combined receipt-and-policy message (RR-96) counts as both of its parts."""
     names = (template, "payment_received_policy_issued") if template in ("payment_received", "policy_issued") else (template,)
@@ -185,7 +169,6 @@ def fix_fail3() -> Iterator[None]:
 
 PINS: list[tuple[str, str, str, list[Callable[[], Any]]]] = [
     # (drill, check, finding, model fixes)
-    ("failures", "C2", "F-FAIL-1", [fix_fail1]),
     ("failures", "C3", "F-FAIL-2", [fix_recovery]),
     ("failures", "V1b", "F-FAIL-3", [fix_fail3]),
     ("restart", "R1b", "F-RESTART-1", [fix_recovery]),

@@ -38,10 +38,11 @@ FUNNEL_ACTIONS = (
 OTHER_ACTIONS = (
     "record_imported",
     "reminder_refused",
-    # The scheduler's quiet-hours queue (app.scheduler.queue) writes these two. A reminder that goes
-    # out is audited by the send path instead, so neither is a funnel action.
+    # The scheduler's queue (app.scheduler.queue) writes these three. A reminder that goes
+    # out is audited by the send path instead, so none is a funnel action.
     "reminder_queued",
     "reminder_dropped",
+    "reminder_retry",  # RR-334: the channel refused a reminder for a passing reason; detail {step, tries, retry_at, reason}
     "message_in",
     "message_out",
     "send_refused",

@@ -25,7 +25,7 @@ def verified(pins: Any) -> dict[str, dict[str, Any]]:
     return {row["check"]: row for row in pins.verify(fast=True)}
 
 
-@pytest.mark.parametrize("check_id", ["C2", "C3", "V1b", "R1b", "R2b", "R3b", "S6", "S11a", "S11b"])
+@pytest.mark.parametrize("check_id", ["C3", "V1b", "R1b", "R2b", "R3b", "S6", "S11a", "S11b"])
 def test_a_pinned_check_passes_once_its_defect_is_gone(verified: dict[str, dict[str, Any]], check_id: str) -> None:
     row = verified[check_id]
     assert row["status"] == "PASS", f"{check_id} with the model fix for {row['finding']}: {row['status']}: {row['observed']}"
@@ -33,7 +33,7 @@ def test_a_pinned_check_passes_once_its_defect_is_gone(verified: dict[str, dict[
 
 def test_every_pinned_check_in_the_tests_has_a_model_fix(pins: Any) -> None:
     pinned = {check for _, check, _, _ in pins.PINS}
-    assert pinned == {"C2", "C3", "V1b", "R1b", "R2b", "R3b", "S6", "S11a", "S11b"}
+    assert pinned == {"C3", "V1b", "R1b", "R2b", "R3b", "S6", "S11a", "S11b"}
 
 
 def test_the_model_fixes_are_put_back(pins: Any) -> None:
@@ -41,17 +41,16 @@ def test_the_model_fixes_are_put_back(pins: Any) -> None:
 
     from app import security
     from app.api import auth, pay
-    from app.scheduler import queue
 
     conversation = importlib.import_module("app.engine.conversation")
-    before = (auth._submitted_code, pay._audit_rejection, pay.process_callback, queue.record_dropped,
+    before = (auth._submitted_code, pay._audit_rejection, pay.process_callback,
               conversation._on_paid, conversation._needs_person_after_payment,
               security.AccessGateMiddleware.__call__, security.is_open_path)
-    for fix in (pins.fix_sec5, pins.fix_sec1, pins.fix_sec1_origin, pins.fix_sec1_host, pins.fix_fail1, pins.fix_recovery, pins.fix_fail3,
+    for fix in (pins.fix_sec5, pins.fix_sec1, pins.fix_sec1_origin, pins.fix_sec1_host, pins.fix_recovery, pins.fix_fail3,
                 pins.mutation_open_console):
         with fix():
             pass
-    after = (auth._submitted_code, pay._audit_rejection, pay.process_callback, queue.record_dropped,
+    after = (auth._submitted_code, pay._audit_rejection, pay.process_callback,
              conversation._on_paid, conversation._needs_person_after_payment,
              security.AccessGateMiddleware.__call__, security.is_open_path)
     assert after == before

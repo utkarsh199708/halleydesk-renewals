@@ -110,6 +110,11 @@ class Settings:
     usd_inr: float = 88.0
     scheduler: bool = False
     scheduler_interval_seconds: int = 60
+    send_retry_minutes: int = 5
+    """RR-334: minutes from a transient refusal of a scheduled reminder to its first retry; each later wait doubles."""
+    send_retry_max_tries: int = 4
+    """RR-334: how many times in all a scheduled reminder is tried when the channel refuses it for a passing
+    reason (the first try included); past this it is dropped with its last reason. 1 means no retry."""
 
     @property
     def var_dir(self) -> Path:
@@ -343,6 +348,8 @@ def get_settings() -> Settings:
         # Off unless switched on, so the demo never sends a message nobody pressed a button for (RR-16).
         scheduler=_bool("RENEWALS_SCHEDULER", False),
         scheduler_interval_seconds=_int("RENEWALS_SCHEDULER_INTERVAL_SECONDS", 60, minimum=1),
+        send_retry_minutes=_int("RENEWALS_SEND_RETRY_MINUTES", 5, minimum=1),
+        send_retry_max_tries=_int("RENEWALS_SEND_RETRY_MAX_TRIES", 4, minimum=1),
     )
 
 
