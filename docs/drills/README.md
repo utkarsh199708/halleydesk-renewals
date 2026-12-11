@@ -96,7 +96,7 @@ model fixes are not proposals for the product code and are never written to it.
 | Pinned check | Finding | Model fix (in the test process only) |
 |---|---|---|
 | C2 | F-FAIL-1 | a channel exception is not recorded as the day's dropped reminder |
-| C3, R1b, R2b, R3b | F-FAIL-2, F-RESTART-1 | a duplicate paid event is passed to the engine, which finishes the issue and sends any receipt or policy message still owed |
+| C3, R1b, R2b, R3b | F-FAIL-2, F-RESTART-1 | a duplicate paid event is passed to the engine, which finishes the issue and sends any receipt or policy message still owed. R1b, R2b and R3b are no longer pinned (F-RESTART-1 is fixed, RR-333); their rows stay as a check that the model fix and the real fix agree |
 | V1b | F-FAIL-3 | the receipt is sent on the "paid but not issued" path |
 | S6 | F-SEC-5 | RecursionError is caught where /login and the callback parse a body |
 | S11a, S11b | F-SEC-1 | with no access code, a foreign Host, and a state-changing request from another Origin, get 403. Two half fixes are also run: with only the Origin half, S11a passes and S11b must still fail, and the other way round |
@@ -108,7 +108,7 @@ security drill must fail S1, and the test checks that it does.
 
 | Id | Severity | Finding | Suggested ticket title |
 |---|---|---|---|
-| F-RESTART-1 | high | A payment committed just before a crash is never finished: the provider's retry is answered "duplicate", nothing resumes the issue or the messages, no person is brought in, and the chat then says it sees no payment | On a duplicate paid event, and once at start-up, finish any renewal whose payment is paid but has no policy (or whose receipt/policy message was never sent) |
+| F-RESTART-1 | high | Fixed by RR-333 (checks R1b, R2b and R3b now pass): a payment committed just before a crash used to be left unfinished, with the provider's retry answered "duplicate", nobody brought in and the chat saying it saw no payment | Done: a retried paid event reaches the engine (still answered "duplicate"), and one start-up pass (`app/engine/payment_resume.py`) finishes every paid-no-policy and issued-never-announced renewal; "I have paid" on a confirmed payment says so and brings in a person |
 | F-FAIL-1 | medium | A transient channel failure at the scheduled time drops that day's reminder; the whole schedule then runs a step late | Retry a reminder the channel failed to take (an exception, not a refusal by rule) on a later tick the same day, with a cap |
 | F-FAIL-2 | medium | A receipt or policy message the channel failed to send is never sent again | Keep refused payment_received / policy_issued sends owed and resend them when the channel is back |
 | F-FAIL-3 | medium | When the policy cannot be issued after a confirmed payment, the owner gets no receipt | Send the receipt on the "paid but not issued" path, before the hand-off |

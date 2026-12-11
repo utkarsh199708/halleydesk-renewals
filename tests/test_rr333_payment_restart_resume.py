@@ -381,7 +381,7 @@ async def test_when_issuance_is_refused_the_resume_stops_at_paid_sends_the_recei
     facts = _facts(conn, renewal_id)
     assert (facts["state"], facts["policies"], facts["paid_payments"], facts["receipts"]) == ("paid", 0, 1, 1)
     renewal = _row(conn, renewal_id)
-    assert renewal["handled_by"] == "operator" and "insurer is down" in renewal["handoff_reason"]
+    assert renewal["handled_by"] == "operator" and renewal["handoff_reason"] == conversation.REASON_PAID_NOT_ISSUED
     assert "paid" in _statuses(conn, renewal_id)
 
     monkeypatch.undo()
@@ -465,7 +465,9 @@ async def test_i_have_paid_on_a_paid_payment_never_says_i_do_not_see_a_payment(c
 
 async def test_check_again_on_a_paid_payment_never_says_i_do_not_see_a_payment(conn, pending) -> None:
     renewal_id, payment = await pending()
-    _commit_without_the_engine(*_signed(payment))
+    first = await handle_inbound(renewal_id, InboundMessage(kind="text", text="I have paid"), assistant=StubAssistant())
+    assert "check_again" in [button["id"] for button in first[-1]["body"]["buttons"]]  # not confirmed yet
+    _commit_without_the_engine(*_signed(payment))  # then it is, and the process dies before the engine is told
 
     replies = await handle_inbound(renewal_id, _tap("check_again"), assistant=StubAssistant())
 

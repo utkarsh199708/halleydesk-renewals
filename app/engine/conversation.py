@@ -716,6 +716,13 @@ def _before_the_assistant(
     if inbound.kind == "text" and renewal["state"] == "payment_pending" and answer_late_paid(conn, renewal_id):
         audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
         return inbound_id, None
+    # RR-333: a payment the provider confirmed and nothing finished (a crash): the truth, the receipt and a person.
+    if inbound.kind == "text" and renewal["state"] == "payment_pending":
+        from app.engine import payment_resume
+
+        if payment_resume.hold_for_a_person(conn, renewal_id):
+            audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
+            return inbound_id, None
 
     if renewal["state"] == "payment_pending" and consent.says_paid(text):
         payment = _open_payment(conn, renewal)
@@ -976,6 +983,7 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     ``payment_pending`` — so the hand-back can issue it once the record is fixed, and the refusal
     reason is surfaced to the person, not only logged.
     """
+    from app.engine.payment_resume import already_answered, confirmed_at
     from app.payments.service import paid_after_hold
     from app.policy.issue import PolicyRefused, issue_policy
 
@@ -991,6 +999,8 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
         # page refuses such a payment, so this is an event that was already on its way. The refused
         # move is audited, the payer is told plainly and gets the receipt, and a person sorts it out.
         with db.transaction(conn):
+            if already_answered(conn, renewal_id, payment):  # RR-333: a retried event; the payer was told once
+                return "needs a person"
             state.try_transition(conn, renewal_id, "paid", "payment_provider")
             renewal = _require(conn, renewal_id)
             # RR-104: one approved template, the receipt that says no policy follows, so it goes out with the
@@ -1000,11 +1010,13 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             )
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED, message=told)
         return "needs a person"
-    if paid_after_hold(payment):
+    if paid_after_hold(payment, confirmed_at(conn, renewal_id, payment)):  # RR-333: judged when it was confirmed
         # RR-105: the money moved after the price hold ended. The payment stands, nothing is issued at the
         # expired price, and a person decides whether to honour it or refund. The payer gets one template
         # (the receipt that says no policy follows), so it goes out with the 24-hour window closed too.
         with db.transaction(conn):
+            if already_answered(conn, renewal_id, payment):  # RR-333: a retried event; the payer was told once
+                return "needs a person"
             audit.record(conn, renewal_id, "payment_provider", "paid_after_hold", {
                 "payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"],
                 "link_expires_at": payment["link_expires_at"]})
@@ -1019,6 +1031,8 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             # One transaction: paid, the policy, issued. Committed before any message goes out (R-13).
             # Who holds the conversation is read in the same transaction, so a hand-back either
             # comes before it (and the policy is issued here) or after it (and ``release`` issues it).
+            if state.get_state(conn, renewal_id) != current:  # RR-333: another delivery of this event finished it
+                return "already issued"
             state.transition(conn, renewal_id, "paid", "payment_provider")
             renewal = _require(conn, renewal_id)
             if renewal["handled_by"] == "operator":
