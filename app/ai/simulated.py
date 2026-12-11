@@ -42,7 +42,7 @@ from typing import Any, Callable
 import logging
 
 from app import db
-from app.ai import claims, grounding, kb, render
+from app.ai import claims, grounding, kb, render, render_direct
 from app.ai.tools import ToolBox, find_insurers
 from app.config import get_settings
 from app.engine import consent
@@ -190,6 +190,45 @@ KEEP_CURRENT = _rx(r"\b(keep|stay|continue|renew)\b[^.?!]*\b(current|existing|sa
                    r"company|policy|one)\b", r"\bstay\s+with\b", r"\bsame\s+insurer\b", r"\bwahi\s+(insurer|company)\b",
                    r"\bcurrent\s+insurer\b")
 THIRD_PARTY = _rx(r"\bthird[\s-]*party\b", r"\btp\s+only\b", r"\bonly\s+tp\b")
+
+# RR-141: a direct question about cashless at the dealer's workshop, or about who the current insurer is. Both are answered from the
+# record (``render_direct``); every other cashless or current-insurer wording keeps the answer it had (a comparison, a
+# term note, "stay with my current insurer").
+CASHLESS_WORD = _rx(r"\bcash[\s-]?less\b")
+TIE_UP = _rx(r"\btie[\s-]?ups?\b")
+AT_DEALER = _rx(r"\b(dealer|dealers|dealership|workshop|workshops|showroom|service\s+cent(?:er|re))\b")
+CASHLESS_GARAGES = _rx(r"\bcash[\s-]?less\s+(garages?|network|claims?)\b", r"\bgarage\s+network\b", r"\bnetwork\s+garages?\b",
+                       r"\bgarages?\b")
+CASHLESS_ELSEWHERE = _rx(r"\b(if|lose|losing|keep|switch\w*|agar|badal\w*|chhod\w*|chod\w*|stay|continue|compare|vs|versus|"
+                         r"difference|farak|fark|cheap\w*|costl\w*|lowest|sasta|sasti|premium|prices?|kitna|how\s+much|"
+                         r"how\s+many|kitne|number\s+of|largest|biggest|claims?)\b")
+CASHLESS_TERM = _rx(r"\b(mean|means|meaning|explain|matlab|why|kyun|kyon|kyu)\b", r"\bwhat\s+(is|does)\b",
+                    r"\bwhat\s+are\s+cash[\s-]?less\s+(garages?|network)\b")
+ASKS_SOMETHING = re.compile(
+    r"\?|^\W*(?:(?:hi|hello|hey|ok|okay|ria|and|also|so|but)\W+)*(?:is|are|does|do|has|have|can|will|could|would|any|which|"
+    r"what|who|kya|kaun\w*|kon\w*|kis)\b|\b(?:which|what|who|whether|kya|kaun\w*|kon\w*|kis|batao|bataiye|bata\s+do|dikhao|"
+    r"tell\s+me|show\s+me|let\s+me\s+know|check|confirm)\b", re.I)
+CURRENT_REF = _rx(r"\b(my|our|the)\s+(current|present|existing)\s+(insurer|insurance\s+company|company|one)\b",
+                  r"\bmy\s+insurer\b", r"\b(mera|meri|hamara)\s+(current|abhi\s+wala|abhi\s+wali)\b", r"\bcurrent\s+(insurer|company)\b")
+_MY_INSURER = (r"(?:my|our)\s+(?:current\s+|present\s+|existing\s+)?(?:insurer|insurance\s+(?:company|provider)|company)"
+               r"(?!['’]?s\b)")
+# "Who is my current insurer?", "Which insurer am I with?", "mera current insurer kaun hai?": no insurer named.
+IDENT_ANY = _rx(rf"\b(?:who|which|what)(?:\s+(?:is|are|was)|['’]?s)\s+{_MY_INSURER}",
+                r"\b(?:which|what)\s+(?:insurer|insurance\s+(?:company|provider)|company)\b[^.?!]*\b(?:am\s+i|are\s+we|do\s+i\s+have|"
+                r"i\s+have|i\s+am|is\s+my\s+(?:policy|car|insurance))\b",
+                r"\bwho\s+(?:am\s+i|are\s+we|is)\s+(?:insured|covered|insuring)\b",
+                r"\b(?:mera|meri|mere|hamara)\b[^.?!]*\b(?:insurer|company|insurance)\b[^.?!]*\bkaun\s*(?:sa|si|se)?\b",
+                r"\bkis\s+(?:insurer|company)\b[^.?!]*\b(?:hoon|hu|hun|hain|hai)\b",
+                r"\bkaun\s*(?:sa|si|se)?\s+(?:insurer|company)\b[^.?!]*\b(?:mera|meri|abhi|current|hoon|hu)\b")
+# "Is HDFC ERGO my current insurer?", "Am I with SBI General right now?": an insurer is named.
+IDENT_NAMED = _rx(rf"\b(?:is|was|isn['’]?t)\b[^.?!]*\b{_MY_INSURER}",
+                  r"\b(?:am\s+i|are\s+we)\b[^.?!]*\b(?:with|insured|covered)\b",
+                  r"\b(?:is|was)\s+(?:my|the|our)\s+(?:policy|car|vehicle|insurance|cover)\b[^.?!]*\b(?:with|from|by|under)\b",
+                  r"\bkya\b[^.?!]*\b(?:mera|meri|hamara)\b[^.?!]*\b(?:current|abhi|present|existing)\b[^.?!]*\b(?:insurer|company)\b",
+                  r"\b(?:main|mai|hum)\b[^.?!]*\bke\s+saath\b[^.?!]*\b(?:hoon|hu|hun|hain)\b")
+IDENT_ELSEWHERE = _rx(r"\b(keep|stay|continue|renew\w*|switch\w*|change|should|better|cheap\w*|costl\w*|lowest|premium|price\w*|cost|"
+                      r"kitna|how\s+much|claims?|why|compare|farak|fark|choose|pick|if|agar|rakh\w*|badal\w*|chhod\w*|chod\w*|lena|"
+                      r"lun|loon|sabse|sast\w*|kam|zyada)\b")
 DISCOUNT = _rx(r"\bdiscount\b", r"\bnegotiat\w*", r"\b(reduce|lower|bring\s+down)\s+(the\s+)?(price|premium|cost)\b",
                r"\b(better|lower|cheaper|best|special)\s+(price|rate|deal|offer|premium)\b", r"\bconcession\b",
                r"\bkuch\s+kam\b", r"\bprice\s+kam\b",
@@ -824,6 +863,10 @@ class SimulatedAssistant:
                 return understood(render.claim_on_record(renewal, change, language))
             handoff(HANDOFF_CLAIM)
             return understood(render.claim_not_on_record(partner, language))
+        # RR-141: before the "who are you" check, which reads "kaun hai" in "mera current insurer kaun hai".
+        direct = self._direct_question(text, named, renewal, tools, partner, language, ctx.state)
+        if direct is not None:
+            return understood(direct)
         if SCAM.search(text):
             return understood(render.who_are_you(renewal, partner, language))
 
@@ -917,6 +960,31 @@ class SimulatedAssistant:
             return render.not_understood_twice(partner, language)
         self._misses[ctx.renewal_id] = last_id
         return render.not_understood(language)
+
+    @staticmethod
+    def _direct_question(text: str, named: list[str], renewal: dict[str, Any], tools: Any, partner: str, language: str,
+                         state: str) -> str | None:
+        """RR-141: a direct question about cashless at the dealer's workshop, or about the current insurer, answered from the
+        record. None for every other message, which goes on as before (a comparison, a term note, a price line)."""
+        if CHOOSE_TEXT.search(text) and named:
+            return None
+        cashless = bool(CASHLESS_WORD.search(text) or (TIE_UP.search(text) and AT_DEALER.search(text)))
+        if cashless:
+            if (CASHLESS_ELSEWHERE.search(text) or CASHLESS_TERM.search(text) or WHICH.search(text) or WHICH_LOOSE.search(text)
+                    or not ASKS_SOMETHING.search(text)
+                    or (CASHLESS_GARAGES.search(text) and not AT_DEALER.search(text))):
+                return None
+            asked = named or ([renewal["current_insurer"]["code"]] if CURRENT_REF.search(text) else [])
+            facts = tools.call("compare_quotes", {"insurers": asked} if asked else None)
+            return render_direct.cashless_at_dealer(facts, asked, partner, language)
+        if IDENT_ELSEWHERE.search(text) or not ASKS_SOMETHING.search(text):
+            return None
+        if IDENT_ANY.search(text) or (named and IDENT_NAMED.search(text)):
+            if state in ("paid", "issued"):
+                # The renewal is done: "current" would be read as the new policy's insurer, and the status says that.
+                return render.status(tools.call("get_status"), language)
+            return render_direct.current_insurer(renewal, named, language)
+        return None
 
     def _price_answer(self, text: str, named: list[str], renewal: dict[str, Any], tools: Any, partner: str,
                       language: str, state: str = "") -> str | None:
