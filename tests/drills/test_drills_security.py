@@ -19,15 +19,13 @@ def result() -> Any:
     return drill
 
 
-@pytest.mark.parametrize("check_id", ["S1", "S2", "S3", "S4", "S5", "S7", "S8", "S9", "S10"])
+@pytest.mark.parametrize("check_id", ["S1", "S2", "S3", "S4", "S5", "S7", "S8", "S9", "S10", "S11a", "S11b"])
 def test_security_check_passes(result: Any, check_id: str) -> None:
     expect_pass(result, check_id)
 
 
 @pytest.mark.parametrize(("check_id", "finding"), [
     known_defect("S6", "F-SEC-5", "a deeply nested JSON body makes /login and the payment callback answer 500"),
-    known_defect("S11a", "F-SEC-1", "with no access code, another site can post to the demo"),
-    known_defect("S11b", "F-SEC-1", "with no access code, a foreign Host header is answered (DNS rebinding)"),
 ])
 def test_security_known_defect(result: Any, check_id: str, finding: str) -> None:
     expect_known(result, check_id, finding)
@@ -54,4 +52,5 @@ def test_no_route_answers_without_the_cookie(result: Any) -> None:
 def test_every_failure_is_explained(result: Any) -> None:
     assert_findings_explain_failures(result)
     ids = {f.finding_id for f in result.findings}
-    assert {"F-SEC-1", "F-SEC-2", "F-SEC-3", "F-SEC-4", "F-SEC-5"} <= ids
+    assert {"F-SEC-2", "F-SEC-3", "F-SEC-4", "F-SEC-5"} <= ids
+    assert "F-SEC-1" not in ids  # fixed by RR-336: S11a and S11b pass, so the drill reports no finding for them

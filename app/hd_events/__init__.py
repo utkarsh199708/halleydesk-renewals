@@ -22,6 +22,8 @@ called from                     when                                        even
                                 that had finished (issued or closed)
 ``grievance.update_grievance``  a person resolves, reopens or notes a       ``case.person_action``
                                 ticket on the console
+``hd_events.outside_feed``      the customer's outcome feed lists a         ``renewal.completed``
+                                renewal made by its own process             (``customer_process``)
 ==============================  ==========================================  =============================
 
 Whether a person was involved (``person_involved``) is this module's own rule (``_person_involved``),
@@ -503,8 +505,8 @@ def record_outside_renewal(
     product does later reports it a second time. Returns True when this call recorded the completion;
     False when the renewal was already known to be completed, or events are off.
 
-    Nothing in this product calls it yet: the v2.0 feed does not say that a policy was renewed
-    outside. It is the one entry point for that news when a feed carries it.
+    The customer's outcome feed (``app.hd_events.outside_feed``, RR-155) calls it for every renewal its
+    file lists, with ``customer_process``. It is the one entry point for that news.
     """
     if closed_by not in ("voice", "customer_process"):
         raise ValueError("closed_by must be voice or customer_process.")

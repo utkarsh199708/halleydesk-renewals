@@ -8,9 +8,10 @@ This page says what is sent, when, and where each field comes from. The last sec
 **not** checked.
 
 * Contract: version 1.0 of the Halley Desk outcome events (`schema_version` `"1.0"`).
-* Code: `app/hd_events/` (`settings.py`, `contract.py`, `outbox.py`, `sender.py`, and the hooks in
-  `__init__.py`).
-* Tests: `tests/test_x10_outcome_events.py`, with a stand-in collector inside the test process.
+* Code: `app/hd_events/` (`settings.py`, `contract.py`, `outbox.py`, `sender.py`, the outcome feed in
+  `outside_feed.py`, and the hooks in `__init__.py`).
+* Tests: `tests/test_x10_outcome_events.py`, with a stand-in collector inside the test process;
+  `tests/test_rr155_outside_renewals_feed.py` (the outcome feed) and `tests/test_rr155_pilot_share.py`.
 
 ## Settings
 
@@ -22,7 +23,8 @@ All are environment variables. They are read only when `HD_EVENTS` is `on`.
 | `HD_EVENTS_URL` | The collector's base address. Events go to `{HD_EVENTS_URL}/v1/events`. Must be `https`; plain `http` is accepted only for this machine (`localhost`, `127.0.0.1`). No user name, query or fragment. |
 | `HD_EVENTS_KEY` | The credential sent as `Authorization: Bearer ...`. At least 32 characters. |
 | `HD_EVENTS_HASH_SECRET_<TENANT>` | The hash secret of one tenant, at least 32 characters. The name is the tenant id in capitals with every other character as `_`: `HD_EVENTS_HASH_SECRET_DEMO_MOTORS` for `demo-motors`. |
-| `RENEWALS_HOLDOUT_PERCENT` | Optional, a whole number from 0 to 100, default 0. The share of newly imported policies placed in the hold-out group (see below). Used only while `HD_EVENTS` is `on`. |
+| `RENEWALS_HOLDOUT_PERCENT` | Optional, a whole number from 0 to 100, default 0 (20 while `RENEWALS_PILOT` is `on`). The share of newly imported policies placed in the hold-out group (see below). Used only while `HD_EVENTS` is `on`. |
+| `RENEWALS_PILOT` | Optional, `off` (the default) or `on`: this deployment runs a customer's pilot. On, the hold-out share is 20% unless `RENEWALS_HOLDOUT_PERCENT` is set (RR-155, see "The hold-out group"). Any other value stops the start-up. Used only while `HD_EVENTS` is `on`. |
 
 With `HD_EVENTS=on` the product refuses to start when a setting is missing or wrong. The message names
 the setting and never prints a value. The hash secret is required for every tenant this deployment
@@ -136,10 +138,12 @@ Record id: the platform renewal reference, so one renewal has one `renewal.compl
 * If this product learns of a renewal made by the customer's own process, it relays one
   `renewal.completed` with `closed_by` `customer_process`.
 
-Both arrive through one function, `hd_events.record_outside_renewal`. **Nothing in the product calls
-it yet**, because the v2.0 feed does not say that a policy was renewed outside. It is the entry point
-for that news when a feed carries it. Until then, an owner who taps "I already renewed" produces
-`renewal.closed` with the reason `renewed_elsewhere`, not a completion.
+Both arrive through one function, `hd_events.record_outside_renewal`. The customer's outcome feed
+calls it with `customer_process` for every renewal its file lists (see "Renewals made outside Ria"
+below). Nothing calls it with `voice` yet, so a renewal Ria Voice closed is not known here: if the
+feed lists it, it is relayed as `customer_process` (see "Same-day order" below). An owner who taps "I already renewed" still produces
+`renewal.closed` with the reason `renewed_elsewhere`, not a completion; if the customer's feed later
+lists that renewal, it is relayed as `renewal.completed` too.
 
 ### `renewal.closed`
 
@@ -246,6 +250,13 @@ Before this change the product had no real hold-out group (the pilot page shows 
 * When a policy is imported, take the first 8 hex characters of its `policy_key` as a number, modulo
   100. Below `RENEWALS_HOLDOUT_PERCENT`, the policy is in the `holdout` group; otherwise `ria`. The
   default percent is 0, so switching events on stops no reminder.
+* **In a pilot the share is 20%** (RR-155). With `RENEWALS_PILOT=on` and no `RENEWALS_HOLDOUT_PERCENT`,
+  the percent is 20 (`settings.PILOT_HOLDOUT_PERCENT`): decision 1 of the platform's metrics (accepted
+  6 December 2026), a 20% hold-out with one rule for both channels, and the same one in five as the
+  synthetic pilot report (`app.pilot.HOLDOUT_SHARE`). The rule is unchanged, so the events say
+  `key-mod100.v1:h20`. A percent that is set still wins: `0` keeps no hold-out (the customer has not
+  agreed to one yet), another value is the share the customer agreed. Because the rule compares the same
+  number with the percent, a larger share only adds policies to the hold-out, never swaps them.
 * A policy in the hold-out group gets no reminder. The reminder gate (`reminders.blocked`) says so,
   the console shows the reason, and the send itself (`reminders.deliver`) refuses.
 * The group is stored once, at import, in `hd_renewal_facts`, and does not move when the percent
@@ -256,6 +267,81 @@ Before this change the product had no real hold-out group (the pilot page shows 
 Limits to know: an owner in the hold-out group who writes in first is still answered. Policies
 imported while events were off, or for a tenant with no hash secret, have no group and are treated as
 before. Switching `HD_EVENTS` off stops the hold-out being enforced.
+
+## Renewals made outside Ria: the outcome feed (RR-155)
+
+The comparison with the hold-out group needs the outcome of every due policy, including those renewed
+by the customer's own process: every renewal in the hold-out group and some in the Ria group. Only the
+customer's system knows them. The customer sends a CSV file; the console imports it, and every renewal
+it lists is relayed once as `renewal.completed` with `closed_by` `customer_process`.
+
+* **Where:** the console's Pilot report tab, panel "Renewals made outside Ria (outcome feed)": choose
+  the file, then Import. Underneath, `POST /api/console/outcome-feed` takes the file itself as the body
+  (`Content-Type: text/csv`, at most 5 MB, 50,000 rows) and answers the report. It is the one route
+  the app's 64 KB body cap lets past 64 KB (`BodyLimitMiddleware` in `app/security.py`, wired in
+  `app/main.py`); its body is counted as it arrives, and the sign-in gate answers before any of it is
+  read. It needs an operator while console sign-in is on (`app/auth/roles.py`), and the console's access
+  code while it is off, like every console route. `GET /api/console/outcome-feed/sample.csv` downloads the sample.
+* **Code:** `app/hd_events/outside_feed.py` (reading, matching and relaying), `app/api/outcome_feed.py`
+  (the routes), `web/js/outcome-feed.js` (the panel).
+* **Sample:** `app/data/outcome_feed_sample.csv`, synthetic, on the demo book: five renewals that are
+  relayed, one the demo book shows as issued on WhatsApp (already completed, not counted again), one
+  policy that is not in the book and one row with a date that cannot be read. The file's dates were
+  written for 25 November 2026 (18 to 23 November); a download moves them by the days since
+  (`outside_feed.sample_for_today`), as the demo book's end dates move with today, so the import keeps
+  showing every outcome.
+
+### The columns (provisional)
+
+**No customer feed has been seen yet. These columns were chosen here and are provisional.** When a
+real feed arrives, map its names in `outside_feed.COLUMN_ALIASES` (or change the reading there). The
+first line names the columns, in any order; names are read without regard to case, spaces or hyphens.
+Other columns are ignored and named in the report.
+
+| Column | Needed | Meaning |
+|---|---|---|
+| `policy_number` | one of these two | The number of the policy that was up for renewal (`policy.policy_number` in the imported record), so the same `policy_key` is made. Matched after trimming, in capitals, with spaces and hyphens removed. Also read from `policy_no`. |
+| `renewal_ref` | | The platform renewal reference (`V2-RNW-000023`). Needed when one policy number is in the book twice. When both are given they must name the same renewal. Also read from `renewal_id`, `renewal_reference`. |
+| `renewed_on` | yes | When the renewal was made: a date (`2026-11-21`, taken as the end of that day, 23:59:59 India time, or now when it is today; see "Same-day order") or a date and time (no offset means India time). Not in the future, and at most 400 days from the policy's end date. Sent as `completed_at`. Also read from `renewed_at`. A `renewal_date` column is not taken: in broker exports it usually means the day a policy falls due, and a due list must not be read as renewals made. |
+| `basis` | no | `issued` (the default) or `paid`. |
+| `payment_confirmed_by` | no | `gateway`, `insurer` or `staff`. Left out of the event when empty. |
+| `person_involved` | no | `yes` or `no` (also `true`/`false`, `1`/`0`). Empty means `yes`: the strict reading, since a renewal by the customer's own process is normally staff work. |
+
+### What happens to each row
+
+| Outcome | When |
+|---|---|
+| `recorded` | The renewal was relayed: one `renewal.completed` is in the outbox, and `hd_renewal_facts.completed_by` is `customer_process`. |
+| `already_completed` | The renewal is already known to be completed: issued here (a stored policy, or the state `issued`), paid through Ria's gateway with the policy not issued yet (the sale is Ria's; `renewal.completed` `whatsapp` is sent when the policy is issued here), relayed by an earlier feed (also one running at the same time), or recorded here as closed on a call (`voice`; nothing records that today, so a Voice close is not caught). Nothing is stored. So importing the same file twice, or a file that repeats a renewal, counts nothing twice. |
+| `not_in_book` | No renewal in this tenant's book has that policy number or reference. |
+| `invalid` | The row cannot be read. The report names the line, the column and the problem, never the value. The row is skipped and the others go on. |
+| `not_recorded` | Events are off, the tenant has no hash secret, or the row could not be written (the log says why; the row can be imported again later). |
+
+A file that cannot be read at all (empty, not UTF-8, an open quote, no `renewed_on` column, too large)
+is refused whole with 422 (413 when too large) and nothing is imported.
+
+The report also counts the recorded renewals by group (`ria`, `holdout`, or `none` for a renewal that
+was imported while events were off). The hold-out group is not special: its renewals are relayed like
+any other, and they still get no reminder. One `outcome_feed_imported` audit row holds the counts,
+never a row of the file.
+
+**Nothing waits for the collector.** A row only writes the outbox, in its own transaction; the
+background sender sends it later. A collector that is down, slow or refusing changes nothing in the
+import. **Off means off:** with `HD_EVENTS` off the file is still read and matched to the book, so a
+feed can be tried out, but nothing is written: a good row is `not_recorded` (or `already_completed` when it was issued here).
+
+**Same-day order.** The collector credits a policy to its earliest `renewal.completed`. A feed row
+with only a date is therefore taken as the end of that day, so a WhatsApp or Voice close made the same
+day comes first. This is a guard, not a full answer: a Voice close is not known here (nothing calls
+`record_outside_renewal` with `voice`), so if the feed lists it with a date and time earlier than the
+call, or a date before the call's day, the collector credits `customer_process`. Either the collector
+should let a Ria channel win when one policy has both, or Ria Voice should tell this product about its
+closures (see "Questions for the platform").
+
+**What the import does not do.** It does not close the renewal or stop its reminders: a renewal the
+feed lists stays in its state in the console, and the scheduler can still remind an owner in the Ria
+group who renewed elsewhere. Closing it would end the case (`case.finished`) as if this product had
+handled it. Whether the feed should also stop reminders is a question for the product owner.
 
 ## How events are sent
 
@@ -314,7 +400,9 @@ meet a migration from another branch.
 * The background sender runs in the web process only, not in `python -m app.runtime worker`. On a
   host that stops the process between requests (Cloud Run without always-on CPU) sending waits until
   the process runs again. This was not tried on a hosted deployment; no hosted setting was changed.
-* `record_outside_renewal` is tested directly, but no feed calls it (see `renewal.completed`).
+* The outcome feed was tested with the synthetic sample and test files only. No customer feed has been
+  seen: its columns, date formats, size and how often it comes are unknown, so the columns above are
+  provisional.
 * The hold-out rule was checked for the split it makes and for refusing reminders; whether its groups
   are balanced enough for the dashboard's comparison was not studied.
 * Add-on campaign rows (the Section II campaign writes its own renewal rows) get no
@@ -328,3 +416,7 @@ meet a migration from another branch.
 3. Should a renewal the owner says is "renewed already" be relayed as `renewal.completed` with
    `customer_process`? Today it is `renewal.closed` with `renewed_elsewhere`, because the product has
    no confirmation of that renewal.
+4. When one policy has `renewal.completed` from a Ria channel (`whatsapp` or `voice`) and from
+   `customer_process`, should the Ria channel win whatever the order? The customer's feed can list
+   renewals Ria made (it is the customer's record of every renewal), and this product cannot see Ria
+   Voice's closures.
