@@ -5,6 +5,7 @@ Every planted value below is synthetic. Key-shaped strings are built at run time
 
 from __future__ import annotations
 
+import gc
 import io
 import json
 import logging
@@ -229,9 +230,20 @@ LONG_INPUTS = [
 
 @pytest.mark.parametrize("text", LONG_INPUTS, ids=range(len(LONG_INPUTS)))
 def test_redact_takes_linear_time_on_long_digit_runs(text):
-    started = time.perf_counter()
-    logsetup.redact(text)
-    assert time.perf_counter() - started < 0.1
+    # Best of a few calls with the garbage collector paused: one un-warmed call late in a long CI run can overshoot on a
+    # busy runner. A quadratic pattern still takes seconds on these inputs, so the 0.1 s limit keeps its meaning.
+    gc_was_on = gc.isenabled()
+    gc.disable()
+    try:
+        best = float("inf")
+        for _ in range(5):
+            started = time.perf_counter()
+            logsetup.redact(text)
+            best = min(best, time.perf_counter() - started)
+    finally:
+        if gc_was_on:
+            gc.enable()
+    assert best < 0.1
 
 
 def test_a_long_id_through_the_logger_is_fast(capture):
