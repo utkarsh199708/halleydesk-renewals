@@ -519,3 +519,16 @@ async def test_the_pay_page_for_a_renewal_no_longer_waiting_does_not_say_closed(
     page = client.get(urlparse(get_provider().create_link(payment["id"])).path)
     assert page.status_code == 200 and "Already paid" in page.text
     assert "closed" not in page.text and "no longer waiting for this payment" in page.text
+
+
+def test_the_start_up_pass_leaves_the_seeded_demo_book_alone(conn) -> None:
+    """The pass runs at every start-up of the demo: on the seeded book (two cast members paid and issued through the
+    engine, one waiting for a payment) it finds nothing to finish and writes nothing."""
+    from app import seed
+    from app.engine import payment_resume
+
+    seed.seed_if_empty()
+    counts = "SELECT (SELECT COUNT(*) FROM messages), (SELECT COUNT(*) FROM audit_log), (SELECT COUNT(*) FROM policies)"
+    before = tuple(conn.execute(counts).fetchone())
+    assert payment_resume.run_start_up_pass() == {"finished": 0, "announced": 0}
+    assert tuple(conn.execute(counts).fetchone()) == before

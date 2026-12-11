@@ -1031,8 +1031,8 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             # One transaction: paid, the policy, issued. Committed before any message goes out (R-13).
             # Who holds the conversation is read in the same transaction, so a hand-back either
             # comes before it (and the policy is issued here) or after it (and ``release`` issues it).
-            if state.get_state(conn, renewal_id) != current:  # RR-333: another delivery of this event finished it
-                return "already issued"
+            if state.get_state(conn, renewal_id) != current:  # RR-333: another delivery of this event got here first
+                return "nothing to do"
             state.transition(conn, renewal_id, "paid", "payment_provider")
             renewal = _require(conn, renewal_id)
             if renewal["handled_by"] == "operator":
