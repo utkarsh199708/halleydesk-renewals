@@ -390,6 +390,25 @@ def test_a_retry_due_in_quiet_hours_waits_for_the_morning(conn, make_renewal, mo
     assert tick().sent == [(renewal["id"], 1)]
 
 
+def test_a_retry_set_for_after_quiet_hours_keeps_its_own_time(conn, make_renewal, monkeypatch) -> None:
+    """Quiet hours that end before the retry is due do not bring it forward: the spacing holds."""
+    monkeypatch.setenv("RENEWALS_SCHEDULER", "on")
+    monkeypatch.setenv("RENEWALS_QUIET_HOURS", "10:01-10:02")
+    renewal = make_renewal()
+    outage = Outage(monkeypatch)
+    tick()
+    (held,) = queue_rows(conn, renewal["id"])
+    clock.set_fixed(datetime(2026, 11, 25, 10, 1, 30, tzinfo=clock.IST))
+    assert tick().quiet is True
+    (still,) = queue_rows(conn, renewal["id"])
+    assert still["release_at"] == held["release_at"] and clock.parse(still["release_at"]) > at(25, 10, 2)
+    outage.down = False
+    clock.set_fixed(at(25, 10, 3))
+    assert tick().sent == [] and outage.calls == 1
+    clock.set_fixed(clock.parse(held["release_at"]))
+    assert tick().sent == [(renewal["id"], 1)]
+
+
 def test_a_retry_is_dropped_when_the_owner_replied_meanwhile(conn, make_renewal, monkeypatch) -> None:
     import asyncio
 

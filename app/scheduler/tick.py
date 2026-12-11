@@ -165,6 +165,8 @@ def _release_queue(conn: sqlite3.Connection, now: datetime, result: TickResult) 
         release = settings.quiet_hours_end(now)
         for item in held:  # not released in time (the process was down): it waits for the next end
             if release is not None and item["release_at"] != clock.iso(release):
+                if not queue.retry_due(item, release):
+                    continue  # a retry set for after quiet hours end keeps its own, later time
                 queue.postpone(conn, item["id"], release)
         return
     for item in held:
