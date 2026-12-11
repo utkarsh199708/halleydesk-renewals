@@ -53,7 +53,7 @@ from app.channel.simulator import WINDOW_CLOSED_REASON, _window_open
 from app.channel.templates import TEMPLATE_META
 from app.db import to_json, transaction
 from app.interfaces import ChannelLimitError, ChannelRefused
-from app.models import MAX_OWNER_TEXT, InboundMessage, OutboundMessage
+from app.models import MAX_OWNER_TEXT, QUALIFIED_ROLES, InboundMessage, OutboundMessage
 
 __all__ = [
     "CHANNEL_ENV",
@@ -432,11 +432,13 @@ _ISSUED_AFTER_RECEIPT = "Your policy is issued. {{3}}, policy number {{4}}, vali
 _ISSUED_TAIL_AFTER_RECEIPT = "\nRenewed through {{7}}. Reply here any time if you need help."
 # RR-138: the combined message names the qualified person on its own line, as the separate policy message does.
 _PERSON_LINE = "\n{{7}}"
-_PERSON_PATTERN = {7: r"Qualified person \([^)\n]+\): [^\n]+"}
+# Exactly what posp_line prints: a known role, a name, and "ID" with the registration id. Nothing else fits.
+_PERSON_REGEX = r"Qualified person \((?:" + "|".join(QUALIFIED_ROLES) + r")\): [^\n]+, ID [^\n]+"
+_PERSON_PATTERN = {7: _PERSON_REGEX}
 _ISSUED_TAIL_AFTER_PERSON = "\nRenewed through {{8}}. Reply here any time if you need help."
 # The separate policy message with the same line, for the fallback when the combined message is refused.
 _ISSUED_PERSON_LINE = "\n{{5}}"
-_ISSUED_PERSON_PATTERN = {5: r"Qualified person \([^)\n]+\): [^\n]+"}
+_ISSUED_PERSON_PATTERN = {5: _PERSON_REGEX}
 _ISSUED_TAIL_AFTER_ISSUED_PERSON = "\nRenewed through {{6}}. Reply here any time if you need help."
 _PERSON_PARAMS = (("qualified person line", "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001"), _P_DEALER)
 

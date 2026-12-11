@@ -200,6 +200,7 @@ def variables_of(name: str, style: str, cases: list[tuple[str, dict]]) -> list[s
         ("policy number", dict(params={"policy_number": "PROBE-NUMBER"})),
         ("policy period start", dict(params={"period_start": date(2030, 1, 1)})),
         ("policy period end", dict(params={"period_end": date(2031, 1, 1)})),
+        ("qualified person line", dict(params={"person_line": "Qualified person (POSP): Probe Person, ID PROBE-0001"})),
         ("policy document link", dict(params={"document_url": "https://example.com/probe.pdf"})),
         ("document file name", dict(params={"document_url": "https://example.com/probe.pdf", "document_name": "probe.pdf"})),
         ("payment link", dict(params={"pay_url": "https://example.com/probe"})),
