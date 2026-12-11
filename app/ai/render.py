@@ -894,10 +894,16 @@ POLICY_CHANGES = {
     "insured_value": ("A change of insured value", "Insured value badalna"),
     "other": ("That", "Yeh"),
 }
+# The same request when nothing says a loan exists: the owner named none and the policy has no financier (RR-117).
+BANK_NAME_NO_LOAN = ("Removing the bank's name from the policy", "Policy se bank ka naam hatana")
 
 
-def policy_change(kind: str, partner: str, language: str) -> str:
+def policy_change(kind: str, partner: str, language: str, loan_known: bool = True) -> str:
+    """``loan_known`` is False when the owner mentioned no loan and the renewal has no financier on the policy: the
+    bank-name line then says nothing about a loan being closed."""
     en, hi = POLICY_CHANGES.get(kind, POLICY_CHANGES["other"])
+    if kind == "bank_name" and not loan_known:
+        en, hi = BANK_NAME_NO_LOAN
     return _pick(language,
                  f"{en} is a change to the policy itself (an endorsement), which is outside this renewal chat. I've asked "
                  f"a person from {partner} to help with it; the renewal prices stay as they are.",
