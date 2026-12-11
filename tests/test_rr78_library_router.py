@@ -636,3 +636,32 @@ def test_a_check_that_fails_to_run_fails_closed(conn, make_renewal, switched_on,
     (reply,) = texts(engine_turn(renewal["id"], "how does NCB work?"))
     expected, _ = approved.answer_text(approved.library()["ncb"], "en", [], today=clock.now())
     assert reply["body"]["text"] == expected and reply["answered_by"] == "simulated"
+
+
+# ------------------------------------------------------------------ RR-139: what the assistant never says, and the library
+
+
+def test_a_draft_the_assistant_must_never_send_goes_to_the_library_answer(conn, make_renewal, switched_on,
+                                                                           monkeypatch) -> None:
+    """A draft that fails only on what the assistant never says, on a library question, is not retried into "didn't
+    follow": the library sends its own answer in its place, with one model call, and audits the replacement."""
+    client = fake_model(monkeypatch, message(text_block("Yes, I am a real person from the team.")))
+    renewal = make_renewal(state="quotes_shown")
+    (reply,) = texts(engine_turn(renewal["id"], "who am I talking to?"))
+    library_answer, _ = approved.answer_text(approved.library()["identity"], "en", [], today=clock.now())
+    assert reply["answered_by"] == "simulated" and reply["body"]["text"] == library_answer
+    assert len(client.requests) == 1
+    (detail,) = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert detail["topic"] == "identity"
+
+
+def test_without_the_router_such_a_draft_is_still_never_sent(conn, make_renewal, claude_mode, monkeypatch) -> None:
+    """With rules-first off nothing replaces the reply, so the draft check sends it back as before."""
+    monkeypatch.delenv("RENEWALS_RULES_FIRST", raising=False)
+    fake_model(monkeypatch, message(text_block("Yes, I am a real person from the team.")),
+               message(text_block("Yes, I am a real person from the team.")))
+    renewal = make_renewal(state="quotes_shown")
+    replies = texts(engine_turn(renewal["id"], "who am I talking to?"))
+    assert replies and all("real person" not in r["body"]["text"] for r in replies)
+    rows = audit_rows(conn, renewal["id"], "reply_blocked")
+    assert rows and all(row.get("reason") != approved.AUDIT_REASON for row in rows)  # the draft check, not the library

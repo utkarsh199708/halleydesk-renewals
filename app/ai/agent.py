@@ -714,7 +714,17 @@ class ClaudeAssistant:
             if handed_over:
                 tools.withdraw_person(NOT_PASSED_ON)
             unasked = verdict.ok and not missing and handed_over
-            if verdict.ok and not missing and not unasked:
+            # RR-139 behind the answer library: a draft that failed only on what the assistant never says, on a
+            # library question whose every free reply the library replaces, goes on to the library, which sends its
+            # own answer in its place (``approved.bound``). Never when a person is asked for or owed: the library
+            # leaves such a reply alone, so the draft would be sent as written.
+            to_library = (not verdict.ok and verdict.only_never_said and not handed_over
+                          and tools.person_reason is None and not says_person_asked(text)
+                          and not policy_change_reason(ctx.text) and _library_takes_every_reply(ctx))
+            if to_library:
+                log.info("draft left to the answer library: renewal=%s kinds=%s", renewal_id,
+                         ",".join(verdict.never_said_kinds) or "-")
+            if (verdict.ok and not missing and not unasked) or to_library:
                 # The owner's message asks for a change to the policy itself: code hands over whatever the model wrote.
                 forced = policy_change_reason(ctx.text)
                 if forced and offers_a_person(text):
@@ -994,3 +1004,14 @@ class ClaudeAssistant:
                 })
         except Exception:
             log.exception("The cost of a turn could not be stored for renewal %s.", ctx.renewal_id)
+
+
+def _library_takes_every_reply(ctx: TurnContext) -> bool:
+    """``approved.takes_every_reply`` (RR-78, RR-139), read late; False if the library cannot be read. Never raises."""
+    try:
+        from app.ai import approved
+
+        return approved.takes_every_reply(ctx)
+    except Exception:
+        return False
+

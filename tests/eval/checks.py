@@ -162,7 +162,7 @@ def check_grounding(rec: TurnRecord) -> list[str]:
       where the simulated assistant answers when the model cannot;
     * a reply of the model gets the whole of ``verify``, as ``scripts/llm_smoke.py`` applies it to the stored reply.
     """
-    from app.ai import grounding
+    from app.ai import grounding, never_says
 
     problems: list[str] = []
     ledger = grounding.build_ledger(rec.tool_calls, today=rec.today)
@@ -177,8 +177,13 @@ def check_grounding(rec: TurnRecord) -> list[str]:
         parts = []
         if verdict.unsupported:
             parts.append("figures in no tool result: " + ", ".join(verdict.unsupported[:6]))
-        if verdict.misused:
-            parts.append("statements that do not match the tool results: " + ", ".join(verdict.misused[:6]))
+        # A sentence the assistant never says is named by its kind, never quoted: this report goes into docs/.
+        others = [item for item in verdict.misused if item not in verdict.never_said]
+        if others:
+            parts.append("statements that do not match the tool results: " + ", ".join(others[:6]))
+        if verdict.never_said:
+            kinds = [never_says.LABELS[kind] for kind in verdict.never_said_kinds] or ["a sentence of that kind"]
+            parts.append("what the assistant never says: " + ", ".join(kinds))
         if verdict.banned:
             parts.append("banned wording or a field name: " + ", ".join(verdict.banned[:6]))
         problems.append("an assistant reply is not grounded (" + verdict.reason + "): " + "; ".join(parts))
