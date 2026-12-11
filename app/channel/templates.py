@@ -270,6 +270,9 @@ def _ncb_countdown_line(facts: _Facts, params: Mapping[str, Any], *, marketing: 
     return f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry."
 
 
+NO_NCB_LAPSE_FACT = "After the end date the car is not insured."
+
+
 def _renewal_last_week_marketing(facts: _Facts, **params: Any) -> OutboundMessage:
     days_left = int(params.get("days_left", facts.days_left))
     lines = [
@@ -357,6 +360,9 @@ def _renewal_last_week(facts: _Facts, **params: Any) -> OutboundMessage:
         lines.append(
             f"No Claim Bonus is kept only if the policy is renewed within {_plural(grace, 'day')} of expiry."
         )
+    else:
+        # RR-142 / PRD 4.3 step 3, "one fact: what a lapse means": true for an owner with no bonus to keep.
+        lines.append(NO_NCB_LAPSE_FACT)
     lines.append(STOP_LINE)
     return _reminder("renewal_last_week", "\n".join(lines))
 

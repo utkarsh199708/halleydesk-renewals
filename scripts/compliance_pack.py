@@ -68,6 +68,11 @@ def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
             ("7 days before", {"days_left": 7}),
             ("1 day before", {"days_left": 1}),
             ("on the end date (0 days)", {"days_left": 0}),
+            ("7 days before, No Claim Bonus already lost", {"days_left": 7, "ncb_percent": 0, "ncb_already_lost": True}),
+            ("7 days before, bonus can still be kept (countdown with rupee value)",
+             {"days_left": 7, "ncb_percent": 25, "days_left_for_bonus": 12, "ncb_rupees_at_stake": 3500}),
+            ("7 days before, bonus can still be kept (countdown, no rupee value)",
+             {"days_left": 7, "ncb_percent": 25, "days_left_for_bonus": 12, "ncb_rupees_at_stake": 0}),
         ],
         "renewal_lapsed": [
             (f"{LAPSE_DAYS} days after, with a No Claim Bonus on record", {"days_left_for_bonus": grace - LAPSE_DAYS}),
