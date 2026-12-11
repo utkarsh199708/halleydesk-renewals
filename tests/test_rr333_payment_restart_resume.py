@@ -477,10 +477,12 @@ async def test_check_again_on_a_paid_payment_never_says_i_do_not_see_a_payment(c
 async def test_i_have_paid_in_hinglish_on_a_paid_payment_says_it_is_confirmed(conn, pending) -> None:
     renewal_id, payment = await pending()
     _commit_without_the_engine(*_signed(payment))
-    replies = await handle_inbound(renewal_id, InboundMessage(kind="text", text="maine payment kar diya hai"),
+    replies = await handle_inbound(renewal_id, InboundMessage(kind="text", text="payment ho gaya"),
                                    assistant=StubAssistant())
     texts = " ".join(str(item["body"].get("text", "")) for item in replies)
-    assert "nahi dikh raha" not in texts and "confirm" in texts
+    from app.engine import cards
+
+    assert cards.text_for("pay.not_seen", "hinglish") not in texts and "confirm" in texts
 
 
 async def test_i_have_paid_on_an_unpaid_link_still_says_it_is_not_seen(conn, pending) -> None:
