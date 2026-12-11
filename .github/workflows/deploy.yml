@@ -36,6 +36,8 @@ env:
 
 jobs:
   deploy:
+    # Only main is ever deployed, even when someone starts a run by hand on another branch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
