@@ -96,8 +96,15 @@ An owner can pay the next day, and a person can reply the next day. So the messa
 |---|---|---|
 | `payment_received` | The payment provider confirms payment | always `template` |
 | `policy_issued` | The policy is issued (document attached, **Report a claim** button) | always `template` |
+| `payment_received_policy_issued` | The payment is confirmed and the policy is issued in the same minute: the receipt and the policy message as one message, with the document and **Report a claim** button (RR-96) | always `template` |
+| `payment_received_no_policy` | A payment is confirmed after its renewal was closed: a receipt that says no policy has been issued and a person will contact the owner (RR-104) | always `template` |
+| `payment_received_hold_ended` | A payment is confirmed after its price hold ended: a receipt that says no policy has been issued and a person will contact the owner (RR-105) | always `template` |
 | `payment_failed` | The payment provider reports a failure (link button to try again) | always `template` |
 | `person_followup` | A person replies from the console and the window is closed | `template`; the person's own text is not sent, and the console says so |
+
+The reminder templates also carry a No Claim Bonus line (RR-169, RR-142): a countdown of the days left to keep the bonus, with the rupee stake when it is known, while the bonus can still be kept; the grace-period wording when no countdown is set; and no bonus line when the owner has no bonus or it is already lost. `section_ii_offer` (the mid-term Section II offer, RR-168) is a further template in the code.
+
+After the policy message, the assistant offers a one-tap rating list, once: "How was getting your policy sorted today? Tap a rating from 1 (poor) to 5 (great)." with rows 1 to 5 (`app/engine/self_service.py`). It is a session message, not a template. It is on by default and off with `RENEWALS_OFFER_RATING=0`; typing "rate" shows it at any time; one rating is kept per renewal and a later one replaces it.
 
 A refused or failed send never undoes or interrupts a confirmed payment: the payment and the policy are committed first, each message is sent afterwards, and a refusal is caught, audited and shown on the console (rule R-13).
 
@@ -630,15 +637,15 @@ Each of these is another path that can break live. They are built only after thr
 | Item | Was | Now |
 |---|---|---|
 | WhatsApp Cloud API payload mapping (`whatsapp_cloud.py`) | FR-38 | Later. `docs/whatsapp-go-live.md` stays. |
-| CSV export of the book and the audit trail | FR-48 | Later. |
-| Sending a reminder to a selection of rows | Part of FR-39 | Later. One row at a time. |
+| CSV export of the book and the audit trail | FR-48 | Built: `GET /api/console/renewals.csv` and `/audit.csv`. |
+| Sending a reminder to a selection of rows | Part of FR-39 | Built: up to 25 ticked rows, each through the same gate (`POST /api/console/reminders/bulk`). |
 | Opting back in with START | Part of FR-32 | Built (section 4.8): START restores the messages, audited and pushed to v2.0. |
 | Three snooze choices | Part of FR-5 | Built: 3 days, 7 days, a day before it ends. |
-| Re-pricing when a price hold ends | FR-14 | The hold is 7 days; an expired tap gets a fixed line. |
+| Re-pricing when a price hold ends | FR-14 | Built for the price cards: a Choose, Compare or See all tap after the 7-day hold gets today's prices. An expired payment link still goes to a person (section 4.9). |
 | "Help me choose" asking a question and re-sorting three ways | FR-31 | One fixed card. |
 | Change cover for every add-on and third-party-only by taps | FR-15 | One toggle: zero depreciation. |
-| Money-and-timing tiles | Part of FR-45 | Cut. The share renewed before expiry moved into the TAT panel. |
-| Sorting the dealer table | Part of FR-45 | Plain table. |
+| Money-and-timing tiles | Part of FR-45 | Built: the Money and timing panel on the console. |
+| Sorting the dealer table | Part of FR-45 | Built: the dealer table sorts by an allow-listed key. |
 | A queue for messages blocked by quiet hours | Never built | Built (section 4.3): with the scheduler on, held back and released when quiet hours end; with it off, refused with the reason. |
 
 ---

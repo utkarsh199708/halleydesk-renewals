@@ -250,16 +250,14 @@ The console can also accept the Halley Desk shared sign-in. It is off by default
 
 ## What is not in the first build
 
+The console now also has CSV downloads of the book and the audit trail (`GET /api/console/renewals.csv`, `/audit.csv`), a bulk reminder to up to 25 ticked rows (`POST /api/console/reminders/bulk`, each row through the same gate), a sortable dealer table, the money-and-timing tiles, and re-pricing the price cards (Choose, Compare, See all) when a 7-day price hold ends (`app/engine/reprice.py`); an expired payment link still goes to a person ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) item 20). They are no longer on the list below.
+
 Each of these is another path that can break live, so it is built only after three clean rehearsals:
 
 - The WhatsApp Cloud API mapping (`docs/whatsapp-go-live.md` says what it is).
-- CSV export of the book and the audit trail.
-- Sending a reminder to a selection of rows (it is one row at a time).
 - A fourth snooze choice (there are three under Remind me later: 3 days, 7 days, a day before it ends).
-- Re-pricing when a price hold ends (the hold is 7 days; after that a tap gets a fixed line).
 - "Help me choose" asking a question and re-sorting (there is one fixed card).
 - Changing cover by taps for every add-on, or third-party-only (there is one toggle: zero depreciation).
-- The money-and-timing tiles, and sorting the dealer table.
 - A retry worker for a reminder the channel refuses (it is written down and shown on the console).
 
 ## Known limits
