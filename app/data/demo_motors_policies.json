@@ -1,0 +1,136 @@
+{
+  "_about": "Demo Motors sample policies (RR-160). SAMPLE DATA ONLY. The five policies of the shared Demo Motors dataset that appear in Ria Renewals, copied from halleydesk-platform docs/demo-motors/dataset.json (the canonical copy). Read only: nothing in the app writes this file. Expiry is today plus expires_in_days (India time). tests/test_demo_motors_policies.py checks it against the renewals feed.",
+  "dataset_version": "2026-12-11.1",
+  "items": [
+    {
+      "id": "DM01",
+      "policy_number": "DEMO-HDFC_ERGO-2025-100505",
+      "insurer_code": "HDFC_ERGO",
+      "cover_type": "comprehensive",
+      "idv_inr": 4690000,
+      "ncb_percent": 25,
+      "expires_in_days": 20,
+      "customer": {
+        "full_name": "Meera Iyer",
+        "last3_digits": "105"
+      },
+      "vehicle": {
+        "registration_number": "HR26DM0505",
+        "make": "Land Rover",
+        "model": "Range Rover Evoque"
+      },
+      "dealer_code": "DLR-L03",
+      "renewal_id": "V2-RNW-000005",
+      "customer_id": "V2-CUS-000005",
+      "scenario": "luxury_issued",
+      "state_at_reset": "issued",
+      "renewed_policy": {
+        "number_pattern": "DEMO-HDFC_ERGO-{issue_year}-000101",
+        "issued_offset_days": -4,
+        "net_premium_inr": 73054,
+        "total_premium_inr": 86204
+      }
+    },
+    {
+      "id": "DM02",
+      "policy_number": "DEMO-ROYAL_SUNDARAM-2025-101111",
+      "insurer_code": "ROYAL_SUNDARAM",
+      "cover_type": "own_damage",
+      "idv_inr": 1187000,
+      "ncb_percent": 0,
+      "expires_in_days": 16,
+      "customer": {
+        "full_name": "Om Tripathi",
+        "last3_digits": "111"
+      },
+      "vehicle": {
+        "registration_number": "UP32DM1111",
+        "make": "Tata",
+        "model": "Nexon"
+      },
+      "dealer_code": "DLR-G41",
+      "renewal_id": "V2-RNW-000011",
+      "customer_id": "V2-CUS-000011",
+      "scenario": "own_damage_issued",
+      "state_at_reset": "issued",
+      "renewed_policy": {
+        "number_pattern": "DEMO-ROYAL_SUNDARAM-{issue_year}-000101",
+        "issued_offset_days": -3,
+        "net_premium_inr": 15816,
+        "total_premium_inr": 18663
+      }
+    },
+    {
+      "id": "DM03",
+      "policy_number": "DEMO-TATA_AIG-2025-100606",
+      "insurer_code": "TATA_AIG",
+      "cover_type": "comprehensive",
+      "idv_inr": 630000,
+      "ncb_percent": 20,
+      "expires_in_days": 9,
+      "customer": {
+        "full_name": "Dev Prakash",
+        "last3_digits": "106"
+      },
+      "vehicle": {
+        "registration_number": "DL9CDM0606",
+        "make": "Tata",
+        "model": "Punch"
+      },
+      "dealer_code": "DLR-014",
+      "renewal_id": "V2-RNW-000006",
+      "customer_id": "V2-CUS-000006",
+      "scenario": "fail_first_payment",
+      "state_at_reset": "payment_pending",
+      "renewed_policy": null
+    },
+    {
+      "id": "DM04",
+      "policy_number": "DEMO-CHOLA_MS-2025-101212",
+      "insurer_code": "CHOLA_MS",
+      "cover_type": "comprehensive",
+      "idv_inr": 280000,
+      "ncb_percent": 50,
+      "expires_in_days": 10,
+      "customer": {
+        "full_name": "Farah Qureshi",
+        "last3_digits": "112"
+      },
+      "vehicle": {
+        "registration_number": "DL9CDM1212",
+        "make": "Tata",
+        "model": "Tiago"
+      },
+      "dealer_code": "DLR-014",
+      "renewal_id": "V2-RNW-000012",
+      "customer_id": "V2-CUS-000012",
+      "scenario": "closed_sold",
+      "state_at_reset": "closed",
+      "renewed_policy": null
+    },
+    {
+      "id": "DM05",
+      "policy_number": "DEMO-SBI_GENERAL-2025-100707",
+      "insurer_code": "SBI_GENERAL",
+      "cover_type": "comprehensive",
+      "idv_inr": 540000,
+      "ncb_percent": 25,
+      "expires_in_days": 14,
+      "customer": {
+        "full_name": "Isha Sengupta",
+        "last3_digits": "107"
+      },
+      "vehicle": {
+        "registration_number": "MH14DM0707",
+        "make": "Tata",
+        "model": "Punch"
+      },
+      "dealer_code": "DLR-027",
+      "renewal_id": "V2-RNW-000007",
+      "customer_id": "V2-CUS-000007",
+      "scenario": "opted_out",
+      "state_at_reset": "engaged",
+      "renewed_policy": null
+    }
+  ]
+}

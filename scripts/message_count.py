@@ -103,7 +103,7 @@ def _client() -> Any:
 
     from app.main import create_app
 
-    return TestClient(create_app())
+    return TestClient(create_app(), base_url="http://127.0.0.1")  # RR-336: the demo answers only this machine
 
 
 def demo_journey() -> tuple[Counter[str], list[dict[str, Any]]]:
@@ -117,7 +117,7 @@ def demo_journey() -> tuple[Counter[str], list[dict[str, Any]]]:
             response = client.request(method, path, content=body, headers=headers or {})
             return response.status_code, {k.lower(): v for k, v in response.headers.items()}, response.content
 
-    journey = demo_check.Journey(InProcessDemo("http://testserver"), reset=True)
+    journey = demo_check.Journey(InProcessDemo("http://127.0.0.1"), reset=True)
     for title, step in journey.steps():
         step()
     chat = journey.demo.json("GET", f"/api/sim/conversations/{journey.rohan_id}/messages")

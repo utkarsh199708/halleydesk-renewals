@@ -1099,8 +1099,19 @@ function drawNextReminder(data) {
       will_be_dropped: `${step} is queued but will be dropped when the scheduler next runs: ${queued.drop_reason || "it is no longer owed"}.`,
       paused: `${step} is queued, but a stop condition has paused the scheduler, so nothing goes out until it is reviewed.`,
       overdue: `${step} is queued. Its time (${at}) has passed and it goes out when the scheduler next runs, if it is still owed.`,
+      retrying: `${step} is waiting for a retry: the channel did not take it. It is tried again at ${when}, if it is still owed.`,
     };
     children.push(make("p", "msg-warn", words[queued.state] || `A reminder (step ${queued.step}) is queued.`));
+    if (queued.retry) {
+      const retry = queued.retry;
+      children.push(
+        make(
+          "p",
+          "muted",
+          `Try ${retry.tries} of ${retry.max_tries} failed: ${retry.last_reason} After try ${retry.max_tries} it is dropped with its last reason.`,
+        ),
+      );
+    }
   }
   if (!data.contactable && data.reason) {
     children.push(make("p", "msg-warn", `No reminder can be sent now: ${data.reason}`));

@@ -9,7 +9,8 @@ It is rules and a clock. No model is called anywhere in this package.
 * ``Runner`` calls ``tick()`` every RENEWALS_SCHEDULER_INTERVAL_SECONDS inside the web process. The
   web app starts it only when RENEWALS_SCHEDULER is on. It is off by default, so the demo never
   sends a message that nobody pressed a button for.
-* ``queue`` is the table ``reminder_queue``: what quiet hours held back, and what became of it.
+* ``queue`` is the table ``reminder_queue``: what quiet hours held back, what waits for a retry after a
+  passing channel refusal (RR-334), and what became of it.
 * ``due`` is the arithmetic: when a step is due, and whether its day has been dealt with.
 
 Everything the scheduler knows is in the database (``renewals.reminders_sent`` and

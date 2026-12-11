@@ -15,11 +15,15 @@ On request:
                       database: nothing is seeded or imported on start-up;
 * ``renewal_record``  ``renewal_record(**overrides)`` gives a complete RenewalDue as a dict;
 * ``make_renewal``    ``make_renewal(**overrides)`` inserts a renewal and returns its row as a dict.
+
+Every TestClient addresses ``http://127.0.0.1`` (``LOCAL_BASE_URL``), not Starlette's ``http://testserver``: with no
+access code the demo answers only this machine's Host (RR-336), and the product does not allow ``testserver``.
 """
 
 from __future__ import annotations
 
 import copy
+import functools
 import itertools
 import os
 from datetime import datetime, timedelta
@@ -33,6 +37,25 @@ from app import clock, db
 from app.models import RenewalDue
 
 FIXED_NOW = datetime(2026, 11, 25, 10, 0, 0, tzinfo=clock.IST)
+LOCAL_BASE_URL = "http://127.0.0.1"
+
+
+def _address_this_machine() -> None:
+    """Make ``LOCAL_BASE_URL`` the default base URL of every TestClient made in the tests (RR-336), so a test
+    written with ``TestClient(app)`` sends ``Host: 127.0.0.1`` like a browser on this machine."""
+    real_init = TestClient.__init__
+    if getattr(real_init, "addresses_this_machine", False):
+        return
+
+    @functools.wraps(real_init)
+    def init(self: TestClient, app: Any, base_url: str = LOCAL_BASE_URL, *args: Any, **kwargs: Any) -> None:
+        real_init(self, app, base_url, *args, **kwargs)
+
+    init.addresses_this_machine = True  # type: ignore[attr-defined]
+    TestClient.__init__ = init  # type: ignore[method-assign]
+
+
+_address_this_machine()
 
 _RECORD_SECTIONS = ("renewal_id", "policy", "vehicle", "customer", "dealer", "kyc", "_demo")
 
@@ -92,7 +115,7 @@ def app(_isolated_settings: None) -> Any:
 @pytest.fixture
 def client(app: Any) -> Iterator[TestClient]:
     """A TestClient that has run the app's start-up. Redirects are not followed."""
-    with TestClient(app, follow_redirects=False) as test_client:
+    with TestClient(app, base_url=LOCAL_BASE_URL, follow_redirects=False) as test_client:
         yield test_client
 
 

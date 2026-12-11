@@ -26,6 +26,7 @@ from app.engine.reminders import send_reminder
 from app.interfaces import ChannelLimitError, ChannelRefused
 from app.models import AssistantReply, InboundMessage, MessageMeta, OutboundMessage, PaymentEvent
 from app.payments import get_provider
+from app.policy.posp import posp_line
 
 COMBINED = "payment_received_policy_issued"
 
@@ -196,6 +197,56 @@ async def test_an_instant_issue_sends_one_combined_message_and_no_other_receipt(
     assert row[0]["detail"]["merged"] == ["payment_received", "policy_issued"]
     assert len(audit.list(conn, renewal_id, action="policy_issued")) == 1
     assert dict(conn.execute("SELECT state FROM renewals WHERE id = ?", (renewal_id,)).fetchone())["state"] == "issued"
+
+
+def test_rr138_the_combined_template_with_a_person_line_is_the_receipt_and_the_policy_message_with_that_line(make_renewal) -> None:
+    renewal = make_renewal()
+    line = "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001"
+    figures = dict(insurer="SBI_GENERAL", policy_number="DEMO-SBI_GENERAL-2026-000101", period_start="2026-12-26", period_end="2027-12-25")
+    receipt = templates.render("payment_received", renewal, amount=14948, provider_ref="DEMO-PAY-0A1B2C")
+    issued = templates.render("policy_issued", renewal, **figures, person_line=line)
+    both = templates.render(COMBINED, renewal, amount=14948, provider_ref="DEMO-PAY-0A1B2C", **figures, person_line=line)
+    assert both.text == receipt.text + "\n" + issued.text and line in both.text
+    assert len(both.text) <= MAX_BODY
+    validate(both)
+
+
+async def _pay_and_read_combined(conn, make_renewal) -> tuple[int, str]:
+    renewal_id = await drive_to_payment_pending(conn, make_renewal)
+    sent_before = len(out_messages(conn, renewal_id))
+    await handle_payment_event(paid_event(conn, renewal_id))
+    sent = out_messages(conn, renewal_id)[sent_before:]
+    assert [item["template_name"] for item in sent] == [COMBINED]
+    return renewal_id, sent[0]["body"]["text"]
+
+
+async def test_rr138_the_combined_message_on_the_main_journey_names_the_qualified_person(conn, make_renewal) -> None:
+    """RR-138 (R2-2): the combined message carries the same POSP line the separate policy message does."""
+    _, text = await _pay_and_read_combined(conn, make_renewal)
+    line = "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001"
+    assert text.split("\n").count(line) == 1
+    assert text.split("\n")[2] == line  # receipt, "Your policy is issued...", then the person, as in the separate message
+
+
+async def test_rr138_the_combined_message_is_the_receipt_then_the_separate_policy_message_word_for_word(conn, make_renewal) -> None:
+    """RR-96: no change to what the owner is told, only how many bubbles."""
+    from app.policy.issue import get_policy
+
+    renewal_id, combined = await _pay_and_read_combined(conn, make_renewal)
+    policy = get_policy(conn, conn.execute("SELECT id FROM policies").fetchone()["id"])
+    renewal = dict(conn.execute("SELECT * FROM renewals WHERE id = ?", (renewal_id,)).fetchone())
+    separate = templates.render(
+        "policy_issued", renewal, insurer=policy["insurer_code"], policy_number=policy["policy_number"],
+        period_start=policy["start_date"], period_end=policy["end_date"], document_url="https://x.example/p.pdf",
+        document_name="p.pdf", person_line=posp_line(policy),
+    ).text
+    assert combined.endswith("\n" + separate)
+
+
+async def test_rr138_a_policy_that_names_no_person_gets_no_person_line_in_the_combined_message(conn, make_renewal, monkeypatch) -> None:
+    monkeypatch.setattr(outbound, "posp_line", lambda policy: None)  # send.py reads the person through posp_line
+    _, text = await _pay_and_read_combined(conn, make_renewal)
+    assert "Qualified person" not in text and "Your policy is issued." in text
 
 
 async def test_a_delayed_issue_keeps_both_messages(conn, make_renewal, monkeypatch) -> None:
