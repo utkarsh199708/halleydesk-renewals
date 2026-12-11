@@ -1,8 +1,7 @@
 """RR-127: a Hinglish verb that goes the wrong way ("₹3,548 se badhkar ₹0 ho gaya": the discount "rose" to zero).
 
 The figures were right, the verb was not. ``language.direction_slips`` is the deterministic check: for "<amount> se <verb> <amount>"
-the direction of the verb must be the direction of the two amounts. It is not called by the reply check (``app.ai.grounding`` is another branch's file): the report names the one-line
-hook. Here the check itself and its golden examples are pinned.
+the direction of the verb must be the direction of the two amounts. The reply check calls it (``binding.check``; see test_rr127_direction_wired.py). Here the check itself and its golden examples are pinned.
 """
 
 from __future__ import annotations

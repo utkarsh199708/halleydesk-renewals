@@ -109,7 +109,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from app.ai import figures
+from app.ai import figures, language
 from app.ai.figures import Figure, Ledger, Source
 from app.quotes import catalog
 
@@ -3480,4 +3480,7 @@ def check(text: str | None, ledger: Ledger, pairs: list[tuple[Figure, dict[str, 
             reply.spoken = list(dict.fromkeys(reply.spoken + sentence.insurers))
     for problem in _strangers(text, ledger):
         report(problem)
+    for snippet in language.direction_slips(text):  # RR-127: "₹3,548 se badhkar ₹0" says rose, but the amounts fell
+        report(Problem(snippet, "The verb goes against the two amounts: a verb of rising for a fall, or of falling for a rise. "
+                                "Use a fall verb (ghatkar, kam hokar) when the amount goes down and a rise verb (badhkar) when it goes up."))
     return outcome
