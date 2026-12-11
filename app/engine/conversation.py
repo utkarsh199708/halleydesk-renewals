@@ -403,6 +403,11 @@ reminder message, and Talk to a person, because the owner can reach a person at 
 Stop reminders and the two rows of the confirm card are read before this, by their own rules (PRD 4.8), and a
 Choose row keeps the rule PRD 4.5 gives it (it counts when its row was on a card of this conversation, checked
 by the handler), so the owner can choose from the prices card after Compare or Help me choose."""
+CARD_SENT_TAPS = ("remind_later",)
+"""RR-140: of ``ANY_CARD_TAPS``, the ones that also need a card of this conversation to have offered them
+(``offered_in_conversation``). A renewal that was never sent a card is not acted on, so the Remind me later list
+(with its Sold row) cannot be reached from nothing. Talk to a person stays reachable with no card (PRD 4.1 rule 5):
+a handover changes nothing the owner did not ask for, and the refusal line itself offers it."""
 CHOOSE_PREFIX = "choose:"
 EARLIER_CARD_TAPS = ("see_options", "compare", "see_all", "help_me_choose")
 """Taps that only show prices or a comparison. Like a Choose row, each counts when it was on any card this
@@ -684,7 +689,9 @@ def _before_the_assistant(
             outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=offer))
         elif must_be_on_last_card(renewal, inbound) and not tap_on_last_card(conn, renewal_id, inbound, inbound_id):
             _refuse_tap(conn, renewal, inbound, "not on the last card")
-        elif inbound.id in EARLIER_CARD_TAPS and not offered_in_conversation(conn, renewal_id, inbound.id, inbound_id):
+        elif (inbound.id in EARLIER_CARD_TAPS or inbound.id in CARD_SENT_TAPS) and not offered_in_conversation(
+            conn, renewal_id, inbound.id, inbound_id
+        ):
             _refuse_tap(conn, renewal, inbound, "never offered in this conversation")
         else:
             handler(conn, renewal_id, str(inbound.id))
