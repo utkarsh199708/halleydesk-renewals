@@ -566,6 +566,10 @@ _BARE_OBJECT = re.compile(
 _INSTRUCTION_ON_IT = re.compile(rf"\b{_CHANGE_STEM}\s+(?:it|that|this|them|the\s+same)\b", re.I)
 
 
+# The owner's own words about a loan, so the bank-name reply may say a loan is closed (RR-117).
+LOAN_MENTION = re.compile(r"\b(loan|hypothecation|financier|lender|emi)\b", re.I)
+
+
 def policy_change_reason(text: str | None) -> str | None:
     """The handoff reason when the owner's message ASKS FOR a change to the policy itself (the bank's
     name, an endorsement, an address or name, a refund, a cancellation), else None. PRD 4.8 makes such
@@ -761,6 +765,9 @@ class SimulatedAssistant:
             self._misses.pop(ctx.renewal_id, None)
             return reply
 
+        # "After a loan is closed" is said only when the owner mentioned a loan or the policy has a financier (RR-117).
+        loan_known = bool(LOAN_MENTION.search(text) or renewal.get("financier_on_policy"))
+
         # People and safety first: they never wait behind a price answer.
         if consent.wants_person(text) or PERSON.search(text):
             handoff(HANDOFF_ASKED)
@@ -780,7 +787,7 @@ class SimulatedAssistant:
             if forced:
                 handoff(forced)
                 kind = "bank_name" if forced == HANDOFF_BANK else "loan" if forced == HANDOFF_LOAN else "other"
-                return understood(render.policy_change(kind, partner, language))
+                return understood(render.policy_change(kind, partner, language, loan_known=loan_known))
         refused = bool(_REFUSAL.search(text))
 
         def asked_about(pattern: re.Pattern[str]) -> bool:
@@ -798,7 +805,8 @@ class SimulatedAssistant:
                 return understood(render.outside_renewal(partner, language))
             removal = bool(BANK_REMOVAL.search(live_text or text))
             handoff(HANDOFF_BANK if removal else HANDOFF_LOAN)
-            return understood(render.policy_change("bank_name" if removal else "loan", partner, language))
+            return understood(render.policy_change("bank_name" if removal else "loan", partner, language,
+                                                   loan_known=loan_known))
         if asked_about(IDV_CHANGE):
             handoff(HANDOFF_IDV)
             return understood(render.policy_change("insured_value", partner, language))

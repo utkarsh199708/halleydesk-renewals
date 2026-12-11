@@ -66,6 +66,10 @@ def _error_body(code: int, message: str) -> dict[str, Any]:
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "MockCloudAPI/1"
+    # Keep-alive, so on a normal answer the client closes first and the TIME_WAIT stays on its side: on Windows the
+    # port is held exclusively (RR-143) and a TIME_WAIT on it would keep it taken for minutes ("drop" and malformed
+    # requests still close from here; the port scan skips a port held that way). Every answer has a Content-Length.
+    protocol_version = "HTTP/1.1"
     state: _State  # set on the subclass made per server
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the base class names it
@@ -270,14 +274,57 @@ class MockCloudServer:
         self.stop()
 
 
+class _ExclusiveServer(ThreadingHTTPServer):
+    """A loopback server that owns its port alone (RR-143; the same rule as the v2 contract stub's, RR-19).
+
+    ``HTTPServer`` sets SO_REUSEADDR. On Windows that lets a second process bind a port that is already
+    listening, so two pytest processes' mocks shared 4650 and one received the other's requests (finding
+    R2-9). There reuse is off and the port is claimed with SO_EXCLUSIVEADDRUSE. On POSIX SO_REUSEADDR only
+    lets a port in TIME_WAIT be bound again, so it stays on; SO_REUSEPORT, which would share a listening
+    port, is always off.
+    """
+
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+    allow_reuse_port = False
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        self._open: set[socket.socket] = set()
+        self._open_lock = threading.Lock()
+        super().server_bind()
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        with self._open_lock:
+            self._open.add(request)
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request: Any) -> None:
+        with self._open_lock:
+            self._open.discard(request)
+        super().shutdown_request(request)
+
+    def server_close(self) -> None:
+        """Also end kept-alive connections, so no late request reaches a mock that has stopped."""
+        super().server_close()
+        with self._open_lock:
+            still_open, self._open = list(self._open), set()
+        for request in still_open:
+            try:
+                request.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
 def _bind(port: int, handler: type) -> ThreadingHTTPServer:
     if port:
         if port not in PORT_RANGE:
             raise ValueError(f"The mock binds only ports {PORT_RANGE.start}-{PORT_RANGE.stop - 1}, not {port}.")
-        return ThreadingHTTPServer((HOST, port), handler)
+        return _ExclusiveServer((HOST, port), handler)
     for candidate in PORT_RANGE:
         try:
-            return ThreadingHTTPServer((HOST, candidate), handler)
+            return _ExclusiveServer((HOST, candidate), handler)
         except OSError:
             continue
     raise OSError(f"No free port in {PORT_RANGE.start}-{PORT_RANGE.stop - 1} for the mock.")

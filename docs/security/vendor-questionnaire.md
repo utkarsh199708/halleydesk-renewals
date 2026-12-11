@@ -24,7 +24,7 @@ Answer values: **In place**, **Partly in place**, **Planned**, **TBD**.
 | Q07 | Are links sent to owners tamper-proof and time-limited? | In place | HMAC-SHA256 signed tokens with an expiry, compared in constant time; tokens hold ids, not personal details (`app/security.py`, `sign_token`, `verify_token`; used in `app/api/pay.py`, `app/api/policy.py`) |
 | Q08 | Are inbound provider events authenticated? | Partly in place | Payment events are HMAC-signed and timestamp-checked (`app/payments/provider.py`), against a simulated provider. The messaging webhook signature check is Planned (`docs/whatsapp-go-live.md`) |
 | Q09 | Are security headers set? | In place | nosniff, no-referrer, SAMEORIGIN framing, no-store caching, and a content security policy with hashed inline scripts on every page (`app/security.py`, `SecurityHeadersMiddleware`) |
-| Q10 | Is request size limited? | In place | Bodies over 64 KB are refused (`app/security.py`, `BodyLimitMiddleware`) |
+| Q10 | Is request size limited? | In place | Bodies over 64 KB are refused; the one exception is the console's outcome-feed import, a CSV file of up to 5 MB, whose sign-in check runs before its body is read (`app/security.py`, `BodyLimitMiddleware`) |
 | Q11 | Are dependencies pinned? | In place | Exact versions (`requirements.txt`). Automated vulnerability scanning of dependencies is Planned |
 | Q12 | Does the container run as a non-root user? | In place | User renewals, uid 10001 (`Dockerfile`) |
 | Q13 | Independent penetration testing? | Planned | CERT-In-empanelled firm every 6 months (`vapt-plan.md`); none run yet |

@@ -163,6 +163,10 @@ STRINGS: dict[str, dict[str, str]] = {
             "A payment of {amount} was confirmed after this renewal was closed, so no policy has been issued. "
             "A member of the {partner} team will contact you about the payment."
         ),
+        "pay.confirmed_not_issued": (  # RR-333: a confirmed payment the engine never finished (a crash)
+            "Your payment of {amount} is confirmed. Your policy has not been issued yet, so I have asked a member of "
+            "the {partner} team to finish it. It will be sent in this chat."
+        ),
         "issued.done": (
             "This renewal is complete: your policy {policy_number} is issued. "
             "The policy document is in an earlier message."
@@ -854,6 +858,12 @@ def payment_expired_not_seen(amount: int, insurer_name: str, lang: str = DEFAULT
 def paid_after_close(amount: int, lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
     """What the payer is told when a payment is confirmed on a renewal that was already closed. No policy details."""
     text = text_for("pay.after_close", lang, amount=rupees(amount), partner=get_settings().partner_name)
+    return _messages([text])[0]
+
+
+def paid_not_issued(amount: int, lang: str = DEFAULT_LANGUAGE) -> OutboundMessage:
+    """RR-333: the answer to the owner while a confirmed payment has no policy and a person is finishing it."""
+    text = text_for("pay.confirmed_not_issued", lang, amount=rupees(amount), partner=get_settings().partner_name)
     return _messages([text])[0]
 
 

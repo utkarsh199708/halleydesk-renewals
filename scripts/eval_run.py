@@ -354,7 +354,7 @@ def _run(mode: str, cases: list[dict[str, Any]], max_turns: int | None) -> dict[
         ai.get_assistant = lambda: assistant  # type: ignore[assignment]
         print(f"Model {model}, effort {get_settings().llm_effort}, at most {max_turns} typed turns.")
     try:
-        with TestClient(create_app(seed_on_start=False), follow_redirects=False) as client:
+        with TestClient(create_app(seed_on_start=False), base_url="http://127.0.0.1", follow_redirects=False) as client:
             return run_all(Driver(client), cases, mode=mode, max_turns=max_turns, assistant=assistant, model=model)
     finally:
         ai.get_assistant = original

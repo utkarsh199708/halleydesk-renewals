@@ -19,7 +19,7 @@ Fixed line on every reminder: `Reply STOP at any time to stop these messages.`
 | `person_followup` | UTILITY | one wording |
 | `payment_received_no_policy` | UTILITY | one wording |
 | `payment_received_hold_ended` | UTILITY | one wording |
-| `section_ii_offer` | UTILITY | one wording |
+| `section_ii_offer` | MARKETING | one wording |
 
 ## `renewal_first`
 
@@ -124,6 +124,33 @@ Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind
 > Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
 > The insurance policy on your Tata Nexon (DL3C••1234) ends today at midnight, on 25 Dec 2026.
 > No Claim Bonus is kept only if the policy is renewed within 90 days of expiry.
+> Reply STOP at any time to stop these messages.
+
+Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
+
+**Case: 7 days before, No Claim Bonus already lost**
+
+> Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
+> The insurance policy on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 7 days.
+> After the end date the car is not insured.
+> Reply STOP at any time to stop these messages.
+
+Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
+
+**Case: 7 days before, bonus can still be kept (countdown with rupee value)**
+
+> Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
+> The insurance policy on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 7 days.
+> You have 12 days left to keep your 25% No Claim Bonus (about ₹3,500 on your renewal quote).
+> Reply STOP at any time to stop these messages.
+
+Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
+
+**Case: 7 days before, bonus can still be kept (countdown, no rupee value)**
+
+> Hi Rohan, this is Ria, the automated renewal assistant of Demo Motors Insurance Broking.
+> The insurance policy on your Tata Nexon (DL3C••1234) ends on 25 Dec 2026, in 7 days.
+> You have 12 days left to keep your 25% No Claim Bonus.
 > Reply STOP at any time to stop these messages.
 
 Buttons: **View policy details** (`see_options`) · **Remind me later** (`remind_later`) · **Not my car** (`not_my_car`)
@@ -246,7 +273,7 @@ Owner-facing wording (default style), one block for each branch:
 - Meta category (intended): UTILITY
 - Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
 - Sent when: The policy is issued (the demo flow attaches the PDF)
-- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); insurer name; Section II insurer display name; policy number; policy period start; policy period end; policy document link; document file name
+- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); insurer name; Section II insurer display name; policy number; policy period start; policy period end; qualified person line; policy document link; document file name
 - Language: English only in the template. Hinglish is not used in templates.
 
 Owner-facing wording (default style), one block for each branch:
@@ -269,12 +296,23 @@ Buttons: **Report a claim** (`report_claim`)
 
 Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
 
+**Case: with the policy document attached and the qualified person named (RR-138)**
+
+> Your policy is issued. HDFC ERGO, policy number DEMO-HDFC_ERGO-2026-000000, valid 26 Dec 2026 to 25 Dec 2027. The policy document is attached.
+> Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001
+> (Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)
+> Renewed through Demo Motors Dwarka (sample dealer). Reply here any time if you need help.
+
+Buttons: **Report a claim** (`report_claim`)
+
+Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
+
 ## `payment_received_policy_issued`
 
 - Meta category (intended): UTILITY
 - Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
 - Sent when: The payment is confirmed and the policy is issued in the same minute (RR-96)
-- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); amount; payment reference; insurer name; Section II insurer display name; policy number; policy period start; policy period end; policy document link; document file name
+- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); amount; payment reference; insurer name; Section II insurer display name; policy number; policy period start; policy period end; qualified person line; policy document link; document file name
 - Language: English only in the template. Hinglish is not used in templates.
 
 Owner-facing wording (default style), one block for each branch:
@@ -283,6 +321,18 @@ Owner-facing wording (default style), one block for each branch:
 
 > Payment of ₹15,260 received. Reference DEMO-PAY-000000. (Demo: simulated payment.)
 > Your policy is issued. HDFC ERGO, policy number DEMO-HDFC_ERGO-2026-000000, valid 26 Dec 2026 to 25 Dec 2027. The policy document is attached.
+> (Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)
+> Renewed through Demo Motors Dwarka (sample dealer). Reply here any time if you need help.
+
+Buttons: **Report a claim** (`report_claim`)
+
+Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
+
+**Case: with the policy document attached and the qualified person named (RR-138)**
+
+> Payment of ₹15,260 received. Reference DEMO-PAY-000000. (Demo: simulated payment.)
+> Your policy is issued. HDFC ERGO, policy number DEMO-HDFC_ERGO-2026-000000, valid 26 Dec 2026 to 25 Dec 2027. The policy document is attached.
+> Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001
 > (Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)
 > Renewed through Demo Motors Dwarka (sample dealer). Reply here any time if you need help.
 
@@ -351,8 +401,8 @@ Owner-facing wording (default style), one block for each branch:
 
 ## `section_ii_offer`
 
-- Meta category (intended): UTILITY
-- Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
+- Meta category (intended): MARKETING
+- Why: Mid-term Section II add-on for an existing third-party policy: states the issuing insurer's premium and asks the owner to reply YES / tap Yes to request the endorsement. Intended MARKETING until Meta assigns a category on submit (see `open-items.md`).
 - Sent when: RR-168 Section II add-on campaign: mid-term occupant/pillion offer to a third-party-only customer
 - Variables: first name; vehicle make; vehicle model; registration number (masked); Section II insurer display name; Section II cover label; Section II insurer premium
 - Language: English only in the template. Hinglish is not used in templates.

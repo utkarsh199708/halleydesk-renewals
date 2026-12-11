@@ -70,6 +70,9 @@ OTHER_ACTIONS = (
     # reminder_sent or reminder_refused) and a CSV download (detail {what, rows}).
     "bulk_reminder_requested",
     "export_downloaded",
+    # RR-155: an outcome feed of renewals made outside Ria was imported. Detail {events, rows, and the
+    # count of each outcome}; never a row of the file.
+    "outcome_feed_imported",
     # Named by the engine where PRD 11.5 says a thing is audited but gives no action name.
     "transition_rejected",
     "choice_cleared",

@@ -141,10 +141,11 @@ async def login(request: Request) -> Response:
         return await _form_sign_in(request)
     if not get_settings().access_code:
         return RedirectResponse("/", status_code=303)
-    if not security.login_allowed():
+    client = security.client_address(request.scope)
+    if not security.login_allowed(client):
         return _login_page("Too many tries. Please wait a minute and try again.", status_code=429)
     if not security.check_access_code(await _submitted_code(request)):
-        security.note_failed_login()
+        security.note_failed_login(client)
         return _login_page("That code is not right. Please try again.", status_code=401)
     response = RedirectResponse("/", status_code=303)
     response.set_cookie(
@@ -192,22 +193,23 @@ def _clear_session_cookies(response: Response) -> None:
     response.delete_cookie(service.CSRF_COOKIE, path="/")
 
 
-def _try_sign_in(username: Any, password: Any) -> Any:
+def _try_sign_in(username: Any, password: Any, client: str = "") -> Any:
     """SignedIn, or the SignInRefused error (returned, not raised).
 
-    Besides the lockout per name, the access code's limit of ten wrong tries a minute across all
-    visitors applies here too, against guessing one password across many names.
+    Besides the lockout per name, the access code's limit of ten wrong tries a minute per client address
+    applies here too, against guessing one password across many names (RR-159: per address, so one caller
+    cannot lock everyone out).
     """
     from app.auth import service
 
-    if not security.login_allowed():
+    if not security.login_allowed(client):
         return service.SignInRefused("busy")
     conn = db.connect()
     try:
         return service.sign_in(conn, username, password)
     except service.SignInRefused as refused:
         if refused.reason == "bad_credentials":
-            security.note_failed_login()
+            security.note_failed_login(client)
         return refused
     finally:
         conn.close()
@@ -223,7 +225,8 @@ async def _form_sign_in(request: Request) -> Response:
         return _login_page("This sign-in did not come from this site.", status_code=403)
     if not shared.password_sign_in_allowed():
         return _login_page(_PASSWORD_OFF, status_code=403)
-    result = _try_sign_in(await _submitted(request, "username"), await _submitted(request, "password"))
+    result = _try_sign_in(await _submitted(request, "username"), await _submitted(request, "password"),
+                          security.client_address(request.scope))
     if isinstance(result, service.SignInRefused):
         return _login_page(str(result), status_code=result.status)
     response = RedirectResponse("/console", status_code=303)
@@ -257,7 +260,7 @@ async def api_sign_in(request: Request) -> Response:
         return _json({"detail": _NEEDS_BODY}, 400)
     if not isinstance(body, dict) or not all(isinstance(body.get(k), str) for k in ("username", "password")):
         return _json({"detail": _NEEDS_BODY}, 422)
-    result = _try_sign_in(body["username"], body["password"])
+    result = _try_sign_in(body["username"], body["password"], security.client_address(request.scope))
     if isinstance(result, service.SignInRefused):
         return _json({"detail": str(result)}, result.status)
     response = _json({"user": result.user.public(), "csrf_token": result.csrf_token})
