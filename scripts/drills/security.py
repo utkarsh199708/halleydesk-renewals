@@ -309,7 +309,8 @@ def _checks(result: DrillResult, t: Any, rows: list[dict[str, Any]], ctx: dict[s
                   "yes" if row["gate_open"] == row["open"] else "NO",
                   observed_unauth.get(row["path"], "").strip("; ")] for row in rows]
         result.tables.append(("Every route and its access rule (RENEWALS_ACCESS_CODE set). Without an access code "
-                              "(the default on 127.0.0.1) the gate is off and every route is open: see S11a and S11b.",
+                              "(the default on 127.0.0.1) no code is asked, but only this machine's Host is answered "
+                              "and a change from another site is refused (RR-336): see S11a and S11b.",
                               ["Route", "Methods", "Module", "Access rule", "Own check", "Gate agrees",
                                "Observed with no cookie"],
                               table))
@@ -739,7 +740,8 @@ def _local_mode(result: DrillResult, app: Any, ctx: dict[str, Any]) -> None:
     c.guarded(result, Check(
         "S11b", "A foreign Host header when no access code is set (DNS rebinding)",
         "As S11a.", "GET the console renewals, summary and audit with Host: attacker.invalid:4300",
-        "a request for a Host that is not this machine (127.0.0.1, localhost) is refused (no 2xx)",
+        "a request for a Host that is not this machine (127.0.0.1, localhost, [::1]) or the public base URL's host is "
+        "refused (no 2xx)",
     ), without_code(foreign_host))
     if seen.get("origin") or seen.get("host"):
         halves = [name for name, key in (("cross-site posts (S11a)", "origin"), ("a foreign Host (S11b)", "host"))

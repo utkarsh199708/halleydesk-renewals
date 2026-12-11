@@ -23,7 +23,7 @@ from app.config import ConfigError
 
 ROOT = Path(__file__).resolve().parent.parent
 PASSWORD = "test-only-pass-0000"
-SAME_ORIGIN = "http://testserver"
+SAME_ORIGIN = "http://127.0.0.1"
 OTHER_ORIGIN = "http://other.invalid"
 
 

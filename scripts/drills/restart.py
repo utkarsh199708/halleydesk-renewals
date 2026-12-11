@@ -107,7 +107,7 @@ def restart_and_retry(renewal_id: int, link: str, headers: dict[str, str], raw: 
 
     tick_module = importlib.import_module("app.scheduler.tick")
     out: dict[str, Any] = {}
-    with TestClient(create_app(seed_on_start=True), follow_redirects=False) as client:  # the start-up of a restart
+    with TestClient(create_app(seed_on_start=True), base_url="http://127.0.0.1", follow_redirects=False) as client:  # the start-up of a restart
         out["tick"] = tick_module.tick().as_dict()
         out["retry"] = c.deliver_event(headers, raw)["outcome"]  # the provider retries the same event
         page = client.get(urlparse(link).path)
