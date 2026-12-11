@@ -19,7 +19,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-cloud-run
+  # One queue per branch, so a skipped run on another branch never cancels a waiting main deploy.
+  group: deploy-cloud-run-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
