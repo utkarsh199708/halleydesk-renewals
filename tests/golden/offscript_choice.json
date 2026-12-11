@@ -151,9 +151,6 @@
        "HDFC ERGO",
        "Bajaj Allianz"
       ],
-      "model_only": [
-       "must_mention"
-      ],
       "allowed_figures": [
        "@seed"
       ],
@@ -341,9 +338,6 @@
       "language": "hinglish",
       "must_mention": [
        "ICICI Lombard"
-      ],
-      "model_only": [
-       "must_mention"
       ],
       "allowed_figures": [
        "@seed"
