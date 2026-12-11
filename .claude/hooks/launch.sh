@@ -5,6 +5,8 @@
 # candidate is first asked to run a tiny version check (which reads no stdin), and only a candidate that passes gets the
 # hook, which then reads the hook document from stdin. Order: python3, python, py -3 (the Windows launcher).
 # When no candidate works, exit 2 with a fixed message: Claude Code blocks the tool call (fail closed), it never allows it.
+# The guard runs isolated (-I: no user site-packages, no PYTHON* variables, no current directory on the path) and in UTF-8 mode
+# (-X utf8), so a .pth file or the Windows code page cannot change how it reads the hook document.
 
 dir=${0%/*}
 [ "$dir" = "$0" ] && dir=.
@@ -16,11 +18,11 @@ esac
 check='import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'
 for python in python3 python; do
   if "$python" -c "$check" </dev/null >/dev/null 2>&1; then
-    exec "$python" "$dir/$script"
+    exec "$python" -I -X utf8 "$dir/$script"
   fi
 done
 if py -3 -c "$check" </dev/null >/dev/null 2>&1; then
-  exec py -3 "$dir/$script"
+  exec py -3 -I -X utf8 "$dir/$script"
 fi
 echo "Blocked: no working Python 3.10 or later (python3, python or py -3) was found to run the guardrail hooks, so the call was stopped. Install Python or fix PATH." >&2
 exit 2

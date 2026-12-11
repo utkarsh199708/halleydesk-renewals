@@ -298,7 +298,7 @@ Covered under 3.5: block edits to the hygiene test and hash file.
   - **guard_files:** Set-Content, Add-Content, Clear-Content, Out-File, Tee-Object, New-Item, Set-Item, Copy-Item, Move-Item, Rename-Item, Remove-Item and Export-Csv are read as `tee`, `cp`, `mv` or `rm` of the files they name.
 - Read: `'...'` and `"..."` quoting, here-strings, typographic quotes and dashes, backtick escapes and line continuations (`` `n `` is read as `n`, so `"mai`n"` is main), `#` and `<# #>` comments, `--%`; `;`, newline, `&&`, `||`, `|` and a trailing `&`; script blocks and `( )`, `$( )`, `@( )` groups are judged as commands; comma lists; case-insensitive command names with any directory and `.exe` / `.cmd` / `.bat`; `&` and dot-sourcing; Set-Alias / New-Alias; Set-Location, Push-Location, Pop-Location; `$name = value`, `$env:NAME = value`, Set-Item / New-Item / Remove-Item `env:NAME`, two-argument `[Environment]::SetEnvironmentVariable`; Start-Process (FilePath, ArgumentList, WorkingDirectory, Environment, UseNewEnvironment); Invoke-Expression of a literal; Invoke-Item; Stop-Process (Id, Name with wildcards, pipeline input), `taskkill`, `.Kill()`; `cmd /c` / `/k` (`^`, `%VAR%`, `set`, `cd /d`, `start`, `call`); `powershell` / `pwsh` `-Command`, `-EncodedCommand`, `-File`; `py -3` as python. Get-Process, Get-NetTCPConnection, `tasklist` and similar count as process finders, so Stop-Process fed by them is denied like `kill $(pgrep ...)`.
 - Variables, environment changes, directory and aliases set inside `cmd /c` or `powershell -Command` end with that child: its environment names are unset afterwards (a launcher after it is judged on the default port, fail closed).
-- Unreadable, so denied by all four guards: Invoke-Expression of anything but a literal (a variable, a pipe, a file), `cmd` or `powershell` with no command (they read stdin), `-EncodedCommand` that does not decode, an unclosed quote or group, an alias or `SetEnvironmentVariable` from a variable, and .NET or engine entry points that run a command the line does not spell out (`Diagnostics.Process`, `ProcessStartInfo`, `[scriptblock]`, `.Invoke(`, `InvokeScript`, `AddScript`, `[PowerShell]`, `$ExecutionContext`, `Add-Type`, runspaces, `WScript.Shell`, `Shell.Application`, `Invoke-CimMethod` / `Invoke-WmiMethod`).
+- Unreadable, so denied by all five guards: Invoke-Expression of anything but a literal (a variable, a pipe, a file), `cmd` or `powershell` with no command (they read stdin), `-EncodedCommand` that does not decode, an unclosed quote or group, an alias or `SetEnvironmentVariable` from a variable, and .NET or engine entry points that run a command the line does not spell out (`Diagnostics.Process`, `ProcessStartInfo`, `[scriptblock]`, `.Invoke(`, `InvokeScript`, `AddScript`, `[PowerShell]`, `$ExecutionContext`, `Add-Type`, runspaces, `WScript.Shell`, `Shell.Application`, `Invoke-CimMethod` / `Invoke-WmiMethod`).
 - Review round 2 additions:
   - **Script blocks:** every variable inside a `{ }` block is unknown, because a function, `param(...)`, `$_`, `$args` or `-ArgumentList` can give it any value. A chained assignment (`$x = $y = v`) makes `$y` unknown.
   - **Keywords and calls:** `param(...)`, `if(...)` and `name(...)` are a keyword or command followed by a group, and a command after `param(...)` is judged.
@@ -321,7 +321,38 @@ Covered under 3.5: block edits to the hygiene test and hash file.
   - .NET file reads (`[IO.File]`, `[IO.StreamReader]`, `New-Object IO.*`);
   - a reader (Get-Content, Get-Item, Copy-Item ...) whose path is a value the hook cannot read.
 - Hook launcher: every hook is registered in shell form as `sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/launch.sh" guard_X.py` (Claude Code runs shell-form hooks with `sh -c`, and with Git Bash on Windows). The launcher runs the guard with the first of `python3`, `python` and `py -3` that passes a Python 3.10 version check, so the Microsoft Store `python3` alias is skipped. With none it exits 2 with a fixed message, which blocks the call. `onFailure: "block"` stays on every hook.
-- Known limits: a Windows machine with no Git Bash runs shell-form hooks in PowerShell, where `sh` is missing; the hook then fails and `onFailure: "block"` blocks every guarded call (fail closed, not open). guard_files reads only the PowerShell writers listed above, not .NET writes (`[IO.File]::WriteAllText`). A file path built from a variable is not resolved, as in Bash. `cd -` is not followed (an existing hooklib limit, also in Bash). A script file run with `pwsh -File x.ps1` or `.\x.ps1` is not read, like `bash x.sh`.
+- Gate round 8 additions (RR-58):
+  - **Line ends and spacing:** a lone CR ends a line and a comment, and backtick + CRLF is one continuation. VT, FF, NBSP, NEL and the Unicode space, line and paragraph separators are whitespace. A here-string header may have blanks before its newline.
+  - **Escapes:** `` `n ``, `` `r ``, `` `t `` and the other escapes are those characters. A string read again by iex or `-Command` splits where PowerShell splits it. `` `0 `` ends a native argument.
+  - **.NET:**
+    - A static call (`[T]::M`) is unreadable unless T is on a safe list (Math, IO.Path, Environment, DateTime, String, Convert, Guid, numbers, Regex, Uri ...).
+    - So are `using namespace` / `assembly` / `module`, `$var::`, `GetType()`, `[type]`, `InvokeReturnAsIs`, `InvokeWithContext`, reflection, Microsoft.VisualBasic, and New-Object of anything but collections, StringBuilder, PSObject and the like.
+    - `.Terminate()` counts as a kill.
+  - **guard_key:**
+    - Every line the call runs is judged: the line itself, iex strings, and `-Command` and `cmd /c` lines.
+    - Any word naming a key path (the key file, a secrets directory, a `.env` file) is denied, whatever reads it.
+    - Also denied: an `env:` word inside a value the hook cannot read (`("Env:A" + "B")`), `ExpandEnvironmentVariables` of a non-literal, cmd `for /f ... ('set')`, and a value the hook cannot read piped into a reader.
+  - **Pipelines:**
+    - A literal or expression that starts a pipeline is passed on as `echo VALUE |`, so the reader and writer rules see the path.
+    - A file writer (Set-Content, Remove-Item, Rename-Item, Move-Item, Set-Item ...) whose path comes down the pipeline is unreadable.
+    - In Bash, `xargs` feeding a writer and `find -delete` / `-exec` are unreadable for guard_files, and a write target with a wildcard is expanded against existing files.
+  - **Variables:** Get-Variable and Tee-Object `-Variable` make every value unknown. A variable that holds a literal, and `(Join-Path A B)` of literals, are judged as that literal.
+  - **Environment writes:** Remove-Item / Set-Item / New-Item whose path is a value forget every `env:` value, and unset PORT and RENEWALS_PORT.
+  - **Writes:** Start-Process `-RedirectStandardInput` is a read, and `-RedirectStandardOutput` / `-RedirectStandardError` are writes. cmd `>FILE` (glued) is a write, and cmd `for ... in ('cmd') do body` runs both. Start-Transcript, Export-Alias and the other Export writers are file writers.
+  - **Child shells:** a `"` inside an argument to powershell, pwsh or cmd is unreadable, because Windows PowerShell 5.1 passes it on unescaped.
+  - **All tools:**
+    - A command word is read without its directory, without `.exe` / `.cmd` / `.bat` / `.com`, and in lower case (`R` keeps its case). `py [-3[.N]]` is python, and `py -0` / `--list` lists the installed Pythons.
+    - A Bash or Monitor line that starts pwsh, powershell, cmd, taskkill, tskill or wmic is also read through `pwsh.py`: `-EncodedCommand` is decoded, and one that reads stdin is unreadable.
+    - An attached option value (`--eval=STRING`, `-ESTRING`) is judged as a command line.
+    - A copy of git or gh (`cp`, `install`, `rsync`, `mv`, `dd`) is denied.
+    - An exported value keeps inner quotes (`GIT_EDITOR='sh -c "..."'`).
+  - **Launcher:** `launch.sh` runs Python with `-I -X utf8`. A hook document that cannot be decoded as UTF-8, cannot be parsed, or is not a JSON object blocks the call (exit 2).
+- Known limits:
+  - A Windows machine with no Git Bash runs shell-form hooks in PowerShell, where `sh` is missing. The hook then fails and `onFailure: "block"` blocks every guarded call: fail closed, not open. This was not verified on Windows.
+  - Splatting (`@args`) is always unreadable.
+  - A file path built from a variable is not resolved, as in Bash.
+  - `cd -` is not followed (an existing hooklib limit, also in Bash).
+  - A script file run with `pwsh -File x.ps1` or `.\x.ps1` is not read, like `bash x.sh`.
 
 ## 5. Shape of the change (when it is built)
 

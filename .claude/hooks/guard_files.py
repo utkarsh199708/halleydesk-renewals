@@ -219,9 +219,18 @@ def main(data: dict) -> None:
         for walked, _ in h.walk(command, cwd):
             if walked.unsure:
                 h.deny(UNREADABLE_MESSAGE)  # a command word or script the hook cannot read could write any file
+            if walked.stdin_args and walked.name in WRITE_OPS | {"cp", "mv", "sed", "dd", "perl", "ruby"}:
+                h.deny(UNREADABLE_MESSAGE)  # xargs rm: the files come from stdin (RR-58 PS-13)
+            if walked.name == "find" and any(a in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls")
+                                             for a in walked.args):
+                h.deny(UNREADABLE_MESSAGE)  # find -delete / -exec: the files it writes are not named in the line
         for path, here in bash_write_targets(command, cwd):
             if path and path not in ("/dev/null", "-") and not path.startswith(("&", "/dev/")):
                 check_path(path, session, None, here, [])
+                if h.has_glob(path):  # rm tests/test_hy*: the shell expands it to the files that exist
+                    import glob
+                    for match in glob.glob(h.resolve(path, here)):
+                        check_path(match, session, None, here, [])
     if warnings:
         h.warn(" ".join(dict.fromkeys(warnings)))
 

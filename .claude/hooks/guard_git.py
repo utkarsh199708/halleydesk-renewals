@@ -287,6 +287,9 @@ def main(data: dict) -> None:
                     h.deny(HYGIENE_MESSAGE)  # git archive piped into tar -x over a checkout would overwrite the working tree
         if cmd0.unsure:
             h.deny(MAIN_MESSAGE)
+        if cmd0.name in ("cp", "install", "rsync", "mv", "dd", "ditto") and any(
+                h.program_word(a.split("=", 1)[-1]) in ("git", "gh") for a in cmd0.args if not a.startswith("-") or a.startswith("if=")):
+            h.deny(MAIN_MESSAGE)  # a copy of git (or gh) under another name would run unjudged (RR-58 L10)
         # the command itself, then any git that an unlisted runner (parallel, fakeroot, chroot ...) would run
         for cmd in [cmd0, *h.embedded(cmd0, lambda word, prev, nxt: word == "git", skip=("git",))]:
             parsed = h.parse_git(cmd)

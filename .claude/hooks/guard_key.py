@@ -288,12 +288,15 @@ def main(data: dict) -> None:
         command = str(inp.get("command") or "")
         if command_blocked(command, cwd):
             h.deny(MESSAGE)
+        line, texts = pwsh.command_line_and_children(data)  # pwsh, powershell or cmd started from the line (RR-58 L2)
+        if line is None or any(powershell_text_blocked(t) for t in texts) or (line != command and command_blocked(line, cwd)):
+            h.deny(MESSAGE)
     if tool == "PowerShell":
         if powershell_blocked(str(inp.get("command") or ""), data, cwd):
             h.deny(MESSAGE)
 
 
-PS_ENV_DUMP = re.compile(r"(?:^|[;|({\s&])(?:Get-ChildItem|gci|dir|ls|Get-Item|gi|Get-ItemProperty|gp|Get-Content|gc|cat|type|Copy-Item|cpi|"
+PS_ENV_DUMP = re.compile(r"(?:^|[;|({\s&'\"])(?:Get-ChildItem|gci|dir|ls|Get-Item|gi|Get-ItemProperty|gp|Get-Content|gc|cat|type|Copy-Item|cpi|"
                          r"copy|Select-Object|Export-\w+|Format-\w+|Out-\w+)\b[^;|\n]*?(?<![\w-])env:[\\/]?\*?(?![\w])|"
                          r"GetEnvironmentVariables\b|\$\{?env:\*|(?<![\]\w])(?:Microsoft\.PowerShell\.Core\\)?Environment::", re.I)
 PS_UNSET = re.compile(r"\b(?:Remove-Item|ri|rm|del|erase)\s+(?:-(?:Literal)?Path\s+)?(['\"]?)env:" + VAR + r"\1(?=\s*(?:;|$))", re.I | re.M)
@@ -303,24 +306,39 @@ def powershell_blocked(command: str, data: dict, cwd: str) -> bool:
     """A PowerShell line: a line the hook cannot read, any mention of the key variable (PowerShell names are case-insensitive)
     except Remove-Item env:NAME, a listing of the whole env: drive or of every environment variable, and whatever the
     bash-style reading of the line (pwsh.py) would be blocked for."""
-    line = pwsh.command_line(data)
+    line, texts = pwsh.command_line_and_children(data)
     if line is None:
         return True
-    plain = command.replace("`", "")  # "ANTHROPIC`_API_KEY" is the variable name
-    if VAR.lower() in PS_UNSET.sub(" ", plain).lower() or PS_ENV_DUMP.search(plain) or PS_KEY_READ.search(plain):
-        return True
+    if any(powershell_text_blocked(t) for t in [command, *texts]):
+        return True  # the rules hold for every line it runs: iex strings, -Command and cmd /c lines included
     if PS_DYNAMIC_READ.search(line):
         return True
     return command_blocked(line, cwd)
 
 
+def powershell_text_blocked(text: str) -> bool:
+    """Raw-text rules for one PowerShell or cmd line: the key variable in any case (backticks removed) except Remove-Item
+    env:NAME; env: listings and names built from a value; .NET file reads; ExpandEnvironmentVariables of a non-literal; and any
+    word that names a key path (the key file, a secrets directory, a .env file), whatever reads it."""
+    plain = text.replace("`", "")
+    if VAR.lower() in PS_UNSET.sub(" ", plain).lower() or PS_ENV_DUMP.search(plain) or PS_KEY_READ.search(plain):
+        return True
+    for word in re.findall(r"[^\s'\"(),;|&<>{}\[\]=+]+", plain.replace("\\", "/")):
+        if ("/" in word or re.search(r"(?:^|/)\.env(?:$|\.)|\.env$", word, re.I)) and h.is_key_path(word.rstrip("/")):
+            return True
+    return False
+
+
 # a name or path the hook cannot read: env:ANTH*, env:$name, ("env:" + ...), GetEnvironmentVariable($x) or ('A' + 'B'); .NET file reads
 PS_KEY_READ = re.compile(r"\benv:(?:[\w]*[*?\[]|['\"]?\s*[+)]|['\"]?\$)|GetEnvironmentVariable\s*\(\s*(?!(['\"])\w+\1\s*[,)])|"
                          r"\[\s*(?:System\.)?IO\.(?:File|FileInfo|StreamReader|FileStream|BinaryReader)\s*\]|"
-                         r"New-Object\s+(?:-TypeName\s+)?(?:System\.)?IO\.", re.I)
+                         r"New-Object\s+(?:-TypeName\s+)?(?:System\.)?IO\.|"
+                         r"ExpandEnvironmentVariables\s*\(\s*(?!(['\"])[^'\"$]*\2\s*\))|\bfor\s+/f\b[^\n]*\(\s*'\s*set\b", re.I)
 # a reader whose path is a value the hook cannot read (in the bash-style reading of the line)
-PS_DYNAMIC_READ = re.compile(r"(?:^|[;|]\s*)(?:get-content|gc|cat|type|more|grep|cp|mv|tee|get-filehash|format-hex|import-csv|"
-                             r"import-clixml|get-item|gi|get-itemproperty|gp|copy|xcopy|robocopy)\s[^;|]*\$", re.I)
+# (values the hook cannot read are $PSX or an unresolved $psv_ variable; $NAME environment values are judged by the bash rules)
+PS_DYNAMIC_READ = re.compile(r"(?:^|[;|]\s*)(?:get-content|gc|cat|type|more|grep|cp|mv|get-filehash|format-hex|import-csv|"
+                             r"import-clixml|get-item|gi|get-itemproperty|gp|copy|xcopy|robocopy|ls|find)\s[^;|]*\$(?:PSX|psv_)|"
+                             r"\$PSX[^;]*\|\s*xargs\b", re.I)  # also: a value the hook cannot read piped into a reader
 
 
 if __name__ == "__main__":

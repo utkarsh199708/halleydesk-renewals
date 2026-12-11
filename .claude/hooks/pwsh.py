@@ -37,16 +37,43 @@ class Unreadable(Exception):
 def command_line(data: dict):
     """The command a Bash, Monitor or PowerShell tool call runs, as a bash-style line. None when a PowerShell line cannot be read
     (the guards deny it). "" for any other tool."""
+    return command_line_and_children(data)[0]
+
+
+def command_line_and_children(data: dict):
+    """(bash-style line or None, every PowerShell or cmd line the call would run, including iex strings and child lines)."""
     tool = data.get("tool_name")
     command = str((data.get("tool_input") or {}).get("command") or "")
-    if tool in ("Bash", "Monitor"):
-        return command
-    if tool != "PowerShell":
-        return ""
+    cwd = str(data.get("cwd") or os.getcwd())
     try:
-        return translate(command, str(data.get("cwd") or os.getcwd()))
+        if tool in ("Bash", "Monitor"):
+            return bash_line(command, cwd)
+        if tool != "PowerShell":
+            return "", []
+        t = Translator(cwd)
+        t.run(command)
+        return " ; ".join(x for x in t.out if x), t.texts
     except (Unreadable, RecursionError, ValueError):
-        return None
+        return None, []
+
+
+SHELL_PROGRAMS = ("pwsh", "powershell", "powershell_ise", "cmd")
+
+
+def bash_line(command: str, cwd: str):
+    """A Bash or Monitor line, plus what any pwsh, powershell or cmd it starts would run: -EncodedCommand decoded, & { } bodies and
+    cmd /c lines read, and one that reads its commands from stdin is unreadable (RR-58 L2)."""
+    import hooklib as h
+    extra, texts = [], []
+    for cmd, here in h.walk(command, cwd):
+        if program_name(cmd.name) not in (*SHELL_PROGRAMS, "taskkill", "tskill", "wmic"):
+            continue
+        t = Translator(here)
+        words = [Word(a, h.has_unresolved(a), quoted=bool(re.search(r"\s", a))) for a in cmd.args]
+        res = t.command([Word(program_name(cmd.name)), *words], False)
+        extra += [x for x in [*t.out, res] if x]
+        texts += t.texts
+    return " ; ".join([command, *extra]) if extra else command, texts
 
 
 # ------------------------------------------------------------------------------------------------ lexing
@@ -54,16 +81,48 @@ def command_line(data: dict):
 DASHES = {"\u2013": "-", "\u2014": "-", "\u2015": "-"}
 QUOTES = {"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"', "\u201d": '"', "\u201e": '"'}
 WORD_END = set(" \t\r\n;|&(){},<>")
+# PowerShell's whitespace besides space and tab: VT, FF, NBSP, NEL and the Unicode space, line and paragraph separators
+PS_SPACE = re.compile("[\x0b\x0c\x85\xa0\u1680\u180e\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]")
 # .NET and engine entry points that run a command or code the line does not spell out
 HIDDEN_EXECUTION = re.compile(r"Diagnostics\.Process\b|ProcessStartInfo|\[\s*(?:System\.Management\.Automation\.)?scriptblock\s*\]|"
                               r"\bNewScriptBlock\b|\bInvokeScript\b|\bInvokeCommand\b|\.Invoke(?:Async)?\s*\(|\bAddScript\b|\bAddCommand\b|"
                               r"\[\s*(?:System\.Management\.Automation\.)?powershell\s*\]|\$ExecutionContext\b|\bAdd-Type\b(?!\s+-AssemblyName\s+[\w.]+\s*(?:[;|\n]|$))|"
                               r"\bRunspace(?:Factory)?\b|Microsoft\.PowerShell\.Commands|\bWScript\.Shell\b|\bShell\.Application\b|"
                               r"Win32_Process\b[^|;]*\bCreate\b|\bInvoke-(?:CimMethod|WmiMethod)\b", re.I)
+SAFE_TYPES = {"math", "io.path", "environment", "environmentvariabletarget", "datetime", "datetimeoffset", "timespan", "string", "char", "convert", "guid", "int",
+              "int16", "int32", "int64", "long", "uint32", "uint64", "double", "float", "single", "decimal", "bool", "boolean", "byte",
+              "text.encoding", "regex", "text.regularexpressions.regex", "uri", "version", "bitconverter", "array", "enum", "object",
+              "globalization.cultureinfo", "stringcomparison", "consolecolor", "management.automation.wildcardpattern",
+              "net.ipaddress", "io.searchoption", "stringsplitoptions"}
+SAFE_NEW = re.compile(r"^(?:system\.)?(?:collections\.[\w.`\[\],]+|text\.stringbuilder|psobject|pscustomobject|object|datetime|timespan|"
+                      r"uri|version|guid|random)$", re.I)
+STATIC_CALL = re.compile(r"\[\s*([\w.]+)\s*(?:\[[^\]]*\])?\s*\]\s*::", re.I)
+TYPE_TRICKS = re.compile(r"^\s*using\s+(?:namespace|assembly|module)\b|\$[\w:]+\s*::|\.GetType\s*\(|\bInvokeReturnAsIs\b|"
+                         r"\bInvokeWithContext\b|\[\s*(?:System\.)?type\s*\]|Microsoft\.VisualBasic|-as\s+\[?\s*type\b|"
+                         r"\bGetMethod\s*\(|\bGetMember\s*\(|\bCreateInstance\s*\(", re.I | re.M)
+NEW_OBJECT = re.compile(r"\bNew-Object\s+(?:-TypeName\s+|-T\w*\s+)?(-ComObject\b|-C\w*\b|['\"]?([\w.`\[\],]+))", re.I)
+
+
+def check_types(text: str) -> None:
+    """Fail closed on .NET the hook cannot follow: a static call on a type outside SAFE_TYPES, using namespace / assembly,
+    a type built from a value or taken from GetType(), reflection, and New-Object of a type outside SAFE_NEW."""
+    plain = text.replace("`", "")
+    if TYPE_TRICKS.search(plain):
+        raise Unreadable("type the hook cannot follow")
+    for m in STATIC_CALL.finditer(plain):
+        name = m.group(1).lower()
+        name = name[len("system."):] if name.startswith("system.") else name
+        if name not in SAFE_TYPES:
+            raise Unreadable("static .NET call")
+    for m in NEW_OBJECT.finditer(plain):
+        if m.group(1).startswith("-") or not SAFE_NEW.match(m.group(2) or ""):
+            raise Unreadable("New-Object of a type the hook cannot follow")
+
+
 PROVIDER_WORD = re.compile(r"^(?:-\w+:)?(?:Microsoft\.PowerShell\.Core\\)?(?:alias|function|filter|variable)(?::|::)\S*$", re.I)
 ENV_WORD = re.compile(r"^(?:-\w+:)?(?:env:|(?:Microsoft\.PowerShell\.Core\\)?Environment::)\S*$", re.I)
-KILL_METHOD = re.compile(r"\.\s*['\"]?(?:Kill|CloseMainWindow)['\"]?\s*\(|\.\s*[$(]|"
-                         r"(?:%|\bforeach(?:-object)?)\s+(?:-m\w*\s+)?['\"]?(?:Kill|CloseMainWindow|[\w]*[*?\[][\w*?\[\]]*)(?=[\s'\";|)}]|$)",
+KILL_METHOD = re.compile(r"\.\s*['\"]?(?:Kill|CloseMainWindow|Terminate)['\"]?\s*\(|\.\s*[$(]|"
+                         r"(?:%|\bforeach(?:-object)?)\s+(?:-m\w*\s+)?['\"]?(?:Kill|CloseMainWindow|Terminate|[\w]*[*?\[][\w*?\[\]]*)(?=[\s'\";|)}]|$)",
                          re.I)  # $p.Kill(), $p.'Kill'(), $p.$m(), ... | % Kill, % Kil*, ForEach-Object -MemberName Kill
 SET_ENV = re.compile(r"SetEnvironmentVariable\s*\(\s*(['\"])(\w+)\1\s*,\s*(?:(['\"])([^'\"$`]*)\3|(\d+))\s*"
                      r"(?:\)|,\s*(?:\[\w.]+\]::)?['\"]?(\w+)['\"]?\s*\))", re.I)
@@ -83,10 +142,11 @@ FILE_WRITERS = {
     "tee-object": "tee", "tee": "tee", "new-item": "tee", "ni": "tee", "set-item": "tee", "si": "tee", "copy-item": "cp", "cpi": "cp",
     "copy": "cp", "cp": "cp", "move-item": "mv", "mi": "mv", "move": "mv", "mv": "mv", "remove-item": "rm", "ri": "rm", "rm": "rm",
     "del": "rm", "erase": "rm", "rd": "rm", "rmdir": "rm", "rename-item": "mv", "rni": "mv", "ren": "mv", "export-csv": "tee",
-    "export-clixml": "tee", "set-itemproperty": "tee", "sp": "tee"}
+    "export-clixml": "tee", "set-itemproperty": "tee", "sp": "tee", "start-transcript": "tee", "export-alias": "tee", "epal": "tee",
+    "export-console": "tee", "export-formatdata": "tee", "export-pssession": "tee", "out-printer": "tee"}
 PATH_PARAMS = ("path", "literalpath", "lp", "pspath", "filepath", "destination", "newname", "name")
 VALUE_PARAMS = ("value", "inputobject", "encoding", "itemtype", "type", "stream", "filter", "include", "exclude", "credential", "width",
-                "delimiter", "depth", "variable")
+                "delimiter", "depth", "variable", "usequotes", "quotefields", "header", "as", "description", "scope")
 ASSIGN_OP = re.compile(r"(?:\?\?|[+\-*/%])?=(?!=)")
 
 
@@ -112,6 +172,7 @@ class Lexer:
     def __init__(self, text: str):
         for k, v in {**DASHES, **QUOTES}.items():
             text = text.replace(k, v)
+        text = PS_SPACE.sub(" ", text.replace("\r\n", "\n").replace("\r", "\n"))  # a lone CR ends a line too
         self.s, self.i = text, 0
         self.pending: list = []  # groups from $(...), method calls and indexing inside words: read as commands of their own
         self.redirects: list = []  # words that output is redirected to (judged as written files)
@@ -255,7 +316,7 @@ class Lexer:
             self.i += 2
             body = self.group(opener)
             return self._tail(Word(UNKNOWN, True, group=("@" + opener, body)))
-        if c == "@" and self.peek(1) in ("'", '"') and self.peek(2) in ("\n", "\r"):
+        if c == "@" and self.peek(1) in ("'", '"') and re.compile(r"[ \t]*\n").match(self.s, self.i + 2):
             return self._tail(self.here_string())
         if c == "@" and re.match(r"[A-Za-z_?]", self.peek(1)):
             m = re.compile(r"@[\w?:]+").match(self.s, self.i)
@@ -348,7 +409,9 @@ class Lexer:
             return chr(code)
         nxt = self.peek(1)
         self.i += 2
-        return "\0" if nxt == "0" else nxt  # `0 is NUL: a native argument ends there (quote() cuts it)
+        # `0 is NUL (a native argument ends there: quote() cuts it); `n `r `t ... are those characters, so a string that iex or
+        # -Command reads again is split where PowerShell splits it; any other `x is x
+        return {"0": "\0", "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\n", "t": "\t", "v": "\v"}.get(nxt, nxt)
 
     def single_quoted(self) -> str:
         self.i += 1
@@ -401,7 +464,7 @@ class Lexer:
         j = self.s.find(end, self.i)
         if j < 0:
             raise Unreadable("unclosed here-string")
-        body = self.s[self.i + 2:j].lstrip("\r").lstrip("\n")
+        body = self.s[self.s.index("\n", self.i + 2) + 1:j] if j > self.s.index("\n", self.i + 2) else ""
         self.i = j + len(end)
         if quote == "'":
             return Word(body, False, quoted=True)
@@ -485,7 +548,7 @@ def cmd_words(text: str) -> list:
         out.append(Word("".join(cur), dynamic))
     for w in out:
         new = re.sub(r"%(\w+)%|!(\w+)!", lambda m: "$" + (m.group(1) or m.group(2)).upper(), w.text)
-        new = re.sub(r"%[^%\s]+%|![^!\s]+!|%~?\d", UNKNOWN, new)  # %VAR:~1%, %VAR:a=b%, !VAR:~1!, %1: values the hook cannot read
+        new = re.sub(r"%[^%\s]+%|![^!\s]+!|%~?\d|%%?~?[A-Za-z]\b", UNKNOWN, new)  # %VAR:~1%, %VAR:a=b%, !VAR:~1!, %1: values the hook cannot read
         if new != w.text:
             w.text, w.dynamic = new, True
     return out
@@ -587,6 +650,19 @@ def blind(stmts) -> None:
                         blind(item.group[1])
 
 
+def literal_join_path(word: Word):
+    """The path a group word (Join-Path A B ...) stands for when every part is a literal, else None."""
+    if not word.group or word.group[0] != "(" or len(word.group[1]) != 1 or len(word.group[1][0]) != 1:
+        return None
+    words = word.group[1][0][0]["words"]
+    if not words or words[0].text.lower() != "join-path" or len(words) < 3:
+        return None
+    parts = words[1:]
+    if any(w.dynamic or w.group or w.items or w.text.startswith("-") for w in parts):
+        return None
+    return "/".join(p.text.replace("\\", "/").rstrip("/") for p in parts)
+
+
 def glob_regex(name: str) -> str:
     body = re.escape(program_name(name)).replace(r"\*", ".*").replace(r"\?", ".")
     return "^" + body + r"\b"  # no "$" anchor: the guards read a "$" as a value they cannot resolve
@@ -622,6 +698,8 @@ class Translator:
         self.depth = 0
         self.block = 0  # > 0 while reading a script block or group: what it sets may not run, or may end with its scope
         self.assigned: set = set()
+        self.values: dict = {}  # variable -> the literal it holds, or None when unknown
+        self.texts: list = []  # every PowerShell or cmd line read (the line itself, iex strings, child lines)
 
     def child(self, read, text: str) -> None:
         """Read the line a child process (cmd /c, powershell -Command) runs. Its environment variables, directory and aliases end
@@ -641,8 +719,10 @@ class Translator:
         self.depth += 1
         if self.depth > 8:
             raise Unreadable("too deep")
+        self.texts.append(text)
         if HIDDEN_EXECUTION.search(text):
             raise Unreadable("hidden execution")
+        check_types(text)
         lexer = Lexer(text)
         stmts = lexer.statements()
         self.block += 1
@@ -670,7 +750,7 @@ class Translator:
                     segments = None
                     break
                 piped = k > 0
-                segments.append(self.element(element, piped))
+                segments.append(self.element(element, piped, feeds=k < len(pipeline) - 1))
             if segments:
                 parts = [s for s in segments if s]
                 if parts:
@@ -726,19 +806,21 @@ class Translator:
         if scope == "env~":
             text = UNKNOWN
         self.assigned.add((scope, name))
+        self.values[(scope, name)] = None if text == UNKNOWN else text
         self.out.append(prefix + shlex.quote(f"{name}={text}"))
 
     def forget(self, var) -> None:
         """A variable set in a way the hook does not follow: from here on its value cannot be read."""
         scope, name = var
         self.assigned.add(var)
+        self.values[var] = None
         self.out.append(("export " if scope.startswith("env") else "") + shlex.quote(f"{name}={UNKNOWN}"))
 
     def forget_all(self) -> None:
         for var in sorted(self.assigned):
             self.forget(var)
 
-    def element(self, element, piped: bool) -> str:
+    def element(self, element, piped: bool, feeds: bool = False) -> str:
         words = list(element["words"])
         raw = element["raw"]
         if words and words[0].text.lower() == "foreach" and len(words) > 1 and words[1].group and words[1].group[1]:
@@ -772,6 +854,10 @@ class Translator:
             self.forget_all()  # [ref] lets a method set any variable
         if first.quoted or first.dynamic or first.group or re.fullmatch(r"[+-]?[\d.,_]+(?:[kmgtp]b)?", first.text, re.I) \
                 or first.text.startswith(("-", "!", "[", "@")):
+            if feeds:
+                # 'path' | Get-Content: the value goes down the pipeline; echo it so the rules see the path (or $PSX)
+                shown = " ".join(quote(x) if not (x.dynamic or x.group) else "'$PSX'" for w in words for x in w.values())
+                return f"echo {shown}" + (f" | {extra}" if extra else "")
             return extra  # an expression, not a command
         low = first.text.lower()
         if low in KEYWORDS_DROP:
@@ -807,6 +893,20 @@ class Translator:
         flat = [v for a in args for v in a.values()]
         if any(w.splat for w in flat):
             raise Unreadable("splatted arguments")
+        for w in flat:
+            joined = literal_join_path(w)
+            if joined is not None:
+                w.text, w.dynamic = joined, False  # (Join-Path app main.py): a literal path
+            if "$psv_" in w.text:  # $f = 'README.md'; Get-Content $f: judge the literal
+                w.text = re.sub(r"\$psv_\w+", lambda m: self.values.get(("var", m.group(0)[1:])) or m.group(0), w.text)
+                w.dynamic = "$" in w.text or bool(w.group)
+            if w.dynamic and re.search(r"(?<![$\w{:])env:", w.raw, re.I):
+                raise Unreadable("environment name built from a value")  # gci ("Env:ANTH" + "ROPIC..."), "Env:A$('_')B"
+        if canon in ("get-variable", "gv") or canon in ("tee-object", "tee") and any(
+                (param_name(a)[0] or "x").startswith("va") for a in flat):
+            self.forget_all()  # Get-Variable hands out the variable itself; Tee-Object -Variable sets one
+        if canon in SHELL_PROGRAMS and any('"' in w.text for w in flat):
+            raise Unreadable("quote inside a child shell's argument")  # Windows PowerShell 5.1 passes it on unescaped
         for i, a in enumerate(flat):
             pname, glued = param_name(a)
             if pname in VARIABLE_PARAMS:  # -OutVariable x and the like set $x
@@ -831,7 +931,7 @@ class Translator:
         if handler is not None:
             return handler(args, piped)
         if canon in FILE_WRITERS:
-            return self.file_writer(canon, args)
+            return self.file_writer(canon, args, piped)
         if canon in PROCESS_FINDERS:
             return " ".join(["pgrep", *map(quote, flat)])
         if canon in PRINTERS:
@@ -904,6 +1004,10 @@ class Translator:
             for key, value in hash_pairs(env_word.group[1]):
                 prefix.append(shlex.quote(f"{key.upper()}={value.text if value is not None else UNKNOWN}"))
         line = " ".join([*prefix, self.command([program, *argv], False)])
+        for target in bound.get("rsi", []):
+            line = f"cat {quote(target)} ; {line}"  # -RedirectStandardInput FILE is read
+        for target in bound.get("rso", []) + bound.get("rse", []):
+            line = f"{line} ; tee {quote(target)}"  # -RedirectStandardOutput / -Error FILE is written
         wd = bound.get("wd")
         if wd:
             back = shlex.quote(self.cwd)
@@ -935,7 +1039,7 @@ class Translator:
         flat = [v for a in args for v in a.values()]
         parts, i = [], 0
         while i < len(flat):
-            opt = flat[i].text.lower()
+            opt = re.sub(r"^//", "/", flat[i].text.lower())  # Git Bash spells /F as //F
             value = flat[i + 1] if i + 1 < len(flat) else None
             if opt in ("/pid", "-pid") and value is not None:
                 parts.append("kill " + quote(value))
@@ -1019,12 +1123,14 @@ class Translator:
     def _env_item(self, args, remove: bool, canon: str = "set-item", piped: bool = False):
         flat = [v for a in args for v in a.values()]
         path = next((a for a in flat if re.match(r"^env:", a.text, re.I)), None)
-        if path is None and remove and piped and not [a for a in flat if param_name(a)[0] is None]:
+        if path is None and any(a.dynamic for a in flat if param_name(a)[0] is None or a.group):
+            # Remove-Item ('env:RENEWALS_' + 'PORT'): the path may be any variable
             for var in sorted(v for v in self.assigned if v[0].startswith("env")):
                 self.forget(var)
-            return "unset PORT RENEWALS_PORT ; rm"  # Get-Item env:X | Remove-Item: any variable may go
+            rest = self.file_writer("remove-item" if remove else canon, args, piped)
+            return "unset PORT RENEWALS_PORT" + (f" ; {rest}" if rest else "")
         if path is None:
-            return self.file_writer("remove-item" if remove else canon, args)
+            return self.file_writer("remove-item" if remove else canon, args, piped)
         name = path.text.split(":", 1)[1].strip("/\\").upper()
         if path.dynamic or not re.fullmatch(r"\w+", name):
             raise Unreadable("environment name the hook cannot read")  # env:P*, env:$x
@@ -1050,8 +1156,9 @@ class Translator:
                 value = positional[0].text if not positional[0].dynamic else UNKNOWN
         return "export " + shlex.quote(f"{name}={value}")
 
-    def file_writer(self, canon: str, args: list) -> str:
-        return " ; ".join(self._file_writer(canon, args))
+    def file_writer(self, canon: str, args: list, piped: bool = False) -> str:
+        out = self._file_writer(canon, args, piped)
+        return " ; ".join(out)
 
     def expand(self, word: Word) -> list:
         """A path word and, when it holds a wildcard (PowerShell -Path expands * ? [ ]), every existing file it matches; on Windows
@@ -1065,7 +1172,7 @@ class Translator:
             out.append(Word(word.text.lower(), word.dynamic))
         return out
 
-    def _file_writer(self, canon: str, args: list) -> list:
+    def _file_writer(self, canon: str, args: list, piped: bool = False) -> list:
         """Set-Content, Out-File, Copy-Item, Move-Item, Remove-Item ... as tee / cp / mv / rm of the files they name, for guard_files.
         A comma list of paths keeps every path; for cp the destination comes last (the one file cp writes)."""
         named: dict = {}
@@ -1087,6 +1194,9 @@ class Translator:
             i += 1
         program = FILE_WRITERS[canon]
         first = named.get("path") or (positional[0] if positional else [])
+        if piped and not first:
+            # Get-Item tests/x | Remove-Item, | Rename-Item -NewName y, | Set-Item -Value v: the file comes down the pipeline
+            raise Unreadable("file writer fed by the pipeline")
         second = named.get("destination") or named.get("newname") or (positional[1] if len(positional) > 1 and "path" not in named
                                                                          else positional[0] if "path" in named and positional else [])
         if program == "cp":
@@ -1127,7 +1237,7 @@ class Translator:
             i += 1
         if piped and not operands:
             return "xargs cat"
-        return " ".join(["get-content", *map(quote, flat)])
+        return " ".join(["cat", *map(quote, operands)])
 
     def do_get_childitem(self, args, piped):
         """Get-ChildItem as ls, or as find with -Recurse / -Depth, over the paths it names (so the key rules see a listing that a
@@ -1150,6 +1260,40 @@ class Translator:
             i += 1
         return " ".join(["find" if recurse else "ls", *map(quote, operands)])
 
+    def _stat(self, args, piped):
+        """Test-Path, Get-Item, Resolve-Path, Get-FileHash, Get-ItemProperty: they look at the paths they name, like ls."""
+        flat = [v for a in args for v in a.values()]
+        operands = [w for i, w in enumerate(flat) if param_name(w)[0] is None and not (i and (param_name(flat[i - 1])[0] or "") in
+                    ("algorithm", "a", "pathtype", "type", "name", "filter", "include", "exclude", "relativebasepath", "credential",
+                     "erroraction", "ea"))]
+        if piped and not operands:
+            return "xargs ls"
+        return " ".join(["ls", *map(quote, operands)])
+
+    def do_test_path(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_get_item(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_gi(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_resolve_path(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_rvpa(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_get_filehash(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_get_itemproperty(self, args, piped):
+        return self._stat(args, piped)
+
+    def do_gp(self, args, piped):
+        return self._stat(args, piped)
+
     def do_gc(self, args, piped):
         return self.do_get_content(args, piped)
 
@@ -1157,10 +1301,10 @@ class Translator:
         return self.do_get_content(args, piped)
 
     def do_set_item(self, args, piped):
-        return self._env_item(args, False)
+        return self._env_item(args, False, "set-item", piped)
 
     def do_new_item(self, args, piped):
-        return self._env_item(args, False, "new-item")
+        return self._env_item(args, False, "new-item", piped)
 
     def do_remove_item(self, args, piped):
         return self._env_item(args, True, "remove-item", piped)
@@ -1202,6 +1346,16 @@ class Translator:
         parts.append("".join(cur))
         for part in parts:
             part = re.sub(r"^\s*@", "", part)  # @command: the same command, not echoed
+            for target in re.findall(r'\d?>>?\s*("[^"]*"|[^\s"&|<>]+)', part):
+                self.out.append("tee " + shlex.quote(target.strip('"').replace("\\", "/")))  # >FILE, 2>FILE: written
+            part = re.sub(r'\d?>>?\s*("[^"]*"|[^\s"&|<>]+)', " ", part)
+            loop = re.match(r"\s*for\b(.*?)\bdo\b(.*)$", part, re.I | re.S)
+            if loop:
+                inner = re.search(r"\(\s*'([^']*)'\s*\)|\(\s*`([^`]*)`\s*\)", loop.group(1))
+                if inner:
+                    self.cmd_line((inner.group(1) or inner.group(2)).replace("^", ""))  # for /f ... in ('command'): it runs
+                self.cmd_line(loop.group(2))  # the do body runs, with %p a value the hook cannot read
+                continue
             words = cmd_words(part.strip())
             if not words:
                 continue
@@ -1324,6 +1478,8 @@ class Translator:
 
     def do_py(self, args, piped):
         flat = [v for a in args for v in a.values()]
+        if flat and flat[0].text in ("-0", "-0p", "--list", "--list-paths", "-h", "--help"):
+            return "true"  # py -0p lists the installed Pythons
         while flat and re.fullmatch(r"-[23](?:\.\d+)?(?:t)?(?:-(?:32|64|arm64))?|-V:\S+|--list|-0p?", flat[0].text):
             flat = flat[1:]
         return " ".join(["python", *map(quote, flat)])

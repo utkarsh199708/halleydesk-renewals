@@ -24,12 +24,13 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?\n[ \t]*\2[ \t]*(?=\n|
 # ------------------------------------------------------------------------------------------------ hook input and output
 
 def read_input() -> dict:
-    """The hook's stdin document, or {} when it is empty or not a JSON object."""
-    try:
-        doc = json.loads(sys.stdin.read() or "{}")
-    except ValueError:
-        return {}
-    return doc if isinstance(doc, dict) else {}
+    """The hook's stdin document, read as UTF-8 whatever the platform's code page. A document that cannot be decoded or parsed,
+    or is not a JSON object, raises ValueError: run_guard then blocks the call (exit 2), never allows it (RR-58 L5)."""
+    raw = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read().encode("utf-8")
+    doc = json.loads(raw.decode("utf-8"))  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+    if not isinstance(doc, dict):
+        raise ValueError("the hook document is not a JSON object")
+    return doc
 
 
 def deny(reason: str) -> None:
@@ -419,10 +420,24 @@ def track_assignments(cmd, env: dict) -> None:
         if has_unresolved(v):
             env.pop(k, None)
         else:
-            env[k] = v.strip("\"'")
+            env[k] = v[1:-1] if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'" else v  # only a matched outer pair
 
 
 SHELLS = {"sh", "bash", "dash", "zsh", "ksh"}
+KEEP_CASE = {"R"}  # program names whose letter case matters to the tables
+PY_LAUNCHER_FLAG = re.compile(r"-[23](?:\.\d+)?t?(?:-(?:32|64|arm64))?|-V:\S+")
+
+
+def program_word(tok: str) -> str:
+    """The program a command word runs, as the tables name it: any directory (/ or \\) dropped, .exe / .cmd / .bat / .com dropped,
+    lower case (Windows and Git Bash find GIT.EXE as git). RR-58 L3, L4, L8."""
+    base = os.path.basename(tok.replace("\\", "/"))
+    low = base.lower()
+    for ext in (".exe", ".cmd", ".bat", ".com"):
+        if low.endswith(ext) and len(low) > len(ext):
+            base, low = base[:-len(ext)], low[:-len(ext)]
+            break
+    return base if base in KEEP_CASE else low
 
 
 def embedded(cmd, wanted, skip=()):
@@ -1039,7 +1054,7 @@ class Cmd:
                 self.assigns[k] = v
                 i += 1
                 continue
-            base = os.path.basename(tok)
+            base = program_word(tok)
             if base == "env" and i + 1 < n:
                 start = i
                 i += 1
@@ -1137,6 +1152,14 @@ class Cmd:
             self.name = base
             self.command_token = tok
             self.args = tokens[i + 1:]
+            if base == "py":  # the Windows launcher: py [-3[.N]] [-V:tag] python-arguments, or py -0 / --list to list them
+                rest = list(self.args)
+                if rest[:1] and rest[0] in ("-0", "-0p", "--list", "--list-paths", "-h", "--help"):
+                    self.name = "py-list"
+                else:
+                    while rest and PY_LAUNCHER_FLAG.fullmatch(rest[0]):
+                        rest.pop(0)
+                    self.name, self.args = "python", rest
             if self.name.startswith("-"):
                 self.unsure = True
             return
@@ -1449,6 +1472,12 @@ def walk(command: str, cwd: str, _depth: int = 0, _variables: dict | None = None
             for index, tok in enumerate(cmd.tokens[1:], 1):
                 if cmd.tokens[index - 1] in PROSE_OPTIONS and not runs_commands(cmd):
                     continue  # the value of --prompt, --message, --body ... is prose, not a command line
+                if tok.startswith("-") and re.search(r"\s", tok):
+                    # --eval=STRING and -ESTRING: an attached option value can be a command line too (RR-58 L7)
+                    option, value = tok.split("=", 1) if tok.startswith("--") and "=" in tok else (tok[:2], tok[2:])
+                    if option in PROSE_OPTIONS and not runs_commands(cmd):
+                        continue
+                    tok = value
                 if re.search(r"\s", tok) and not tok.startswith("-"):
                     for inner, inner_dir in walk(tok, start, _depth + 1, variables, _ifs):
                         inner.stdin_args = inner.stdin_args or cmd.stdin_args

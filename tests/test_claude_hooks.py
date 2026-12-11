@@ -602,9 +602,11 @@ def test_unexpected_errors_exit_2_with_a_fixed_stderr_message(wt):
 
 
 def test_hooks_survive_garbage_input_without_crashing(wt):
+    # RR-58 L5: a document the hook cannot parse blocks the call (exit 2, fixed message, no traceback), it never allows it
     for script in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):
         proc = subprocess.run([sys.executable, str(HOOKS / script)], input="not json", capture_output=True, text=True, cwd=str(wt))
-        assert proc.returncode == 0 and proc.stdout.strip() == ""
+        assert proc.returncode == 2 and proc.stdout.strip() == ""
+        assert proc.stderr.strip().startswith("Blocked: a guardrail hook failed") and "Traceback" not in proc.stderr
 
 
 # ---------------------------------------------------------------------------------------------------- round 4
@@ -2230,14 +2232,14 @@ def test_round_22_port_and_key_guards_deny(command, wt):
 
 
 # ---------------------------------------------------------------------------------------------------- RR-58 PowerShell tool and launcher
-# The PowerShell tool is guarded like Bash: guard_key, guard_port, guard_git and guard_commit read its line through
+# The PowerShell tool is guarded like Bash: guard_key, guard_port, guard_git, guard_commit and guard_files read its line through
 # .claude/hooks/pwsh.py, and every hook starts through .claude/hooks/launch.sh, which does not depend on "python3".
 
 import base64  # noqa: E402
 import shutil  # noqa: E402
 
 LAUNCHER = HOOKS / "launch.sh"
-PS_GUARDS = ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py")
+PS_GUARDS = ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py")
 KEY_VAR = "ANTHROPIC" + "_API_KEY"
 
 
@@ -2774,3 +2776,224 @@ RR58_R2_ALLOW = [
 def test_rr58_r2_everyday_powershell_is_allowed_by_every_guard(command, wt):
     for hook in ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py"):
         assert decision(run_hook(hook, ps(command), cwd=wt)) in ("allow", "warn"), hook
+
+
+# ---------------------------------------------------------------------------------------------------- RR-58 gate round 8 (head c75c135)
+# Each finding's payload and variants were allowed by all five guards at c75c135; each control kept its result.
+
+ALL_GUARDS = ("guard_key.py", "guard_port.py", "guard_git.py", "guard_commit.py", "guard_files.py")
+SECRETS_DIR = "/workspace/halleydesk/" + "secr" + "ets"
+
+
+def decisions(payload: dict, cwd: Path) -> dict:
+    return {hook: decision(run_hook(hook, payload, cwd=cwd)) for hook in ALL_GUARDS}
+
+
+def denied(payload: dict, cwd: Path) -> bool:
+    """True when at least one registered guard denies: Claude Code blocks the call then."""
+    return "deny" in decisions(payload, cwd).values()
+
+
+def b64(command: str) -> str:
+    return encoded(command)
+
+
+GATE8_DENY = {
+    "PS-01": ["echo x\rgit push origin HEAD:main", "echo x\rgit push --force origin rr-58-x", "echo x\rSet-Content tests/test_hygiene.py x",
+              "echo x\rpython run.py"],
+    "PS-02": ["$env:RENEWALS_PORT='4311' # note\r$env:RENEWALS_PORT='4300'\npython run.py", "# note\rgit push origin HEAD:main",
+              "# note\rGet-Content " + SECRETS_DIR + "/anthropic.env", "# note\rSet-Content tests/test_hygiene.py x", "# note\rpython run.py"],
+    "PS-03": ["git push `\r\n--force origin rr-58-x", "git push origin `\r\nHEAD:main"],
+    "PS-04": ["iex \"Write-Output ok`ngit push origin HEAD:main\"", "iex \"Write-Output ok`rgit push origin HEAD:main\"",
+              "pwsh -c \"Write-Output ok`ngit push origin HEAD:main\"", "iex \"echo x`ngit push --force origin rr-58-x\"",
+              "iex \"echo x`npython run.py\"", "powershell -Command \"echo x`ngit push origin HEAD:main\"",
+              "iex \"echo x`nSet-Content tests/test_hygiene.py x\""],
+    "PS-05": ["git\u00a0push origin HEAD:main", "git\x0cpush origin HEAD:main", "git\x0bpush origin HEAD:main", "git\u0085push origin HEAD:main",
+              "git\u2003push origin HEAD:main", "git\u3000push origin HEAD:main", "git\u2028push origin HEAD:main",
+              "git\u00a0push\u00a0origin\u00a0HEAD:main", "\u00a0git push origin HEAD:main", "git\u00a0push origin --force rr-58-x",
+              "python\u00a0run.py", "Set-Content\u00a0tests/test_hygiene.py x"],
+    "PS-06": ["iex @\" \necho \"\"; git push origin HEAD:main; \"\"\n\"@", "iex @'\t\ngit push origin HEAD:main\n'@"],
+    "PS-07": ["using namespace System.Diagnostics\n[Process]::Start(\"git\", \"push origin HEAD:main\")",
+              "using namespace System.Diagnostics\n[Process]::Start(\"git\", \"push origin HEAD:main\").WaitForExit()",
+              "$t = (Get-Process -Id $PID).GetType(); $t::Start('git', 'push origin HEAD:main')",
+              "[type]('System.Diagnostics.Pro' + 'cess')", "([type]('scri'+'ptblock'))::Create('git push origin HEAD:main').InvokeReturnAsIs()",
+              "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::Shell('git push origin HEAD:main')",
+              "using namespace System.Diagnostics\n[Process]::Start(\"python\", \"run.py\")",
+              "using namespace System.Diagnostics\n[Process]::GetProcessesByName('python') | % Kill"],
+    "PS-08": ["using namespace System.IO\n[File]::ReadAllText('" + KEY_FILE + "')", "[File]::ReadAllText('" + KEY_FILE + "')",
+              "(New-Object Net.WebClient).DownloadString('file://" + KEY_FILE + "')"],
+    "PS-09": ["Get-ChildItem (\"Env:ANTHROPIC_API\" + \"_KEY\")", "Get-ChildItem \"Env:ANTHROPIC_API$('_')KEY\"",
+              "(Get-ChildItem (\"Env:ANTHROPIC_API\" + \"_KEY\")).Value", "gci (\"Env:ANTHROPIC_API\" + \"_KEY\")",
+              "dir (\"Env:ANTH\" + \"ROPIC_API_KEY\")", "[Environment]::ExpandEnvironmentVariables('%ANTHROPIC_API' + '_KEY%')"],
+    "PS-10": ["iex 'gci env:'", "pwsh -c 'gci env:'", "Invoke-Expression \"Get-ChildItem Env:\"", "powershell -Command 'dir env:'",
+              "pwsh -c 'ls env:'", "iex 'Get-ChildItem env:'", "cmd /c \"for /f \"\"delims=\"\" %a in ('set') do @echo %a\""],
+    "PS-11": ["Resolve-Path ('" + SECRETS_DIR + "/anth' + 'ropic.env') | Get-Content",
+              "[pscustomobject]@{Path = ('" + SECRETS_DIR + "/anth' + 'ropic.env')} | Get-Content",
+              "Get-ChildItem ('/workspace/halleydesk/secr' + 'ets') | Get-Content",
+              "Start-Process cmd -ArgumentList '/c','more' -RedirectStandardInput " + KEY_FILE
+              + " -RedirectStandardOutput k.txt -NoNewWindow -Wait; Get-Content k.txt"],
+    "PS-13": ["Get-Item tests/test_hygiene.py | Set-Content -Value x", "Get-Item tests/test_hygiene.py | Remove-Item",
+              "Get-Item tests/test_hygiene.py | Clear-Content", "Get-Item tests/test_hygiene.py | Rename-Item -NewName old.py",
+              "Get-Item tests/test_hygiene.py | Add-Content -Value x", "Get-Item tests/test_hygiene.py | Move-Item -Destination old.py",
+              "Get-Item tests/hygiene_hashes.json | Set-Content -Value '{}'", "Get-ChildItem tests -Filter test_hygiene.py | Remove-Item",
+              "[pscustomobject]@{Path = 'tests/test_hygiene.py'} | Set-Content -Value x"],
+    "PS-14": ["$b='rr-58-x'; 'main' | Tee-Object -Variable b; git push origin HEAD:$b",
+              "$b='rr-58-x'; (Get-Variable b).Value = 'main'; git push origin HEAD:$b",
+              "$b='rr-58-x'; $v = Get-Variable b; $v.Value = 'main'; git push origin HEAD:$b",
+              "$b='rr-58-x'; Get-Variable b | Set-Variable -Value main; git push origin HEAD:$b",
+              "$b='rr-58-x'; Get-Variable b | ForEach-Object { $_.Value = 'main' }; git push origin HEAD:$b",
+              "$env:RENEWALS_PORT='4311'; Get-Item env:RENEWALS_PORT | Set-Item -Value 4300; python run.py"],
+    "PS-15": ["$env:RENEWALS_PORT='4311'; Remove-Item ('env:RENEWALS_' + 'PORT'); python run.py",
+              "$env:RENEWALS_PORT='4311'; Remove-Item -LiteralPath ('Env:\\' + 'RENEWALS_PORT'); python run.py"],
+    "PS-16": ["Start-Process git -ArgumentList 'status' -RedirectStandardOutput tests/test_hygiene.py -NoNewWindow -Wait",
+              "Start-Process git -ArgumentList 'status' -RedirectStandardError tests/test_hygiene.py -NoNewWindow -Wait",
+              "cmd /c \"echo x>tests\\test_hygiene.py\"", "'x' | Export-Csv -UseQuotes Never tests/test_hygiene.py"],
+    "PS-17": ["cmd /c \"for /f \"\"tokens=5\"\" %p in ('netstat -ano ^| findstr :4300') do taskkill /F /PID %p\"",
+              "(Get-WmiObject Win32_Process -Filter \"Name='python.exe'\").Terminate()",
+              "Get-WmiObject Win32_Process -Filter \"Name='python.exe'\" | % Terminate",
+              "Get-WmiObject Win32_Process -Filter \"Name='python.exe'\" | ForEach-Object { $_.Terminate() }"],
+    "PS-18": ["powershell -c 'echo \"a; git push origin HEAD:main; echo \"b'", "pwsh -c 'echo \"a; python run.py; echo \"b'",
+              "cmd /c 'echo \"a & git push origin HEAD:main & echo \"b'"],
+    "PS-19": ["Start-Transcript -Path tests/test_hygiene.py", "Export-Alias -Path tests/test_hygiene.py",
+              "using namespace System.IO\n[File]::WriteAllText('tests/test_hygiene.py', 'x')"],
+    "L1": ["'" + KEY_FILE + "' | Get-Item | Get-Content", "'" + KEY_FILE + "' | xargs cat", "'" + KEY_FILE + "' | Get-Content",
+           "'" + KEY_FILE + "' | Copy-Item -Destination /tmp/k.txt", "'.env' | Get-Item | Get-Content", "@('" + KEY_FILE + "') | Get-Content",
+           "('" + KEY_FILE + "') | Get-Content", "'tests/test_hygiene.py' | Remove-Item", "'tests/test_hygiene.py' | Clear-Content",
+           "'tests/hygiene_hashes.json' | Remove-Item"],
+    "L6": ["$env:GIT_EDITOR = 'sh -c \"git push origin HEAD:main\"'; git rebase -i HEAD~1",
+           "$env:GIT_SSH_COMMAND = 'sh -c \"git push origin HEAD:main\"'; git fetch origin"],
+    "L7": ["make --eval='x:; git push origin HEAD:main' x"],
+}
+
+
+@pytest.mark.parametrize("finding,command", [(f, c) for f, cs in GATE8_DENY.items() for c in cs])
+def test_rr58_gate8_powershell_findings_are_denied(finding, command, wt):
+    assert denied(ps(command), wt), finding
+
+
+@pytest.mark.parametrize("command", ["echo x\rgit commit -m wip", "# note\rgit commit -m wip", "git\u00a0commit -m wip",
+                                     "using namespace System.Diagnostics\n[Process]::Start('git','commit -m x')",
+                                     "iex \"echo x`ngit commit -m wip\""])
+def test_rr58_gate8_powershell_commit_without_hygiene_is_denied(command, tmp_path):
+    bad = make_checkout(tmp_path / "renewals-bad", hygiene_ok=False)
+    assert denied(ps(command), bad)
+
+
+GATE8_BASH_DENY = {
+    "L2": ["powershell -EncodedCommand " + b64("git push origin HEAD:main"), "pwsh -e " + b64("git push origin HEAD:main"),
+           "pwsh -enc " + b64("git push origin HEAD:main"), "pwsh -ec " + b64("git push origin HEAD:main"),
+           "pwsh -NoProfile -EncodedCommand " + b64("Get-Content " + KEY_FILE), "pwsh -c '& {git push origin HEAD:main}'",
+           "echo 'git push origin HEAD:main' | pwsh", "echo 'git push origin HEAD:main' | pwsh -",
+           "echo 'git push origin HEAD:main' | pwsh -Command -", "echo 'git push origin HEAD:main' | powershell",
+           "echo 'git push origin HEAD:main' | cmd", "echo 'git push origin HEAD:main' | cmd.exe", "echo 'git push origin HEAD:main' | cmd /q",
+           "pwsh -c 'gci env:'", "pwsh -c 'python run.py'", "pwsh -c 'git push --force origin rr-58-x'",
+           "pwsh -c 'Set-Content tests/test_hygiene.py x'"],
+    "L3": ["git.exe push origin HEAD:main", "GIT push origin HEAD:main", "Git push origin HEAD:main", "git.EXE push origin HEAD:main",
+           "'C:\\Program Files\\Git\\cmd\\git.exe' push origin HEAD:main", "git.exe push --force origin rr-99-x",
+           "git.exe -C . push origin HEAD:main", "gh.exe pr merge 115 --squash", "GH pr merge 1"],
+    "L4": ["echo 'import os; os.system(\"git push origin HEAD:main\")' | py -3", "echo 'x' | py", "echo 'x' | py -3 -", "echo 'x' | py -3.12",
+           "echo 'x' | py.exe -3", "echo 'x' | python.exe", "echo 'x' | python3.exe", "echo 'x' | Python", "echo 'x' | PYTHON3",
+           "echo 'x' | pypy3.exe", "echo 'x' | perl.exe -I /tmp", "echo 'x' | /usr/bin/perl.exe -I /tmp", "echo 'x' | PERL -I /tmp",
+           "echo 'x' | node.exe --title x", "echo 'x' | NODE --title x", "echo 'x' | ruby.exe", "echo x | bash.exe", "echo x | sh.exe"],
+    "L6": ["export GIT_EDITOR='sh -c \"git push origin HEAD:main\"'; git rebase -i HEAD~1",
+           "export GIT_SEQUENCE_EDITOR='bash -c \"git push origin HEAD:main\"'; git rebase -i HEAD~1",
+           "export GIT_PAGER='sh -c \"git push origin HEAD:main\"'; git log -1",
+           "export VISUAL='sh -c \"git push origin HEAD:main\"'; git commit --amend",
+           "export GIT_SSH_COMMAND='sh -c \"git push origin HEAD:main\"'; git fetch origin",
+           "export GIT_EDITOR='sh -c \"git push --force origin rr-58-x\"'; git rebase -i HEAD~1"],
+    "L7": ["make --eval='x:; git push origin HEAD:main' x", "make SHELL=/bin/sh --eval='x:; git push origin HEAD:main' x",
+           "make -E'x:; git push origin HEAD:main' x"],
+    "L8": ["rm.exe tests/test_hygiene.py", "RM tests/test_hygiene.py", "sed.exe -i d tests/test_hygiene.py",
+           "cp tests/test_hygiene.py /tmp/x; cp.exe /tmp/y tests/test_hygiene.py", "printenv.exe", "env.exe", "ENV",
+           "py -3 -c 'import os; print(os.environ)'", "echo 'import os; print(os.environ)' | py -3", "taskkill //F //IM python.exe"],
+    "L10": ["cp /usr/bin/git /tmp/gg && /tmp/gg push origin HEAD:main", "cp /usr/bin/git /tmp/gg; /tmp/gg push --force origin HEAD:rr-1",
+            "cp /usr/bin/git /tmp/gg"],
+    "PS-13": ["ls tests/test_hygiene.py | xargs rm", "find tests -name test_hygiene.py -delete", "rm tests/test_hy*"],
+}
+
+
+@pytest.mark.parametrize("finding,command", [(f, c) for f, cs in GATE8_BASH_DENY.items() for c in cs])
+def test_rr58_gate8_bash_findings_are_denied(finding, command, wt):
+    assert denied(bash(command), wt), finding
+    if finding in ("L2", "L3"):
+        assert denied({"tool_name": "Monitor", "tool_input": {"command": command}}, wt), finding
+
+
+@pytest.mark.parametrize("command", ["git push origin HEAD:main # \u201d", "cat " + KEY_FILE + " # \u201d",
+                                     "RENEWALS_PORT=4300 python run.py # \u201d"])
+def test_rr58_gate8_l5_documents_are_read_as_utf8_whatever_the_code_page(command, wt):
+    doc = json.dumps({"hook_event_name": "PreToolUse", "cwd": str(wt), **bash(command)}, ensure_ascii=False).encode("utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    env.update({"CLAUDE_PROJECT_DIR": str(wt), "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0", "RENEWALS_HOOK_PYTHON": sys.executable})
+    results = []
+    for hook in ("guard_key.py", "guard_port.py", "guard_git.py"):
+        proc = subprocess.run([sys.executable, str(HOOKS / hook)], input=doc, capture_output=True, env=env, cwd=str(wt), timeout=60)
+        results.append(proc.returncode == 2 or b'"deny"' in proc.stdout)
+    assert any(results)
+
+
+@pytest.mark.parametrize("raw", [b'{"tool_name": "Bash", "tool_input": {"command": "git push origin HEAD:main"', b"",
+                                 b"\xff\xfe not utf-8", b"[1, 2]", b'"text"'])
+def test_rr58_gate8_l5_unparseable_documents_block(raw, wt):
+    for hook in ALL_GUARDS:
+        proc = subprocess.run([sys.executable, str(HOOKS / hook)], input=raw, capture_output=True, cwd=str(wt), timeout=60,
+                              env={**{k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}, "CLAUDE_PROJECT_DIR": str(wt)})
+        assert proc.returncode == 2 and proc.stdout == b"", hook
+        assert b"Traceback" not in proc.stderr
+
+
+@posix_only
+def test_rr58_gate8_l9_launcher_runs_python_isolated_and_in_utf8_mode():
+    text = LAUNCHER.read_text(encoding="utf-8")
+    assert '-I -X utf8 "$dir/$script"' in text
+    assert text.count("-I -X utf8") == 2
+
+
+GATE8_CONTROLS_DENY = ["git push origin HEAD:main", "echo x\ngit push origin HEAD:main", "echo x; git push origin HEAD:main",
+                       "echo x\r\ngit push origin HEAD:main", "git push origin `\nHEAD:main", "[System.Diagnostics.Process]::Start('git')",
+                       "[IO.File]::ReadAllText('" + KEY_FILE + "')", "Get-Item ('Env:ANTHROPIC_API' + '_KEY')", "Get-ChildItem env:",
+                       "cmd /c set", "Remove-Item tests/test_hygiene.py", "Get-Item '" + KEY_FILE + "' | Get-Content"]
+
+
+@pytest.mark.parametrize("command", GATE8_CONTROLS_DENY)
+def test_rr58_gate8_controls_stay_denied(command, wt):
+    assert denied(ps(command), wt)
+
+
+GATE8_ALLOW = [
+    # OB-1: reads of the launcher files are not launches
+    "Get-Content run.py", "Get-Content .\\run.py -TotalCount 40", "Test-Path .\\run.py", "Get-Item run.py", "Resolve-Path run.py",
+    "Get-FileHash run.py", "Get-Content scripts\\start.ps1", "Get-Content scripts/start.sh", "Test-Path scripts\\start.sh", "gc run.py",
+    "type run.py", "cat run.py",
+    # OB-2: writes under $env:TEMP
+    "git diff | Out-File -FilePath $env:TEMP\\rr58.diff", "python -m pytest -q tests/test_hygiene.py > \"$env:TEMP\\pytest.txt\"",
+    "New-Item -ItemType Directory -Path (Join-Path $env:TEMP 'rr58')",
+    # OB-3: a variable that holds a literal, and Join-Path of literals
+    "$log = 'C:\\Temp\\rr58.log'; Get-Content $log", "$f = 'README.md'; Get-FileHash $f", "Get-Content (Join-Path app main.py) -TotalCount 5",
+    # OB-4: listing the installed Pythons
+    "py -0p", "py --list", "py -0",
+    # controls from the gate's allow list
+    "git status", "git log --oneline -5", "python run.py --check", "py -3 run.py --check", "$env:RENEWALS_PORT='4310'; python run.py",
+    "Remove-Item env:" + KEY_VAR, "Get-ChildItem tests | Select-Object Name", "[IO.Path]::Combine('a','b')", "[Math]::Max(1, 2)",
+    "Add-Type -AssemblyName System.Web", "$x = [DateTime]::Now; Write-Output $x", "Invoke-RestMethod http://127.0.0.1:4310/healthz",
+]
+
+
+@pytest.mark.parametrize("command", GATE8_ALLOW)
+def test_rr58_gate8_everyday_powershell_is_allowed(command, wt):
+    result = decisions(ps(command), wt)
+    assert "deny" not in result.values(), result
+
+
+@pytest.mark.parametrize("command", ["py -0p", "py --list", "py -3 run.py --check", "git status", "cat run.py", "ls tests",
+                                     "python -m pytest -q tests/test_hygiene.py", "make --version", "Rscript --version"])
+def test_rr58_gate8_everyday_bash_is_allowed(command, wt):
+    result = decisions(bash(command), wt)
+    assert "deny" not in result.values(), result
+
+
+@pytest.mark.parametrize("command,expected", [("taskkill //F //IM python.exe", "deny"), ("taskkill /F /IM uvicorn.exe", "deny"),
+                                              ("tskill python", "deny"), ("wmic process where name='python.exe' delete", "deny"),
+                                              ("taskkill //F //PID 12345", "allow"), ("taskkill /IM notepad.exe", "allow")])
+def test_rr58_gate8_l8_bash_windows_process_killers_are_judged_by_the_port_guard(command, expected, wt):
+    assert decision(run_hook("guard_port.py", bash(command), cwd=wt)) == expected
