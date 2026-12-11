@@ -127,7 +127,7 @@ All settings are environment variables. None is needed to run the demo on your o
 | `RENEWALS_LLM_EFFORT` | `low` | Raise to `medium` if the live check asks for it. |
 | `RENEWALS_PARTNER_NAME` | `Demo Motors Insurance Broking` | Shown in messages and the console. |
 | `RENEWALS_BIND_HOST`, `RENEWALS_PORT` | `127.0.0.1`, `4300` | `PORT` is honoured on Cloud Run. |
-| `RENEWALS_PUBLIC_BASE_URL` | derived from the request | Base for pay and document links. |
+| `RENEWALS_PUBLIC_BASE_URL` | derived from the request | Base for pay and document links. With no access code the demo answers only the Host names 127.0.0.1, localhost and [::1], and this address's host (RR-336), and refuses a change posted from another site. |
 | `RENEWALS_DB_PATH` | `var/renewals.db` | The database file. |
 | `RENEWALS_SECRET` | generated once, saved to `var/secret` | Signing keys are derived from it. |
 | `RENEWALS_ACCESS_CODE` | unset | Required when not bound to the local machine. |

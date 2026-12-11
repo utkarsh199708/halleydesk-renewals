@@ -666,13 +666,21 @@ class AccessGateMiddleware:
 
     Open without it: /healthz (also /api/healthz), /login, the pay page and signed document links.
     A page request without the cookie is sent to /login; an API call gets 401.
-    With no access code set (a run on this machine only) the gate does nothing.
+    With no access code set (a run on this machine only) the gate asks for no code, but answers only this
+    machine's Host and refuses a change from another site (RR-336, ``app.local_guard``).
     """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and not get_settings().access_code:  # RR-336: this machine, this site only
+            from app import local_guard
+
+            refused = local_guard.refusal(scope, sign_in_on=_console_sign_in_on())
+            if refused is not None:
+                await refused(scope, receive, send)
+                return
         if scope["type"] == "http" and _console_sign_in_on():  # RR-22: sign-in and roles replace the code
             from app.auth.gate import enforce
 

@@ -795,7 +795,7 @@ def test_a_route_can_set_its_own_headers(tmp_path, monkeypatch):
         assert own.headers["content-security-policy"] == "default-src 'none'"
         assert own.headers["x-content-type-options"] == "nosniff"
         assert client.get("/healthz").headers["cache-control"] == "no-store"
-        assert client.get("/api/extra/base").json() == {"base_url": "http://testserver"}
+        assert client.get("/api/extra/base").json() == {"base_url": "http://127.0.0.1"}
 
 
 def test_a_70_kb_json_body_is_refused(tmp_path, monkeypatch):
