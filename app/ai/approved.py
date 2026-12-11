@@ -467,6 +467,25 @@ def about_own_case(answer: Answer, tool_calls: Iterable[dict[str, Any]] | None) 
 # ------------------------------------------------------------------ the hook behind the router
 
 
+def takes_every_reply(ctx: TurnContext) -> bool:
+    """Will ``bound`` replace whatever free text the model writes on this turn with the library's answer?
+
+    True only behind the rules-first router, on a turn with no note from a person, when the owner's message is a
+    question on a fixed topic whose answer has loaded: there any reply but the library's own wording is outside the
+    bounds. The Claude assistant asks this before it sends back a draft that failed only on what the assistant never
+    says (RR-139): such a draft goes to ``bound``, which sends the library's answer in its place, as it did before that
+    check existed, instead of a retry that ends in "didn't follow" or a hand-over. Never raises: False when unsure."""
+    try:
+        from app.ai import router  # late import: the router imports this module
+
+        if not router.enabled() or ctx.operator_note:
+            return False
+        topic = topic_for(ctx.text, operator_note=ctx.operator_note)
+        return topic in FIXED and topic in BOUNDED and topic in library()
+    except Exception:
+        return False
+
+
 def bound(ctx: TurnContext, reply: AssistantReply) -> AssistantReply:
     """The reply to send for this turn: ``reply`` itself, or the library's answer when ``reply`` left its bounds.
 

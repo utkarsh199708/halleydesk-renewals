@@ -182,6 +182,14 @@ class Verdict:
     notes: list[str] = field(default_factory=list)
     text: str = ""          # the reply as the owner would read it: every reference filled in by code
     references: int = 0     # how many figures and facts of the reply were stated by reference
+    never_said: list[str] = field(default_factory=list)  # the sentences of ``misused`` that ``never_says`` found
+    never_said_kinds: list[str] = field(default_factory=list)  # their kinds (``never_says.KINDS``), each once
+
+    @property
+    def only_never_said(self) -> bool:
+        """Did the draft fail on what the assistant never says, and on nothing else?"""
+        return (bool(self.never_said) and not self.unsupported and not self.banned and self.language_problem is None
+                and set(self.misused) <= set(self.never_said))
 
     @property
     def grounded(self) -> bool:
@@ -348,8 +356,12 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None, ask
         found = binding.Outcome(problems=[binding.Problem(
             "the draft", "The check could not read this draft. Write it again in short, plain sentences.",
         )])
+    never_kinds: list[str] = []
+    never_said: list[str] = []  # stays empty when the check could not run: such a draft is only ever sent back
     try:
         never = never_says.find(text, ledger)
+        never_kinds = never_says.kinds_found(text, ledger) if never else []
+        never_said = [problem.text for problem in never]
     except Exception:  # like the check on claims: a draft this check could not read is sent back, never let through
         log.exception("The check on what the assistant never says failed; the draft is treated as not checked.")
         never = [binding.Problem("the draft", "The check could not read this draft. Write it again in short, plain sentences.")]
@@ -372,4 +384,5 @@ def verify(text: str | None, ledger: Ledger, *, language: str | None = None, ask
         ok=not unsupported and not misused and not banned and wrong_language is None,
         sources=sources, unsupported=unsupported, banned=banned, language_problem=wrong_language,
         misused=misused, notes=[problem.note for problem in problems], text=text, references=len(filled.claims),
+        never_said=never_said, never_said_kinds=never_kinds,
     )

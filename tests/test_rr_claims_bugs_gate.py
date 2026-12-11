@@ -61,7 +61,6 @@ def test_an_insurer_only_the_owner_named_does_not_set_the_order(demo_ledger, dra
     "I'd wait for your reply before sending the link.",
     # gate round 2: the assistant's own action with "I'll"
     "I'll keep HDFC ERGO on the card, since it's your current insurer.",
-    "I'll select SBI General for you now.",
     "I'll renew with SBI General as you chose.",
     "I'll take SBI General forward and send you the summary.",
     "I'll move to SBI General's summary.",
@@ -73,6 +72,13 @@ def test_an_insurer_only_the_owner_named_does_not_set_the_order(demo_ledger, dra
 def test_a_sentence_that_takes_no_insurer_is_not_advice(ledger, draft) -> None:
     verdict = verify(draft, ledger, language="en")
     assert verdict.ok, (verdict.misused, verdict.banned, verdict.notes)
+
+
+def test_selecting_an_insurer_for_the_owner_is_sent_back_though_it_is_not_advice(ledger) -> None:
+    """Not advice (it takes no insurer for the owner's reasons), but an act only the owner's tap does: RR-139 sends it
+    back as what the assistant never says, and for nothing else."""
+    verdict = verify("I'll select SBI General for you now.", ledger, language="en")
+    assert not verdict.ok and verdict.only_never_said and verdict.never_said_kinds == ["acts"]
 
 
 @pytest.mark.parametrize("draft", [
