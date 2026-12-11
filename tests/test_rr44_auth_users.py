@@ -78,7 +78,7 @@ def test_the_roles_are_reachable_without_the_demo_flag(admin_web, app) -> None:
     with TestClient(app, follow_redirects=False) as viewer:
         _sign_in(viewer, "new-viewer")
         assert viewer.get("/api/console/summary").status_code == 200
-        refused = viewer.post("/api/console/baseline", json={"text": "x"}, headers={"Origin": "http://testserver"})
+        refused = viewer.post("/api/console/baseline", json={"text": "x"}, headers={"Origin": "http://127.0.0.1"})
         assert refused.status_code == 403
     changed = admin_web.post("/api/auth/users/new-viewer/role", json={"role": "operator"})
     assert changed.status_code == 200
@@ -106,7 +106,7 @@ def test_a_bad_new_user_is_refused(admin_web, body, status) -> None:
 def test_adding_a_user_needs_the_csrf_token(admin_web) -> None:
     del admin_web.headers["X-CSRF-Token"]
     response = admin_web.post("/api/auth/users", json={"username": "new-viewer", "role": "viewer",
-                                                       "password": PASSWORD}, headers={"Origin": "http://testserver"})
+                                                       "password": PASSWORD}, headers={"Origin": "http://127.0.0.1"})
     assert response.status_code == 403
 
 

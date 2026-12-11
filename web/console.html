@@ -499,6 +499,27 @@
             <p class="panel-note" id="pilot-report-source"></p>
             <ul class="panel-note" id="pilot-definitions"></ul>
           </section>
+          <section class="panel" id="outcome-feed" aria-labelledby="outcome-feed-title">
+            <div class="panel-head">
+              <h2 id="outcome-feed-title">Renewals made outside Ria (outcome feed)</h2>
+              <span class="sim-label">Provisional columns</span>
+            </div>
+            <p class="panel-note">Upload the CSV file from your system of policies renewed by your own process, hold-out group included. Each renewal is reported once to Halley Desk; importing the same file again counts nothing twice. Rows that cannot be read are listed and skipped.</p>
+            <p class="panel-note">Columns: policy_number or renewal_ref, renewed_on, and optionally basis, payment_confirmed_by, person_involved.</p>
+            <div class="bulk-bar">
+              <label class="panel-note" for="outcome-feed-file">Feed file (CSV)</label>
+              <input type="file" id="outcome-feed-file" accept=".csv,text/csv">
+              <button type="button" class="btn btn-primary btn-small" id="outcome-feed-import" disabled>Import</button>
+              <a class="btn btn-secondary btn-small" href="/api/console/outcome-feed/sample.csv" download>Download sample feed</a>
+            </div>
+            <p class="panel-note" id="outcome-feed-status" role="status"></p>
+            <div class="table-wrap" id="outcome-feed-results" hidden>
+              <table class="table">
+                <thead><tr><th scope="col" class="num">Line</th><th scope="col">Outcome</th><th scope="col">Renewal</th><th scope="col">Group</th><th scope="col">Details</th></tr></thead>
+                <tbody id="outcome-feed-rows"></tbody>
+              </table>
+            </div>
+          </section>
         </div>
 
         <div id="tab-audit" class="tab-panel" role="tabpanel" aria-labelledby="tab-audit-tab" tabindex="-1" hidden>
@@ -552,5 +573,6 @@
 <script type="module" src="/js/pause.js"></script>
 <script type="module" src="/js/console-tools.js"></script>
 <script type="module" src="/js/answered-by.js"></script>
+<script type="module" src="/js/outcome-feed.js"></script>
 </body>
 </html>

@@ -10,7 +10,8 @@ asks for something else, or fails for a second reason: that is a drill bug, not 
 The model fixes are not proposals for the product code and are never written to it. They are the
 shortest change that removes the defect condition, so that the drill can be shown to see the difference.
 
-It also runs one *mutation*: the access gate wrongly opens /api/console/; the security drill must notice.
+It also runs three *mutations*: the access gate wrongly opens /api/console/ (S1 must fail), and, one at a time, each
+half of the F-SEC-1 fix (RR-336) is switched off (its own check, S11a or S11b, must fail; the other must pass).
 
     python scripts/drills/pins.py
 """
@@ -54,56 +55,6 @@ def fix_sec5() -> Iterator[None]:
             real_audit(conn, b"{}", error)  # the row is still written, without a payment id
 
     with c.replaced(auth, "_submitted_code", submitted_code), c.replaced(pay, "_audit_rejection", audit_rejection):
-        yield
-
-
-@contextlib.contextmanager
-def _gate_fix(*, origin: bool, host: bool) -> Iterator[None]:
-    """With no access code, refuse (403) a foreign Host (``host``), and a state-changing request from another
-    Origin (``origin``)."""
-    from starlette.datastructures import Headers
-    from starlette.responses import JSONResponse
-
-    from app import security
-    from app.config import get_settings
-
-    real_call = security.AccessGateMiddleware.__call__
-    allowed = ("127.0.0.1", "localhost")
-
-    async def gate(self: Any, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http" and not get_settings().access_code:
-            headers = Headers(scope=scope)
-            name = (headers.get("host") or "").rsplit(":", 1)[0]
-            sender = headers.get("origin")
-            foreign_origin = sender is not None and sender.split("//", 1)[-1].rsplit(":", 1)[0] not in allowed
-            if (host and name not in allowed) or (
-                    origin and scope.get("method") not in ("GET", "HEAD") and foreign_origin):
-                await JSONResponse({"detail": "Refused."}, status_code=403)(scope, receive, send)
-                return
-        await real_call(self, scope, receive, send)
-
-    with c.replaced(security.AccessGateMiddleware, "__call__", gate):
-        yield
-
-
-@contextlib.contextmanager
-def fix_sec1() -> Iterator[None]:
-    """F-SEC-1, both halves: a foreign Host and a cross-site state-changing request are refused."""
-    with _gate_fix(origin=True, host=True):
-        yield
-
-
-@contextlib.contextmanager
-def fix_sec1_origin() -> Iterator[None]:
-    """Only the Origin half of F-SEC-1 (S11a). S11b must still fail: the drill must not see the finding as closed."""
-    with _gate_fix(origin=True, host=False):
-        yield
-
-
-@contextlib.contextmanager
-def fix_sec1_host() -> Iterator[None]:
-    """Only the Host half of F-SEC-1 (S11b). S11a must still fail."""
-    with _gate_fix(origin=False, host=True):
         yield
 
 
@@ -192,8 +143,6 @@ PINS: list[tuple[str, str, str, list[Callable[[], Any]]]] = [
     ("restart", "R2b", "F-RESTART-1", [fix_recovery]),
     ("restart", "R3b", "F-RESTART-1", [fix_recovery]),
     ("security", "S6", "F-SEC-5", [fix_sec5]),
-    ("security", "S11a", "F-SEC-1", [fix_sec1]),
-    ("security", "S11b", "F-SEC-1", [fix_sec1]),
 ]
 
 
@@ -233,6 +182,26 @@ def mutation_open_console() -> Iterator[None]:
         yield
 
 
+@contextlib.contextmanager
+def mutation_host_half_off() -> Iterator[None]:
+    """A product bug on purpose: with no access code, a foreign Host is answered again (F-SEC-1's Host half, fixed by
+    RR-336, undone). S11b must fail and S11a must still pass: each half of the finding closes on its own."""
+    from app import local_guard
+
+    with c.replaced(local_guard, "foreign_host", lambda scope: False):
+        yield
+
+
+@contextlib.contextmanager
+def mutation_origin_half_off() -> Iterator[None]:
+    """A product bug on purpose: with no access code, a change from another site goes through again (F-SEC-1's Origin
+    half, fixed by RR-336, undone). S11a must fail and S11b must still pass."""
+    from app import local_guard
+
+    with c.replaced(local_guard, "cross_site_change", lambda scope: False):
+        yield
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.parse_args(argv)
@@ -243,6 +212,12 @@ def main(argv: list[str] | None = None) -> int:
         s1 = c.load_drill("security").run(fast=True).by_id("S1")
     print(f"\nMutation (the gate opens /api/console/): S1 {s1.status}: {s1.observed[:200]}")
     bad = [r for r in rows if r["status"] != c.PASS] + ([{"check": "S1 mutation"}] if s1.status != c.FAIL else [])
+    for mutation, broken, kept in ((mutation_host_half_off, "S11b", "S11a"), (mutation_origin_half_off, "S11a", "S11b")):
+        with mutation():
+            result = c.load_drill("security").run(fast=True)
+        print(f"Mutation ({mutation.__name__}): {broken} {result.by_id(broken).status}, {kept} {result.by_id(kept).status}")
+        if result.by_id(broken).status != c.FAIL or result.by_id(kept).status != c.PASS:
+            bad.append({"check": f"{mutation.__name__} mutation"})
     print(json.dumps({"pins": len(rows), "not_passing_with_fix": [r["check"] for r in bad]}))
     return 1 if bad else 0
 

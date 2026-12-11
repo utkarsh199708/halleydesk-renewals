@@ -11,10 +11,13 @@ The names are the same in every Halley Desk product:
   every tenant this deployment reports for (``reporting_tenants``): without it the start-up is refused.
   Any other tenant with no secret sends nothing; that is logged once and fails nothing.
 
-One name is this product's own:
+Two names are this product's own:
 
 * ``RENEWALS_HOLDOUT_PERCENT``  the share of newly imported policies placed in the hold-out group, a
   whole number from 0 to 100. The default is 0: switching events on never stops a reminder by itself.
+* ``RENEWALS_PILOT``  ``off`` (the default) or ``on``: this deployment runs a customer's pilot. On, the
+  default share above is 20 (``PILOT_HOLDOUT_PERCENT``, the platform's decision 1: a 20% hold-out with
+  one rule for both channels). A ``RENEWALS_HOLDOUT_PERCENT`` that is set still wins (RR-155).
 
 ``check_settings`` runs at start-up and refuses to start on a missing or wrong value. Every message
 names the setting and never shows a value.
@@ -37,9 +40,13 @@ ENV_URL = "HD_EVENTS_URL"
 ENV_KEY = "HD_EVENTS_KEY"
 ENV_HASH_SECRET_PREFIX = "HD_EVENTS_HASH_SECRET_"
 ENV_HOLDOUT_PERCENT = "RENEWALS_HOLDOUT_PERCENT"
+ENV_PILOT = "RENEWALS_PILOT"
 
 PRODUCT = "renewals"
 MIN_SECRET_LENGTH = 32
+PILOT_HOLDOUT_PERCENT = 20
+"""The hold-out share of a pilot when no share is set: decision 1 of the platform's metrics (a 20% hold-out,
+one assignment rule for both channels), the same one in five as ``app.pilot.HOLDOUT_SHARE``."""
 TENANT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 """The collector's rule for a tenant id."""
 
@@ -118,11 +125,22 @@ def hash_secret(hd_tenant_id: str) -> str | None:
     return value if len(value) >= MIN_SECRET_LENGTH else None
 
 
+def pilot_configured() -> bool:
+    """True when ``RENEWALS_PILOT`` is ``on``. Raises ConfigError on a value that is neither on nor off."""
+    raw = _raw(ENV_PILOT).lower()
+    if raw not in ("", "off", "on"):
+        raise ConfigError(f"{ENV_PILOT} must be on or off.")
+    return raw == "on"
+
+
 def holdout_percent() -> int:
-    """The hold-out share for newly imported policies, 0 to 100. Raises ConfigError on a bad value."""
+    """The hold-out share for newly imported policies, 0 to 100. Raises ConfigError on a bad value.
+
+    Not set: 20 (``PILOT_HOLDOUT_PERCENT``) while a pilot is configured (``RENEWALS_PILOT`` on), else 0.
+    """
     raw = _raw(ENV_HOLDOUT_PERCENT)
     if not raw:
-        return 0
+        return PILOT_HOLDOUT_PERCENT if pilot_configured() else 0
     if not raw.isascii() or not raw.isdigit() or int(raw) > 100:
         raise ConfigError(f"{ENV_HOLDOUT_PERCENT} must be a whole number from 0 to 100.")
     return int(raw)
@@ -180,6 +198,7 @@ def check_settings() -> None:
     try:
         events_url()
         credential()
+        pilot_configured()
         holdout_percent()
     except ConfigError as error:
         raise ConfigError(f"Refusing to start: {error}") from None

@@ -94,6 +94,7 @@ async def test_remind_me_later_offers_three_snooze_choices(conn, make_renewal) -
 async def test_a_snooze_is_offered_only_when_it_comes_before_the_policy_ends(conn, make_renewal, days_left, snoozes) -> None:
     """While the policy runs, a reminder that would come after it has ended is not on the list."""
     renewal_id = make_renewal(state="reminded", reminders_sent=1, policy=ends_in(days_left))["id"]
+    offer_card(renewal_id, "remind_later", "talk_to_person", kind="buttons")  # RR-140: the reminder card was sent
     clock.set_fixed(at(25, 10, 30))
     sent = await handle_inbound(renewal_id, tap("remind_later"), assistant=Stub())
     assert len(sent) == 1 and sent[0]["kind"] == "list"
@@ -255,6 +256,7 @@ async def test_no_snooze_once_the_owner_is_paying_or_done(conn, make_renewal, ta
 
 async def test_the_choices_follow_the_owners_language(conn, make_renewal) -> None:
     renewal_id = make_renewal(state="reminded", reminders_sent=1, language="hinglish")["id"]
+    offer_card(renewal_id, "remind_later", "talk_to_person", kind="buttons")  # RR-140: the reminder card was sent
     listed = await handle_inbound(renewal_id, tap("remind_later"), assistant=Stub())
     assert [item["title"] for item in listed[0]["body"]["rows"]][:3] == [
         "3 din baad yaad dilayein", "7 din baad yaad dilayein", "Khatam se 1 din pehle",

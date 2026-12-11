@@ -45,7 +45,10 @@ The `HD_SSO_*` names are the same in every Halley Desk product.
 The identity service must know the console's addresses for the `renewals` client: the callback
 `<HD_SSO_PUBLIC_URL>/auth/hd/callback`, the address people return to after signing out
 (`<HD_SSO_PUBLIC_URL>/login`), and the back-channel sign-out address
-`<HD_SSO_PUBLIC_URL>/auth/hd/backchannel-logout`.
+`<HD_SSO_PUBLIC_URL>/auth/hd/backchannel-logout`. With no access code the console answers only the Host
+names of this machine and of `RENEWALS_PUBLIC_BASE_URL` (RR-336); the back-channel sign-out is the one route
+answered for any Host, because the identity service calls it server to server with a token it signs (from
+Docker in development, as `host.docker.internal`).
 
 ### The access code
 

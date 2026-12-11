@@ -57,6 +57,14 @@ REASONING = {
                "urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).",
     "marketing": "Promotional wording (prices from several insurers, an offer to help compare).",
 }
+# Per-template override when the category-level REASONING would misstate the copy (RR-168).
+TEMPLATE_REASONING = {
+    "section_ii_offer": (
+        "Mid-term Section II add-on for an existing third-party policy: states the issuing insurer's "
+        "premium and asks the owner to reply YES / tap Yes to request the endorsement. Intended "
+        "MARKETING until Meta assigns a category on submit (see `open-items.md`)."
+    ),
+}
 
 
 def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
@@ -68,6 +76,11 @@ def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
             ("7 days before", {"days_left": 7}),
             ("1 day before", {"days_left": 1}),
             ("on the end date (0 days)", {"days_left": 0}),
+            ("7 days before, No Claim Bonus already lost", {"days_left": 7, "ncb_percent": 0, "ncb_already_lost": True}),
+            ("7 days before, bonus can still be kept (countdown with rupee value)",
+             {"days_left": 7, "ncb_percent": 25, "days_left_for_bonus": 12, "ncb_rupees_at_stake": 3500}),
+            ("7 days before, bonus can still be kept (countdown, no rupee value)",
+             {"days_left": 7, "ncb_percent": 25, "days_left_for_bonus": 12, "ncb_rupees_at_stake": 0}),
         ],
         "renewal_lapsed": [
             (f"{LAPSE_DAYS} days after, with a No Claim Bonus on record", {"days_left_for_bonus": grace - LAPSE_DAYS}),
@@ -77,11 +90,20 @@ def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
         "policy_issued": [
             ("without a document", {}),
             ("with the policy document attached", {"document_url": "https://example.com/doc/sample.pdf"}),
+            ("with the policy document attached and the qualified person named (RR-138)", {
+                "document_url": "https://example.com/doc/sample.pdf",
+                "person_line": "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
+            }),
         ],
         "payment_received_policy_issued": [
             ("with the policy document attached", {
                 "amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF,
                 "document_url": "https://example.com/doc/sample.pdf",
+            }),
+            ("with the policy document attached and the qualified person named (RR-138)", {
+                "amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF,
+                "document_url": "https://example.com/doc/sample.pdf",
+                "person_line": "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
             }),
         ],
         "payment_failed": [("payment failed", {"pay_url": "https://example.com/pay/sample"})],
@@ -191,6 +213,7 @@ def variables_of(name: str, style: str, cases: list[tuple[str, dict]]) -> list[s
         ("policy number", dict(params={"policy_number": "PROBE-NUMBER"})),
         ("policy period start", dict(params={"period_start": date(2030, 1, 1)})),
         ("policy period end", dict(params={"period_end": date(2031, 1, 1)})),
+        ("qualified person line", dict(params={"person_line": "Qualified person (POSP): Probe Person, ID PROBE-0001"})),
         ("policy document link", dict(params={"document_url": "https://example.com/probe.pdf"})),
         ("document file name", dict(params={"document_url": "https://example.com/probe.pdf", "document_name": "probe.pdf"})),
         ("payment link", dict(params={"pay_url": "https://example.com/probe"})),
@@ -275,7 +298,7 @@ def build_register() -> str:
             f"## `{name}`",
             "",
             f"- Meta category (intended): {category.upper()}",
-            f"- Why: {REASONING[category]}",
+            f"- Why: {TEMPLATE_REASONING.get(name) or REASONING[category]}",
             f"- Sent when: {TRIGGER[name]}",
             "- Variables: " + "; ".join(variables_of(name, "utility", default_cases[name])),
             "- Language: English only in the template. Hinglish is not used in templates.",
