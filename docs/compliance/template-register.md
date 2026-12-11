@@ -273,7 +273,7 @@ Owner-facing wording (default style), one block for each branch:
 - Meta category (intended): UTILITY
 - Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
 - Sent when: The policy is issued (the demo flow attaches the PDF)
-- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); insurer name; Section II insurer display name; policy number; policy period start; policy period end; policy document link; document file name
+- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); insurer name; Section II insurer display name; policy number; policy period start; policy period end; qualified person line; policy document link; document file name
 - Language: English only in the template. Hinglish is not used in templates.
 
 Owner-facing wording (default style), one block for each branch:
@@ -296,12 +296,23 @@ Buttons: **Report a claim** (`report_claim`)
 
 Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
 
+**Case: with the policy document attached and the qualified person named (RR-138)**
+
+> Your policy is issued. HDFC ERGO, policy number DEMO-HDFC_ERGO-2026-000000, valid 26 Dec 2026 to 25 Dec 2027. The policy document is attached.
+> Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001
+> (Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)
+> Renewed through Demo Motors Dwarka (sample dealer). Reply here any time if you need help.
+
+Buttons: **Report a claim** (`report_claim`)
+
+Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
+
 ## `payment_received_policy_issued`
 
 - Meta category (intended): UTILITY
 - Why: Written as a factual notice about the owner's existing policy or transaction: no prices, offers, urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).
 - Sent when: The payment is confirmed and the policy is issued in the same minute (RR-96)
-- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); amount; payment reference; insurer name; Section II insurer display name; policy number; policy period start; policy period end; policy document link; document file name
+- Variables: policy end date; dealer name; insurer (from the record); insurer display name (panel file); amount; payment reference; insurer name; Section II insurer display name; policy number; policy period start; policy period end; qualified person line; policy document link; document file name
 - Language: English only in the template. Hinglish is not used in templates.
 
 Owner-facing wording (default style), one block for each branch:
@@ -310,6 +321,18 @@ Owner-facing wording (default style), one block for each branch:
 
 > Payment of ₹15,260 received. Reference DEMO-PAY-000000. (Demo: simulated payment.)
 > Your policy is issued. HDFC ERGO, policy number DEMO-HDFC_ERGO-2026-000000, valid 26 Dec 2026 to 25 Dec 2027. The policy document is attached.
+> (Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)
+> Renewed through Demo Motors Dwarka (sample dealer). Reply here any time if you need help.
+
+Buttons: **Report a claim** (`report_claim`)
+
+Document attached: `DEMO-HDFC_ERGO-2026-000000.pdf`
+
+**Case: with the policy document attached and the qualified person named (RR-138)**
+
+> Payment of ₹15,260 received. Reference DEMO-PAY-000000. (Demo: simulated payment.)
+> Your policy is issued. HDFC ERGO, policy number DEMO-HDFC_ERGO-2026-000000, valid 26 Dec 2026 to 25 Dec 2027. The policy document is attached.
+> Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001
 > (Demo: issued by the simulator, standing in for the v2.0 platform. This is a sample policy, not a real one.)
 > Renewed through Demo Motors Dwarka (sample dealer). Reply here any time if you need help.
 

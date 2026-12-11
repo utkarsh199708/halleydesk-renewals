@@ -90,11 +90,20 @@ def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
         "policy_issued": [
             ("without a document", {}),
             ("with the policy document attached", {"document_url": "https://example.com/doc/sample.pdf"}),
+            ("with the policy document attached and the qualified person named (RR-138)", {
+                "document_url": "https://example.com/doc/sample.pdf",
+                "person_line": "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
+            }),
         ],
         "payment_received_policy_issued": [
             ("with the policy document attached", {
                 "amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF,
                 "document_url": "https://example.com/doc/sample.pdf",
+            }),
+            ("with the policy document attached and the qualified person named (RR-138)", {
+                "amount": 15260, "provider_ref": templates.SAMPLE_PROVIDER_REF,
+                "document_url": "https://example.com/doc/sample.pdf",
+                "person_line": "Qualified person (POSP): Priya Sample (sample POSP), ID POSP-DEMO-0001",
             }),
         ],
         "payment_failed": [("payment failed", {"pay_url": "https://example.com/pay/sample"})],
@@ -204,6 +213,7 @@ def variables_of(name: str, style: str, cases: list[tuple[str, dict]]) -> list[s
         ("policy number", dict(params={"policy_number": "PROBE-NUMBER"})),
         ("policy period start", dict(params={"period_start": date(2030, 1, 1)})),
         ("policy period end", dict(params={"period_end": date(2031, 1, 1)})),
+        ("qualified person line", dict(params={"person_line": "Qualified person (POSP): Probe Person, ID PROBE-0001"})),
         ("policy document link", dict(params={"document_url": "https://example.com/probe.pdf"})),
         ("document file name", dict(params={"document_url": "https://example.com/probe.pdf", "document_name": "probe.pdf"})),
         ("payment link", dict(params={"pay_url": "https://example.com/probe"})),
