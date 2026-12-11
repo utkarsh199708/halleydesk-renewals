@@ -8,8 +8,9 @@
   pay or document link to its row's stamp (``row_key``, ``verify_row_token``), so a
   row made again under the same id is not opened by an older link (RR-101).
 * ``hmac_sign`` / ``hmac_verify`` sign raw bodies (payment events).
-* Three small middlewares: response headers, a 64 KB body cap, and the access
-  code gate used when the app is reachable from other machines (FR-52, FR-56).
+* Three small middlewares: response headers, a 64 KB body cap (5 MB for the outcome-feed
+  import, RR-155), and the access code gate used when the app is reachable from other
+  machines (FR-52, FR-56).
 
 Nothing in this module logs or returns the secret, the access code or a token.
 """
@@ -31,6 +32,7 @@ from typing import Any, Iterable
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -539,15 +541,33 @@ class SecurityHeadersMiddleware:
 
 
 class BodyLimitMiddleware:
-    """Refuses a request body over 64 KB with HTTP 413. There is no upload endpoint."""
+    """Refuses a request body over 64 KB with HTTP 413, before any route runs.
 
-    def __init__(self, app: ASGIApp, max_bytes: int = MAX_BODY_BYTES) -> None:
+    ``larger`` names the few routes that take more, each with its own limit and refusal text: today only
+    the outcome-feed import (RR-155), a CSV file of up to 5 MB, wired in ``app.main``. Such a body is not
+    held here: a declared length over the route's limit is refused at once, and the rest is passed on as
+    it arrives and counted, so the access gate behind this middleware refuses a caller before any of it
+    is read, and the route reads it as a stream.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int = MAX_BODY_BYTES,
+        larger: dict[tuple[str, str], tuple[int, str]] | None = None,
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.larger = dict(larger or {})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
             await self.app(scope, receive, send)
+            return
+
+        route_limit = self.larger.get((scope.get("method", ""), scope.get("path", "")))
+        if route_limit is not None:
+            await self._counted(scope, receive, send, *route_limit)
             return
 
         too_large = JSONResponse(
@@ -586,6 +606,44 @@ class BodyLimitMiddleware:
             return await receive()
 
         await self.app(scope, replay, send)
+
+    async def _counted(self, scope: Scope, receive: Receive, send: Send, limit: int, detail: str) -> None:
+        """A route with a larger limit: refuse a declared length over it, count the rest as it is read."""
+        too_large = JSONResponse({"detail": detail}, status_code=413)
+        declared = Headers(scope=scope).get("content-length")
+        if declared is not None:
+            try:
+                if int(declared) > limit:
+                    await too_large(scope, receive, send)
+                    return
+            except ValueError:
+                await JSONResponse({"detail": "Bad Content-Length header."}, status_code=400)(scope, receive, send)
+                return
+
+        size = 0
+        started = False
+
+        async def counted_receive() -> Message:
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > limit:
+                    raise HTTPException(status_code=413, detail=detail)
+            return message
+
+        async def watched_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counted_receive, watched_send)
+        except HTTPException as error:
+            if started or error.status_code != 413:
+                raise
+            await too_large(scope, receive, send)
 
 
 # --------------------------------------------------------------------------

@@ -142,7 +142,7 @@ All settings are environment variables. None is needed to run the demo on your o
 
 The partner name has a neutral default on purpose: set it to the customer's name only for a call that is agreed with them.
 
-Outcome events for the Halley Desk collector are off by default (`HD_EVENTS`). Their settings, what is sent and what was not checked are in [docs/outcome-events.md](docs/outcome-events.md).
+Outcome events for the Halley Desk collector are off by default (`HD_EVENTS`). Their settings, what is sent and what was not checked are in [docs/outcome-events.md](docs/outcome-events.md). Renewals made outside Ria come in through the outcome-feed import on the Pilot report tab (a CSV file; provisional columns, synthetic sample in `app/data/outcome_feed_sample.csv`), described there too.
 
 ## Reset the demo
 
@@ -227,7 +227,7 @@ The access code must be set to a non-empty value and passed into the container (
 | `app/payments/` | The simulated payment provider, the pay page and the payment rules. |
 | `app/policy/` | Policy issue and the sample policy PDF. |
 | `app/v2/` | The mock adapter to the customer's platform: renewals due in, status and policy out. |
-| `app/hd_events/` | Outcome events for the Halley Desk collector (off by default): the contract, the outbox and the background sender. |
+| `app/hd_events/` | Outcome events for the Halley Desk collector (off by default): the contract, the outbox, the background sender and the outcome-feed import of renewals made outside Ria. |
 | `app/api/` | The HTTP routes: phone, console, pay page, policy PDF, reset, Integration tab, health. |
 | `app/data/` | The sample data: tenant profiles, per-tenant insurer panels, dealers, OEM vehicle catalogues and renewal feeds, the reminder schedule and knowledge base. |
 | `web/` | The pages (`index.html`, `phone.html`, `console.html`) with plain CSS and JavaScript; there is no build step. |
