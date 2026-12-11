@@ -315,8 +315,12 @@ def bounded_glob(pattern: str, max_entries: int = 4000, max_seconds: float = 2.0
     import time
     deadline, seen = time.monotonic() + max_seconds, [0]
     pattern = pattern.replace("\\", "/")
-    absolute = pattern.startswith("/")
-    parts = [x for x in pattern.split("/") if x not in ("",)]
+    # The root the walk starts from: "/" on POSIX, or a drive root such as "C:/" on Windows. Without the drive's own "/",
+    # os.path.join("C:", "Users") is "C:Users", a path relative to drive C's current directory, so an absolute Windows
+    # pattern matched nothing and every wildcard read of the secrets directory was allowed there.
+    anchor = re.match(r"[A-Za-z]:/|/", pattern)
+    root = anchor.group(0) if anchor else ""
+    parts = [x for x in pattern[len(root):].split("/") if x not in ("",)]
     out: list = []
 
     def tick():
@@ -353,7 +357,7 @@ def bounded_glob(pattern: str, max_entries: int = 4000, max_seconds: float = 2.0
                 elif entry.is_dir(follow_symlinks=False) or os.path.isdir(nxt):
                     walk_parts(nxt, idx + 1)
 
-    walk_parts("/" if absolute else "", 0)
+    walk_parts(root, 0)
     return out
 
 
