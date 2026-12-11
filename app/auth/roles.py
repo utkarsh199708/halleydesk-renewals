@@ -82,6 +82,9 @@ ROUTE_ROLES: tuple[tuple[str, str, str], ...] = (
     ("POST", "/api/console/pause/check", "operator"),
     ("POST", "/api/sim/conversations/{renewal_id}/inbound", "operator"),
     ("POST", "/api/payments/callback", "operator"),
+    # RR-155: the outcome feed of renewals made outside Ria, and its synthetic sample.
+    ("POST", "/api/console/outcome-feed", "operator"),
+    ("GET", "/api/console/outcome-feed/sample.csv", "operator"),
     # Reviewer: every download (exports, the pilot report files), the decision log,
     # and resuming sends after a stop condition.
     ("GET", "/api/console/renewals.csv", "reviewer"),

@@ -67,6 +67,8 @@ EXPECTED = {
     ("POST", "/api/console/pause/check"): "operator",
     ("POST", "/api/sim/conversations/{renewal_id}/inbound"): "operator",
     ("POST", "/api/payments/callback"): "operator",
+    ("POST", "/api/console/outcome-feed"): "operator",  # RR-155
+    ("GET", "/api/console/outcome-feed/sample.csv"): "operator",  # RR-155
     ("GET", "/api/console/renewals.csv"): "reviewer",
     ("GET", "/api/console/audit.csv"): "reviewer",
     ("POST", "/api/console/pause/resume"): "reviewer",
