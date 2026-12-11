@@ -80,7 +80,7 @@ jobs:
         run: |
           # /healthz is answered by Cloud Run's front end, so the app also serves /api/healthz.
           for i in $(seq 1 20); do
-            if curl -fsS "$SERVICE_URL/api/healthz" -o /dev/null; then echo "$SERVICE_URL/api/healthz answered"; exit 0; fi
+            if curl -fsS --connect-timeout 5 --max-time 10 "$SERVICE_URL/api/healthz" -o /dev/null; then echo "$SERVICE_URL/api/healthz answered"; exit 0; fi
             sleep 6
           done
           echo "::warning::$SERVICE_URL/api/healthz did not answer within two minutes. The deploy itself finished; check the service's logs."
