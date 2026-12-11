@@ -403,6 +403,11 @@ reminder message, and Talk to a person, because the owner can reach a person at 
 Stop reminders and the two rows of the confirm card are read before this, by their own rules (PRD 4.8), and a
 Choose row keeps the rule PRD 4.5 gives it (it counts when its row was on a card of this conversation, checked
 by the handler), so the owner can choose from the prices card after Compare or Help me choose."""
+CARD_SENT_TAPS = ("remind_later",)
+"""RR-140: of ``ANY_CARD_TAPS``, the ones that also need a card of this conversation to have offered them
+(``offered_in_conversation``). A renewal that was never sent a card is not acted on, so the Remind me later list
+(with its Sold row) cannot be reached from nothing. Talk to a person stays reachable with no card (PRD 4.1 rule 5):
+a handover changes nothing the owner did not ask for, and the refusal line itself offers it."""
 CHOOSE_PREFIX = "choose:"
 EARLIER_CARD_TAPS = ("see_options", "compare", "see_all", "help_me_choose")
 """Taps that only show prices or a comparison. Like a Choose row, each counts when it was on any card this
@@ -684,7 +689,9 @@ def _before_the_assistant(
             outbound.send(conn, renewal_id, cards.unknown_option(lang, offer_options=offer))
         elif must_be_on_last_card(renewal, inbound) and not tap_on_last_card(conn, renewal_id, inbound, inbound_id):
             _refuse_tap(conn, renewal, inbound, "not on the last card")
-        elif inbound.id in EARLIER_CARD_TAPS and not offered_in_conversation(conn, renewal_id, inbound.id, inbound_id):
+        elif (inbound.id in EARLIER_CARD_TAPS or inbound.id in CARD_SENT_TAPS) and not offered_in_conversation(
+            conn, renewal_id, inbound.id, inbound_id
+        ):
             _refuse_tap(conn, renewal, inbound, "never offered in this conversation")
         else:
             handler(conn, renewal_id, str(inbound.id))
@@ -716,6 +723,13 @@ def _before_the_assistant(
     if inbound.kind == "text" and renewal["state"] == "payment_pending" and answer_late_paid(conn, renewal_id):
         audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
         return inbound_id, None
+    # RR-333: a payment the provider confirmed and nothing finished (a crash): the truth, the receipt and a person.
+    if inbound.kind == "text" and renewal["state"] == "payment_pending":
+        from app.engine import payment_resume
+
+        if payment_resume.hold_for_a_person(conn, renewal_id):
+            audit.record(conn, renewal_id, "owner", "typed_claim_ignored", {"state": renewal["state"]})
+            return inbound_id, None
 
     if renewal["state"] == "payment_pending" and consent.says_paid(text):
         payment = _open_payment(conn, renewal)
@@ -822,6 +836,25 @@ def _show_price_card(conn: sqlite3.Connection, renewal_id: int, **keywords: Any)
     return handlers.show_options(conn, renewal_id, **keywords)
 
 
+async def _in_worker(func: Any, *args: Any) -> Any:
+    """Run one blocking step of a turn on a worker thread, with this context (the tenant), and return its result.
+
+    RR-137: the step runs whole, as it did on the event loop: when the waiting request is cancelled,
+    the step is still waited for before the cancellation goes on, so its connection is never closed
+    while the step is using it.
+    """
+    task = asyncio.ensure_future(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        while not task.done():
+            try:
+                await asyncio.wait({task})
+            except asyncio.CancelledError:
+                continue
+        raise
+
+
 async def handle_inbound(
     renewal_id: int, inbound: InboundMessage, *, assistant: Any = None
 ) -> list[dict[str, Any]]:
@@ -831,21 +864,28 @@ async def handle_inbound(
     Raises LookupError when there is no such renewal.
     """
     async with _lock_for(renewal_id):
-        conn = db.connect()
+        # RR-137: the database work of a turn (and the checks each send runs) is done on a worker
+        # thread, one step at a time, so a long turn never holds up /healthz, the console or another chat.
+        conn = await _in_worker(db.connect)
         try:
-            from app.engine import addon_campaign as section_ii
 
-            section_ii._clear_pending()
-            with db.transaction(conn):
-                inbound_id, turn = _before_the_assistant(conn, renewal_id, inbound)
-            # RR-168: SolutionAI delivery runs outside the inbound write lock (PRD 11.4).
-            pending_sii = section_ii.take_pending_accept()
-            if pending_sii is not None:
-                # Prefer a prior local case; HTTP/mock delivery runs only when needed,
-                # still outside the inbound write lock (PRD 11.4).
-                result = section_ii.resolve_pending_accept_delivery(conn, pending_sii)
+            def before() -> tuple[int, dict[str, Any] | None]:
+                from app.engine import addon_campaign as section_ii
+
+                section_ii._clear_pending()
                 with db.transaction(conn):
-                    section_ii.complete_accept(conn, pending_sii, result)
+                    inbound_id, turn = _before_the_assistant(conn, renewal_id, inbound)
+                # RR-168: SolutionAI delivery runs outside the inbound write lock (PRD 11.4).
+                pending_sii = section_ii.take_pending_accept()
+                if pending_sii is not None:
+                    # Prefer a prior local case; HTTP/mock delivery runs only when needed,
+                    # still outside the inbound write lock (PRD 11.4).
+                    result = section_ii.resolve_pending_accept_delivery(conn, pending_sii)
+                    with db.transaction(conn):
+                        section_ii.complete_accept(conn, pending_sii, result)
+                return inbound_id, turn
+
+            inbound_id, turn = await _in_worker(before)
             if turn is not None:
                 # No transaction is open across this await (PRD 11.4).
                 ctx = TurnContext(
@@ -853,11 +893,15 @@ async def handle_inbound(
                     now=clock.now(), operator_note=turn["operator_note"], conn=conn,
                 )
                 reply = await _ask_assistant(assistant, ctx)
-                if conn.in_transaction:  # an assistant must not leave one open; never keep its writes half done
-                    conn.execute("ROLLBACK")
-                with db.transaction(conn):
-                    _after_the_assistant(conn, renewal_id, turn["text"], reply)
-            return outbound.outbound_after(conn, renewal_id, inbound_id)
+
+                def after() -> None:
+                    if conn.in_transaction:  # an assistant must not leave one open; never keep its writes half done
+                        conn.execute("ROLLBACK")
+                    with db.transaction(conn):
+                        _after_the_assistant(conn, renewal_id, turn["text"], reply)
+
+                await _in_worker(after)
+            return await _in_worker(outbound.outbound_after, conn, renewal_id, inbound_id)
         finally:
             conn.close()
 
@@ -976,6 +1020,7 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
     ``payment_pending`` — so the hand-back can issue it once the record is fixed, and the refusal
     reason is surfaced to the person, not only logged.
     """
+    from app.engine.payment_resume import already_answered, confirmed_at
     from app.payments.service import paid_after_hold
     from app.policy.issue import PolicyRefused, issue_policy
 
@@ -991,6 +1036,8 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
         # page refuses such a payment, so this is an event that was already on its way. The refused
         # move is audited, the payer is told plainly and gets the receipt, and a person sorts it out.
         with db.transaction(conn):
+            if already_answered(conn, renewal_id, payment):  # RR-333: a retried event; the payer was told once
+                return "needs a person"
             state.try_transition(conn, renewal_id, "paid", "payment_provider")
             renewal = _require(conn, renewal_id)
             # RR-104: one approved template, the receipt that says no policy follows, so it goes out with the
@@ -1000,11 +1047,13 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             )
             _needs_person_after_payment(conn, renewal_id, REASON_PAID_NOT_EXPECTED, message=told)
         return "needs a person"
-    if paid_after_hold(payment):
+    if paid_after_hold(payment, confirmed_at(conn, renewal_id, payment)):  # RR-333: judged when it was confirmed
         # RR-105: the money moved after the price hold ended. The payment stands, nothing is issued at the
         # expired price, and a person decides whether to honour it or refund. The payer gets one template
         # (the receipt that says no policy follows), so it goes out with the 24-hour window closed too.
         with db.transaction(conn):
+            if already_answered(conn, renewal_id, payment):  # RR-333: a retried event; the payer was told once
+                return "needs a person"
             audit.record(conn, renewal_id, "payment_provider", "paid_after_hold", {
                 "payment_id": payment["id"], "provider_ref": payment["provider_ref"], "amount": payment["amount"],
                 "link_expires_at": payment["link_expires_at"]})
@@ -1019,6 +1068,8 @@ def _on_paid(conn: sqlite3.Connection, renewal_id: int, payment: dict[str, Any])
             # One transaction: paid, the policy, issued. Committed before any message goes out (R-13).
             # Who holds the conversation is read in the same transaction, so a hand-back either
             # comes before it (and the policy is issued here) or after it (and ``release`` issues it).
+            if state.get_state(conn, renewal_id) != current:  # RR-333: another delivery of this event got here first
+                return "nothing to do"
             state.transition(conn, renewal_id, "paid", "payment_provider")
             renewal = _require(conn, renewal_id)
             if renewal["handled_by"] == "operator":

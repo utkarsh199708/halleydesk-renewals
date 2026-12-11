@@ -30,10 +30,12 @@ from app import audit
 from app import clock
 from app.channel import get_channel, templates
 from app.channel.limits import validate
+from app.channel.refusals import channel_failed_reason
 from app.db import from_json, transaction
 from app.engine import cards, stopguard
 from app.interfaces import ChannelLimitError, ChannelRefused
 from app.models import OutboundMessage, SendOutcome
+from app.policy.posp import posp_line
 
 log = logging.getLogger("renewals.engine")
 
@@ -232,6 +234,7 @@ def _combined_receipt(
             insurer=policy["insurer_code"], policy_number=policy["policy_number"],
             period_start=policy["start_date"], period_end=policy["end_date"],
             document_url=_signed_document_link(pdf_link, policy["id"]), document_name=f"{policy['policy_number']}.pdf",
+            person_line=posp_line(policy),  # RR-138: the same qualified-person line as the separate policy message
         )
         if not combined.text.startswith(message.text):  # the receipt must be there word for word
             return None
@@ -322,7 +325,7 @@ def _deliver(
         return _refuse(conn, renewal_id, actor, message, str(error), purpose, detail)
     except Exception as error:  # a channel that breaks must not break the step that called it (R-13)
         log.exception("The channel failed for renewal %s.", renewal_id)
-        reason = f"The channel failed ({type(error).__name__})."
+        reason = channel_failed_reason(error)  # transient (RR-334, app.channel.refusals): the scheduler tries again
         return _refuse(conn, renewal_id, actor, message, reason, purpose, detail)
 
     audit.record(

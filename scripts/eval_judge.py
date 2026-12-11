@@ -349,7 +349,7 @@ def _run(mode: str, cases: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[s
         assistant = ClaudeAssistant()
         ai.get_assistant = lambda: assistant  # type: ignore[assignment]
     try:
-        with TestClient(create_app(seed_on_start=False), follow_redirects=False) as client:
+        with TestClient(create_app(seed_on_start=False), base_url="http://127.0.0.1", follow_redirects=False) as client:
             driver = RecordingDriver(client)
             result = eval_run.run_all(driver, cases, mode=mode, assistant=assistant, model=model)
             return result, driver.captured

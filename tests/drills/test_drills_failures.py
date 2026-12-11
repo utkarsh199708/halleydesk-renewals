@@ -24,13 +24,12 @@ def result() -> Any:
     return drill
 
 
-@pytest.mark.parametrize("check_id", ["M1", "M2", "M3", "M4", "M5", "C1", "C4", "V1", "V1b", "V2", "V3", "V4", "V5"])
+@pytest.mark.parametrize("check_id", ["M1", "M2", "M3", "M4", "M5", "C1", "C2", "C4", "V1", "V1b", "V2", "V3", "V4", "V5"])
 def test_failure_check_passes(result: Any, check_id: str) -> None:
     expect_pass(result, check_id)
 
 
 @pytest.mark.parametrize(("check_id", "finding"), [
-    known_defect("C2", "F-FAIL-1", "a channel failure at the scheduled time drops the day's reminder"),
     known_defect("C3", "F-FAIL-2", "a refused receipt or policy message is never sent again"),
 ])
 def test_failure_known_defect(result: Any, check_id: str, finding: str) -> None:
@@ -51,4 +50,5 @@ def test_v2_pricing_and_issuance_is_skipped_with_its_reason(result: Any) -> None
 
 def test_every_failure_is_explained(result: Any) -> None:
     assert_findings_explain_failures(result)
-    assert {f.finding_id for f in result.findings} == {"F-FAIL-1", "F-FAIL-2"}
+    # F-FAIL-1 is fixed (RR-334): C2 passes, a passing channel failure waits for a retry instead of being dropped.
+    assert {f.finding_id for f in result.findings} == {"F-FAIL-2"}

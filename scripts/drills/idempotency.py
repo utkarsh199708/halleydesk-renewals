@@ -248,7 +248,7 @@ def run(fast: bool = False) -> DrillResult:
         with c.sandbox(ENV):
             renewal_id, journey = _one_pending()
             path = urlparse(journey["link"]).path + "/submit"
-            with TestClient(create_app(seed_on_start=False), follow_redirects=False) as client:
+            with TestClient(create_app(seed_on_start=False), base_url="http://127.0.0.1", follow_redirects=False) as client:
                 barrier = threading.Barrier(2)
                 pages: list[Any] = [None, None]
 

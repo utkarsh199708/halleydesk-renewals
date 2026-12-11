@@ -40,9 +40,12 @@ contact's decision. Any change of template wording is the broker's, through the 
 
 1. When the provider reports recovery, send one message to a test number on the broker's test list (synthetic, for
    example +910000000101) and see `audit:message_out` without a refusal.
-2. Resume reminders from the console. Refusals during the outage were audited and are not sent again by themselves:
-   re-send due reminders deliberately, checking each renewal is not opted out and is still due. The reminder cap and
-   quiet hours still apply.
+2. Resume reminders from the console. A scheduled reminder the channel failed to take ("The channel failed (...)", the
+   Cloud API not reached, its rate limit) waits for a retry (RR-334): the console shows it, and the scheduler tries it
+   again up to RENEWALS_SEND_RETRY_MAX_TRIES times (the first retry RENEWALS_SEND_RETRY_MINUTES later), through the
+   same gate. One dropped past that cap, and every other refused message, is not sent again by itself: re-send due
+   reminders deliberately, checking each renewal is not opted out and is still due. The reminder cap and quiet hours
+   still apply.
 3. Inbound messages lost during an outage are not replayed by us. If the provider can redeliver, they arrive as normal
    `audit:message_in` rows.
 4. Watch AL-5 for an hour.

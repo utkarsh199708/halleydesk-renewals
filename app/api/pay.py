@@ -120,7 +120,8 @@ async def process_callback(headers: Mapping[str, str], raw_body: bytes) -> dict[
     """Verify, apply and announce one payment event.
 
     Returns ``{"outcome": "applied" | "duplicate" | "rejected", "reason", "payment"}``. An event
-    that fails verification is audited and comes back as ``rejected`` with the reason code.
+    that fails verification is audited and comes back as ``rejected`` with the reason code. The engine is
+    told of an applied event, and of a paid event retried for a paid payment (RR-333, ``_paid_retry``).
     """
     provider = get_provider()
     conn = db.connect()
@@ -134,9 +135,22 @@ async def process_callback(headers: Mapping[str, str], raw_body: bytes) -> dict[
             result = apply_event(conn, event)
     finally:
         conn.close()
-    if result["outcome"] == "applied":
+    if result["outcome"] == "applied" or _paid_retry(event, result):
         await _notify_engine(event)
     return result
+
+
+def _paid_retry(event: PaymentEvent, result: Mapping[str, Any]) -> bool:
+    """RR-333 (F-RESTART-1): a verified paid event seen before, for a payment that is paid.
+
+    The provider retries an event when it got no answer, for example because the process died right after
+    the payment was committed and before the engine was told. The engine is told again, so it can finish
+    what the crash left (``app.engine.conversation._on_paid`` changes nothing when all of it is done). The
+    answer to the provider stays ``duplicate``, and ``apply_event`` changed nothing: the event is never
+    applied twice.
+    """
+    payment = result.get("payment")
+    return result["outcome"] == "duplicate" and event.status == "paid" and bool(payment) and payment["status"] == "paid"
 
 
 # --------------------------------------------------------------------------
@@ -242,6 +256,7 @@ def _load(token: str) -> tuple[dict[str, Any], dict[str, Any]] | HTMLResponse:
         "policy_issued": issued,
         "paid_after_hold": late,
         "policy_held": payment["status"] == "paid" and not issued and renewal["state"] == "paid",
+        "renewal_state": renewal["state"],  # RR-333: "closed first" only when it was closed
         "partner": get_settings().partner_name,
     }
     return payment, view

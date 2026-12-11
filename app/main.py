@@ -109,6 +109,29 @@ def _start_data(problems: list[str]) -> None:
         problems.append("demo data could not be loaded")
 
 
+def _finish_interrupted_payments(problems: list[str]) -> None:
+    """RR-333: once at every start-up, finish what a crash left after a committed payment, in each tenant's book.
+
+    The steps are ``app.engine.payment_resume.START_UP_STEPS`` (paid with no policy; issued and never announced).
+    It runs whether or not the scheduler is on, after the demo data and before the first request. A tenant
+    whose database does not exist yet has nothing to finish, and none is created for it.
+    """
+    try:
+        from app.engine import payment_resume
+
+        tenant_ids = (get_settings().tenant_id,) if pinned_tenant_id() else configured_tenant_ids()
+        for tenant_id in tenant_ids:
+            with tenant_scope(tenant_id):
+                if not payment_resume.book_exists():
+                    continue
+                done = payment_resume.run_start_up_pass()
+                if any(done.values()):
+                    log.warning("Tenant %s: interrupted payments finished at start-up: %s.", tenant_id, done)
+    except Exception:
+        log.exception("Interrupted payments could not be checked at start-up.")
+        problems.append("interrupted payments could not be checked")
+
+
 def _include_routers(web_app: FastAPI, problems: list[str]) -> list[str]:
     """Include the ``router`` of every module in ``app/api/``. Returns the module names included."""
     api_package = importlib.import_module("app.api")
@@ -151,6 +174,7 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
         if seed_on_start:
             # In a worker thread: the seeder drives the (async) engine with its own event loop.
             await asyncio.to_thread(_start_data, problems)
+        await asyncio.to_thread(_finish_interrupted_payments, problems)  # RR-333, scheduler on or off
         if warm_assistant:
             from app import ai
 
@@ -202,8 +226,13 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     # The middleware added last runs first: headers, then the shared sign-in's session (X-04: it names
     # the session's tenant, whatever X-Tenant-ID the browser sent), then the tenant scope, then the body
     # cap, then the access gate. A refused tenant's 404 still carries the safety headers.
+    # Bodies are capped at 64 KB; only the outcome-feed import (a CSV file) may be larger.
+    from app.hd_events import outside_feed
+
     app.add_middleware(AccessGateMiddleware)
-    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(BodyLimitMiddleware, larger={
+        ("POST", "/api/console/outcome-feed"): (outside_feed.MAX_BYTES, outside_feed.TOO_LARGE),  # RR-155
+    })
     app.add_middleware(TenantScopeMiddleware)
     app.add_middleware(shared_sign_in.SharedSessionMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)

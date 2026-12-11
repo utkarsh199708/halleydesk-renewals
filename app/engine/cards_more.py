@@ -226,6 +226,10 @@ HINGLISH_TABLE: dict[str, str] = {
         "Yeh renewal band hone ke baad {amount} ka payment confirm hua hai, isliye koi policy issue nahi hui. "
         "{partner} team ke ek member payment ke baare mein aapse sampark karenge."
     ),
+    "pay.confirmed_not_issued": (
+        "Aapka {amount} ka payment confirm ho gaya hai. Aapki policy abhi issue nahi hui hai, isliye maine {partner} "
+        "team ke ek member se ise poora karne ko kaha hai. Policy isi chat mein bheji jaayegi."
+    ),
     "issued.done": (
         "Yeh renewal poora ho chuka hai: aapki policy {policy_number} issue ho gayi hai. "
         "Policy document pichhle message mein hai."

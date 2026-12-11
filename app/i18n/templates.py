@@ -38,6 +38,9 @@ def _body(name: str, facts: Any, lang: str, english: OutboundMessage, params: di
         return [intro("tpl.name_again"), _ends(facts, lang, days_left), t("tpl.followup_body", lang), stop]
     if name == "renewal_last_week":
         grace = int(get_settings().ncb_grace_days)
+        if int(params.get("ncb_percent", facts.ncb_percent)) <= 0 or params.get("ncb_already_lost"):
+            # RR-142: no bonus to keep, so no "bonus is kept" line; say what a lapse means instead.
+            return [intro("tpl.name_first"), _ends(facts, lang, days_left), t("tpl.followup_body", lang), stop]
         return [intro("tpl.name_first"), _ends(facts, lang, days_left), t("tpl.ncb_grace", lang, grace=grace), stop]
     if name == "renewal_lapsed":
         lines = [intro("tpl.name_first"), t("tpl.lapsed", lang, vehicle=facts.vehicle_masked, date=date),

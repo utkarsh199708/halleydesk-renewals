@@ -8,8 +8,9 @@
   pay or document link to its row's stamp (``row_key``, ``verify_row_token``), so a
   row made again under the same id is not opened by an older link (RR-101).
 * ``hmac_sign`` / ``hmac_verify`` sign raw bodies (payment events).
-* Three small middlewares: response headers, a 64 KB body cap, and the access
-  code gate used when the app is reachable from other machines (FR-52, FR-56).
+* Three small middlewares: response headers, a 64 KB body cap (5 MB for the outcome-feed
+  import, RR-155), and the access code gate used when the app is reachable from other
+  machines (FR-52, FR-56).
 
 Nothing in this module logs or returns the secret, the access code or a token.
 """
@@ -19,6 +20,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -31,6 +33,7 @@ from typing import Any, Iterable
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -327,8 +330,11 @@ def signed_value_ok(value: str, signature: str | None, purpose: str) -> bool:
 _OPEN_EXACT = frozenset({"/healthz", "/api/healthz", LOGIN_PATH, "/webhooks/whatsapp"})
 _OPEN_PDF = re.compile(r"^/api/policies/[^/]+/pdf$")
 
-_failed_logins: deque[float] = deque(maxlen=64)
-_FAILED_LOGIN_LIMIT = 10  # wrong codes allowed per minute, across all visitors
+_failed_logins: deque[tuple[float, str]] = deque(maxlen=4096)
+_FAILED_LOGIN_LIMIT = 10  # wrong codes or passwords allowed per minute, per client address (RR-159)
+PROXY_HOPS_ENV = "RENEWALS_PROXY_HOPS"
+"""How many proxies in front of the app append to X-Forwarded-For (default 1: Caddy, or Cloud Run's own front
+end). Set 2 behind Cloud Run with an external load balancer in front."""
 
 
 def is_open_path(path: str) -> bool:
@@ -358,14 +364,53 @@ def check_access_code(candidate: str | None) -> bool:
     return hmac.compare_digest(candidate.strip().encode("utf-8"), expected.encode("utf-8"))
 
 
-def login_allowed() -> bool:
-    """False for a minute after too many wrong codes."""
+def _proxy_hops() -> int:
+    raw = (os.environ.get(PROXY_HOPS_ENV) or "").strip()
+    return int(raw) if raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 5 else 1
+
+
+def client_address(scope: Scope) -> str:
+    """The visitor's address, for the wrong-try limit (RR-159).
+
+    On this machine only (bound to loopback) it is the connection's own peer. Behind a proxy it is the entry
+    the nearest proxy appended to X-Forwarded-For (``RENEWALS_PROXY_HOPS`` from the right), never the leftmost
+    entry, which the visitor writes (uvicorn's ``scope["client"]`` is that leftmost entry when every proxy is
+    trusted). An IPv6 address counts by its /64, which one visitor usually holds whole.
+    """
+    peer = scope.get("client")
+    address = str(peer[0]) if peer else ""
+    if not get_settings().is_loopback:
+        values = [value.decode("latin-1") for name, value in scope.get("headers", [])
+                  if name.lower() == b"x-forwarded-for"]
+        entries = [entry.strip() for entry in ",".join(values).split(",") if entry.strip()]
+        if entries:
+            address = entries[-min(_proxy_hops(), len(entries))]
+    try:
+        bracketed = re.fullmatch(r"\[([^\]]+)\](?::\d+)?", address)  # [v6]:port
+        with_port = re.fullmatch(r"(\d+\.\d+\.\d+\.\d+):\d+", address)  # v4:port
+        address = bracketed.group(1) if bracketed else with_port.group(1) if with_port else address
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address.lower()[:64] or "unknown"
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
+    return str(parsed)
+
+
+def login_allowed(client: str = "") -> bool:
+    """False for a minute after too many wrong codes or passwords from this client address.
+
+    Counted per address, not across all visitors, so one caller cannot lock everyone out (RR-159; F-SEC-2).
+    A console user name has its own lockout as well (``app.auth.service``).
+    """
     cutoff = time.monotonic() - 60
-    return sum(1 for moment in _failed_logins if moment > cutoff) < _FAILED_LOGIN_LIMIT
+    return sum(1 for moment, who in _failed_logins if moment > cutoff and who == client) < _FAILED_LOGIN_LIMIT
 
 
-def note_failed_login() -> None:
-    _failed_logins.append(time.monotonic())
+def note_failed_login(client: str = "") -> None:
+    _failed_logins.append((time.monotonic(), client))
 
 
 def make_access_cookie() -> str:
@@ -539,15 +584,33 @@ class SecurityHeadersMiddleware:
 
 
 class BodyLimitMiddleware:
-    """Refuses a request body over 64 KB with HTTP 413. There is no upload endpoint."""
+    """Refuses a request body over 64 KB with HTTP 413, before any route runs.
 
-    def __init__(self, app: ASGIApp, max_bytes: int = MAX_BODY_BYTES) -> None:
+    ``larger`` names the few routes that take more, each with its own limit and refusal text: today only
+    the outcome-feed import (RR-155), a CSV file of up to 5 MB, wired in ``app.main``. Such a body is not
+    held here: a declared length over the route's limit is refused at once, and the rest is passed on as
+    it arrives and counted, so the access gate behind this middleware refuses a caller before any of it
+    is read, and the route reads it as a stream.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int = MAX_BODY_BYTES,
+        larger: dict[tuple[str, str], tuple[int, str]] | None = None,
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.larger = dict(larger or {})
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
             await self.app(scope, receive, send)
+            return
+
+        route_limit = self.larger.get((scope.get("method", ""), scope.get("path", "")))
+        if route_limit is not None:
+            await self._counted(scope, receive, send, *route_limit)
             return
 
         too_large = JSONResponse(
@@ -587,6 +650,44 @@ class BodyLimitMiddleware:
 
         await self.app(scope, replay, send)
 
+    async def _counted(self, scope: Scope, receive: Receive, send: Send, limit: int, detail: str) -> None:
+        """A route with a larger limit: refuse a declared length over it, count the rest as it is read."""
+        too_large = JSONResponse({"detail": detail}, status_code=413)
+        declared = Headers(scope=scope).get("content-length")
+        if declared is not None:
+            try:
+                if int(declared) > limit:
+                    await too_large(scope, receive, send)
+                    return
+            except ValueError:
+                await JSONResponse({"detail": "Bad Content-Length header."}, status_code=400)(scope, receive, send)
+                return
+
+        size = 0
+        started = False
+
+        async def counted_receive() -> Message:
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > limit:
+                    raise HTTPException(status_code=413, detail=detail)
+            return message
+
+        async def watched_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counted_receive, watched_send)
+        except HTTPException as error:
+            if started or error.status_code != 413:
+                raise
+            await too_large(scope, receive, send)
+
 
 # --------------------------------------------------------------------------
 # Access-code gate (FR-52)
@@ -600,6 +701,13 @@ def _console_sign_in_on() -> bool:
     return auth.enabled()
 
 
+def _marked_cross_site(scope: Scope) -> bool:
+    """True when the browser's Sec-Fetch-Site says the request came from another origin. Origin is not used:
+    with Referrer-Policy no-referrer a browser sends ``Origin: null`` for a post from this very site."""
+    fetch_site = Headers(scope=scope).get("sec-fetch-site")
+    return fetch_site is not None and fetch_site.strip().lower() not in ("same-origin", "none")
+
+
 class AccessGateMiddleware:
     """When an access code is set, every page and API needs the access cookie.
 
@@ -608,13 +716,21 @@ class AccessGateMiddleware:
 
     Open without it: /healthz (also /api/healthz), /login, the pay page and signed document links.
     A page request without the cookie is sent to /login; an API call gets 401.
-    With no access code set (a run on this machine only) the gate does nothing.
+    With no access code set (a run on this machine only) the gate asks for no code, but answers only this
+    machine's Host and refuses a change from another site (RR-336, ``app.local_guard``).
     """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and not get_settings().access_code:  # RR-336: this machine, this site only
+            from app import local_guard
+
+            refused = local_guard.refusal(scope, sign_in_on=_console_sign_in_on())
+            if refused is not None:
+                await refused(scope, receive, send)
+                return
         if scope["type"] == "http" and _console_sign_in_on():  # RR-22: sign-in and roles replace the code
             from app.auth.gate import enforce
 
@@ -624,7 +740,15 @@ class AccessGateMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
-        if is_open_path(path) or access_cookie_ok(Request(scope).cookies.get(ACCESS_COOKIE)):
+        if is_open_path(path):
+            await self.app(scope, receive, send)
+            return
+        if access_cookie_ok(Request(scope).cookies.get(ACCESS_COOKIE)):
+            if scope.get("method") not in ("GET", "HEAD", "OPTIONS") and _marked_cross_site(scope):
+                # RR-159: the cookie is SameSite=Lax; a change the browser marks as from another site is refused too.
+                await JSONResponse({"detail": "This change did not come from this site."}, status_code=403)(
+                    scope, receive, send)
+                return
             await self.app(scope, receive, send)
             return
         if path.startswith("/api/") or scope.get("method") not in ("GET", "HEAD"):

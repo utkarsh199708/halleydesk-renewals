@@ -127,10 +127,11 @@ All settings are environment variables. None is needed to run the demo on your o
 | `RENEWALS_LLM_EFFORT` | `low` | Raise to `medium` if the live check asks for it. |
 | `RENEWALS_PARTNER_NAME` | `Demo Motors Insurance Broking` | Shown in messages and the console. |
 | `RENEWALS_BIND_HOST`, `RENEWALS_PORT` | `127.0.0.1`, `4300` | `PORT` is honoured on Cloud Run. |
-| `RENEWALS_PUBLIC_BASE_URL` | derived from the request | Base for pay and document links. |
+| `RENEWALS_PUBLIC_BASE_URL` | derived from the request | Base for pay and document links. With no access code the demo answers only the Host names 127.0.0.1, localhost and [::1], and this address's host (RR-336), and refuses a change posted from another site. |
 | `RENEWALS_DB_PATH` | `var/renewals.db` | The database file. |
 | `RENEWALS_SECRET` | generated once, saved to `var/secret` | Signing keys are derived from it. |
 | `RENEWALS_ACCESS_CODE` | unset | Required when not bound to the local machine. |
+| `RENEWALS_PROXY_HOPS` | `1` | RR-159: proxies in front of the app that append to `X-Forwarded-For` (1 for Caddy or Cloud Run; 2 with a load balancer in front of Cloud Run). Ten wrong codes or passwords a minute lock out that client address only. |
 | `RENEWALS_QUIET_HOURS` | `off` | For example `21:00-09:00`. The refusal message names this setting. |
 | `RENEWALS_REMINDER_CAP` | `5` | Most reminders per renewal. |
 | `RENEWALS_NCB_GRACE_DAYS` | `90` | Days after expiry in which the No Claim Bonus is kept (car window; alias of `RENEWALS_NCB_GRACE_DAYS_CAR`). |
@@ -142,7 +143,7 @@ All settings are environment variables. None is needed to run the demo on your o
 
 The partner name has a neutral default on purpose: set it to the customer's name only for a call that is agreed with them.
 
-Outcome events for the Halley Desk collector are off by default (`HD_EVENTS`). Their settings, what is sent and what was not checked are in [docs/outcome-events.md](docs/outcome-events.md).
+Outcome events for the Halley Desk collector are off by default (`HD_EVENTS`). Their settings, what is sent and what was not checked are in [docs/outcome-events.md](docs/outcome-events.md). Renewals made outside Ria come in through the outcome-feed import on the Pilot report tab (a CSV file; provisional columns, synthetic sample in `app/data/outcome_feed_sample.csv`), described there too.
 
 ## Reset the demo
 
@@ -227,7 +228,7 @@ The access code must be set to a non-empty value and passed into the container (
 | `app/payments/` | The simulated payment provider, the pay page and the payment rules. |
 | `app/policy/` | Policy issue and the sample policy PDF. |
 | `app/v2/` | The mock adapter to the customer's platform: renewals due in, status and policy out. |
-| `app/hd_events/` | Outcome events for the Halley Desk collector (off by default): the contract, the outbox and the background sender. |
+| `app/hd_events/` | Outcome events for the Halley Desk collector (off by default): the contract, the outbox, the background sender and the outcome-feed import of renewals made outside Ria. |
 | `app/api/` | The HTTP routes: phone, console, pay page, policy PDF, reset, Integration tab, health. |
 | `app/data/` | The sample data: tenant profiles, per-tenant insurer panels, dealers, OEM vehicle catalogues and renewal feeds, the reminder schedule and knowledge base. |
 | `web/` | The pages (`index.html`, `phone.html`, `console.html`) with plain CSS and JavaScript; there is no build step. |
@@ -249,16 +250,14 @@ The console can also accept the Halley Desk shared sign-in. It is off by default
 
 ## What is not in the first build
 
+The console now also has CSV downloads of the book and the audit trail (`GET /api/console/renewals.csv`, `/audit.csv`), a bulk reminder to up to 25 ticked rows (`POST /api/console/reminders/bulk`, each row through the same gate), a sortable dealer table, the money-and-timing tiles, and re-pricing the price cards (Choose, Compare, See all) when a 7-day price hold ends (`app/engine/reprice.py`); an expired payment link still goes to a person ([docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md) item 20). They are no longer on the list below.
+
 Each of these is another path that can break live, so it is built only after three clean rehearsals:
 
 - The WhatsApp Cloud API mapping (`docs/whatsapp-go-live.md` says what it is).
-- CSV export of the book and the audit trail.
-- Sending a reminder to a selection of rows (it is one row at a time).
 - A fourth snooze choice (there are three under Remind me later: 3 days, 7 days, a day before it ends).
-- Re-pricing when a price hold ends (the hold is 7 days; after that a tap gets a fixed line).
 - "Help me choose" asking a question and re-sorting (there is one fixed card).
 - Changing cover by taps for every add-on, or third-party-only (there is one toggle: zero depreciation).
-- The money-and-timing tiles, and sorting the dealer table.
 - A retry worker for a reminder the channel refuses (it is written down and shown on the console).
 
 ## Known limits

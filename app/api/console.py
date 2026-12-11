@@ -338,8 +338,10 @@ def _queued_view(conn: Any, row: Any, queued_row: dict[str, Any]) -> dict[str, A
 
     ``state``: ``sent_since`` (the step is no longer next), ``will_be_dropped`` (the audit trail or the
     gate says it is not owed, with ``drop_reason``), ``scheduler_off``, ``paused`` (a stop condition holds),
-    ``overdue`` (its time has passed and the next tick releases it), else ``waiting``.
+    ``overdue`` (its time has passed and the next tick releases it), ``retrying`` (RR-334: the channel refused
+    it for a passing reason and it is tried again at ``release_at``), else ``waiting``.
     ``next_release_at`` is when it really goes out: later than ``release_at`` if quiet hours are on again.
+    ``retry`` is ``{tries, max_tries, retry_at, last_reason}`` for a reminder waiting for a retry, else None.
     """
     from app.scheduler import queue as reminder_queue
 
@@ -374,6 +376,9 @@ def _queued_view(conn: Any, row: Any, queued_row: dict[str, Any]) -> dict[str, A
         state = "paused"
     elif release_at is not None and release_at <= now and not settings.in_quiet_hours(now):
         state = "overdue"
+    retry = reminder_queue.retry_info(conn, queued_row)
+    if retry is not None and state == "waiting":
+        state = "retrying"
     return {
         "state": state,
         "scheduler": bool(settings.scheduler),
@@ -385,6 +390,7 @@ def _queued_view(conn: Any, row: Any, queued_row: dict[str, Any]) -> dict[str, A
         "next_release_at": release,
         "by": queued_row["queued_by"],
         "reason": queued_row["held_reason"],
+        "retry": retry,
     }
 
 
