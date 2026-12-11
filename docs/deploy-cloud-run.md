@@ -2,6 +2,8 @@
 
 The demo runs as one container. Its data is a SQLite file inside that container, so it must be exactly one instance (minimum 1 and maximum 1).
 
+**Automatic deploys.** Once the service exists, `.github/workflows/deploy.yml` builds every push to `main` into an image in Artifact Registry and rolls it out to `hd-renewals`, the address the Halley Desk sign-in and status checker use. It changes only the image, so the flags, secrets and settings below stay as you set them. The steps below are for creating the service by hand the first time; use the name `hd-renewals` where they say `ria-renewals`, or set the repository variable `CLOUD_RUN_SERVICE`.
+
 ## Before you start
 
 - A Google Cloud project with billing on, and the `gcloud` command signed in (`gcloud auth login`, then `gcloud config set project YOUR_PROJECT`).

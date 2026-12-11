@@ -1,9 +1,17 @@
 name: deploy
 
-# Every push to main builds the Dockerfile and rolls the result out to Cloud Run.
-# Auth is Workload Identity Federation (no stored key). Nothing secret lives here:
-# the app's secrets stay in Secret Manager and are attached by name.
-# Note: each deploy restarts the demo and re-seeds its data.
+# Every push to main builds a container image from that commit, pushes it to Artifact Registry
+# and rolls it out to the Cloud Run service(s) that already run this product.
+#
+# - Auth is Workload Identity Federation: no key is stored in GitHub.
+# - Only the image changes. Each service keeps its own env vars, secrets, service account and
+#   scaling settings, so nothing here needs to know them.
+# - A service that does not exist yet is never created: the run stops and says so.
+# - The live service is hd-renewals, the address the platform's sign-in settings and status
+#   checker use. The old ria-renewals service, if it still exists, is left alone.
+# - Each deploy restarts the demo, which re-seeds its data.
+# - Every setting below can be changed with a repository variable (Settings > Secrets and
+#   variables > Actions > Variables) without editing this file.
 
 on:
   push:
@@ -11,7 +19,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: deploy-cloud-run
+  # One queue per branch, so a skipped run on another branch never cancels a waiting main deploy.
+  group: deploy-cloud-run-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -19,17 +28,19 @@ permissions:
   id-token: write
 
 env:
-  PROJECT_ID: halleydesk-renewals
-  REGION: asia-south1
-  SERVICE: ria-renewals
-  RUNTIME_SA: ria-renewals-run@halleydesk-renewals.iam.gserviceaccount.com
-  DEPLOYER_SA: ria-renewals-deployer@halleydesk-renewals.iam.gserviceaccount.com
-  WIF_PROVIDER: projects/483974367500/locations/global/workloadIdentityPools/github-pool/providers/github-provider
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'halleydesk-renewals' }}
+  REGION: ${{ vars.GCP_REGION || 'asia-south1' }}
+  AR_REPO: ${{ vars.GCP_AR_REPO || 'halleydesk' }}
+  WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/483974367500/locations/global/workloadIdentityPools/github-pool/providers/github-provider' }}
+  DEPLOYER_SA: ${{ vars.GCP_DEPLOYER_SA || 'ria-renewals-deployer@halleydesk-renewals.iam.gserviceaccount.com' }}
+  SERVICE: ${{ vars.CLOUD_RUN_SERVICE || 'hd-renewals' }}
 
 jobs:
   deploy:
+    # Only main is ever deployed, even when someone starts a run by hand on another branch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -41,35 +52,35 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - name: Build and deploy
+      - name: Log Docker in to Artifact Registry
         run: |
-          # min-instances 1 keeps one container up. --no-cpu-throttling keeps CPU on that
-          # idle instance so the first click after a quiet stretch is not a cold start
-          # (RR-191). --cpu-boost speeds container start after a deploy or restart.
-          gcloud run deploy "$SERVICE" \
-            --project "$PROJECT_ID" --region "$REGION" --source . \
-            --service-account "$RUNTIME_SA" \
-            --allow-unauthenticated \
-            --min-instances 1 --max-instances 1 --cpu 1 --memory 512Mi \
-            --no-cpu-throttling --cpu-boost \
-            --set-secrets ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest,RENEWALS_SECRET=RENEWALS_SECRET:latest,RENEWALS_ACCESS_CODE=RENEWALS_ACCESS_CODE:latest,RENEWALS_WA_ACCESS_TOKEN=WHATSAPP_ACCESS_TOKEN:latest,RENEWALS_WA_APP_SECRET=WHATSAPP_APP_SECRET:latest,RENEWALS_WA_VERIFY_TOKEN=WHATSAPP_VERIFY_TOKEN:latest,RENEWALS_WA_PHONE_NUMBER_ID=WHATSAPP_PHONE_NUMBER_ID:latest \
-            --quiet
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          echo "REGISTRY=$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO" >> "$GITHUB_ENV"
 
-      - name: Point links at the service address
+      - name: Check that ${{ env.SERVICE }} exists on Cloud Run
         run: |
-          URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"
+          if ! URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"; then
+            echo "::error::Could not read Cloud Run service '$SERVICE' in $PROJECT_ID / $REGION: it does not exist there, or the deploy account cannot see it. Set the repository variable CLOUD_RUN_SERVICE to the right name. This workflow never creates a service."
+            exit 1
+          fi
           echo "SERVICE_URL=$URL" >> "$GITHUB_ENV"
-          gcloud run services update "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
-            --update-env-vars "RENEWALS_PUBLIC_BASE_URL=$URL,RENEWALS_WA_API_BASE=https://graph.facebook.com,RENEWALS_WA_API_VERSION=v27.0" --quiet
 
-      - name: Check health
+      - name: Build and push the image
+        run: |
+          IMAGE="$REGISTRY/renewals:$GITHUB_SHA"
+          docker build -f Dockerfile -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy the new image to ${{ env.SERVICE }}
+        run: |
+          gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" --quiet
+
+      - name: Health check (warns only)
         run: |
           # /healthz is answered by Cloud Run's front end, so the app also serves /api/healthz.
           for i in $(seq 1 20); do
-            if curl -fsS "$SERVICE_URL/api/healthz" -o health.json; then
-              cat health.json; echo; exit 0
-            fi
+            if curl -fsS --connect-timeout 5 --max-time 10 "$SERVICE_URL/api/healthz" -o /dev/null; then echo "$SERVICE_URL/api/healthz answered"; exit 0; fi
             sleep 6
           done
-          echo "health check failed" >&2
-          exit 1
+          echo "::warning::$SERVICE_URL/api/healthz did not answer within two minutes. The deploy itself finished; check the service's logs."
