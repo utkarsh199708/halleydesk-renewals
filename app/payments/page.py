@@ -197,9 +197,10 @@ def already_paid_page(view: dict[str, Any]) -> str:
 
     The policy is mentioned only when one was issued. A payment that was confirmed after its
     renewal was closed has no policy: the page then says what the chat says, that a member of the
-    team will be in touch about the payment. A payment confirmed while a person holds the conversation
-    has its policy issued at the hand-back: the page says so. A payment confirmed after its price hold
-    ended has no policy either (RR-105): the page says why, and that a person will be in touch.
+    team will be in touch about the payment ("closed first" only when the renewal is closed, RR-333). A payment
+    confirmed and not finished yet (a crash between the two) says the policy is not issued yet. A payment
+    confirmed while a person holds the conversation has its policy issued at the hand-back: the page says so.
+    A payment confirmed after its price hold ended has no policy either (RR-105): the page says why, and that a person will be in touch.
     """
     if view.get("policy_issued", True):
         rest = "Nothing more to do here. Your policy is in the chat."
@@ -214,6 +215,16 @@ def already_paid_page(view: dict[str, Any]) -> str:
         rest = (
             f"No policy has been issued yet: a member of the {escape(partner)} team is helping with this renewal. "
             "Your policy will be sent in the chat when they are done."
+        )
+    elif view.get("renewal_state", "closed") == "payment_pending":
+        # RR-333: confirmed, and not finished yet (a crash between the two): the restart or the provider's retry
+        # finishes it, and an owner who writes in the chat is answered by a person.
+        rest = "The policy has not been issued yet. It will be sent in the chat once it is issued."
+    elif view.get("renewal_state", "closed") != "closed":
+        partner = view.get("partner") or DEFAULT_PARTNER_NAME
+        rest = (
+            "No policy has been issued on this payment, because the renewal was no longer waiting for this payment. "
+            f"A member of the {escape(partner)} team will contact you about it."
         )
     else:
         partner = view.get("partner") or DEFAULT_PARTNER_NAME

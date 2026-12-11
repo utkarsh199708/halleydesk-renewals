@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from conftest import assert_findings_explain_failures, by_id, expect_known, expect_pass, known_defect, load_drill
+from conftest import assert_findings_explain_failures, by_id, expect_pass, load_drill
 
 
 @pytest.fixture(scope="module")
@@ -19,13 +19,10 @@ def test_a_crash_leaves_the_rows_of_the_last_commit(result: Any, check_id: str) 
     expect_pass(result, check_id)
 
 
-@pytest.mark.parametrize(("check_id", "finding"), [
-    known_defect("R1b", "F-RESTART-1", "a payment committed before a crash is never finished after the restart"),
-    known_defect("R2b", "F-RESTART-1", "a crash inside the issue leaves paid with no policy for good"),
-    known_defect("R3b", "F-RESTART-1", "the receipt and policy message of a committed issue are never sent"),
-])
-def test_restart_known_defect(result: Any, check_id: str, finding: str) -> None:
-    expect_known(result, check_id, finding)
+@pytest.mark.parametrize("check_id", ["R1b", "R2b", "R3b"])
+def test_after_the_restart_the_payment_is_finished(result: Any, check_id: str) -> None:
+    """F-RESTART-1, fixed by RR-333: the start-up pass and the provider's retry finish what the crash left."""
+    expect_pass(result, check_id)
 
 
 def test_the_child_really_died_at_its_point(result: Any) -> None:
@@ -40,5 +37,4 @@ def test_the_live_kill_is_left_to_the_full_drill(result: Any) -> None:
 
 def test_every_failure_is_explained(result: Any) -> None:
     assert_findings_explain_failures(result)
-    (finding,) = result.findings
-    assert finding.finding_id == "F-RESTART-1" and finding.severity == "high"
+    assert result.findings == []  # F-RESTART-1 is fixed (RR-333)

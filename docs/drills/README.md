@@ -96,25 +96,26 @@ model fixes are not proposals for the product code and are never written to it.
 | Pinned check | Finding | Model fix (in the test process only) |
 |---|---|---|
 | C2 | F-FAIL-1 | a channel exception is not recorded as the day's dropped reminder |
-| C3, R1b, R2b, R3b | F-FAIL-2, F-RESTART-1 | a duplicate paid event is passed to the engine, which finishes the issue and sends any receipt or policy message still owed |
+| C3, R1b, R2b, R3b | F-FAIL-2, F-RESTART-1 | a duplicate paid event is passed to the engine, which finishes the issue and sends any receipt or policy message still owed. R1b, R2b and R3b are no longer pinned (F-RESTART-1 is fixed, RR-333); their rows stay as a check that the model fix and the real fix agree |
 | V1b | F-FAIL-3 | the receipt is sent on the "paid but not issued" path |
 | S6 | F-SEC-5 | RecursionError is caught where /login and the callback parse a body |
-| S11a, S11b | F-SEC-1 | with no access code, a foreign Host, and a state-changing request from another Origin, get 403. Two half fixes are also run: with only the Origin half, S11a passes and S11b must still fail, and the other way round |
 
-The same module runs one **mutation**: the access gate wrongly lets `/api/console/` through. The
-security drill must fail S1, and the test checks that it does.
+The same module runs three **mutations**: the access gate wrongly lets `/api/console/` through (the
+security drill must fail S1); and, one at a time, each half of RR-336's fix for F-SEC-1 is switched off
+(`app.local_guard.foreign_host` or `cross_site_change`): that half's check, S11b or S11a, must fail with
+F-SEC-1 again and the other must still pass. The tests check all three.
 
 ## Findings (2026-11-28)
 
 | Id | Severity | Finding | Suggested ticket title |
 |---|---|---|---|
-| F-RESTART-1 | high | A payment committed just before a crash is never finished: the provider's retry is answered "duplicate", nothing resumes the issue or the messages, no person is brought in, and the chat then says it sees no payment | On a duplicate paid event, and once at start-up, finish any renewal whose payment is paid but has no policy (or whose receipt/policy message was never sent) |
+| F-RESTART-1 | high | Fixed by RR-333 (checks R1b, R2b and R3b now pass): a payment committed just before a crash used to be left unfinished, with the provider's retry answered "duplicate", nobody brought in and the chat saying it saw no payment | Done: a retried paid event reaches the engine (still answered "duplicate"), and one start-up pass (`app/engine/payment_resume.py`) finishes every paid-no-policy and issued-never-announced renewal; "I have paid" on a confirmed payment says so and brings in a person |
 | F-FAIL-1 | medium | A transient channel failure at the scheduled time drops that day's reminder; the whole schedule then runs a step late | Retry a reminder the channel failed to take (an exception, not a refusal by rule) on a later tick the same day, with a cap |
 | F-FAIL-2 | medium | A receipt or policy message the channel failed to send is never sent again | Keep refused payment_received / policy_issued sends owed and resend them when the channel is back |
 | F-FAIL-3 | medium | When the policy cannot be issued after a confirmed payment, the owner gets no receipt | Send the receipt on the "paid but not issued" path, before the hand-off |
-| F-SEC-1 | medium | With no access code (the default on 127.0.0.1), another web page in the presenter's browser can post to the demo's no-body routes; a foreign Host header is answered | Refuse state-changing requests from another Origin; answer only known Host headers |
+| F-SEC-1 | medium | Fixed by RR-336 (checks S11a and S11b now pass): with no access code, another web page in the presenter's browser could post to the demo's no-body routes, and a foreign Host header was answered | Done: with no access code, a Host other than this machine or the public base URL's gets 403, and so does a change from another site (`app/local_guard.py`) |
 | F-IDEM-1 | low | Fixed by RR-105 (check I8 now passes): a signed paid event dated after the price hold ended used to be issued at the expired price | Done: the payment is recorded and a person is brought in |
-| F-SEC-2 | low | Ten wrong access codes from anyone lock every visitor out of /login for a minute | Count failed logins per client as well as in total |
+| F-SEC-2 | observation | Ten wrong access codes from one client address lock that address out of /login for a minute | Done in RR-159: counted per client address, so other visitors are not locked out |
 | F-SEC-5 | low | A deeply nested JSON body (40 KB) makes POST /login and POST /api/payments/callback answer 500 | Catch RecursionError where a body is parsed by hand; answer 400 |
 | F-LOAD-1 | observation | Every send re-reads the whole book for the stop conditions: fine at 1,200, projected past the 60 s tick interval from about 6,000 renewals | Scope the per-send stop checks to the renewal, or run them once per tick |
 | F-SEC-3 | observation | Every rejected payment callback writes an audit row; no rate limit | Rate-limit rejected callbacks; fold repeats |

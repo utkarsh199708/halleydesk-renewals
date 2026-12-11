@@ -34,6 +34,7 @@ from app.db import from_json, transaction
 from app.engine import cards, stopguard
 from app.interfaces import ChannelLimitError, ChannelRefused
 from app.models import OutboundMessage, SendOutcome
+from app.policy.posp import posp_line
 
 log = logging.getLogger("renewals.engine")
 
@@ -232,6 +233,7 @@ def _combined_receipt(
             insurer=policy["insurer_code"], policy_number=policy["policy_number"],
             period_start=policy["start_date"], period_end=policy["end_date"],
             document_url=_signed_document_link(pdf_link, policy["id"]), document_name=f"{policy['policy_number']}.pdf",
+            person_line=posp_line(policy),  # RR-138: the same qualified-person line as the separate policy message
         )
         if not combined.text.startswith(message.text):  # the receipt must be there word for word
             return None
