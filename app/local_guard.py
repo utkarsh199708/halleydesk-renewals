@@ -21,6 +21,11 @@ webhook) still goes through. A form on one of the demo's own pages (the pay page
 because every page is served with ``Referrer-Policy: no-referrer``; ``Sec-Fetch-Site: same-origin``, which no
 page can set, vouches for it.
 
+One path is answered for any Host: ``POST /auth/hd/backchannel-logout`` (``HOST_FREE_PATHS``). Only the Halley Desk
+identity service calls it, server to server, with a logout token it signs, and in local development it calls from
+Docker as ``host.docker.internal`` (halleydesk-platform ``identity/compose.yml``). A page after DNS rebinding cannot
+sign a logout token, so the route gives it nothing.
+
 A refusal records nothing; one log line names the method, the path and the half that refused it, never the
 headers it was given. With an access code set nothing here runs: the access-code gate decides, as before.
 """
@@ -40,6 +45,7 @@ from app.config import get_settings, is_loopback
 log = logging.getLogger("renewals.security")
 
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+HOST_FREE_PATHS = frozenset({"/auth/hd/backchannel-logout"})  # signed server-to-server calls (see the module text)
 
 HOST_REFUSED = ("This address is not this machine, so the demo does not answer it. Open the demo at "
                 "http://127.0.0.1 or http://localhost on its port, or set RENEWALS_PUBLIC_BASE_URL to the address "
@@ -99,7 +105,7 @@ def cross_site_change(scope: Scope) -> bool:
 
 def refusal(scope: Scope, *, sign_in_on: bool) -> Response | None:
     """The 403 for this request, or None to let it through. Call only when no access code is set."""
-    if foreign_host(scope):
+    if foreign_host(scope) and scope.get("path") not in HOST_FREE_PATHS:
         reason, detail = "the Host is not this machine", HOST_REFUSED
     elif not sign_in_on and cross_site_change(scope):
         reason, detail = "a change from another site", CROSS_SITE_REFUSED

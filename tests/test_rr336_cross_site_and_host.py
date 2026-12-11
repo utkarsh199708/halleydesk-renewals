@@ -299,11 +299,27 @@ def test_every_route_refuses_a_host_that_is_not_this_machine(app: Any, client: T
     before = snapshot(conn)
     not_refused = {}
     for method, path in route_table(app):
+        if (method, path) == ("POST", "/auth/hd/backchannel-logout"):
+            continue  # signed and server to server: see test_the_signed_back_channel_logout_is_answered_for_any_host
         response = client.request(method, concrete(path, renewal["id"]), headers={"Host": host})
         if not refused_host(response):
             not_refused[f"{method} {path}"] = response.status_code
     assert not_refused == {}
     assert snapshot(conn) == before
+
+
+def test_the_signed_back_channel_logout_is_answered_for_any_host(client: TestClient,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """The identity service calls it from Docker as host.docker.internal, with a logout token it signs. The route
+    itself refuses a request without a valid token; the Host list does not stand in front of it."""
+    from app import local_guard
+
+    assert local_guard.HOST_FREE_PATHS == {"/auth/hd/backchannel-logout"}
+    monkeypatch.setenv("RENEWALS_AUTH", "on")
+    response = client.post("/auth/hd/backchannel-logout", content="logout_token=",
+                           headers={**FORM, "Host": "host.docker.internal:4300"})
+    assert not refused_host(response) and response.status_code in (400, 404), response.text
+    assert refused_host(client.post("/auth/hd/logout", headers={**FORM, "Host": "host.docker.internal:4300"}))
 
 
 def test_a_rebinding_page_that_is_same_origin_with_itself_is_refused(client: TestClient, conn: Any,
