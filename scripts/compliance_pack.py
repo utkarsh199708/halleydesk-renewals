@@ -57,6 +57,14 @@ REASONING = {
                "urgency or request to buy (PRD 4.3; `tests/test_rr94_utility_wording.py` checks the banned phrases).",
     "marketing": "Promotional wording (prices from several insurers, an offer to help compare).",
 }
+# Per-template override when the category-level REASONING would misstate the copy (RR-168).
+TEMPLATE_REASONING = {
+    "section_ii_offer": (
+        "Mid-term Section II add-on for an existing third-party policy: states the issuing insurer's "
+        "premium and asks the owner to reply YES / tap Yes to request the endorsement. Intended "
+        "MARKETING until Meta assigns a category on submit (see `open-items.md`)."
+    ),
+}
 
 
 def _cases(grace: int) -> dict[str, list[tuple[str, dict]]]:
@@ -280,7 +288,7 @@ def build_register() -> str:
             f"## `{name}`",
             "",
             f"- Meta category (intended): {category.upper()}",
-            f"- Why: {REASONING[category]}",
+            f"- Why: {TEMPLATE_REASONING.get(name) or REASONING[category]}",
             f"- Sent when: {TRIGGER[name]}",
             "- Variables: " + "; ".join(variables_of(name, "utility", default_cases[name])),
             "- Language: English only in the template. Hinglish is not used in templates.",
