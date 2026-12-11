@@ -1,7 +1,8 @@
 """The outcome-feed import: renewals made outside Ria, from the customer's system (RR-155, X-10).
 
 * ``POST /api/console/outcome-feed``: the body is the CSV file itself (``Content-Type: text/csv``, at
-  most 5 MB). Each row is relayed as ``renewal.completed`` with ``closed_by`` ``customer_process``
+  most 5 MB; the app's 64 KB body cap gives this one route its own limit, in ``app.main``). Each row is
+  relayed as ``renewal.completed`` with ``closed_by`` ``customer_process``
   (``app.hd_events.outside_feed``). Answers the report: counts by outcome and one result per row. A
   file that cannot be read at all is refused with 422 and nothing is imported. Adds one
   ``outcome_feed_imported`` audit row with the counts (no row of the file).
@@ -35,13 +36,13 @@ async def _body(request: Request) -> bytes:
     """The posted file, refused (413) as soon as it is larger than the import takes."""
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > outside_feed.MAX_BYTES:
-        raise HTTPException(status_code=413, detail="The file is larger than 5 MB. Split it and import each part.")
+        raise HTTPException(status_code=413, detail=outside_feed.TOO_LARGE)
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
         size += len(chunk)
         if size > outside_feed.MAX_BYTES:
-            raise HTTPException(status_code=413, detail="The file is larger than 5 MB. Split it and import each part.")
+            raise HTTPException(status_code=413, detail=outside_feed.TOO_LARGE)
         chunks.append(chunk)
     return b"".join(chunks)
 

@@ -202,8 +202,13 @@ def create_app(*, seed_on_start: bool = True, warm_assistant: bool = False) -> F
     # The middleware added last runs first: headers, then the shared sign-in's session (X-04: it names
     # the session's tenant, whatever X-Tenant-ID the browser sent), then the tenant scope, then the body
     # cap, then the access gate. A refused tenant's 404 still carries the safety headers.
+    # Bodies are capped at 64 KB; only the outcome-feed import (a CSV file) may be larger.
+    from app.hd_events import outside_feed
+
     app.add_middleware(AccessGateMiddleware)
-    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(BodyLimitMiddleware, larger={
+        ("POST", "/api/console/outcome-feed"): (outside_feed.MAX_BYTES, outside_feed.TOO_LARGE),  # RR-155
+    })
     app.add_middleware(TenantScopeMiddleware)
     app.add_middleware(shared_sign_in.SharedSessionMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)

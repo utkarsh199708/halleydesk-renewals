@@ -277,9 +277,11 @@ it lists is relayed once as `renewal.completed` with `closed_by` `customer_proce
 
 * **Where:** the console's Pilot report tab, panel "Renewals made outside Ria (outcome feed)": choose
   the file, then Import. Underneath, `POST /api/console/outcome-feed` takes the file itself as the body
-  (`Content-Type: text/csv`, at most 5 MB, 50,000 rows) and answers the report. It needs an operator
-  while console sign-in is on (`app/auth/roles.py`), and the console's access code while it is off,
-  like every console route. `GET /api/console/outcome-feed/sample.csv` downloads the sample.
+  (`Content-Type: text/csv`, at most 5 MB, 50,000 rows) and answers the report. It is the one route
+  the app's 64 KB body cap lets past 64 KB (`BodyLimitMiddleware` in `app/security.py`, wired in
+  `app/main.py`); its body is counted as it arrives, and the sign-in gate answers before any of it is
+  read. It needs an operator while console sign-in is on (`app/auth/roles.py`), and the console's access
+  code while it is off, like every console route. `GET /api/console/outcome-feed/sample.csv` downloads the sample.
 * **Code:** `app/hd_events/outside_feed.py` (reading, matching and relaying), `app/api/outcome_feed.py`
   (the routes), `web/js/outcome-feed.js` (the panel).
 * **Sample:** `app/data/outcome_feed_sample.csv`, synthetic, on the demo book: five renewals that are
@@ -300,7 +302,7 @@ Other columns are ignored and named in the report.
 |---|---|---|
 | `policy_number` | one of these two | The number of the policy that was up for renewal (`policy.policy_number` in the imported record), so the same `policy_key` is made. Matched after trimming, in capitals, with spaces and hyphens removed. Also read from `policy_no`. |
 | `renewal_ref` | | The platform renewal reference (`V2-RNW-000023`). Needed when one policy number is in the book twice. When both are given they must name the same renewal. Also read from `renewal_id`, `renewal_reference`. |
-| `renewed_on` | yes | When the renewal was made: a date (`2026-11-21`, taken as the end of that day, 23:59:59 India time, or now when it is today; see "Same-day order") or a date and time (no offset means India time). Not in the future, and at most 400 days from the policy's end date. Sent as `completed_at`. Also read from `renewed_at`, `renewal_date`. |
+| `renewed_on` | yes | When the renewal was made: a date (`2026-11-21`, taken as the end of that day, 23:59:59 India time, or now when it is today; see "Same-day order") or a date and time (no offset means India time). Not in the future, and at most 400 days from the policy's end date. Sent as `completed_at`. Also read from `renewed_at`. A `renewal_date` column is not taken: in broker exports it usually means the day a policy falls due, and a due list must not be read as renewals made. |
 | `basis` | no | `issued` (the default) or `paid`. |
 | `payment_confirmed_by` | no | `gateway`, `insurer` or `staff`. Left out of the event when empty. |
 | `person_involved` | no | `yes` or `no` (also `true`/`false`, `1`/`0`). Empty means `yes`: the strict reading, since a renewal by the customer's own process is normally staff work. |

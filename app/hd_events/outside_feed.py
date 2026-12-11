@@ -60,6 +60,8 @@ log = logging.getLogger("renewals.hd_events")
 MAX_BYTES = 5 * 1024 * 1024
 """The largest feed file taken in one import (about 50,000 rows of the columns above)."""
 MAX_ROWS = 50_000
+TOO_LARGE = f"The file is larger than {MAX_BYTES // (1024 * 1024)} MB. Split it and import each part."
+"""Why a file over ``MAX_BYTES`` is refused (413 on the route, which the app's body cap also answers)."""
 SAMPLE_WRITTEN_FOR = date(2026, 11, 25)
 """The day the sample feed's dates were written for. A download moves them by the days since, as the
 demo book's end dates move with today."""
@@ -73,7 +75,6 @@ COLUMN_ALIASES = {
     "renewal_id": "renewal_ref",
     "renewal_reference": "renewal_ref",
     "renewed_at": "renewed_on",
-    "renewal_date": "renewed_on",
 }
 """Other names taken for the provisional columns. Map a real feed's names here."""
 
@@ -166,7 +167,7 @@ def parse(raw: bytes | str) -> tuple[list[Row], list[str]]:
     """The rows of a feed file and the names of the columns that were ignored. Raises FeedRefused."""
     if isinstance(raw, bytes):
         if len(raw) > MAX_BYTES:
-            raise FeedRefused(f"The file is larger than {MAX_BYTES // (1024 * 1024)} MB. Split it and import each part.")
+            raise FeedRefused(TOO_LARGE)
         try:
             text = raw.decode("utf-8-sig")
         except UnicodeDecodeError:

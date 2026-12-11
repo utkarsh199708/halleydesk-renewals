@@ -301,9 +301,20 @@ def test_the_column_names_are_forgiving_and_unknown_columns_are_named(
     conn: Any, events_on: Collector, renewal_record: Any
 ) -> None:
     import_records(conn, [renewal_record()])
-    text = "﻿Policy No,Renewal Date,Branch\n" + f"{ROHAN_POLICY.lower()},{yesterday()},North\n"
+    text = "﻿Policy No,Renewed On,Branch\n" + f"{ROHAN_POLICY.lower()},{yesterday()},North\n"
     report = run(conn, text)
     assert report["recorded"] == 1 and report["ignored_columns"] == ["Branch"]
+
+
+def test_a_renewal_date_column_is_not_read_as_the_day_it_was_renewed(
+    conn: Any, events_on: Collector, renewal_record: Any
+) -> None:
+    """In broker exports "Renewal Date" is usually the day a policy falls due. Read as the day it was
+    renewed, a due list would be relayed as renewals made, and the first event wins for good."""
+    import_records(conn, [renewal_record()])
+    with pytest.raises(outside_feed.FeedRefused, match="renewed_on"):
+        run(conn, f"Policy No,Renewal Date\n{ROHAN_POLICY},{yesterday()}\n")
+    assert completions(conn) == []
 
 
 # ==========================================================================================================
@@ -412,7 +423,88 @@ def test_the_console_route_imports_a_csv_file_and_audits_the_counts(
     assert post(client, feed(f"{ROHAN_POLICY},,{yesterday()}"), "text/plain").status_code == 415
     refused = post(client, "renewal_ref\nV2-RNW-000001\n")
     assert refused.status_code == 422 and "renewed_on" in refused.json()["detail"]
-    assert post(client, b"x" * (outside_feed.MAX_BYTES + 1)).status_code == 413
+    too_large = post(client, b"x" * (outside_feed.MAX_BYTES + 1))
+    assert too_large.status_code == 413 and too_large.json()["detail"] == outside_feed.TOO_LARGE
+
+
+def test_a_feed_larger_than_the_64_kb_body_cap_imports_up_to_5_mb(
+    client: TestClient, conn: Any, events_on: Collector, renewal_record: Any, no_background_sender: None
+) -> None:
+    """The app's 64 KB body cap (FR-56) holds for every other route; the feed may be up to 5 MB."""
+    import_records(conn, [renewal_record()])
+    lines = [f"{ROHAN_POLICY},,{yesterday()},issued,insurer,yes"]
+    lines += [f"DEMO-NOT_HERE-2026-{n:06d},,{yesterday()},issued,insurer,yes" for n in range(1999)]
+    text = feed(*lines)
+    assert len(text.encode("utf-8")) > 64 * 1024
+
+    response = post(client, text)
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["rows"] == 2000 and report["recorded"] == 1 and report["not_in_book"] == 1999
+
+    def chunks(total: int) -> Any:  # no Content-Length: the body is counted as it arrives
+        sent = 0
+        while sent < total:
+            piece = min(64 * 1024, total - sent)
+            sent += piece
+            yield b"x" * piece
+
+    for body in (b"x" * (outside_feed.MAX_BYTES + 1), chunks(outside_feed.MAX_BYTES + 1)):
+        refused = client.post("/api/console/outcome-feed", content=body, headers={"Content-Type": "text/csv"})
+        assert refused.status_code == 413 and refused.json()["detail"] == outside_feed.TOO_LARGE
+        assert "64 KB" not in refused.text
+
+    # Every other route keeps the 64 KB cap, also the same path with another method.
+    other = client.post("/api/console/baseline", content=b"x" * (70 * 1024), headers={"Content-Type": "text/csv"})
+    assert other.status_code == 413 and "64 KB" in other.json()["detail"]
+    put = client.put("/api/console/outcome-feed", content=b"x" * (70 * 1024), headers={"Content-Type": "text/csv"})
+    assert put.status_code == 413 and "64 KB" in put.json()["detail"]
+    assert len(completions(conn)) == 1
+
+
+def raw_post(web: TestClient, path: str, chunks: int, chunk_size: int = 64 * 1024) -> tuple[int, int, bytes]:
+    """POST a body in chunks straight to the ASGI app (the test client reads a body whole before the app
+    sees any of it). Answers the status, how many chunks the app read, and the response body."""
+    read = 0
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        nonlocal read
+        if read >= chunks:
+            return {"type": "http.disconnect"}
+        read += 1
+        return {"type": "http.request", "body": b"x" * chunk_size, "more_body": read < chunks}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+        "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+        "headers": [(b"host", b"testserver"), (b"content-type", b"text/csv")],
+        "client": ("127.0.0.1", 50000), "server": ("testserver", 80),
+    }
+    assert web.portal is not None
+    web.portal.call(web.app, scope, receive, send)
+    status = next(m["status"] for m in sent if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return status, read, body
+
+
+def test_a_large_feed_from_a_caller_who_is_not_signed_in_is_refused_before_it_is_read(
+    app: Any, conn: Any, events_on: Collector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The feed's larger limit does not let a stranger make the server hold 5 MB: the sign-in gate
+    answers first, and the body is not read. A body with no declared length is still counted."""
+    with TestClient(app, follow_redirects=False) as web:
+        status, read, body = raw_post(web, "/api/console/outcome-feed", chunks=90)  # 5.6 MB, no length
+        assert status == 413 and outside_feed.TOO_LARGE in body.decode() and read <= 81
+        status, read, _ = raw_post(web, "/api/console/baseline", chunks=2)  # 128 KB: the 64 KB cap holds
+        assert status == 413 and read == 2
+
+        monkeypatch.setenv("RENEWALS_AUTH", "on")
+        status, read, _ = raw_post(web, "/api/console/outcome-feed", chunks=40)
+        assert status == 401 and read == 0
 
 
 def test_the_import_needs_an_operator_and_the_sample_too(
