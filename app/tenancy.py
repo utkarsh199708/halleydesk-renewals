@@ -63,6 +63,25 @@ def _registry() -> dict[str, Any]:
     return data
 
 
+@lru_cache(maxsize=64)
+def _data_file(name: str) -> Path:
+    """A tenant data file, resolved and checked once per name (RR-137: this ran four times per settings read).
+
+    A missing file or one outside app/data is refused, and a refusal is not remembered.
+    ``clear_caches()`` forgets the files found.
+    """
+    candidate = (DATA_DIR / name).resolve()
+    if not candidate.is_relative_to(DATA_DIR.resolve()) or not candidate.is_file():
+        raise ValueError("A tenant data file is missing or outside app/data.")
+    return candidate
+
+
+def clear_caches() -> None:
+    """Forget the resolved tenant data files and the registry, so both are read again from disk."""
+    _data_file.cache_clear()
+    _registry.cache_clear()
+
+
 def tenant_config(tenant_id: str | None = None) -> TenantConfig:
     """Return the active tenant's config. Unknown ids never fall back to demo."""
     selected = tenant_id if tenant_id is not None else current_tenant_id()
@@ -70,21 +89,15 @@ def tenant_config(tenant_id: str | None = None) -> TenantConfig:
     if row is None:
         raise UnknownTenant("The requested tenant is not configured.")
 
-    def data_file(name: str) -> Path:
-        candidate = (DATA_DIR / name).resolve()
-        if not candidate.is_relative_to(DATA_DIR.resolve()) or not candidate.is_file():
-            raise ValueError("A tenant data file is missing or outside app/data.")
-        return candidate
-
     return TenantConfig(
         tenant_id=selected,
         broker_name=row["broker_name"],
         brand_name=row["brand_name"],
         dealer_group_name=row["dealer_group_name"],
-        insurer_panel_path=data_file(row["insurer_panel"]),
-        dealers_path=data_file(row["dealers"]),
-        vehicle_catalog_path=data_file(row["vehicles"]),
-        renewals_feed_path=data_file(row["renewals_feed"]),
+        insurer_panel_path=_data_file(row["insurer_panel"]),
+        dealers_path=_data_file(row["dealers"]),
+        vehicle_catalog_path=_data_file(row["vehicles"]),
+        renewals_feed_path=_data_file(row["renewals_feed"]),
     )
 
 
